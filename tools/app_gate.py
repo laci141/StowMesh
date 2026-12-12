@@ -73,7 +73,7 @@ SKIP = re.compile(r"\bskip:(?!\s*(?:false|null)\b)")
 
 def skipped_tests():
     """Test so skip: by prešiel ako zelený bez toho, aby niečo overil."""
-    return [f"{p.relative_to(ROOT)}:{i}" for p in sorted((APP / "test").rglob("*.dart"))
+    return [f"{p.relative_to(ROOT).as_posix()}:{i}" for p in sorted((APP / "test").rglob("*.dart"))
             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if SKIP.search(line)]
 
 
