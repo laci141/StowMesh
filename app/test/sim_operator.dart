@@ -207,19 +207,12 @@ class Operator {
 
   /// A scan while a modal window is open (question, date picker) is not taken, but never without a sign: a buzz
   /// and a word in the window, or the record of the app use (msg busy_input) at the least (as a yes/no question does).
-  ///
-  /// [knownFinding]: the app still loses such a scan (a finding of the simulator, red in found_by_sim_test.dart and
-  /// fixed in main); the run logs it and goes on, so that it finds the next one. Drop it with the fix.
-  Future<void> scanWhileModal(String code, String what, {String? knownFinding}) async {
+  Future<void> scanWhileModal(String code, String what) async {
     final before = server.commands.length;
     uiLog.queue.clear();
     await scan(code);
     final noticed = uiLog.queue.any((e) => e['k'] == 'msg' && (e['d'] as Map)['level'] == 'busy_input');
-    if (!noticed && knownFinding != null) {
-      log.add('  known finding $knownFinding: the scan vanished without a sign');
-    } else if (!noticed) {
-      violation = 'a scan while $what was open vanished without a sign';
-    }
+    if (!noticed) violation = 'a scan while $what was open vanished without a sign';
     if (server.commands.length != before) {
       violation = 'a scan while $what was open sent ${server.commands.skip(before).map((c) => c['command']).toList()}';
     }

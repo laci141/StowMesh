@@ -73,10 +73,11 @@ class _CountListScreenState extends State<CountListScreen> with ScanListener, Wo
 
   Future<void> _open(CountRow row, {required bool scanned}) async {
     setState(() => error = null);
-    final message = await Navigator.push<String>(
+    final message = await Navigator.push<Object>(
         context, stowRoute(context, (_) => CountPlaceScreen(row: row, placeScanned: scanned)));
     if (!mounted) return;
-    if (message != null) ok(message);
+    if (message is String) ok(message);
+    if (message is GoneMeanwhile) warn(message.text);
     await guard(_load);
   }
 
@@ -208,6 +209,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     try {
       final r = await _get('/v1/work/count/${row.id}');
       if (!mounted) return;
+      if (r['status'] != 'pending' && r['status'] != 'counting') {
+        // the round was finished meanwhile (e.g. the answer to "finish" got lost and the list did not reload): every
+        // entry would be refused — back to the list, which has the new round if the place is to be counted again
+        Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
+        return;
+      }
       setState(() => _entries = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)]);
     } catch (e) {
       fail(e);
@@ -315,7 +322,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   @override
   Future<void> onRejected(ApiException e) async {
-    if (e.code == 'count_conflict') await _load(); // somebody else entered meanwhile: show the new total
+    // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
+    if (e.code == 'count_conflict' || e.code == 'not_found') await _load();
   }
 
   @override

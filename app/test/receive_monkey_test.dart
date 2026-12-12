@@ -108,7 +108,7 @@ class _Receiver extends Operator {
     if (st == 'list') return [(4, () => tap('recv.order.7')), (1, () => scan(randomItem()))];
     if (datePicker) {
       return [
-        (3, () => scanWhileModal(randomItem(), 'the date picker', knownFinding: 'S01')),
+        (3, () => scanWhileModal(randomItem(), 'the date picker')),
         (3, () => tapText('OK')),
         (2, () => tapText('Zrušiť')),
         (1, () => enter()),
@@ -242,12 +242,6 @@ class _Receiver extends Operator {
         await type('${(_came[want]! - received(want)).round()}');
         await tap('recv.confirm');
         want = null;
-        if ((banner ?? '').contains('je closed')) {
-          // known finding S05: the receipt was closed meanwhile (the answer to "close" got lost, the list did not
-          // reload) — every receipt is refused "Príjemka PR-7 je closed"; the careful receiver goes back to the list
-          log.add('  known finding S05: "${banner ?? '-'}" — back to the list');
-          await back();
-        }
       } else if (stage == 'item') {
         final missing = [for (final l in _came.keys) if (received(l) < _came[l]!) l];
         if (missing.isEmpty) {
@@ -255,13 +249,6 @@ class _Receiver extends Operator {
         } else {
           want = missing.first;
           await scan(_codeOf[want]!);
-          if (stage == 'item' && (banner ?? '').contains('nie je na tejto príjemke') &&
-              find.byWidgetPredicate((w) => '${w.key}'.contains('recv.line.')).evaluate().isEmpty) {
-            // known finding S02: the receipt opened while its answer got lost shows no lines, no Retry, and says
-            // every item is not on the receipt; the careful receiver leaves it and opens it again
-            log.add('  known finding S02: no lines, "${banner ?? '-'}" — back and open again');
-            await back();
-          }
         }
       } else {
         log.add('?? prompt "$prompt"');
@@ -273,7 +260,7 @@ class _Receiver extends Operator {
 
   /// After a move: one action writes one receipt and one take back at most, and what the server wrote is told to
   /// the person or waits for Retry.
-  void checkMove(int before, {bool reloadLost = false}) {
+  void checkMove(int before) {
     final got = written('receive', before), undone = written('correct_receipt', before);
     if (got.length > 1 || undone.length > 1) {
       violation = 'one move wrote ${got.length} receipts and ${undone.length} take backs';
@@ -286,19 +273,11 @@ class _Receiver extends Operator {
       final c = server.commands.firstWhere((c) => c['step_id'] == step);
       final line = c['inbound_line_id'] as int;
       final total = formatQty('${server.stepResults[step]!['qty_received']}');
-      if (reloadLost && !text.contains('Prijaté') && !has('work.retry')) {
-        // known finding S03: the receipt is written, the reload of the lines after it is lost, and the screen
-        // shows only the red network error — as if nothing was received (picking says it in orange)
-        log.add('  known finding S03: ${c['qty']} ${_skuOf[line]} written, the screen says "$text"');
-        continue;
-      }
       if (!text.contains('Prijaté ${c['qty']} ks ${_skuOf[line]} — spolu $total ')) {
         violation = 'the server received ${c['qty']} ${_skuOf[line]} (together $total), the screen says "$text"';
       }
     }
-    if (undone.isNotEmpty && reloadLost && !text.contains('vrátený')) {
-      log.add('  known finding S03: a take back written, the screen says "$text"'); // the same reload after it
-    } else if (undone.isNotEmpty && !text.contains('Posledný sken je vrátený')) {
+    if (undone.isNotEmpty && !text.contains('Posledný sken je vrátený')) {
       violation = 'the server took back a receipt, the screen says "$text"';
     }
   }
@@ -350,11 +329,10 @@ void main() {
 
       for (var i = 0; i < steps; i++) {
         final refusedBefore = server.refused, before = server.commands.length;
-        final reloadArmed = server.loseNextGet != null;
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
-        run.checkMove(before, reloadLost: reloadArmed && server.loseNextGet == null);
+        run.checkMove(before);
         expect(run.violation, isNull, reason: run.report);
         if (server.refused > refusedBefore && run.onOrder && !run.has('ask.yes') && !run.datePicker && !run.compound) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,

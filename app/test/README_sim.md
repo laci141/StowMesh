@@ -47,7 +47,7 @@ receiving what the real one refuses (`stowmesh/counting.py`, `stowmesh/receipt.p
 | date picker (not required) | — | — | 4.2 % | 0 |
 
 On the Zebra screen the date buttons of receiving sit below the fold of the quantity step, so the careless receiver
-never opens the date picker there (S01 is met on the phone only).
+never opens the date picker there (S01 was met on the phone only).
 
 ## Findings
 
@@ -56,10 +56,10 @@ A fault the simulator finds becomes a test in `found_by_sim_test.dart`, red unti
 cannot be shipped unnoticed. Until the fix the simulator logs it as a "known finding" and goes on; the fix removes
 both.
 
-| | Found by | What the person at the reader meets |
-|---|---|---|
-| S01 | receive simulator | A scan while the "best before" date picker is open vanishes: no buzz, no word, nothing in the record. |
-| S02 | receive simulator | A receipt opened while the answer with its lines is lost shows no lines and no Retry; every scanned item is "not on this receipt". Only Back and opening it again help. |
-| S03 | receive simulator | A receipt (or a take back) written while the reload after it is lost shows only the red network error, as if nothing was received; the next try receives it twice. |
-| S04 | count simulator | A place finished while the answer is lost, left with Back, opened again from a list that did not reload: every entry is refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo" and nothing says the place has a new round. |
-| S05 | receive simulator | The same in receiving: a receipt closed while the answer is lost, left with Back, opened again from a list that did not reload: every receipt is refused with "Príjemka PR-7 je closed" (the status word in English) and nothing says it was closed. |
+| | Found by | What the person at the reader met | Fixed (13.12.2026) |
+|---|---|---|---|
+| S01 | receive simulator | A scan while the "best before" date picker is open vanished: no buzz, no word, nothing in the record. | Every date picker of the work screens (`pickDate`) says in red on top that the scan was not taken, with a buzz and a record. |
+| S02 | receive simulator | A receipt opened while the answer with its lines was lost showed no lines and no Retry; every scanned item was "not on this receipt". | The receipt without lines keeps Retry, which loads them; an item scan says the network error, not "not on this receipt". |
+| S03 | receive simulator | A receipt (or a take back) written while the reload after it was lost showed only the red network error, as if nothing was received; the next try received it twice. | The line takes the new total from the answer at once; the screen says "Prijaté …" with "the list did not load" in orange. |
+| S04 | count simulator | A place finished while the answer was lost, left with Back, opened again from a list that did not reload: every entry was refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo". | A round that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange and has the new round. |
+| S05 | receive simulator | The same in receiving: every receipt into a receipt closed meanwhile was refused with "Príjemka PR-7 je closed". | A receipt that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange. |

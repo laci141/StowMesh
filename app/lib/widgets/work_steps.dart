@@ -11,6 +11,14 @@ import '../theme/stow_theme.dart';
 import '../ui_log.dart';
 import 'scan_bar.dart';
 
+/// What a work screen tells the list it goes back to when it is not a green "done": the work is gone meanwhile
+/// (a round finished, a receipt closed) and the list says so in orange.
+class GoneMeanwhile {
+  const GoneMeanwhile(this.text);
+
+  final String text;
+}
+
 /// Common part of the work screens: busy state, error/info banner, sending a step with "Retry" after a lost
 /// answer (same step id, so the server writes it once), yes/no questions.
 mixin WorkSteps<W extends StatefulWidget> on State<W> {
@@ -327,9 +335,16 @@ class QtyField extends StatelessWidget {
 /// Expiry date ("best before") from the package of the goods; the earliest usable lot is picked first.
 Future<DateTime?> pickBestBefore(BuildContext context, DateTime? current) {
   final now = DateTime.now();
-  return showDatePicker(
-      context: context, initialDate: current ?? now, firstDate: DateTime(now.year - 5), lastDate: DateTime(now.year + 20));
+  return pickDate(context, current ?? now, DateTime(now.year - 5), DateTime(now.year + 20));
 }
+
+/// The date picker of the work screens; a scan while it is open is said so ([RefuseScans]).
+Future<DateTime?> pickDate(BuildContext context, DateTime initial, DateTime first, DateTime last) => showDatePicker(
+    context: context,
+    initialDate: initial,
+    firstDate: first,
+    lastDate: last,
+    builder: (_, child) => RefuseScans(child: child!));
 
 /// "2026-12-05" — a date as the server takes it.
 String isoDate(DateTime d) =>

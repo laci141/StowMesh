@@ -11,9 +11,9 @@ import 'fake_server.dart';
 import 'review_helpers.dart' show key, message, prompt, scan, typeOnKeypad;
 
 /// Faults of the app found by the careless-operator simulators (count_monkey_test, receive_monkey_test), one test
-/// each, red until the fix in main. They are skipped so that `flutter test` passes, and the release gate refuses a
-/// skipped test on purpose: a finding cannot be forgotten. The fix removes the skip (and the "known finding" note
-/// in the simulator). The list is in README_sim.md.
+/// each. A new finding is skipped here until its fix (the release gate refuses a skipped test on purpose, so a
+/// finding cannot be forgotten); the fix removes the skip and the "known finding" note in the simulator, and the
+/// test stays as a regression. The list is in README_sim.md (S01–S05 fixed 13.12.2026).
 
 /// The receiver on PR-7 (10 brake pads, 5 filters), with the keypad of the reader.
 Future<FakeServer> _receipt(WidgetTester tester, ScanHub hub, {bool open = true}) async {
@@ -56,8 +56,10 @@ void main() {
       await tester.pumpAndSettle();
       final noticed = uiLog.queue.any((e) => e['k'] == 'msg' && (e['d'] as Map)['level'] == 'busy_input');
       expect(noticed, isTrue, reason: 'the scan vanished: no buzz, no word in the picker, no record');
+      expect(find.byKey(const Key('date.scan_refused')), findsOneWidget, reason: 'nothing in the picker says so');
+      expect(find.byType(DatePickerDialog), findsOneWidget, reason: 'the picker stays for the date');
     });
-  }, skip: 'nález S01 — oprava v main');
+  });
 
   // S02 (receive simulator): the receiver opens the receipt where the Wi-Fi is weak and the answer with its lines is
   // lost. The screen shows the receipt without lines and without Retry; every item the receiver scans is "not on
@@ -80,9 +82,16 @@ void main() {
           reason: 'the brake pads are on the receipt; the lines only did not load',
         );
         expect(find.byKey(const Key('work.retry')), findsOneWidget, reason: 'no way to load the lines but Back');
+        expect(server.sent('receive'), isEmpty);
+
+        await tester.tap(find.byKey(const Key('work.retry'))); // the lines load, the item is found
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('work.retry')), findsNothing);
+        await scan(tester, hub, '8580000000001');
+        expect(find.byKey(const Key('recv.sku')), findsOneWidget, reason: 'after Retry: "${message(tester)}"');
       },
     );
-  }, skip: 'nález S02 — oprava v main');
+  });
 
   // S03 (receive simulator): the receiver counts 3 brake pads and confirms; the receipt is written, but the reload of
   // the lines after it is lost. The screen shows only the red "server not reachable", the quantity step is gone,
@@ -105,8 +114,14 @@ void main() {
         contains('Prijaté 3 ks BRZ-100'),
         reason: 'the screen says "${message(tester)}" at "${prompt(tester)}" — as if nothing was received',
       );
+      expect(find.byKey(const Key('work.warn')), findsOneWidget, reason: 'the lost list is said in orange');
+      expect(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.textContaining('3', findRichText: true)),
+        findsWidgets,
+        reason: 'the line shows the 3 received',
+      );
     });
-  }, skip: 'nález S03 — oprava v main');
+  });
 
   // S04 (count simulator): the counter says "finish anyway?" yes, the place is finished on the server but the answer
   // is lost (Retry). They press Back; the list does not load (a 500 page) and still shows the old round. They open the
@@ -153,17 +168,48 @@ void main() {
       await tester.pumpAndSettle();
 
       await scan(tester, hub, 'A-01-02'); // the old round, from the list that did not reload
-      await scan(tester, hub, '8580000000001');
-      await typeOnKeypad(tester, '7');
-      await key(tester, LogicalKeyboardKey.enter);
-      expect(server.lastRefusal, contains('nemá v inventúre 9 otvorené kolo'));
       expect(
         find.byType(CountPlaceScreen),
         findsNothing,
         reason: 'still counting the finished round, the screen says "${message(tester)}"',
       );
+      expect(message(tester), contains('medzitým uzavreté'));
+      expect(find.byKey(const Key('work.warn')), findsOneWidget);
+      expect(server.sent('count_scan'), isEmpty);
+
+      await scan(tester, hub, 'A-01-02'); // the reloaded list has the new round of the place
+      expect(find.byType(CountPlaceScreen), findsOneWidget);
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '7');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.lastRefusal, isNull, reason: 'the new round takes the entry: "${message(tester)}"');
+      expect(server.sent('count_scan').single['count_id'], isNot(9));
     });
-  }, skip: 'nález S04 — oprava v main');
+
+    testWidgets('S04 an entry refused as the round was finished meanwhile leads back to the list', (tester) async {
+      final hub = ScanHub();
+      final server = FakeServer()..userCommands = ['count_scan', 'finish_location'];
+      final session = newSession(server);
+      await session.start();
+      await session.connect('http://10.0.0.5:8080', deviceToken);
+      await session.login('jano', '1234');
+      await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.count')));
+      await tester.pumpAndSettle();
+      hub.startKeyboard();
+      addTearDown(hub.dispose);
+
+      await scan(tester, hub, 'A-01-02');
+      server.countRows.removeWhere((r) => r['count_location_id'] == 301); // somebody finished it meanwhile
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '7');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.lastRefusal, contains('nemá v inventúre 9 otvorené kolo'));
+      expect(find.byType(CountPlaceScreen), findsNothing, reason: 'the screen says "${message(tester)}"');
+      expect(message(tester), contains('medzitým uzavreté'));
+    });
+  });
 
   // S05 (receive simulator): the receiver closes the receipt, it is closed on the server but the answer is lost
   // (Retry). They press Back; the list does not load (a 500 page) and still shows PR-7. They open it again and go on
@@ -189,17 +235,33 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
+      final before = server.sent('receive').length;
       await tester.tap(find.byKey(const Key('recv.order.7'))); // from the list that did not reload
       await tester.pumpAndSettle();
-      await scan(tester, hub, '8580000000001');
-      await typeOnKeypad(tester, '1');
-      await key(tester, LogicalKeyboardKey.enter);
-      expect(server.lastRefusal, contains('je closed'));
       expect(
         find.byType(ReceiveOrderScreen),
         findsNothing,
         reason: 'still receiving into the closed receipt, the screen says "${message(tester)}"',
       );
+      expect(message(tester), contains('PR-7 je už uzavretá'));
+      expect(find.byKey(const Key('work.warn')), findsOneWidget);
+      expect(find.byKey(const Key('recv.order.7')), findsNothing, reason: 'the reloaded list has no PR-7');
+      expect(server.sent('receive'), hasLength(before));
     });
-  }, skip: 'nález S05 — oprava v main');
+
+    testWidgets('S05 a receipt refused as the receipt was closed meanwhile leads back to the list', (tester) async {
+      final hub = ScanHub();
+      final server = await _receipt(tester, hub);
+      await scan(tester, hub, 'RAMPA');
+      final order = server.inboundOrders.firstWhere((o) => o['order_id'] == 7); // closed by the office meanwhile
+      server.inboundOrders.remove(order);
+      server.closedInbound.add({...order, 'status': 'closed'});
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '1');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.lastRefusal, contains('je closed'));
+      expect(find.byType(ReceiveOrderScreen), findsNothing, reason: 'the screen says "${message(tester)}"');
+      expect(message(tester), contains('PR-7 je už uzavretá'));
+    });
+  });
 }

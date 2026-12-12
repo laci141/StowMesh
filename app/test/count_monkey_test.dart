@@ -287,12 +287,6 @@ class _Counter extends Operator {
         await type('${_physical[want] ?? 0}');
         await tap(button);
         want = null;
-        if ((banner ?? '').contains('otvorené kolo')) {
-          // known finding S04: a round finished meanwhile (the answer to "finish" got lost, the list did not
-          // reload) — every entry is refused, nothing says the place has a new round; the careful counter goes back
-          log.add('  known finding S04: "${banner ?? '-'}" — back to the list');
-          await back();
-        }
       } else if (stage == 'item') {
         final r = remaining();
         if (r.isEmpty) {

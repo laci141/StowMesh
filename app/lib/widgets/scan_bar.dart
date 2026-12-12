@@ -265,6 +265,66 @@ class _PadAnswerState extends State<PadAnswer> {
   }
 }
 
+/// A window that takes no scan (the date picker): a scan while it is open is not lost without a sign but said so
+/// on top of it, with a buzz and a record — the receiver who scanned the next carton must know it was not taken
+/// (simulator S01).
+class RefuseScans extends StatefulWidget {
+  const RefuseScans({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<RefuseScans> createState() => _RefuseScansState();
+}
+
+class _RefuseScansState extends State<RefuseScans> {
+  StreamSubscription<Scan>? _scans;
+  bool _refused = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scans ??= App.of(context).scanner.scans.listen((s) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      uiLog.add('msg', {'level': 'busy_input', 'what': 'scan', 'code': s.code, 'window': 'date'});
+      HapticFeedback.heavyImpact();
+      SystemSound.play(SystemSoundType.alert);
+      setState(() => _refused = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scans?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(children: [
+      widget.child,
+      if (_refused)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            child: Material(
+              color: context.stowColors.errorBlock,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(App.of(context).t('date.scan_refused'),
+                    key: const Key('date.scan_refused'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+              ),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
 /// Dialog for typing a code or a number by hand.
 Future<String?> askCode(BuildContext context, String title, [TextInputType type = TextInputType.text]) {
   final t = App.of(context).t;

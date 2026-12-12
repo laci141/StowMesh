@@ -419,8 +419,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
                       ? null
                       : () async {
                           final now = DateTime.now();
-                          final d = await showDatePicker(
-                              context: context, initialDate: _due ?? now, firstDate: now, lastDate: DateTime(now.year + 5));
+                          final d = await pickDate(context, _due ?? now, now, DateTime(now.year + 5));
                           if (d != null && mounted) setState(() => _due = d);
                         },
                   label: Text(_due == null ? t('loan.due_btn') : t('loan.due_set', {'date': isoDate(_due!)})),

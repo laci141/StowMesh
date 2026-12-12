@@ -444,7 +444,9 @@ class FakeServer {
     if (path.startsWith('/v1/commands/')) return _command(path.substring('/v1/commands/'.length), r);
     if (path.startsWith('/v1/work/count/')) {
       final id = int.parse(path.substring('/v1/work/count/'.length));
-      return _json(200, {'count_location_id': id, 'status': countStarted ? 'counting' : 'pending', 'entries': entries});
+      final open = countRows.any((r) => r['count_location_id'] == id); // finished rounds still answer, like work.py
+      final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
+      return _json(200, {'count_location_id': id, 'status': status, 'entries': entries});
     }
     if (path == '/v1/inbound-orders') {
       lastInboundQuery = {

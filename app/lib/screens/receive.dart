@@ -49,10 +49,11 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> with WorkSteps {
 
   Future<void> _open(Map<String, dynamic> o) async {
     setState(() => error = null);
-    final message = await Navigator.push<String>(context,
+    final message = await Navigator.push<Object>(context,
         stowRoute(context, (_) => ReceiveOrderScreen(orderId: o['order_id'] as int, docNo: '${o['erp_doc_no']}')));
     if (!mounted) return;
-    if (message != null) ok(message);
+    if (message is String) ok(message);
+    if (message is GoneMeanwhile) warn(message.text);
     await guard(_load);
   }
 
@@ -110,6 +111,13 @@ class RecvLine {
         status = '${j['status']}',
         errorText = j['error_text'] as String?;
 
+  RecvLine._(this.id, this.no, this.itemId, this.sku, this.itemName, this.uom, this.expected, this.received, this.status,
+      this.errorText);
+
+  /// The line after a receipt (or a take back) the server wrote: [received] is its new total.
+  RecvLine withReceived(num received) =>
+      RecvLine._(id, no, itemId, sku, itemName, uom, expected, received, status, errorText);
+
   final int id;
   final int no;
   final int? itemId;
@@ -156,7 +164,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   DateTime? _bestBefore; // expiry date from the package, per item (the line)
   bool _damaged = false; // this scan arrived damaged: into quarantine, on hold (Z67)
   bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
-  ({int stockId, String qty, String sku, String uom})? _last; // last scan, can be taken back
+  ({int stockId, int lineId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
   final _qty = TextEditingController();
 
@@ -175,23 +183,40 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
-  Future<void> _load() async {
+  /// Loads the lines; false when they did not come ([quiet]: the caller says why, no red error).
+  Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
       final r = await _get('/v1/inbound-orders/${widget.orderId}');
-      if (!mounted) return;
+      if (!mounted) return false;
+      if (r['status'] != 'expected' && r['status'] != 'receiving') {
+        // closed (or cancelled) meanwhile, e.g. the answer to "close" got lost and the list did not reload: every
+        // receipt would be refused — back to the list (simulator S05)
+        Navigator.pop(context, GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
+        return false;
+      }
       setState(() => _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)]);
+      return true;
     } catch (e) {
-      fail(e);
+      if (!quiet) fail(e);
+      return false;
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
+  /// The lines did not load (a lost answer when the receipt opened): only "Retry" makes sense (simulator S02).
+  @override
+  bool get canReload => _lines == null && !busy;
+
   @override
   void onScan(Scan scan) {
     if (blocked) return;
     final code = scan.code.trim();
+    if (_lines == null && (_stage == RecvStage.item || _stage == RecvStage.qty)) {
+      fail(t('err.network')); // without the lines an item cannot be told: not "not on this receipt", "Retry" loads them
+      return;
+    }
     switch (_stage) {
       case RecvStage.place:
         guard(() => _scanPlace(code.toUpperCase()));
@@ -259,8 +284,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   Future<void> _pickFifo() async {
     final now = DateTime.now();
-    final d = await showDatePicker(
-        context: context, initialDate: _fifo ?? now, firstDate: DateTime(now.year - 10), lastDate: DateTime(now.year + 10));
+    final d = await pickDate(context, _fifo ?? now, DateTime(now.year - 10), DateTime(now.year + 10));
     if (d != null && mounted) setState(() => _fifo = d);
   }
 
@@ -322,6 +346,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       error = null; // the question explains it
     }
     if (e.code == 'quarantine_required') _quarId = _quarCode = null; // the place is no longer a quarantine
+    if (e.code == 'bad_state') await _load(quiet: true); // the receipt closed meanwhile goes back to the list
   }
 
   Future<void> _send(WorkStep step) async {
@@ -337,35 +362,45 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         final l = _line!;
         final total = num.parse('${res['qty_received']}');
         final qty = '${step.args['qty']}';
-        _last = (stockId: res['stock_id'] as int, qty: qty, sku: l.sku, uom: l.uom);
+        _last = (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
           'qty': qty, 'uom': l.uom, 'sku': l.sku,
           'total': formatQty(total.toString()), 'expected': formatQty(l.expected.toString()),
         });
         if (total > l.expected) text = '$text ${t('recv.over', {'n': formatQty((total - l.expected).toString())})}';
         if (step.args['condition'] == 'damaged') text = '$text ${t('recv.damaged_to', {'place': _quarCode})}';
-        await _reloadThen(text);
+        await _reloadThen(text, l.id, total);
       case 'correct_receipt':
+        final lineId = _last?.lineId;
         _last = null;
-        await _reloadThen(t('recv.undone'));
+        await _reloadThen(t('recv.undone'), lineId, num.tryParse('${res['qty_received']}'));
     }
   }
 
-  Future<void> _reloadThen(String text) async {
+  /// The step is written: its line takes the new total from the answer at once, so a lost reload of the lines
+  /// cannot look as if nothing was received (and invite the same receipt again) — it says so in orange (simulator
+  /// S03, as review v16 A1 in picking).
+  Future<void> _reloadThen(String text, int? lineId, num? total) async {
     setState(() {
       _line = null;
       _tag = null;
       _damaged = false;
       _stage = RecvStage.item;
+      if (lineId != null && total != null) {
+        _lines = [for (final l in _lines ?? const <RecvLine>[]) l.id == lineId ? l.withReceived(total) : l];
+      }
     });
-    await guard(_load);
-    if (mounted && error == null) ok(text);
+    var loaded = false;
+    await guard(() async => loaded = await _load(quiet: true));
+    if (!mounted) return;
+    loaded ? ok(text) : warn('$text. ${t('pick.list_not_loaded')}');
   }
 
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (_lines == null && await _load() && mounted) setState(() => error = null);
   }
 
   String _prompt() => switch (_stage) {
