@@ -41,6 +41,7 @@ class FakeServer {
   Map<int, Set<int>>? itemPlaces;
   int refused = 0; // commands the server refused (4xx)
   final pickedQty = <int, num>{}; // task id -> quantity picked
+  int placesDone = 0; // pick rows picked whole or "not found" (the server's places.done)
   List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'open_parcel', 'close_parcel'];
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
@@ -409,7 +410,12 @@ class FakeServer {
         return _json(200, {'ended': true});
       case '/v1/work/pick':
         lastPickQuery = r.url.queryParameters;
-        return _json(200, {'rows': pickRows});
+        return _json(200, {
+          'rows': pickRows,
+          // like the server: places of the whole document when asked for one document
+          if (r.url.queryParameters.containsKey('order_id'))
+            'places': {'done': placesDone, 'total': placesDone + pickRows.length},
+        });
       case '/v1/work/run':
         return _json(200, {'run': runTaken && _runLive && !cartDropped ? _runJson() : null});
       case '/v1/work/merge':
@@ -572,6 +578,7 @@ class FakeServer {
           task['qty_to_pick'] = '${rest - q}';                   // a part: the rest stays to pick
         } else {
           pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
+          placesDone++;
         }
         result = {'task_id': b['task_id'], 'task_status': 'done', 'ask': ?askAfterPick};
       case 'pick_short' || 'pick_later' when !pickRows.any((x) => x['task_id'] == b['task_id']):
@@ -579,6 +586,7 @@ class FakeServer {
         return _json(409, {'error': 'task_closed', 'message': 'Úloha je už uzavretá'});
       case 'pick_short':
         pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
+        placesDone++;
         result = {'task_id': b['task_id'], 'short': '2.000'};
       case 'pick_later':
         final i = pickRows.indexWhere((x) => x['task_id'] == b['task_id']);

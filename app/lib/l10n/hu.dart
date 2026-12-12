@@ -216,6 +216,8 @@ const Map<String, String> hu = {
   'ask.answer_first': 'Először válaszolj a kérdésre',
   'ask.answer_first_scan': 'Először válaszolj a kérdésre — a szkennelést nem vettem át',
   'ask.answer_tap': 'Itt az Enter nem válasz — koppints az Igen vagy Nem gombra',
+  'scan.web_link': 'Ez a gyártó QR-kódja webcímmel — olvasd be a vonalkódot (EAN), vagy írd be a kódot',
+  'pick.all_later': 'Az összes hátralévő helyet ({n}) már elhalasztottad — menj oda, vagy válaszd a Nem található gombot',
   'pick.close_parcel_q': 'Lezárod a(z) {sscc} csomagot? A következő darabok új csomagba kerülnek.',
   'login.why.expired': 'A szerver kijelentkeztetett.',
   'login.why.idle': 'Kijelentkezve hosszú tétlenség után.',

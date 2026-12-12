@@ -66,7 +66,16 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
  ORDER BY CASE WHEN o.picker_id = %(me)s THEN 0 ELSE 1 END, CASE WHEN t.later_at IS NULL THEN 0 ELSE 1 END,
           t.later_at, o.priority DESC, {_last('o.due_at')}, a.order_id, {_last('t.stop_seq')},
           {_last('COALESCE(pl.walk_seq, l.walk_seq)')}, COALESCE(pl.code, l.code), t.id, a.id {LIMIT[c.dialect]}""", p)
-    return {"rows": [row_out(r) for r in rows]}
+        out = {"rows": [row_out(r) for r in rows]}
+        if order_id is not None:        # miesta celej výdajky (jazdy): počítadlo nezačne od nuly po návrate na doklad
+            run = "AND t.pick_run_id = %(r)s" if run_id is not None else ""
+            n = c.one(f"""
+SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
+       COALESCE(SUM(CASE WHEN a.status <> 'cancelled' THEN 1 ELSE 0 END), 0) AS total
+  FROM {S}.allocation a JOIN {S}.task t ON t.id = a.task_id
+ WHERE a.order_id = %(o)s {run}""", p)
+            out["places"] = {"done": int(n.done), "total": int(n.total)}
+    return out
 
 
 @router.get("/tasks/{task_id}", summary="Úloha: stav a jej miesta teraz (po preplánovaní sa miesta zmenia, ID nie)")

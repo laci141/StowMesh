@@ -40,8 +40,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   String? _tagCode; // scanned tag (instead of a place)
   bool _manual = false; // item confirmed by typing, not scanning
   String? _scannedPlace; // the place scanned (can differ from the task's)
-  int _total = 0; // places of the document when the screen opened (for the progress)
+  int _total = 0; // places of the document (for the progress)
+  int _hidden = 0; // open places of the document not in the rows (e.g. waiting for a new place)
   int _parcels = 0; // parcels closed here
+  final _putOff = <int>{}; // tasks put off ("later") since the last pick or "not found"
   final _qty = TextEditingController();
   bool _qtyTyped = false; // a digit was typed on the keypad (the first one replaces the proposal)
 
@@ -72,6 +74,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       if (!mounted) return false;
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
+        final places = r['places'];
+        if (places is Map<String, dynamic>) {
+          // places of the whole document from the server: back on the document the counter goes on, not from 0
+          // (pilot video 11. 12.: 2/12 turned 0/10)
+          _total = places['total'] as int;
+          _hidden = (_total - (places['done'] as int) - _rows!.length).clamp(0, _total);
+        }
         _resetPlace();
       });
       return true;
@@ -276,7 +285,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         final other = match.where((x) => x.placeCode == _scannedPlace || x.locationCode == _scannedPlace).firstOrNull ??
             match.firstOrNull;
         if (other == null) {
-          fail(t('pick.wrong_item', {'code': code}));
+          fail(ids.isEmpty && isWebLink(code) ? t('scan.web_link') : t('pick.wrong_item', {'code': code}));
           return;
         }
         _switchTo(other);
@@ -337,8 +346,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(step);
   }
 
+  /// "Later" goes round the rest once; when every row left was put off already, it says so instead of another round
+  /// (pilot video 11. 12.: 60 × "Later" in 40 s round six rows, with no way out shown).
   Future<void> _later() async {
     final row = _current!;
+    if (_rows!.every((x) => _putOff.contains(x.taskId))) {
+      warn(t('pick.all_later', {'n': _rows!.length}));
+      return;
+    }
+    _putOff.add(row.taskId);
     final step = WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId});
     await _send(step);
   }
@@ -368,6 +384,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
     final row = _current;
     String? text;
+    if (step.command == 'pick' || step.command == 'pick_short') _putOff.clear();
     if (step.command == 'pick' && row != null) {
       text = t('pick.picked', {'qty': step.args['qty'], 'uom': row.uom});
       final ask = r['ask'];
@@ -490,8 +507,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final theme = Theme.of(context);
     final row = _current;
     final rows = _rows;
-    if (rows != null && rows.length > _total) _total = rows.length;
-    final left = rows?.length ?? 0;
+    if (rows != null && rows.length + _hidden > _total) _total = rows.length + _hidden;
+    final left = (rows?.length ?? 0) + _hidden;
     final working = row != null && _stage != PickStage.done;
     return WorkScaffold(
       title: t('pick.title'),

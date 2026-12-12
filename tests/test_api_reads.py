@@ -224,6 +224,14 @@ def test_work_pick(st, out):
     (task_id,) = {r["task_id"] for r in rows}                               # jeden riadok = jedna úloha
     assert rows[0]["task_status"] == "in_progress" and rows[0]["task_done"] == "1.000"
     assert rd.rows("/v1/work/pick", order_id=999999) == []
+    # miesta celej výdajky (pilot 11. 12.: počítadlo po návrate na doklad začínalo od nuly)
+    places = rd.get("/v1/work/pick", order_id=order_id).json()["places"]
+    with w.db.connect() as c:
+        done, open_ = (c.scalar(f"SELECT COUNT(*) FROM stowmesh.allocation WHERE order_id = %(o)s AND status = '{s}'",
+                                {"o": order_id}) for s in ("done", "open"))
+    assert places == {"done": done, "total": done + open_} and places["total"] - places["done"] == len(rows)
+    assert rd.get("/v1/work/pick", order_id=999999).json()["places"] == {"done": 0, "total": 0}
+    assert "places" not in rd.get("/v1/work/pick").json()
 
     t = rd.get(f"/v1/work/tasks/{task_id}").json()
     assert (t["kind"], t["status"], t["order_id"], t["qty_done"], t["assigned_to"]) == \

@@ -216,6 +216,8 @@ const Map<String, String> pt = {
   'ask.answer_first': 'Responde primeiro à pergunta',
   'ask.answer_first_scan': 'Responde primeiro à pergunta — a leitura não foi aceite',
   'ask.answer_tap': 'Aqui Enter não responde — toque em Sim ou Não',
+  'scan.web_link': 'É o código QR do fabricante com um endereço web — leia o código de barras (EAN) ou escreva o código',
+  'pick.all_later': 'Já adiou todas as localizações restantes ({n}) — vá até elas ou toque em Não encontrado',
   'pick.close_parcel_q': 'Fechar o volume {sscc}? As próximas peças vão para um volume novo.',
   'login.why.expired': 'O servidor terminou a tua sessão.',
   'login.why.idle': 'Sessão terminada após longa inatividade.',

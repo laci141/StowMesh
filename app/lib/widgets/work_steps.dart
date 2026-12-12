@@ -336,6 +336,12 @@ final _ssccRe = RegExp(r'^(?:00)?([0-9]{18})$');
 /// (review v16 A10); null when the code is not a parcel label.
 String? ssccOf(String code) => _ssccRe.firstMatch(code)?.group(1);
 
+final _webRe = RegExp(r'^(https?://|www\.)', caseSensitive: false);
+
+/// A maker's QR code with a web address, read instead of the EAN next to it (pilot video 11. 12.: "Wrong item:
+/// http://p.vikadpa.com/…" and the picker did not know why).
+bool isWebLink(String code) => _webRe.hasMatch(code.trim());
+
 /// A line with a check mark: done or still to do.
 Widget checkLine(bool done, String text) => Builder(
       builder: (context) => Padding(

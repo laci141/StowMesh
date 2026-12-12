@@ -314,7 +314,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   Future<void> _scanItem(String code) async {
     final r = await _get('/v1/items', {'code': code});
     final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(t('ret.unknown_item', {'code': code}));
+    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     suggestQty(_qty, '1');
     setState(() {
       _item = item;

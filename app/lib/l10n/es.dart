@@ -216,6 +216,8 @@ const Map<String, String> es = {
   'ask.answer_first': 'Responde primero a la pregunta',
   'ask.answer_first_scan': 'Responde primero a la pregunta — el escaneo no se ha tomado',
   'ask.answer_tap': 'Aquí Intro no responde — toca Sí o No',
+  'scan.web_link': 'Es el código QR del fabricante con una dirección web — escanea el código de barras (EAN) o escribe el código',
+  'pick.all_later': 'Ya pospusiste todas las ubicaciones restantes ({n}) — ve a ellas o pulsa No encontrado',
   'pick.close_parcel_q': '¿Cerrar el bulto {sscc}? Las siguientes piezas irán a un bulto nuevo.',
   'login.why.expired': 'El servidor ha cerrado tu sesión.',
   'login.why.idle': 'Sesión cerrada tras un largo tiempo inactivo.',

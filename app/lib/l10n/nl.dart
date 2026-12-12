@@ -216,6 +216,8 @@ const Map<String, String> nl = {
   'ask.answer_first': 'Beantwoord eerst de vraag',
   'ask.answer_first_scan': 'Beantwoord eerst de vraag — de scan is niet genomen',
   'ask.answer_tap': 'Enter geldt hier niet — tik op Ja of Nee',
+  'scan.web_link': 'Dat is de QR-code van de fabrikant met een webadres — scan de streepjescode (EAN) of typ de code',
+  'pick.all_later': 'Je hebt alle overige locaties ({n}) al uitgesteld — ga erheen of kies Niet gevonden',
   'pick.close_parcel_q': 'Pakket {sscc} sluiten? De volgende stuks gaan in een nieuw pakket.',
   'login.why.expired': 'De server heeft je afgemeld.',
   'login.why.idle': 'Afgemeld na lange inactiviteit.',

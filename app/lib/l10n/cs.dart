@@ -216,6 +216,8 @@ const Map<String, String> cs = {
   'ask.answer_first': 'Nejdřív odpověz na otázku',
   'ask.answer_first_scan': 'Nejdřív odpověz na otázku — sken jsem nevzal',
   'ask.answer_tap': 'Tady Enter neplatí — ťukni Ano nebo Ne',
+  'scan.web_link': 'To je QR kód výrobce s webovou adresou — naskenuj čárový kód (EAN) nebo zadej kód ručně',
+  'pick.all_later': 'Všechna zbývající místa ({n}) už máš odložená — jdi na ně, nebo dej Nenalezeno',
   'pick.close_parcel_q': 'Uzavřít balík {sscc}? Další kusy půjdou do nového balíku.',
   'login.why.expired': 'Server tě odhlásil.',
   'login.why.idle': 'Odhlášeno po dlouhé nečinnosti.',

@@ -216,6 +216,8 @@ const Map<String, String> de = {
   'ask.answer_first': 'Zuerst die Frage beantworten',
   'ask.answer_first_scan': 'Zuerst die Frage beantworten — der Scan wurde nicht übernommen',
   'ask.answer_tap': 'Enter gilt hier nicht — tippe Ja oder Nein',
+  'scan.web_link': 'Das ist der QR-Code des Herstellers mit Webadresse — scanne den Barcode (EAN) oder tippe den Code ein',
+  'pick.all_later': 'Alle restlichen Plätze ({n}) hast du schon verschoben — geh hin oder wähle Nicht gefunden',
   'pick.close_parcel_q': 'Paket {sscc} schließen? Die nächsten Stücke kommen in ein neues Paket.',
   'login.why.expired': 'Der Server hat dich abgemeldet.',
   'login.why.idle': 'Abgemeldet nach langer Inaktivität.',

@@ -257,7 +257,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     }
     final r = await _get('/v1/items', {'code': code});
     final items = (r['rows'] as List).cast<Map<String, dynamic>>();
-    if (items.isEmpty) return fail(t('count.unknown_item', {'code': code}));
+    if (items.isEmpty) return fail(isWebLink(code) ? t('scan.web_link') : t('count.unknown_item', {'code': code}));
     final it = items.firstWhere((i) => _entries?.any((e) => e.itemId == i['item_id']) ?? false,
         orElse: () => items.first); // one code, more owners: the one recorded here
     _select(_Target(it['item_id'] as int, '${it['sku']}', '${it['name'] ?? ''}', '${it['uom'] ?? ''}', null));

@@ -216,6 +216,8 @@ const Map<String, String> it = {
   'ask.answer_first': 'Prima rispondi alla domanda',
   'ask.answer_first_scan': 'Prima rispondi alla domanda — la scansione non è stata presa',
   'ask.answer_tap': 'Qui Invio non risponde — tocca Sì o No',
+  'scan.web_link': 'È il codice QR del produttore con un indirizzo web — scansiona il codice a barre (EAN) o digita il codice',
+  'pick.all_later': 'Hai già rimandato tutte le ubicazioni rimaste ({n}) — vai lì o premi Non trovato',
   'pick.close_parcel_q': 'Chiudere il collo {sscc}? I pezzi successivi andranno in un collo nuovo.',
   'login.why.expired': 'Il server ti ha disconnesso.',
   'login.why.idle': 'Disconnesso dopo una lunga inattività.',
