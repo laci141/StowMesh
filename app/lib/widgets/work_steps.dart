@@ -217,44 +217,52 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         isScrollControlled: true,
         builder: (ctx) {
           final cs = Theme.of(ctx).colorScheme;
+          // Each answer takes a tap anywhere in its half of the bottom strip, not only on the button: on the pilot
+          // Zebra a tap on the edge of "Yes" did nothing for 25 s (video 11. 12.).
+          Widget zone(Key key, EdgeInsets pad, VoidCallback onTap, Widget button) => Expanded(
+                child: GestureDetector(
+                  key: key,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTap,
+                  child: Padding(padding: pad, child: button),
+                ),
+              );
+          const half = StowSizes.gapSecondary / 2;
           return PadAnswer(careful: careful, child: SafeArea(
             top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Icon(icon, size: 48),
-                const SizedBox(height: 12),
-                Flexible(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Icon(icon, size: 48),
+              const SizedBox(height: 12),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: SingleChildScrollView(
                     child: Text(text, textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.headlineSmall),
                   ),
                 ),
-                const SizedBox(height: 24),
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const Key('ask.no'),
-                      style: StowTheme.answerNo(cs),
-                      onPressed: () => Navigator.pop(ctx, false),
-                      icon: const Icon(Icons.close),
-                      label: Text(t('ask.no').toUpperCase()),
-                    ),
-                  ),
-                  const SizedBox(width: StowSizes.gapSecondary),
-                  Expanded(
-                    child: Builder(
-                      builder: (inPanel) => FilledButton.icon(
+              ),
+              const SizedBox(height: 12),
+              Builder(
+                builder: (inPanel) => Row(children: [
+                  zone(const Key('ask.no.zone'), const EdgeInsets.fromLTRB(20, 12, half, 20), () => Navigator.pop(ctx, false),
+                      OutlinedButton.icon(
+                        key: const Key('ask.no'),
+                        style: StowTheme.answerNo(cs),
+                        onPressed: () => Navigator.pop(ctx, false),
+                        icon: const Icon(Icons.close),
+                        label: Text(t('ask.no').toUpperCase()),
+                      )),
+                  zone(const Key('ask.yes.zone'), const EdgeInsets.fromLTRB(half, 12, 20, 20), () => PadAnswer.yes(inPanel),
+                      FilledButton.icon(
                         key: const Key('ask.yes'),
                         style: StowTheme.answerYes(),
                         onPressed: () => PadAnswer.yes(inPanel),
                         icon: const Icon(Icons.check),
                         label: Text(t('ask.yes').toUpperCase()),
-                      ),
-                    ),
-                  ),
+                      )),
                 ]),
-              ]),
-            ),
+              ),
+            ]),
           ));
         },
       );

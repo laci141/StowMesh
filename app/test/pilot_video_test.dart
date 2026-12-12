@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
@@ -39,6 +40,32 @@ void main() {
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
     expect(server.sent('pick').single, containsPair('task_id', 7));
+  });
+
+  testWidgets('N5: a tap beside the "Yes" button, not on it, answers the question (the Zebra edge taps did nothing)',
+      (tester) async {
+    final (server, hub) = await open(tester, twoRows());
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('pick.short')));
+    await tester.pump(PadAnswer.armAfter);
+    await tester.pumpAndSettle();
+    final button = tester.getRect(find.byKey(const Key('ask.yes')));
+    final zone = tester.getRect(find.byKey(const Key('ask.yes.zone')));
+    expect(zone.bottom - button.bottom, greaterThanOrEqualTo(16), reason: 'no room under the button');
+    await tester.tapAt(Offset(button.center.dx, (button.bottom + zone.bottom) / 2)); // under the button's edge
+    await tester.pumpAndSettle();
+    expect(server.sent('pick_short').single, containsPair('task_id', 7));
+
+    await scan(tester, hub, 'B-05-01');
+    await tester.tap(find.byKey(const Key('pick.short')));
+    await tester.pump(PadAnswer.armAfter);
+    await tester.pumpAndSettle();
+    final no = tester.getRect(find.byKey(const Key('ask.no')));
+    await tester.tapAt(Offset(no.left - 8, no.center.dy)); // left of "No", at the screen edge
+    await tester.pumpAndSettle();
+    expect(server.sent('pick_short'), hasLength(1), reason: 'a tap beside "No" answered yes');
+    expect(find.byKey(const Key('ask.yes')), findsNothing);
   });
 
   testWidgets('N6: "Later" goes round the rest once, then says all are put off instead of going round again',
