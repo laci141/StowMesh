@@ -276,6 +276,7 @@ const Map<String, String> fr = {
   'err.returns_disabled': 'Les retours sans document sont désactivés dans cet entrepôt',
   'err.bad_reason': 'Motif de retour inconnu',
   'err.bad_condition': 'Choisir l’état de la marchandise',
+  'err.bad_hold': 'Code de blocage ou état du stock invalide',
   'err.warehouse_required': 'Plusieurs entrepôts – le retour doit en indiquer un (prévenir le responsable)',
   'err.erp_system_required': 'Plusieurs ERP – le retour doit en indiquer un (prévenir le responsable)',
   'err.bad_borrower': 'L’emprunteur doit avoir un nom et un identifiant',

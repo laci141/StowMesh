@@ -276,6 +276,7 @@ const Map<String, String> de = {
   'err.returns_disabled': 'Retouren ohne Beleg sind in diesem Lager ausgeschaltet',
   'err.bad_reason': 'Unbekannter Retourengrund',
   'err.bad_condition': 'Zustand der Ware wählen',
+  'err.bad_hold': 'Ungültiger Sperrcode oder Bestandszustand',
   'err.warehouse_required': 'Mehrere Lager – die Retoure muss eines nennen (Schichtleitung informieren)',
   'err.erp_system_required': 'Mehrere ERP-Systeme – die Retoure muss eines nennen (Schichtleitung informieren)',
   'err.bad_borrower': 'Der Entleiher braucht Name und ID',

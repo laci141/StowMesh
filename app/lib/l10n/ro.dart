@@ -276,6 +276,7 @@ const Map<String, String> ro = {
   'err.returns_disabled': 'Retururile fără document sunt oprite în acest depozit',
   'err.bad_reason': 'Motiv de retur necunoscut',
   'err.bad_condition': 'Alege starea mărfii',
+  'err.bad_hold': 'Cod de blocare sau stare a stocului nevalidă',
   'err.warehouse_required': 'Mai multe depozite – returul trebuie să indice unul (spune-i șefului de tură)',
   'err.erp_system_required': 'Mai multe sisteme ERP – returul trebuie să indice unul (spune-i șefului de tură)',
   'err.bad_borrower': 'Deținătorul are nevoie de nume și ID',

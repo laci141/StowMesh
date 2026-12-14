@@ -276,6 +276,7 @@ const Map<String, String> nl = {
   'err.returns_disabled': 'Retouren zonder document staan uit in dit magazijn',
   'err.bad_reason': 'Onbekende retourreden',
   'err.bad_condition': 'Kies de staat van de goederen',
+  'err.bad_hold': 'Ongeldige blokkeercode of voorraadstatus',
   'err.warehouse_required': 'Meerdere magazijnen – de retour moet er één noemen (meld het de leidinggevende)',
   'err.erp_system_required': 'Meerdere ERP-systemen – de retour moet er één noemen (meld het de leidinggevende)',
   'err.bad_borrower': 'De lener heeft een naam en een ID nodig',

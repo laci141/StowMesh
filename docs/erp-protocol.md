@@ -69,6 +69,7 @@ version that arrives later ends as `superseded`.
 | `order.cancel.result` | outbound order | a cancellation was done, or cannot be done (already shipped) |
 | `order.version.rejected` | outbound order | a new version could not be applied (e.g. quantity below what is already picked), with reasons |
 | `stock.issued` | stock issue | goods left without an ERP document (reason, lines) — only for owners with an ERP |
+| `stock.hold_changed` | stock (the row the goods came from) | stock was put on hold, moved to another hold code or released (`from_hold`, `to_hold`, reason, lines) — only for codes in the setting `hold_erp_codes` and owners with an ERP; no `stock_effect`, warehouse stock does not change (Z68) |
 
 Messages carry ERP item codes, never internal ids. Messages that change the ERP's stock carry a field
 `stock_effect` (ERP item code, ± quantity) — the one place where the effect of a message on ERP stock is written.

@@ -276,6 +276,7 @@ const Map<String, String> cs = {
   'err.returns_disabled': 'Vratky bez dokladu jsou v tomto skladu vypnuté',
   'err.bad_reason': 'Neznámý důvod vratky',
   'err.bad_condition': 'Vyber stav zboží',
+  'err.bad_hold': 'Neplatný kód blokace nebo stav zásoby',
   'err.warehouse_required': 'Víc skladů – vratka musí uvést jeden (řekni vedoucímu)',
   'err.erp_system_required': 'Víc systémů ERP – vratka musí uvést jeden (řekni vedoucímu)',
   'err.bad_borrower': 'Držitel potřebuje jméno a identifikátor',

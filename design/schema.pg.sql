@@ -31,7 +31,7 @@ CREATE TABLE stowmesh.setting (
                                           'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
                                           'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
                                           'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
-                                          'issue_unannounced', 'loan_days')),
+                                          'issue_unannounced', 'loan_days', 'hold_erp_codes')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
@@ -664,7 +664,7 @@ CREATE INDEX inbox_pending ON stowmesh.inbox_message (doc_kind, received_at) WHE
 CREATE TABLE stowmesh.outbox_message (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     erp_system_id SMALLINT NOT NULL,
-    message_type VARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued')),
+    message_type VARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued', 'stock.hold_changed')),
     aggregate_kind VARCHAR(20) NOT NULL CONSTRAINT outbox_message_aggregate_kind_check CHECK (aggregate_kind IN ('inbound_order', 'outbound_order', 'stock', 'stock_issue')),
     aggregate_id BIGINT NOT NULL,
     seq INTEGER NOT NULL CONSTRAINT outbox_message_seq_check CHECK (seq >= 1),

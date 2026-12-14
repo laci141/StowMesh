@@ -276,6 +276,7 @@ const Map<String, String> hu = {
   'err.returns_disabled': 'A bizonylat nélküli visszárú ebben a raktárban ki van kapcsolva',
   'err.bad_reason': 'Ismeretlen visszárú ok',
   'err.bad_condition': 'Válaszd ki az áru állapotát',
+  'err.bad_hold': 'Érvénytelen zárolási kód vagy készletállapot',
   'err.warehouse_required': 'Több raktár van – a visszárún meg kell adni egyet (szólj a műszakvezetőnek)',
   'err.erp_system_required': 'Több ERP van – a visszárún meg kell adni egyet (szólj a műszakvezetőnek)',
   'err.bad_borrower': 'A kölcsönzőnek név és azonosító kell',

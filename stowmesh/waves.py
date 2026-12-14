@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
 from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Retry, _history, in_list, insert, lock, lock_ids,
-                   new_status, one, quantity, sets, set_status, setting, update)
+                   new_status, normalize_code, one, quantity, sets, set_status, setting, update)
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
 
@@ -72,6 +72,7 @@ SETTINGS = {
     "recount_min_score": _dec_pos, "later_limit": _int_range(1), "returns_unannounced": _choice("0", "1"),
     "return_damaged_hold": lambda v: v, "receipt_damaged_hold": lambda v: v, "issue_unannounced": _choice("0", "1"),
     "loan_days": _int_range(0, 3650),
+    "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
     "pick_abandon_min": _int_range(1), "route_start": lambda v: v, "route_end": lambda v: v,
@@ -102,6 +103,10 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
             raise DomainError("bad_setting", f"Nastavenie {name}: {v} neexistuje")
+    if name == "hold_erp_codes":
+        for code in filter(None, v.split(",")):
+            if not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(v)s", {"v": code}):
+                raise DomainError("bad_setting", f"Nastavenie {name}: kód blokovania {code} neexistuje")
     if name == "pick_grouping":
         for r in pickrules.active(c, warehouse_id):
             g = r["params"].get("grouping")

@@ -53,6 +53,9 @@ ROLES = {
     "cancel_return": ("receiver", "supervisor"),
     "upsert_issue_reason": ("office", "supervisor"),
     "issue_stock": ("office", "supervisor"),
+    "upsert_hold_code": ("office", "supervisor"),
+    "hold_stock": ("office", "supervisor"),
+    "release_stock": ("office", "supervisor"),
     "upsert_borrower": ("lender", "office", "supervisor"),
     "lend": ("lender", "office", "supervisor"),
     "return_loan": ("lender", "office", "supervisor"),
@@ -150,7 +153,7 @@ PARAMS = {
     # neboli potichu ten istý balík; S4: aj dĺžku hodnoty (jeden kód invalid_value pre príliš dlhé číslo)
     "tracking": Annotated[dict[str, str], Field(max_length=MAX_LIST)],
     "hold_on_receipt": str, "erp_code": str, "sku": str, "name": str, "uom": str,
-    "code": str, "condition": str, "orig_doc_no": str,
+    "code": str, "condition": str, "orig_doc_no": str, "hold": str,
     "weight_kg": QTY, "volume_l": QTY,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "fifo_date": date, "best_before": date,
@@ -181,7 +184,7 @@ PARAMS = {
 # a vystrelil šablóny predčasne
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
+AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
         "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa"}
 

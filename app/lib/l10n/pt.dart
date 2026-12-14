@@ -276,6 +276,7 @@ const Map<String, String> pt = {
   'err.returns_disabled': 'As devoluções sem documento estão desligadas neste armazém',
   'err.bad_reason': 'Motivo de devolução desconhecido',
   'err.bad_condition': 'Escolher o estado da mercadoria',
+  'err.bad_hold': 'Código de bloqueio ou estado do stock inválido',
   'err.warehouse_required': 'Vários armazéns – a devolução tem de indicar um (avisar o responsável)',
   'err.erp_system_required': 'Vários ERP – a devolução tem de indicar um (avisar o responsável)',
   'err.bad_borrower': 'O titular precisa de nome e identificador',

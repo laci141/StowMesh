@@ -276,6 +276,7 @@ const Map<String, String> sk = {
   'err.returns_disabled': 'Vratky bez dokladu sú v tomto sklade vypnuté',
   'err.bad_reason': 'Neznámy dôvod vrátenia',
   'err.bad_condition': 'Vyber stav tovaru',
+  'err.bad_hold': 'Neplatný kód blokovania alebo stav zásoby',
   'err.warehouse_required': 'Je viac skladov — vratka musí určiť sklad (povedz vedúcemu)',
   'err.erp_system_required': 'Je viac systémov ERP — vratka musí určiť systém (povedz vedúcemu)',
   'err.bad_borrower': 'Držiteľ potrebuje meno a identifikátor',

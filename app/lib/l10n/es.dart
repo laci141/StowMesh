@@ -276,6 +276,7 @@ const Map<String, String> es = {
   'err.returns_disabled': 'Las devoluciones sin documento están desactivadas en este almacén',
   'err.bad_reason': 'Motivo de devolución desconocido',
   'err.bad_condition': 'Elegir el estado de la mercancía',
+  'err.bad_hold': 'Código de bloqueo o estado de stock no válido',
   'err.warehouse_required': 'Varios almacenes – la devolución debe indicar uno (avisar al encargado)',
   'err.erp_system_required': 'Varios ERP – la devolución debe indicar uno (avisar al encargado)',
   'err.bad_borrower': 'El titular necesita nombre e identificador',

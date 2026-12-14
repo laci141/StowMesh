@@ -276,6 +276,7 @@ const Map<String, String> pl = {
   'err.returns_disabled': 'Zwroty bez dokumentu są w tym magazynie wyłączone',
   'err.bad_reason': 'Nieznany powód zwrotu',
   'err.bad_condition': 'Wybierz stan towaru',
+  'err.bad_hold': 'Nieprawidłowy kod blokady lub stan zapasu',
   'err.warehouse_required': 'Kilka magazynów – zwrot musi wskazać jeden (powiedz kierownikowi)',
   'err.erp_system_required': 'Kilka systemów ERP – zwrot musi wskazać jeden (powiedz kierownikowi)',
   'err.bad_borrower': 'Wypożyczający potrzebuje imienia i identyfikatora',

@@ -276,6 +276,7 @@ const Map<String, String> it = {
   'err.returns_disabled': 'I resi senza documento sono disattivati in questo magazzino',
   'err.bad_reason': 'Motivo di reso sconosciuto',
   'err.bad_condition': 'Scegli la condizione della merce',
+  'err.bad_hold': 'Codice di blocco o stato della scorta non valido',
   'err.warehouse_required': 'Più magazzini – il reso deve indicarne uno (avvisa il responsabile)',
   'err.erp_system_required': 'Più sistemi ERP – il reso deve indicarne uno (avvisa il responsabile)',
   'err.bad_borrower': 'Il detentore ha bisogno di nome e ID',

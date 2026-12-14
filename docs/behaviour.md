@@ -224,7 +224,11 @@ goods**.
 ### 3.11 Holds
 
 - No manual stock adjustment exists. Stock changes only by receiving, moving, picking, issuing and counting.
-- Holding stock: a code (quality check, damaged, count), who, when, why; held stock is never allocated.
+- Holding stock: a code (quality check, damaged, claim, count), who, when, why; held stock is never allocated.
+- A supervisor or the office puts stock on hold and releases it by hand (`hold_stock`, `release_stock`, Z68): only
+  the free part of a stock row, the goods stay where they are, a `hold` / `release` movement records the change.
+  Released goods on a storage or pick location go at once to orders that were short of them.
+- The ERP learns about a hold only for codes in `hold_erp_codes` (`stock.hold_changed`); other holds stay internal.
 
 ### 3.12 Tagged goods (optional)
 
@@ -323,6 +327,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `return_damaged_hold` | DAMAGED | hold code for damaged returned goods |
 | `receipt_damaged_hold` | DAMAGED | hold code for goods damaged on arrival from a supplier |
 | `issue_unannounced` | 1 | issues without an ERP document are allowed |
+| `hold_erp_codes` | (none) | hold codes, comma separated, whose hold and release go to the ERP as `stock.hold_changed` |
 | `loan_days` | 0 | default loan period in days (0 = no due date) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |

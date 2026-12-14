@@ -277,6 +277,7 @@ const Map<String, String> en = {
   'err.returns_disabled': 'Returns without a document are switched off in this warehouse',
   'err.bad_reason': 'Unknown return reason',
   'err.bad_condition': 'Choose the condition of the goods',
+  'err.bad_hold': 'Invalid hold code or stock state',
   'err.warehouse_required': 'More warehouses — the return must name one (tell the supervisor)',
   'err.erp_system_required': 'More ERP systems — the return must name one (tell the supervisor)',
   'err.bad_borrower': 'The holder needs a name and an ID',
