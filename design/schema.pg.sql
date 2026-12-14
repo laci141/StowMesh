@@ -664,8 +664,8 @@ CREATE INDEX inbox_pending ON stowmesh.inbox_message (doc_kind, received_at) WHE
 CREATE TABLE stowmesh.outbox_message (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     erp_system_id SMALLINT NOT NULL,
-    message_type VARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued', 'stock.hold_changed')),
-    aggregate_kind VARCHAR(20) NOT NULL CONSTRAINT outbox_message_aggregate_kind_check CHECK (aggregate_kind IN ('inbound_order', 'outbound_order', 'stock', 'stock_issue')),
+    message_type VARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued', 'stock.hold_changed', 'stock.adjusted')),
+    aggregate_kind VARCHAR(20) NOT NULL CONSTRAINT outbox_message_aggregate_kind_check CHECK (aggregate_kind IN ('inbound_order', 'outbound_order', 'stock', 'stock_issue', 'difference_batch')),
     aggregate_id BIGINT NOT NULL,
     seq INTEGER NOT NULL CONSTRAINT outbox_message_seq_check CHECK (seq >= 1),
     payload JSONB NOT NULL,
@@ -1191,7 +1191,7 @@ CREATE TABLE stowmesh.count_entry_log (
 
 CREATE INDEX count_entry_log_entry ON stowmesh.count_entry_log (count_entry_id);
 
--- Z5, Z34: nemenný záznam rozdielu (report); do ERP sa neposiela (porovnanie zásob s ERP robí nástroj mimo WMS, Z61)
+-- Z5, Z34: nemenný záznam rozdielu (report); do ERP sám nejde — iba v dávke potvrdenej človekom (Z69)
 CREATE TABLE stowmesh.stock_difference (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1386,6 +1386,42 @@ CREATE TABLE stowmesh.stock_issue (
 );
 
 CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_at);
+
+-- Z69: dávka rozdielov inventúry do ERP (docs/behaviour.md 3.12) — rozdiel ide do ERP iba v dávke, ktorú človek
+-- skontroluje a potvrdí; potvrdenie zapíše jednu správu stock.adjusted, zrušenie uvoľní rozdiely pre ďalšiu dávku
+CREATE TABLE stowmesh.difference_batch (
+    id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    warehouse_id SMALLINT NOT NULL,
+    erp_system_id SMALLINT NOT NULL,
+    status VARCHAR(10) NOT NULL CONSTRAINT difference_batch_status_check CHECK (status IN ('draft', 'confirmed', 'cancelled')),
+    note VARCHAR(500),
+    cancel_reason VARCHAR(500),
+    created_by INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    confirmed_by INTEGER,
+    confirmed_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT difference_batch_pkey PRIMARY KEY (id),
+    CONSTRAINT difference_batch_ck1 CHECK (NOT (status IN ('cancelled')) OR cancel_reason IS NOT NULL),
+    CONSTRAINT difference_batch_ck2 CHECK ((status = 'confirmed' AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL)
+                                           OR (status <> 'confirmed' AND confirmed_at IS NULL AND confirmed_by IS NULL)),
+    CONSTRAINT difference_batch_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT difference_batch_erp_system_id_fkey FOREIGN KEY(erp_system_id) REFERENCES stowmesh.erp_system (id),
+    CONSTRAINT difference_batch_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT difference_batch_confirmed_by_fkey FOREIGN KEY(confirmed_by) REFERENCES stowmesh.app_user (id)
+);
+
+CREATE UNIQUE INDEX difference_batch_draft ON stowmesh.difference_batch (warehouse_id, erp_system_id) WHERE status = 'draft';
+
+-- Z69: rozdiel patrí najviac jednej dávke (zrušená dávka svoje riadky zmaže); category = napr. druh korekčného dokladu
+CREATE TABLE stowmesh.difference_batch_line (
+    batch_id BIGINT NOT NULL,
+    stock_difference_id BIGINT NOT NULL,
+    category VARCHAR(20),
+    CONSTRAINT difference_batch_line_pkey PRIMARY KEY (batch_id, stock_difference_id),
+    CONSTRAINT difference_batch_line_stock_difference_id_key UNIQUE (stock_difference_id),
+    CONSTRAINT difference_batch_line_batch_id_fkey FOREIGN KEY(batch_id) REFERENCES stowmesh.difference_batch (id),
+    CONSTRAINT difference_batch_line_stock_difference_id_fkey FOREIGN KEY(stock_difference_id) REFERENCES stowmesh.stock_difference (id)
+);
 
 -- Z6: druh adjust zaniká; Z13: odkaz na existujúci riadok zásoby tej istej dávky; Z26: opening;
 -- Z35: príjem a jeho oprava nesú časť príjmu; Z30: ručne zadaný kód namiesto skenu
@@ -1635,6 +1671,9 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   ('allocation', 'open', 'cancelled'),
   ('loan', '*', 'open'),
   ('loan', 'open', 'closed'),
+  ('difference_batch', '*', 'draft'),
+  ('difference_batch', 'draft', 'confirmed'),
+  ('difference_batch', 'draft', 'cancelled'),
   ('inbound_order', '*', 'expected'),
   ('inbound_order', 'expected', 'receiving'),
   ('inbound_order', 'receiving', 'received'),

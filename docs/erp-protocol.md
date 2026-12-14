@@ -70,6 +70,7 @@ version that arrives later ends as `superseded`.
 | `order.version.rejected` | outbound order | a new version could not be applied (e.g. quantity below what is already picked), with reasons |
 | `stock.issued` | stock issue | goods left without an ERP document (reason, lines) — only for owners with an ERP |
 | `stock.hold_changed` | stock (the row the goods came from) | stock was put on hold, moved to another hold code or released (`from_hold`, `to_hold`, reason, lines) — only for codes in the setting `hold_erp_codes` and owners with an ERP; no `stock_effect`, warehouse stock does not change (Z68) |
+| `stock.adjusted` | difference batch | a person confirmed a batch of count differences (warehouse, batch, note, lines: ERP item code, ± quantity, category) — never automatic, never per difference (Z69) |
 
 Messages carry ERP item codes, never internal ids. Messages that change the ERP's stock carry a field
 `stock_effect` (ERP item code, ± quantity) — the one place where the effect of a message on ERP stock is written.
@@ -153,12 +154,15 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 
 ## 7. Stock reconciliation
 
-Stowmesh does not create correction documents in the ERP: a correction document has to be assigned to the right
-accounting group, which only a person can do. A reconciliation tool outside the WMS compares stock instead:
+Stowmesh does not create correction documents in the ERP by itself: a correction document has to be assigned to the
+right accounting group, which only a person can do. Count differences reach the ERP only in a **difference batch** a
+person has checked and confirmed (`stock.adjusted`, Z69); the category of each line is the person's choice, and what
+the ERP books from it (or whether the office books it by hand) is up to the adapter. A reconciliation tool outside
+the WMS compares stock:
 
 - WMS stock: `GET /v1/stock`, `GET /v1/items/{id}/stock`,
 - goods on the way: `GET /v1/outbox` — messages the ERP has not confirmed yet (`pending`, `sent`, `dead`, `rejected`)
   with their `stock_effect`. What is on the way is decided by the **state** of a message, not by its id (the ERP does
   not process messages in id order, and ids are assigned before commit).
 
-Count differences stay in `stock_difference` as a report.
+Count differences stay in `stock_difference` as a report; `difference_batch_line` says which batch took each one.

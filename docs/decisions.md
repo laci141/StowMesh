@@ -95,6 +95,7 @@ A regression test is named after its finding (`test_K14_…`, `test_M3_…`) or 
 | Z66 | Barcodes from the ERP separately from the item. | — |
 | Z67 | Goods damaged on arrival from a supplier are received (they count as received) into quarantine, on hold, as their own lot; the ERP gets the damaged quantity per line, and what follows (a claim, a credit note) is up to the adapter. | — |
 | Z68 | A person (supervisor, office) can put stock on hold and release it (`hold_stock`, `release_stock`): only the free part of a stock row, the goods stay on the location, only the hold code changes. Hold codes listed in the setting `hold_erp_codes` (default none) are reported to the ERP as `stock.hold_changed` without `stock_effect` — warehouse stock does not change; whether the ERP books a transfer (e.g. to a claims warehouse) is up to the adapter. | — |
+| Z69 | Count differences reach the ERP only in a batch: a supervisor or the office creates it from differences not yet in a batch, assigns categories, and confirms it; the confirmation writes one `stock.adjusted` (sum per item and category, with `stock_effect`). Never automatic, never per difference; a cancelled batch frees its differences, a confirmed one keeps them for good. | — |
 
 ## 2. Basic rules (`B`, `D`)
 

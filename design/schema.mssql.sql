@@ -699,8 +699,8 @@ GO
 CREATE TABLE stowmesh.outbox_message (
     id BIGINT NOT NULL IDENTITY(1,1),
     erp_system_id SMALLINT NOT NULL,
-    message_type NVARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued', 'stock.hold_changed')),
-    aggregate_kind NVARCHAR(20) NOT NULL CONSTRAINT outbox_message_aggregate_kind_check CHECK (aggregate_kind IN ('inbound_order', 'outbound_order', 'stock', 'stock_issue')),
+    message_type NVARCHAR(40) NOT NULL CONSTRAINT outbox_message_message_type_check CHECK (message_type IN ('order.ack', 'order.nack', 'receipt.progress', 'receipt.closed', 'pick.confirmed', 'shipment.confirmed', 'order.cancel.result', 'order.version.rejected', 'stock.available', 'stock.snapshot', 'stock.issued', 'stock.hold_changed', 'stock.adjusted')),
+    aggregate_kind NVARCHAR(20) NOT NULL CONSTRAINT outbox_message_aggregate_kind_check CHECK (aggregate_kind IN ('inbound_order', 'outbound_order', 'stock', 'stock_issue', 'difference_batch')),
     aggregate_id BIGINT NOT NULL,
     seq INTEGER NOT NULL CONSTRAINT outbox_message_seq_check CHECK (seq >= 1),
     payload NVARCHAR(max) NOT NULL,
@@ -1463,6 +1463,42 @@ GO
 CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_at)
 GO
 
+CREATE TABLE stowmesh.difference_batch (
+    id BIGINT NOT NULL IDENTITY(1,1),
+    warehouse_id SMALLINT NOT NULL,
+    erp_system_id SMALLINT NOT NULL,
+    status NVARCHAR(10) NOT NULL CONSTRAINT difference_batch_status_check CHECK (status IN ('draft', 'confirmed', 'cancelled')),
+    note NVARCHAR(500) NULL,
+    cancel_reason NVARCHAR(500) NULL,
+    created_by INTEGER NOT NULL,
+    created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    confirmed_by INTEGER NULL,
+    confirmed_at DATETIMEOFFSET NULL,
+    CONSTRAINT difference_batch_pkey PRIMARY KEY (id),
+    CONSTRAINT difference_batch_ck1 CHECK (NOT (status IN ('cancelled')) OR cancel_reason IS NOT NULL),
+    CONSTRAINT difference_batch_ck2 CHECK ((status = 'confirmed' AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL)
+                                           OR (status <> 'confirmed' AND confirmed_at IS NULL AND confirmed_by IS NULL)),
+    CONSTRAINT difference_batch_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT difference_batch_erp_system_id_fkey FOREIGN KEY(erp_system_id) REFERENCES stowmesh.erp_system (id),
+    CONSTRAINT difference_batch_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT difference_batch_confirmed_by_fkey FOREIGN KEY(confirmed_by) REFERENCES stowmesh.app_user (id)
+)
+GO
+
+CREATE UNIQUE INDEX difference_batch_draft ON stowmesh.difference_batch (warehouse_id, erp_system_id) WHERE status = 'draft'
+GO
+
+CREATE TABLE stowmesh.difference_batch_line (
+    batch_id BIGINT NOT NULL,
+    stock_difference_id BIGINT NOT NULL,
+    category NVARCHAR(20) NULL,
+    CONSTRAINT difference_batch_line_pkey PRIMARY KEY (batch_id, stock_difference_id),
+    CONSTRAINT difference_batch_line_stock_difference_id_key UNIQUE (stock_difference_id),
+    CONSTRAINT difference_batch_line_batch_id_fkey FOREIGN KEY(batch_id) REFERENCES stowmesh.difference_batch (id),
+    CONSTRAINT difference_batch_line_stock_difference_id_fkey FOREIGN KEY(stock_difference_id) REFERENCES stowmesh.stock_difference (id)
+)
+GO
+
 CREATE TABLE stowmesh.stock_movement (
     id BIGINT NOT NULL IDENTITY(1,1),
     occurred_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
@@ -1734,6 +1770,9 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   (N'allocation', N'open', N'cancelled'),
   (N'loan', N'*', N'open'),
   (N'loan', N'open', N'closed'),
+  (N'difference_batch', N'*', N'draft'),
+  (N'difference_batch', N'draft', N'confirmed'),
+  (N'difference_batch', N'draft', N'cancelled'),
   (N'inbound_order', N'*', N'expected'),
   (N'inbound_order', N'expected', N'receiving'),
   (N'inbound_order', N'receiving', N'received'),

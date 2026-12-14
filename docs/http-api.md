@@ -87,7 +87,7 @@ Commands by area (the generated description has the fields and roles of each):
 | Issues and loans | `issue_stock`, `upsert_issue_reason`, `upsert_borrower`, `lend`, `return_loan`, `change_loan`, `lose_loan` |
 | Picking | `allocate`, `release`, `open_parcel`, `pick`, `pick_short`, `pick_later`, `process_replan`, `answer_check`, `move_allocated`, `collect_stop`, `sort_item`, `drop_cart`, `merge_order` |
 | Shipping | `close_parcel`, `reopen_parcel`, `cancel_parcel`, `pack_order`, `ship_order`, `ship_shipment`, `unpick` |
-| Counting and signals | `create_count`, `count_scan`, `finish_location`, `recount_list`, `report_signal`, `found_here` |
+| Counting and signals | `create_count`, `count_scan`, `finish_location`, `recount_list`, `report_signal`, `found_here`, `create_difference_batch`, `set_difference_category`, `confirm_difference_batch`, `cancel_difference_batch` |
 | Waves and runs | `set_pick_rules`, `upsert_wave_template`, `set_carrier_departures`, `upsert_cart_type`, `set_work_scope`, `create_wave`, `release_wave`, `unrelease_wave`, `cancel_wave`, `wave_tick`, `take_next_run`, `start_run`, `leave_run`, `assign_run` |
 | Spatial model | `upsert_travel_mode`, `import_space_model`, `generate_layout`, `derive_walk_seq` |
 

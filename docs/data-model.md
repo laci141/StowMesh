@@ -116,6 +116,9 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   - A unique filtered index `(location_id) WHERE status = 'counting'` keeps a location in at most one open count.
   - **`stock_difference`** — immutable record of each count difference (expected, counted, ±, who, device, time,
     "edited while counting"). It is a report; nothing is sent per difference.
+  - **`difference_batch`** (draft → confirmed or cancelled; at most one draft per warehouse and ERP system) and
+    **`difference_batch_line`** (difference, category; a difference is in at most one batch) — count differences a
+    person sends to the ERP together (Z69).
   - The view `location_last_count` gives count coverage (whole-location rounds in state `done`).
 - **`stock_check`** — an open check on (location, item): `not_found` blocks allocation until a recount,
   `incomplete_count` only raises a signal.

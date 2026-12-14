@@ -217,9 +217,15 @@ goods**.
   **incomplete**: those items stay unchanged but unverified, the location does not count for coverage and gets a new
   count.
 - **A difference changes WMS stock at once** (a `count` movement) and is kept as an immutable record (item,
-  location, expected, counted, who, device, time). Differences are not sent to the ERP one by one — the WMS stock
-  and the message status are available to a reconciliation tool outside the WMS (see
-  [erp-protocol.md](erp-protocol.md#7-stock-reconciliation)).
+  location, expected, counted, who, device, time). Differences are **never sent to the ERP automatically or one by
+  one** (Z69). A supervisor or the office creates a **difference batch** from the differences not yet in a batch
+  (`create_difference_batch`, one ERP system, optionally up to a time), checks it, assigns each line a category
+  (`set_difference_category`, e.g. the kind of correction document in the ERP) and confirms it
+  (`confirm_difference_batch`). Only the confirmation writes one message `stock.adjusted` with the sum per item and
+  category; a batch whose differences cancel out sends nothing. A cancelled batch (`cancel_difference_batch`) frees
+  its differences for the next batch; a difference in a confirmed batch never goes into another. Only one batch per
+  warehouse and ERP system is open at a time. The full count difference goes into the batch, also the part that
+  becomes a write-off of reserved goods later.
 
 ### 3.11 Holds
 

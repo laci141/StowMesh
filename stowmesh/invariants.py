@@ -6,7 +6,7 @@ S = "stowmesh"
 
 _STATUS_ENTITIES = ("inbound_order", "inbound_line", "receipt_part", "outbound_order", "outbound_line", "allocation",
                     "parcel", "count_doc", "count_location", "task", "wave", "pick_run", "replan_request",
-                    "shipment", "loan")
+                    "shipment", "loan", "difference_batch")
 
 CHECKS = {
     "1_stock_allocated": f"""
@@ -264,6 +264,20 @@ SELECT i.id FROM {S}.stock_issue i
               WHERE aggregate_kind = 'stock_issue' AND message_type = 'stock.issued'
               GROUP BY aggregate_id) m ON m.aggregate_id = i.id
  WHERE COALESCE(m.n, 0) <> CASE WHEN i.erp_system_id IS NULL THEN 0 ELSE 1 END""",
+    # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
+    # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
+    "19_difference_batch_message": f"""
+SELECT b.id FROM {S}.difference_batch b
+  LEFT JOIN (SELECT aggregate_id, COUNT(*) AS n FROM {S}.outbox_message
+              WHERE aggregate_kind = 'difference_batch' GROUP BY aggregate_id) m ON m.aggregate_id = b.id
+ WHERE COALESCE(m.n, 0) > CASE WHEN b.status = 'confirmed' THEN 1 ELSE 0 END""",
+    "19_difference_batch_lines": f"""
+SELECT b.id FROM {S}.difference_batch b
+  JOIN {S}.difference_batch_line bl ON bl.batch_id = b.id
+  JOIN {S}.stock_difference d ON d.id = bl.stock_difference_id
+  JOIN {S}.item it ON it.id = d.item_id
+  LEFT JOIN {S}.erp_system e ON e.id = b.erp_system_id AND e.owner_id = it.owner_id
+ WHERE b.status = 'cancelled' OR d.warehouse_id <> b.warehouse_id OR e.id IS NULL""",
     # Z64: zásoba na lokáciách výpožičiek = nevrátené z otvorených výpožičiek (za sklad a artikel)
     "18_loan_stock": f"""
 SELECT COALESCE(s.item_id, l.item_id) FROM

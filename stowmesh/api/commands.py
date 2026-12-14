@@ -56,6 +56,10 @@ ROLES = {
     "upsert_hold_code": ("office", "supervisor"),
     "hold_stock": ("office", "supervisor"),
     "release_stock": ("office", "supervisor"),
+    "create_difference_batch": ("office", "supervisor"),
+    "set_difference_category": ("office", "supervisor"),
+    "confirm_difference_batch": ("office", "supervisor"),
+    "cancel_difference_batch": ("office", "supervisor"),
     "upsert_borrower": ("lender", "office", "supervisor"),
     "lend": ("lender", "office", "supervisor"),
     "return_loan": ("lender", "office", "supervisor"),
@@ -131,6 +135,13 @@ class IssueLine(BaseModel):
     hold: str | None = None
 
 
+class DifferenceCategory(BaseModel):
+    """Kategória riadku dávky rozdielov inventúry (Z69); category None ju zmaže."""
+    model_config = ConfigDict(extra="forbid")
+    stock_difference_id: INT
+    category: str | None = None
+
+
 # zoznamy s hornou hranicou (K24): veľkosť požiadavky aj počet parametrov SQL (SQL Server najviac 2 100)
 MAX_LIST = 1000
 
@@ -178,6 +189,8 @@ PARAMS = {
     "speed_mps": Annotated[Decimal, Field(allow_inf_nan=False)], "model": dict, "csv": dict[str, str],
     "template": dict, "parent_code": str, "start_code": str,
     "step": INT,
+    # dávka rozdielov inventúry (Z69)
+    "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
 }
 
 # U13: parametre iba pre skúšky v procese (čas plánovača) — cez HTTP by budúci čas vrátil rozrobené jazdy
@@ -185,7 +198,7 @@ PARAMS = {
 LOCAL_ONLY = {"now"}
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
-        "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "signals": "signály",
+        "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa"}
 
 
