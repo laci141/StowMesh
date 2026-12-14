@@ -105,6 +105,11 @@ A `rejected` or `dead` message **holds back the following messages of its docume
 - `POST /v1/outbox/{id}/resolve {"note": "…"}` — solved by hand in the ERP; the message is closed as `resolved` and
   the ERP never gets it.
 
+Some ERPs keep a refused message themselves and retry it from their own queue of unprocessed messages. The adapter
+of such an ERP does not ask the office to requeue: when the ERP has dealt with the message, the adapter closes its
+own refused message with `POST /v1/outbox/{id}/settle {"note": "…"}` (`rejected` only, not a partial receipt) and
+the document moves on.
+
 A partial receipt is decided by its own commands instead: `resend_receipt_part` (the same message goes back to the
 queue with a new send number and key) or `ack_receipt_part` by the office (booked by hand in the ERP).
 

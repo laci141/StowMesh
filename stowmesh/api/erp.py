@@ -175,6 +175,12 @@ def outbox_resolve(message_id: int, body: Resolve, request: Request, who: Princi
     return outbox.resolve(request.app.state.db, message_id, body.note, user_id=who.user_id)
 
 
+@router.post("/outbox/{message_id}/settle",
+             summary="Adaptér: ERP odmietnutú správu medzitým vybavilo samo (vlastné opakovanie v ERP) — uzavrie ju")
+def outbox_settle(message_id: int, body: Resolve, request: Request, who: Principal = Depends(adapter)):
+    return outbox.settle(request.app.state.db, who.erp_system_id, message_id, body.note, user_id=who.user_id)
+
+
 @router.get("/outbox", summary="Správy pre ERP (stav, typ) — prehľad, nevydáva ich")
 def outbox_list(request: Request, who: Principal = Depends(watcher), erp_system_id: int | None = None,
                 status: str | None = None, message_type: str | None = None,

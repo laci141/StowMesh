@@ -11,6 +11,7 @@ shipment.confirmed nepredbehne pick.confirmed; chyba jedného dokladu ostatné n
 ack = ERP správu spracovalo; nack s retry = skúsiť neskôr (rastúci odstup), po MAX_ATTEMPTS dead;
 nack bez retry = ERP správu odmietlo (rejected). Odmietnutá aj mŕtva správa blokuje ďalšie správy dokladu (O2),
 kým kancelária nerozhodne: requeue = poslať znova, resolve = vec vyriešená ručne v ERP (resolved, s poznámkou).
+ERP s vlastným opakovaním odmietnutých správ ich vybaví samo — vtedy adaptér svoju odmietnutú správu uzavrie (settle).
 Časť príjmu (receipt.progress) rozhoduje príkaz časti: resend_receipt_part alebo ack_receipt_part (receipt.py).
 """
 import json
@@ -180,4 +181,20 @@ def resolve(db, message_id, note, *, user_id):
         _undecided(r, "Vyriešiť ručne sa dá")
         c.execute(f"UPDATE {S}.outbox_message SET status = 'resolved', resolved_by = %(u)s, resolved_note = %(n)s, "
                   "lease_token = NULL WHERE id = %(id)s", {"id": r.id, "u": user_id, "n": str(note).strip()[:500]})
+    return {"id": r.id, "status": "resolved"}
+
+
+def settle(db, erp_system_id, message_id, note, *, user_id):
+    """ERP, ktoré má vlastné opakovanie odmietnutých správ (vlastná fronta nespracovaných správ), dalo
+    vedieť, že správu medzitým vybavilo samo: adaptér uzavrie svoju odmietnutú správu ako resolved. Iba rejected
+    (mŕtvu rozhoduje kancelária) a nie časť príjmu (tú rozhoduje príkaz časti)."""
+    if not note or not str(note).strip():
+        raise DomainError("reason_required", "Uzavretie správy vyžaduje poznámku, ako ju ERP vybavilo")
+    with db.begin() as c:
+        r = _row(c, erp_system_id, message_id)
+        if r.status != "rejected" or r.message_type == "receipt.progress":
+            raise DomainError("bad_state", f"Adaptér uzaviera iba odmietnutú správu, nie časť príjmu "
+                                           f"(správa {r.id} je {r.message_type} {r.status})")
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'resolved', resolved_by = %(u)s, resolved_note = %(n)s "
+                  "WHERE id = %(id)s", {"id": r.id, "u": user_id, "n": str(note).strip()[:500]})
     return {"id": r.id, "status": "resolved"}

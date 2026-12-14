@@ -74,6 +74,29 @@ def test_nack_retry_reject_requeue(world, erp):
     assert e.value.code == "bad_state"
 
 
+def test_settle_by_erp_with_own_retry(world, erp):
+    """ERP vybavilo odmietnutú správu samo (vlastná fronta nespracovaných správ v ERP): adaptér ju uzavrie a uvoľní doklad.
+    Iba odmietnutú a iba svoju; mŕtvu ani nevybavenú nie."""
+    w = world
+    a1, a2 = put(w, erp, ("pick.confirmed", 21), ("order.cancel.result", 21))
+    t = tok(outbox.fetch(w.db, erp))
+    who = w.clerk_ctx.user_id
+    with pytest.raises(DomainError) as e:
+        outbox.settle(w.db, erp, a1, "vybavené v ERP", user_id=who)          # ešte prenajatá, nie odmietnutá
+    assert e.value.code == "bad_state"
+    outbox.nack(w.db, erp, a1, "ERP odmietlo", lease_token=t[a1], retry=False)
+    with pytest.raises(DomainError) as e:
+        outbox.settle(w.db, w.erp, a1, "cudzí systém", user_id=who)
+    assert e.value.code == "not_found"
+    with pytest.raises(DomainError):
+        outbox.settle(w.db, erp, a1, " ", user_id=who)
+    assert outbox.settle(w.db, erp, a1, "vybavené v ERP", user_id=who) == {"id": a1, "status": "resolved"}
+    assert ids(outbox.fetch(w.db, erp)) == [a2]                            # doklad sa uvoľnil
+    with pytest.raises(DomainError) as e:
+        outbox.settle(w.db, erp, a1, "znova", user_id=who)
+    assert e.value.code == "bad_state"
+
+
 def test_lease_expiry_and_dead(world, erp):
     w = world
     (m,) = put(w, erp, ("pick.confirmed", 7))

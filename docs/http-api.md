@@ -131,7 +131,7 @@ The recount list and counting work are visible only to `counter` and `supervisor
 
 `POST /v1/inbox`, `GET /v1/inbox`, `GET /v1/inbox/{id}`, `POST /v1/inbox/process`, `POST /v1/outbox/fetch`,
 `POST /v1/outbox/ack`, `POST /v1/outbox/{id}/nack`, `POST /v1/outbox/{id}/requeue`, `POST /v1/outbox/{id}/resolve`,
-`GET /v1/outbox` — see [erp-protocol.md](erp-protocol.md).
+`POST /v1/outbox/{id}/settle`, `GET /v1/outbox` — see [erp-protocol.md](erp-protocol.md).
 
 ## 6. Errors
 
