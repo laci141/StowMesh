@@ -56,6 +56,11 @@ CREATE USER stowmesh_api FOR LOGIN stowmesh_api;                       -- SQL Se
 ALTER ROLE stowmesh_app ADD MEMBER stowmesh_api;
 ```
 
+On managed PostgreSQL hosting the database owner often may not create roles (no `CREATEROLE`). Install with
+`ddl.install(db, roles=False)` there: the schema is created without `stowmesh_app`/`stowmesh_read` and the API
+logs in as the owner. Movements and status history stay immutable through their triggers, but the owner could drop
+them — use a dedicated server where you can.
+
 Schema changes are applied by hand-written scripts for both databases; there is no migration framework.
 
 ### Backup

@@ -23,9 +23,30 @@ def require_rcsi(conn):
                            "(ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON)")
 
 
-def install(db):
-    """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov)."""
+ROLES_START = "DO $$ BEGIN\n    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'stowmesh_app')"
+ROLES_END = "INSERT INTO stowmesh.status_transition"
+
+
+def without_roles(text):
+    """PostgreSQL schéma bez rolí stowmesh_app/stowmesh_read a ich práv."""
+    start, end = text.index(ROLES_START), text.index(ROLES_END)
+    out = text[:start] + text[end:]
+    if "stowmesh_app" in out or "stowmesh_read" in out:
+        raise RuntimeError("schema.pg.sql: roly sú aj mimo bloku práv")
+    return out
+
+
+def install(db, roles=True):
+    """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
+
+    roles=False (iba PostgreSQL): bez rolí stowmesh_app/stowmesh_read — pre hosting, kde vlastník databázy nesmie
+    zakladať roly (bez CREATEROLE). API potom beží pod vlastníkom; nemennosť pohybov a histórie strážia triggery."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    if not roles:
+        if db.dialect != PG:
+            raise ValueError("roles=False je iba pre PostgreSQL (na SQL Serveri vlastník databázy roly zakladá)")
+        text = without_roles(text)
     with db.begin() as conn:
         if db.dialect == MS:
             require_rcsi(conn)
-        conn.script(FILES[db.dialect].read_text(encoding="utf-8"))
+        conn.script(text)
