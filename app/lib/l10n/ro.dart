@@ -249,6 +249,7 @@ const Map<String, String> ro = {
   'err.bad_date': 'Dată greșită',
   'err.loans_ambiguous': 'Depozitul are mai multe locații de împrumut — lăsați una activă',
   'err.bad_tag': 'Nu este o etichetă validă',
+  'err.project_required': 'Această ieșire necesită un proiect',
   'err.bad_sscc': 'Nu este o etichetă de colet validă',
   'err.duplicate_sscc': 'Această etichetă de colet este deja folosită',
   'err.empty_parcel': 'Coletul este gol',

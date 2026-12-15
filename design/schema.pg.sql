@@ -60,7 +60,22 @@ CREATE TABLE stowmesh.return_reason (
 CREATE TABLE stowmesh.issue_reason (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
+    project_required BOOLEAN DEFAULT false NOT NULL,
     CONSTRAINT issue_reason_pkey PRIMARY KEY (code)
+);
+
+-- Z74: projekt (zákazka), na ktorý sa vydáva tovar; zoznam vedie kancelária alebo ho posiela iný systém
+-- (external_ref = id projektu v ňom). Neaktívny projekt sa na nový výdaj nepoužije.
+CREATE TABLE stowmesh.project (
+    id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    code VARCHAR(20) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    external_ref VARCHAR(64),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    CONSTRAINT project_pkey PRIMARY KEY (id),
+    CONSTRAINT project_code_key UNIQUE (code),
+    CONSTRAINT project_ck1 CHECK (length(code) BETWEEN 1 AND 20)
 );
 
 CREATE TABLE stowmesh.app_user (
@@ -170,11 +185,14 @@ CREATE TABLE stowmesh.item (
     is_active BOOLEAN DEFAULT true NOT NULL,
     category VARCHAR(40),
     min_qty NUMERIC(12, 3) CONSTRAINT item_min_qty_check CHECK (min_qty >= 0 AND min_qty <= 1000000),
+    purchase_price NUMERIC(14, 4) CONSTRAINT item_purchase_price_check CHECK (purchase_price >= 0),
+    currency CHAR(3),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT item_pkey PRIMARY KEY (id),
     CONSTRAINT item_owner_id_sku_key UNIQUE (owner_id, sku),
     CONSTRAINT item_id_owner_id_key UNIQUE (id, owner_id),
     CONSTRAINT item_ck1 CHECK (length(sku) BETWEEN 1 AND 40),
+    CONSTRAINT item_ck2 CHECK ((purchase_price IS NULL) = (currency IS NULL)),
     CONSTRAINT item_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES stowmesh.owner (id)
 );
 
@@ -1391,10 +1409,12 @@ CREATE TABLE stowmesh.stock_issue (
     recipient VARCHAR(200),
     note VARCHAR(500),
     loan_id BIGINT,
+    project_id INTEGER,
     created_by INTEGER NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT stock_issue_pkey PRIMARY KEY (id),
     CONSTRAINT stock_issue_loan_id_fkey FOREIGN KEY(loan_id) REFERENCES stowmesh.loan (id),
+    CONSTRAINT stock_issue_project_id_fkey FOREIGN KEY(project_id) REFERENCES stowmesh.project (id),
     CONSTRAINT stock_issue_issue_no_key UNIQUE (issue_no),
     CONSTRAINT stock_issue_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
     CONSTRAINT stock_issue_reason_code_fkey FOREIGN KEY(reason_code) REFERENCES stowmesh.issue_reason (code),
@@ -1404,6 +1424,8 @@ CREATE TABLE stowmesh.stock_issue (
 );
 
 CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_at);
+
+CREATE INDEX stock_issue_project ON stowmesh.stock_issue (project_id, created_at) WHERE project_id IS NOT NULL;
 
 -- Z69: dávka rozdielov inventúry do ERP (docs/behaviour.md 3.12) — rozdiel ide do ERP iba v dávke, ktorú človek
 -- skontroluje a potvrdí; potvrdenie zapíše jednu správu stock.adjusted, zrušenie uvoľní rozdiely pre ďalšiu dávku
@@ -1469,6 +1491,8 @@ CREATE TABLE stowmesh.stock_movement (
     migration_id BIGINT,
     issue_id BIGINT,
     loan_id BIGINT,
+    unit_price NUMERIC(14, 4),
+    currency CHAR(3),
     entry_method VARCHAR(10) DEFAULT 'scan' NOT NULL CONSTRAINT stock_movement_entry_method_check CHECK (entry_method IN ('scan', 'manual')),
     user_id INTEGER NOT NULL,
     device_id INTEGER,
@@ -1495,6 +1519,8 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck14 CHECK (kind <> 'issue' OR (from_location_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck15 CHECK (loan_id IS NULL OR kind IN ('lend', 'lend_return', 'issue')),
     CONSTRAINT stock_movement_ck16 CHECK (kind NOT IN ('lend', 'lend_return') OR (loan_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL)),
+    CONSTRAINT stock_movement_ck17 CHECK (unit_price IS NULL OR (kind = 'issue' AND unit_price >= 0)),
+    CONSTRAINT stock_movement_ck18 CHECK ((unit_price IS NULL) = (currency IS NULL)),
     CONSTRAINT stock_movement_issue_id_fkey FOREIGN KEY(issue_id) REFERENCES stowmesh.stock_issue (id),
     CONSTRAINT stock_movement_loan_id_fkey FOREIGN KEY(loan_id) REFERENCES stowmesh.loan (id),
     CONSTRAINT stock_movement_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),

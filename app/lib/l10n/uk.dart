@@ -249,6 +249,7 @@ const Map<String, String> uk = {
   'err.bad_date': 'Неправильна дата',
   'err.loans_ambiguous': 'Склад має кілька місць для позик — залиште активним одне',
   'err.bad_tag': 'Це недійсна етикетка',
+  'err.project_required': 'Ця видача потребує проєкту',
   'err.bad_sscc': 'Це недійсна етикетка пакунка',
   'err.duplicate_sscc': 'Ця етикетка пакунка вже використана',
   'err.empty_parcel': 'Пакунок порожній',

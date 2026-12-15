@@ -249,6 +249,7 @@ const Map<String, String> pl = {
   'err.bad_date': 'Zła data',
   'err.loans_ambiguous': 'Magazyn ma kilka lokacji wypożyczeń — zostaw aktywną jedną',
   'err.bad_tag': 'To nie jest prawidłowa etykieta',
+  'err.project_required': 'To wydanie wymaga projektu',
   'err.bad_sscc': 'To nie jest prawidłowa etykieta paczki',
   'err.duplicate_sscc': 'Ta etykieta paczki jest już użyta',
   'err.empty_parcel': 'Paczka jest pusta',

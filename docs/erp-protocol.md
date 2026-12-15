@@ -35,7 +35,7 @@ The message is stored and processed at once; the answer carries the result. The 
 
 | `doc_kind` / `action` | Payload | Effect |
 |---|---|---|
-| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`, `category`, `min_qty` (minimum stock for the "below minimum" report; missing = unchanged); `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped; `barcodes` is the full list: codes missing from it are removed, `[]` removes all; a barcode outside 4–64 printable characters (an empty or blank string too) or in the shape of a tag code is skipped and listed in the result as `skipped_barcodes` (the item is still applied); a list of only skipped codes leaves the item's barcodes unchanged |
+| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`, `category`, `min_qty` (minimum stock for the "below minimum" report; missing = unchanged), `purchase_price` + `currency` (ISO 4217; both or neither, missing = unchanged; an issue stores the price valid at that moment); `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped; `barcodes` is the full list: codes missing from it are removed, `[]` removes all; a barcode outside 4–64 printable characters (an empty or blank string too) or in the shape of a tag code is skipped and listed in the result as `skipped_barcodes` (the item is still applied); a list of only skipped codes leaves the item's barcodes unchanged |
 | `inbound_order` / `upsert` | `warehouse_code` or `warehouse_id`, `erp_doc_no`, `kind` (`purchase`, `customer_return`, `transfer`), `lines`, `hold_on_receipt` | creates an expected receipt |
 | `outbound_order` / `upsert` | `warehouse_code`, `erp_doc_no`, `kind`, `priority`, `lines`, `customer_ref`, `ship_to`, `carrier_code`, `channel`, `due_at` (ISO 8601 with time zone), `attrs` | creates an order, or applies a new version of an existing one |
 | `outbound_order` / `cancel` | `reason` | cancels the order (see 5) |
@@ -68,7 +68,7 @@ version that arrives later ends as `superseded`.
 | `shipment.confirmed` | outbound order | the order is packed and handed over — parcels with SSCC, weight and contents per ERP line |
 | `order.cancel.result` | outbound order | a cancellation was done, or cannot be done (already shipped) |
 | `order.version.rejected` | outbound order | a new version could not be applied (e.g. quantity below what is already picked), with reasons |
-| `stock.issued` | stock issue | goods left without an ERP document (reason, lines) — only for owners with an ERP |
+| `stock.issued` | stock issue | goods left without an ERP document (reason, `project` code when the issue has one, lines) — only for owners with an ERP |
 | `stock.hold_changed` | stock (the row the goods came from) | stock was put on hold, moved to another hold code or released (`from_hold`, `to_hold`, reason, lines) — only for codes in the setting `hold_erp_codes` and owners with an ERP; no `stock_effect`, warehouse stock does not change (Z68) |
 | `stock.adjusted` | difference batch | a person confirmed a batch of count differences (warehouse, batch, note, lines: ERP item code, ± quantity, category) — never automatic, never per difference (Z69) |
 

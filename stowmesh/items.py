@@ -1,5 +1,6 @@
 """Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
 import re
+from decimal import Decimal, InvalidOperation
 
 from .core import (MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, own_master, one, quantity,
                    require_role, update)
@@ -20,12 +21,30 @@ def _category(v):
     return v or None
 
 
+def _price(price, currency):
+    """Z74: nákupná cena artikla (0 až 10^10, najviac 4 desatinné miesta) a mena ISO 4217 — obe, alebo nič."""
+    if price is None and currency is None:
+        return None, None
+    cur = str(currency or "").strip().upper()
+    if len(cur) != 3 or not cur.isascii() or not cur.isalpha():
+        raise DomainError("bad_payload", "Cena artikla potrebuje menu (3 písmená, napr. EUR)")
+    try:
+        p = Decimal(str(price))
+    except (InvalidOperation, ValueError):
+        raise DomainError("bad_payload", f"Cena artikla {price!r} nie je číslo") from None
+    if not p.is_finite() or p < 0 or p >= 10 ** 10 or p != p.quantize(Decimal("0.0001")):
+        raise DomainError("bad_payload", "Cena artikla je 0 až 9 999 999 999 s najviac 4 desatinnými miestami")
+    return p, cur
+
+
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
-                tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None):
+                tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
+                purchase_price=None, currency=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
     fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
-    category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť)."""
+    category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť).
+    purchase_price + currency = nákupná cena, ktorú si zapíše výdaj (Z74; obe None = nemeniť)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
@@ -40,6 +59,8 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         vals["category"] = _category(category)
     if min_qty is not None:
         vals["min_qty"] = quantity(min_qty, zero=True, what="Minimálne množstvo")
+    if purchase_price is not None or currency is not None:
+        vals["purchase_price"], vals["currency"] = _price(purchase_price, currency)
     ref_sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s"
     ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if not ref:
@@ -94,10 +115,11 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
 
 
 def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weight_kg=None, volume_l=None,
-              tag_tracked=False, is_active=True, barcodes=None, fragile=False, category=None, min_qty=None):
+              tag_tracked=False, is_active=True, barcodes=None, fragile=False, category=None, min_qty=None,
+              purchase_price=None, currency=None):
     """Z70: artikel skladu bez ERP (systém ERP s adaptérom none) zakladá a mení kancelária v Stowmeshi.
-    Kód v ERP = SKU. item_id None = nový artikel (SKU nesmie existovať), inak zmena celého záznamu (category
-    a min_qty None = bez kategórie/minima; barcodes None = kódy nemeniť). SKU sa mení iba artiklu bez pohybov
+    Kód v ERP = SKU. item_id None = nový artikel (SKU nesmie existovať), inak zmena celého záznamu (category,
+    min_qty a cena None = bez kategórie/minima/ceny; barcodes None = kódy nemeniť). SKU sa mení iba artiklu bez pohybov
     a bez riadkov dokladov — inak by história a doklady ukazovali na iný kód."""
     require_role(c, ctx, "office", "admin")
     erp = one(c, f"SELECT id, code, owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id},
@@ -108,6 +130,7 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
     if not 1 <= len(sku) <= 40 or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje SKU (1–40 znakov) a názov")
     code = normalize_code(sku)
+    price, cur = _price(purchase_price, currency)
     lock(c, "erp_system", erp.id, "Systém ERP")      # dve založenia toho istého SKU naraz
     taken = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
                      {"e": erp.id, "c": code})
@@ -139,7 +162,8 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
                     volume_l=volume_l, tag_tracked=tag_tracked, is_active=is_active, barcodes=barcodes,
                     fragile=bool(fragile))
     min_qty = None if min_qty is None else quantity(min_qty, zero=True, what="Minimálne množstvo")
-    update(c, "item", r["item_id"], {"category": _category(category), "min_qty": min_qty})
+    update(c, "item", r["item_id"], {"category": _category(category), "min_qty": min_qty, "purchase_price": price,
+                                     "currency": cur})
     return {**r, "sku": sku}
 
 

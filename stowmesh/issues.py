@@ -10,24 +10,57 @@ vlastník bez ERP (vybavenie, Z65) nič. Čo z výdaja vznikne v ERP, rozhoduje 
 """
 from uuid import uuid4
 
-from .core import (S, DomainError, Retry, effective, emit, in_list, insert, lock_stock, move, normalize_code,
+from .core import (DBNOW, S, DomainError, Retry, effective, emit, in_list, insert, lock_stock, move, normalize_code,
                    open_writeoff, quantity, require_role, setting, take_stock, update)
 
-COMMANDS = ("upsert_issue_reason", "issue_stock")
+COMMANDS = ("upsert_issue_reason", "upsert_project", "issue_stock")
 ROLES = ("supervisor", "office")
 ISSUABLE = ("storage", "pick", "quarantine", "receiving")   # nie vozík, expedícia (rozpracované vychystanie)
 MAX_LINES = 100
 
 
-def upsert_issue_reason(c, ctx, *, code, name):
-    """Dôvod výdaja bez dokladu do číselníka (založí alebo premenuje)."""
+def upsert_issue_reason(c, ctx, *, code, name, project_required=None):
+    """Dôvod výdaja bez dokladu do číselníka (založí alebo premenuje). project_required = výdaj s týmto dôvodom
+    musí mať projekt (Z74; None = nemeniť, nový dôvod bez projektu)."""
     code, name = normalize_code(code), str(name).strip()
     if not 1 <= len(code) <= 20 or not name:
         raise DomainError("bad_reason", "Dôvod výdaja potrebuje kód (1–20 znakov) a názov")
-    if c.execute(f"UPDATE {S}.issue_reason SET name = %(n)s WHERE code = %(c)s", {"c": code, "n": name[:200]}):
+    vals = {"name": name[:200], **({} if project_required is None else {"project_required": bool(project_required)})}
+    if c.execute(f"UPDATE {S}.issue_reason SET {', '.join(f'{k} = %({k})s' for k in vals)} WHERE code = %(c)s",
+                 {**vals, "c": code}):
         return {"code": code, "created": False}
-    insert(c, "issue_reason", dict(code=code, name=name[:200]), returning=False)
+    insert(c, "issue_reason", dict(code=code, **vals), returning=False)
     return {"code": code, "created": True}
+
+
+def upsert_project(c, ctx, *, code, name, is_active=True, external_ref=None):
+    """Z74: projekt (zákazka), na ktorý sa vydáva — založí alebo zmení podľa kódu. Zoznam vedie kancelária alebo ho
+    posiela iný systém (external_ref = id projektu v ňom). Neaktívny projekt ostáva vo výdajoch, nový výdaj ho nedostane."""
+    code, name = normalize_code(code), str(name or "").strip()
+    if not 1 <= len(code) <= 20 or not name:
+        raise DomainError("bad_payload", "Projekt potrebuje kód (1–20 znakov) a názov")
+    ref = (str(external_ref).strip()[:64] or None) if external_ref is not None else None
+    vals = {"name": name[:200], "is_active": bool(is_active), "external_ref": ref}
+    pid = c.scalar(f"SELECT id FROM {S}.project WHERE code = %(c)s", {"c": code})
+    if pid is None:
+        return {"project_id": insert(c, "project", dict(code=code, **vals)), "code": code, "created": True}
+    update(c, "project", pid, {**vals, "updated_at": DBNOW})
+    return {"project_id": pid, "code": code, "created": False}
+
+
+def _project(c, code, reason):
+    """Projekt výdaja podľa kódu; dôvod s project_required bez projektu je chyba."""
+    code = normalize_code(code) if code is not None else ""
+    if not code:
+        if c.scalar(f"SELECT project_required FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason}):
+            raise DomainError("project_required", f"Výdaj s dôvodom {reason} vyžaduje projekt")
+        return None
+    p = c.one(f"SELECT id, code, is_active FROM {S}.project WHERE code = %(c)s", {"c": code})
+    if p is None:
+        raise DomainError("not_found", f"Projekt {code} neexistuje")
+    if not p.is_active:
+        raise DomainError("bad_state", f"Projekt {code} je uzavretý")
+    return p
 
 
 def _lines(c, wh, lines):
@@ -86,15 +119,16 @@ SELECT st.id FROM {S}.stock st JOIN {S}.lot lt ON lt.id = st.lot_id
                  {"l": loc, "i": item, "h": hold})
 
 
-def issue_stock(c, ctx, *, warehouse_id, reason, issue_lines, recipient=None, note=None, erp_system_id=None):
+def issue_stock(c, ctx, *, warehouse_id, reason, issue_lines, recipient=None, note=None, erp_system_id=None,
+                project=None):
     """Výdaj bez dokladu z ERP. issue_lines = [{location_id, item_id, qty, hold?}] (najviac 100); hold = kód blokovania,
-    ak sa vydáva blokovaná zásoba (napr. poškodená z vratky). Vydá všetko, alebo nič."""
+    ak sa vydáva blokovaná zásoba (napr. poškodená z vratky). project = kód projektu (Z74). Vydá všetko, alebo nič."""
     require_role(c, ctx, *ROLES)
     if setting(c, warehouse_id, "issue_unannounced") != "1":
         raise DomainError("issues_disabled", "Výdaj bez dokladu z ERP je v tomto sklade vypnutý")
     reason = _reason(c, reason)
     return issue(c, ctx, warehouse_id, reason, _lines(c, warehouse_id, issue_lines), recipient=recipient, note=note,
-                 erp_system_id=erp_system_id)
+                 erp_system_id=erp_system_id, project=project)
 
 
 def _reason(c, reason):
@@ -106,12 +140,18 @@ def _reason(c, reason):
     return reason
 
 
-def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_system_id=None, loan_id=None):
+def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_system_id=None, loan_id=None,
+          project=None):
     """Jadro výdaja: want = {(lokácia, artikel, blokovanie): množstvo}; lokácie overuje volajúci.
-    loan_id = strata požičanej veci (Z64): výdaj z lokácie loan."""
+    loan_id = strata požičanej veci (Z64): výdaj z lokácie loan. Každý pohyb výdaja nesie nákupnú cenu artikla
+    platnú v tej chvíli (Z74) — náklady projektu sa zmenou ceny neskôr nezmenia."""
     reason = _reason(c, reason)
     reason_name = c.scalar(f"SELECT name FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason})
+    proj = _project(c, project, reason)
     owner, erp = _owner_erp(c, sorted({i for _, i, _ in want}), erp_system_id)
+    p = {}
+    prices = {r.id: r for r in c.all(f"SELECT id, purchase_price, currency FROM {S}.item WHERE id IN "
+                                     f"({in_list('i', sorted({i for _, i, _ in want}), p)})", p)}
     codes = {}
     if erp is not None:
         for item in sorted({i for _, i, _ in want}):
@@ -148,14 +188,18 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
     iid = insert(c, "stock_issue", dict(warehouse_id=warehouse_id, issue_no=uuid4().hex, reason_code=reason,
                                         owner_id=owner, erp_system_id=erp, recipient=_text(recipient, 200),
                                         note=_text(note, 500), created_by=ctx.user_id,
+                                        project_id=proj.id if proj else None,
                                         **({"loan_id": loan_id} if loan_id else {})))
     no = f"VY{iid}"
     update(c, "stock_issue", iid, {"issue_no": no})
     for sid, loc, item, hold, t in takes:
         take_stock(c, sid, t)
         move(c, ctx, "issue", warehouse_id, item, rows[sid].lot_id, t, stock_from_id=sid, from_location_id=loc,
-             from_hold=hold, reason_code=reason, issue_id=iid, **({"loan_id": loan_id} if loan_id else {}))
-    out = [{"location_id": loc, "item_id": item, "hold": hold, "qty": q} for (loc, item, hold), q in want.items()]
+             from_hold=hold, reason_code=reason, issue_id=iid, unit_price=prices[item].purchase_price,
+             currency=prices[item].currency, **({"loan_id": loan_id} if loan_id else {}))
+    out = [{"location_id": loc, "item_id": item, "hold": hold, "qty": q,
+            "unit_price": prices[item].purchase_price, "currency": prices[item].currency}
+           for (loc, item, hold), q in want.items()]
     if erp is not None:
         per = {}
         for (_, item, _), q in want.items():
@@ -164,9 +208,11 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
         emit(c, erp, "stock.issued", "stock_issue", iid,         # bez interného item_id a mena skladníka (K25)
              {"erp_doc_no": no, "warehouse": wh_code, "reason": {"code": reason, "name": reason_name},
               "recipient": _text(recipient, 200), "note": _text(note, 500),
+              **({"project": proj.code} if proj else {}),
               "lines": [{"erp_item_code": k, "qty": v} for k, v in sorted(per.items())]},
              stock_effect=[(k, -v) for k, v in per.items()])
-    return {"issue_id": iid, "issue_no": no, "erp_system_id": erp, "lines": out}
+    return {"issue_id": iid, "issue_no": no, "erp_system_id": erp, "project": proj.code if proj else None,
+            "lines": out}
 
 
 def tag_required(c, loc, item, data=None):

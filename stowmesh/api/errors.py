@@ -28,7 +28,8 @@ log = logging.getLogger("stowmesh.api")
 INVALID = {"bad_qty", "bad_kind", "bad_mode", "bad_reason", "bad_scope", "bad_sscc", "bad_tag", "reason_required",
            "item_required", "tag_required", "device_required", "step_required", "bad_rules", "bad_setting",
            "bad_template", "bad_cart", "bad_space", "bad_payload", "bad_wave", "cart_required",
-           "warehouse_required", "location_required", "invalid_request", "order_required", "invalid_value"}
+           "warehouse_required", "location_required", "invalid_request", "order_required", "invalid_value",
+           "project_required"}
 STATUS = {"forbidden": 403, "not_found": 404}
 
 

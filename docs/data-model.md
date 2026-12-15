@@ -31,7 +31,7 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 - **`owner`, `item`, `item_barcode`.** An item belongs to an owner (one by default; several for third-party
   logistics). An item may have many barcodes. Derived totals (on hand, allocated, free) are **not** in the item —
   the view `item_stock` computes them. `category` and `min_qty` (minimum stock, for the "below minimum" report) are
-  optional.
+  optional, so is `purchase_price` with `currency` (both or neither; an issue copies it, Z74).
 - **Code lists:** `hold_code` (reasons for holding stock), `return_reason`, `issue_reason`, `parcel_type`,
   `cart_type`, `putaway_rule` (location ranges for putaway).
 - **`setting`** — per-warehouse settings (see [behaviour.md](behaviour.md#6-settings)).
@@ -143,8 +143,12 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 
 ### 1.8 Issues and loans
 
-- **`stock_issue`** — an issue without an ERP document (number `VY<id>`, reason, recipient); its movements have kind
-  `issue`.
+- **`stock_issue`** — an issue without an ERP document (number `VY<id>`, reason, recipient, optional project); its
+  movements have kind `issue` and carry the item's purchase price and currency at the time of the issue
+  (`unit_price`, `currency`; NULL when the item has no price), so project costs do not change with later prices (Z74).
+- **`project`** — what goods are issued to (code, name, active, `external_ref` = id in the system that sends the
+  list). `issue_reason.project_required` makes the project mandatory for that reason; an inactive project takes no
+  new issues.
 - **`borrower`, `loan`** — who holds what, how many, returned, lost, due date; movements `lend` and `lend_return`.
 
 ### 1.9 People, devices, audit

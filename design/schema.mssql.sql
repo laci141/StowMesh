@@ -61,7 +61,21 @@ GO
 CREATE TABLE stowmesh.issue_reason (
     code NVARCHAR(20) NOT NULL,
     name NVARCHAR(200) NOT NULL,
+    project_required BIT NOT NULL DEFAULT 0,
     CONSTRAINT issue_reason_pkey PRIMARY KEY (code)
+)
+GO
+
+CREATE TABLE stowmesh.project (
+    id INTEGER NOT NULL IDENTITY(1,1),
+    code NVARCHAR(20) NOT NULL,
+    name NVARCHAR(200) NOT NULL,
+    is_active BIT NOT NULL DEFAULT 1,
+    external_ref NVARCHAR(64) NULL,
+    updated_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT project_pkey PRIMARY KEY (id),
+    CONSTRAINT project_code_key UNIQUE (code),
+    CONSTRAINT project_ck1 CHECK (LEN(code) BETWEEN 1 AND 20 AND DATALENGTH(code) = 2 * LEN(code))
 )
 GO
 
@@ -179,11 +193,14 @@ CREATE TABLE stowmesh.item (
     is_active BIT NOT NULL DEFAULT 1,
     category NVARCHAR(40) NULL,
     min_qty NUMERIC(12, 3) NULL CONSTRAINT item_min_qty_check CHECK (min_qty >= 0 AND min_qty <= 1000000),
+    purchase_price NUMERIC(14, 4) NULL CONSTRAINT item_purchase_price_check CHECK (purchase_price >= 0),
+    currency NCHAR(3) NULL,
     updated_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     CONSTRAINT item_pkey PRIMARY KEY (id),
     CONSTRAINT item_owner_id_sku_key UNIQUE (owner_id, sku),
     CONSTRAINT item_id_owner_id_key UNIQUE (id, owner_id),
     CONSTRAINT item_ck1 CHECK (LEN(sku) BETWEEN 1 AND 40 AND DATALENGTH(sku) = 2 * LEN(sku)),
+    CONSTRAINT item_ck2 CHECK ((purchase_price IS NULL AND currency IS NULL) OR (purchase_price IS NOT NULL AND currency IS NOT NULL)),
     CONSTRAINT item_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES stowmesh.owner (id)
 )
 GO
@@ -1463,10 +1480,12 @@ CREATE TABLE stowmesh.stock_issue (
     recipient NVARCHAR(200) NULL,
     note NVARCHAR(500) NULL,
     loan_id BIGINT NULL,
+    project_id INTEGER NULL,
     created_by INTEGER NOT NULL,
     created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     CONSTRAINT stock_issue_pkey PRIMARY KEY (id),
     CONSTRAINT stock_issue_loan_id_fkey FOREIGN KEY(loan_id) REFERENCES stowmesh.loan (id),
+    CONSTRAINT stock_issue_project_id_fkey FOREIGN KEY(project_id) REFERENCES stowmesh.project (id),
     CONSTRAINT stock_issue_issue_no_key UNIQUE (issue_no),
     CONSTRAINT stock_issue_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
     CONSTRAINT stock_issue_reason_code_fkey FOREIGN KEY(reason_code) REFERENCES stowmesh.issue_reason (code),
@@ -1477,6 +1496,9 @@ CREATE TABLE stowmesh.stock_issue (
 GO
 
 CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_at)
+GO
+
+CREATE INDEX stock_issue_project ON stowmesh.stock_issue (project_id, created_at) WHERE project_id IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.difference_batch (
@@ -1541,6 +1563,8 @@ CREATE TABLE stowmesh.stock_movement (
     migration_id BIGINT NULL,
     issue_id BIGINT NULL,
     loan_id BIGINT NULL,
+    unit_price NUMERIC(14, 4) NULL,
+    currency NCHAR(3) NULL,
     entry_method NVARCHAR(10) NOT NULL DEFAULT 'scan' CONSTRAINT stock_movement_entry_method_check CHECK (entry_method IN ('scan', 'manual')),
     user_id INTEGER NOT NULL,
     device_id INTEGER NULL,
@@ -1567,6 +1591,8 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck14 CHECK (kind <> 'issue' OR (from_location_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck15 CHECK (loan_id IS NULL OR kind IN ('lend', 'lend_return', 'issue')),
     CONSTRAINT stock_movement_ck16 CHECK (kind NOT IN ('lend', 'lend_return') OR (loan_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL)),
+    CONSTRAINT stock_movement_ck17 CHECK (unit_price IS NULL OR (kind = 'issue' AND unit_price >= 0)),
+    CONSTRAINT stock_movement_ck18 CHECK ((unit_price IS NULL AND currency IS NULL) OR (unit_price IS NOT NULL AND currency IS NOT NULL)),
     CONSTRAINT stock_movement_issue_id_fkey FOREIGN KEY(issue_id) REFERENCES stowmesh.stock_issue (id),
     CONSTRAINT stock_movement_loan_id_fkey FOREIGN KEY(loan_id) REFERENCES stowmesh.loan (id),
     CONSTRAINT stock_movement_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
