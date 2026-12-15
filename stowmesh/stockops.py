@@ -1,12 +1,16 @@
 """Zaskladnenie, presun, nálepky (tlač, označenie, presun nálepky) a počiatočný stav (4.2, 4.9, 4.12; Z10, Z26, Z31)."""
+import re
 from decimal import Decimal
 
 from .core import (PICKABLE, S, DomainError, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
-                   goods_target, insert,
-                   lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, setting,
-                   signal, tag_code, take_stock, update)
+                   goods_target, in_list, insert, normalize_code,
+                   lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, require_role,
+                   setting, signal, tag_code, take_stock, update)
 
-COMMANDS = ("putaway", "print_tags", "tag_move", "opening")
+COMMANDS = ("putaway", "print_tags", "import_tags", "tag_move", "opening")
+
+_LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_ck1
+_TAG_FORM = re.compile(r"TG[0-9]{10}")             # vlastné nálepky — cudzí kód taký tvar mať nesmie
 
 
 def _target_tag(c, code, item_id, parent_id, wh):
@@ -123,6 +127,40 @@ def print_tags(c, ctx, *, warehouse_id, count):
         insert(c, "tag_print", dict(warehouse_id=warehouse_id, first_no=a, last_no=b, printed_by=ctx.user_id,
                                     device_id=ctx.device_id))
     return {"codes": [tag_code(x) for x in nums]}
+
+
+def import_tags(c, ctx, *, codes, source):
+    """Z72: prevzatie kódov štítkov, ktoré sú už nalepené na tovare z pôvodného systému — ďalej platia ako nálepky
+    (prvý sken alebo počiatočný stav ich založí). Všetko alebo nič: kód v tvare TG…, mimo znakov kódu lokácie,
+    alebo zhodný s lokáciou, čiarovým kódom či SKU artikla sa odmietne (sken by nebol jednoznačný).
+    Kód prevzatý už skôr sa preskočí."""
+    require_role(c, ctx, "office", "admin")
+    src = str(source or "").strip()
+    if not 1 <= len(src) <= 40:
+        raise DomainError("bad_payload", "Zdroj kódov má 1 až 40 znakov")
+    if isinstance(codes, (str, bytes)) or not codes:
+        raise DomainError("bad_payload", "Kódy sú neprázdny zoznam")
+    wanted = list(dict.fromkeys(normalize_code(x) for x in codes))
+    bad = [x for x in wanted if not _LOC_CODE.fullmatch(x) or _TAG_FORM.fullmatch(x)]
+    if bad:
+        raise DomainError("bad_tag", f"Kód štítka má 1 až 20 znakov A–Z, 0–9, '-' a nie tvar TG…: {', '.join(bad[:20])}",
+                          data={"codes": bad})
+    p = {}
+    lst = in_list("k", wanted, p)
+    clash = set()
+    for sql in (f"SELECT code FROM {S}.location WHERE kind <> 'tag' AND code IN ({lst})",
+                f"SELECT barcode FROM {S}.item_barcode WHERE barcode IN ({lst})",
+                f"SELECT sku FROM {S}.item WHERE sku IN ({lst})"):
+        clash.update(c.column(sql, p))
+    if clash:
+        clash = sorted(clash)
+        raise DomainError("duplicate_doc", f"Kód je už lokáciou, čiarovým kódom alebo SKU: {', '.join(clash[:20])}",
+                          data={"codes": clash})
+    have = set(c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({lst})", p))
+    added = [x for x in wanted if x not in have]
+    for x in added:
+        insert(c, "tag_import", dict(code=x, source=src, imported_by=ctx.user_id), returning=False)
+    return {"imported": len(added), "skipped": sorted(have)}
 
 
 def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):

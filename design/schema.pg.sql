@@ -354,7 +354,8 @@ CREATE TABLE stowmesh.space (
 CREATE INDEX space_parent ON stowmesh.space (parent_id) WHERE parent_id IS NOT NULL;
 
 -- Z29/Z31: nálepka (označený tovar) = lokácia druhu 'tag' vnorená v lokácii regálu; zónu a trasu má rodič.
--- Kód nálepky TG + 9 číslic z tag_code_seq + kontrolná číslica; iný kód taký tvar mať nesmie (E14).
+-- Kód nálepky TG + 9 číslic z tag_code_seq + kontrolná číslica alebo prevzatý cudzí kód z tag_import (Z72);
+-- iná lokácia tvar TG… mať nesmie (E14).
 CREATE TABLE stowmesh.location (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -386,7 +387,7 @@ CREATE TABLE stowmesh.location (
     CONSTRAINT location_ck2 CHECK ((kind = 'tag' AND parent_id IS NOT NULL AND parent_kind IS NOT NULL AND tag_item_id IS NOT NULL AND zone_id IS NULL)
                                 OR (kind <> 'tag' AND parent_id IS NULL AND parent_kind IS NULL AND tag_item_id IS NULL AND zone_id IS NOT NULL)),
     CONSTRAINT location_ck3 CHECK (parent_kind IS NULL OR parent_kind <> 'tag'),
-    CONSTRAINT location_ck4 CHECK ((kind = 'tag') = (code ~ '^TG[0-9]{10}$')),
+    CONSTRAINT location_ck4 CHECK (kind = 'tag' OR code !~ '^TG[0-9]{10}$'),
     CONSTRAINT location_ck5 CHECK (kind <> 'tag' OR (space_id IS NULL AND node_id IS NULL AND x IS NULL AND y IS NULL AND z IS NULL)),
     CONSTRAINT location_ck7 CHECK (node_id IS NULL OR space_id IS NOT NULL),
     CONSTRAINT location_ck6 CHECK (cart_type_code IS NULL OR kind = 'cart'),
@@ -545,6 +546,18 @@ CREATE TABLE stowmesh.tag_print (
 );
 
 CREATE INDEX tag_print_range ON stowmesh.tag_print (first_no, last_no);
+
+-- Z72: cudzí kód nálepky prevzatý z pôvodného systému (štítky už nalepené na tovare); platí ako nálepka TG….
+-- Nesmie mať tvar TG… ani byť kódom lokácie či čiarovým kódom artikla (stráži príkaz a invariant 21).
+CREATE TABLE stowmesh.tag_import (
+    code VARCHAR(20) NOT NULL,
+    source VARCHAR(40) NOT NULL,
+    imported_by INTEGER NOT NULL,
+    imported_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    CONSTRAINT tag_import_pkey PRIMARY KEY (code),
+    CONSTRAINT tag_import_ck1 CHECK (code ~ '^[A-Z0-9-]{1,20}$' AND code !~ '^TG[0-9]{10}$'),
+    CONSTRAINT tag_import_imported_by_fkey FOREIGN KEY(imported_by) REFERENCES stowmesh.app_user (id)
+);
 
 CREATE TABLE stowmesh.inbound_order (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),

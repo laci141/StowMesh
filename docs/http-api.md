@@ -83,7 +83,7 @@ Commands by area (the generated description has the fields and roles of each):
 | ERP documents | `create_inbound_order`, `create_outbound_order`, `change_outbound_order`, `cancel_order`, `ack_receipt_part`, `reject_receipt_part`, `resend_receipt_part` |
 | Receiving | `receive`, `correct_receipt`, `close_receipt_part`, `close_receipt`, `receive_free` (without an ERP, Z71) |
 | Returns | `create_return`, `receive_return`, `cancel_return`, `upsert_return_reason` |
-| Stock | `putaway`, `tag_move`, `print_tags`, `opening`, `hold_stock`, `release_stock`, `upsert_hold_code` |
+| Stock | `putaway`, `tag_move`, `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `hold_stock`, `release_stock`, `upsert_hold_code` |
 | Issues and loans | `issue_stock`, `upsert_issue_reason`, `upsert_borrower`, `lend`, `return_loan`, `change_loan`, `lose_loan` |
 | Picking | `allocate`, `release`, `open_parcel`, `pick`, `pick_short`, `pick_later`, `process_replan`, `answer_check`, `move_allocated`, `collect_stop`, `sort_item`, `drop_cart`, `merge_order` |
 | Shipping | `close_parcel`, `reopen_parcel`, `cancel_parcel`, `pack_order`, `ship_order`, `ship_shipment`, `unpick` |

@@ -71,6 +71,7 @@ ROLES = {
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
     "print_tags": ("receiver", "packer", "supervisor"),
+    "import_tags": ("office", "admin"),
     "opening": ("admin",),
     # vychystanie a expedícia
     "open_parcel": ("picker", "packer", "supervisor"),
@@ -185,7 +186,7 @@ PARAMS = {
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,
     "receipt_lines": _list(list[FreeReceiptLine], 100), "supplier": str, "delivery_note": str,
     "loan_id": INT, "borrower_id": INT, "owner_id": INT, "ident": str, "due_on": date,
-    "barcodes": _list(list[str]),
+    "barcodes": _list(list[str]), "codes": _list(list[str]), "source": str,
     "location_ids": _list(list[INT]),
     # vlny a priestor (docs/behaviour.md 3.5)
     "wave_id": INT, "run_id": INT, "user_id": INT, "slots": INT, "min_orders": INT, "max_wait_min": INT,

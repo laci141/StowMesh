@@ -137,6 +137,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   `(parent_id, parent_kind)` forbids a tag inside a tag; `stock.tag_item_id` makes sure only that item lies in it.
   The view `location_effective` gives a tag the zone and walk sequence of its parent.
 - **`tag_print`** — every printed series (from–to, who, when, device); codes come only from `tag_code_seq`.
+- **`tag_import`** — foreign tag codes taken over from a previous system (code, source, who, when; Z72). A tag
+  location has either a printed `TG…` code or a code from this table; no other location may have the `TG…` shape.
 - **`tag_move`** — immutable record of moving a tag (from, to, who, step, task or count).
 
 ### 1.8 Issues and loans

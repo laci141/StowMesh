@@ -505,9 +505,12 @@ def tag_code(n):
 
 
 def parse_tag(c, code):
-    """Overí tvar, kontrolnú číslicu a že kód bol vytlačený (Z31). Vráti poradové číslo."""
+    """Overí tvar, kontrolnú číslicu a že kód bol vytlačený (Z31); prevzatý cudzí kód (Z72) musí byť v tag_import.
+    Vráti kód nálepky."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
+        if code and c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code}):
+            return code
         raise DomainError("bad_tag", f"{code} nie je kód nálepky")
     if tag_check_digit(code[2:11]) != code[11]:
         raise DomainError("bad_tag", f"Nálepka {code} má zlú kontrolnú číslicu")

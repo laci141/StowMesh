@@ -276,6 +276,20 @@ SELECT p.id FROM {S}.receipt_part p JOIN {S}.inbound_order o ON o.id = p.order_i
     "20_free_receipt": f"""
 SELECT o.id FROM {S}.inbound_order o JOIN {S}.erp_system e ON e.id = o.erp_system_id
  WHERE o.origin = 'wms' AND o.kind = 'purchase' AND (NOT {LOCAL_DOCS} OR o.status <> 'closed')""",
+    # Z72: nálepka s cudzím kódom iba z tag_import; prevzatý kód nie je kódom lokácie ani čiarovým kódom artikla
+    "21_tag_import": {
+        "postgresql": f"""
+SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
+ WHERE (l.kind = 'tag' AND l.code !~ '^TG[0-9]{{10}}$' AND t.code IS NULL) OR (l.kind <> 'tag' AND t.code IS NOT NULL)
+UNION ALL
+SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode""",
+        "mssql": f"""
+SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
+ WHERE (l.kind = 'tag' AND t.code IS NULL
+        AND l.code NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2)
+    OR (l.kind <> 'tag' AND t.code IS NOT NULL)
+UNION ALL
+SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode"""},
     # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
     # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
     "19_difference_batch_message": f"""

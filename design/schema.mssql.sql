@@ -397,7 +397,7 @@ CREATE TABLE stowmesh.location (
     CONSTRAINT location_ck1 CHECK (code NOT LIKE '%[^A-Z0-9-]%' COLLATE Latin1_General_BIN2 AND LEN(code) BETWEEN 1 AND 20 AND DATALENGTH(code) = 2 * LEN(code)),
     CONSTRAINT location_ck2 CHECK ((kind = 'tag' AND parent_id IS NOT NULL AND parent_kind IS NOT NULL AND tag_item_id IS NOT NULL AND zone_id IS NULL) OR (kind <> 'tag' AND parent_id IS NULL AND parent_kind IS NULL AND tag_item_id IS NULL AND zone_id IS NOT NULL)),
     CONSTRAINT location_ck3 CHECK (parent_kind IS NULL OR parent_kind <> 'tag'),
-    CONSTRAINT location_ck4 CHECK ((kind = 'tag' AND code LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2) OR (kind <> 'tag' AND code NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2)),
+    CONSTRAINT location_ck4 CHECK (kind = 'tag' OR code NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2),
     CONSTRAINT location_ck5 CHECK (kind <> 'tag' OR (space_id IS NULL AND node_id IS NULL AND x IS NULL AND y IS NULL AND z IS NULL)),
     CONSTRAINT location_ck7 CHECK (node_id IS NULL OR space_id IS NOT NULL),
     CONSTRAINT location_ck6 CHECK (cart_type_code IS NULL OR kind = 'cart'),
@@ -569,6 +569,17 @@ CREATE TABLE stowmesh.tag_print (
 GO
 
 CREATE INDEX tag_print_range ON stowmesh.tag_print (first_no, last_no)
+GO
+
+CREATE TABLE stowmesh.tag_import (
+    code NVARCHAR(20) NOT NULL,
+    source NVARCHAR(40) NOT NULL,
+    imported_by INTEGER NOT NULL,
+    imported_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT tag_import_pkey PRIMARY KEY (code),
+    CONSTRAINT tag_import_ck1 CHECK (code NOT LIKE '%[^A-Z0-9-]%' COLLATE Latin1_General_BIN2 AND LEN(code) BETWEEN 1 AND 20 AND DATALENGTH(code) = 2 * LEN(code) AND code NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2),
+    CONSTRAINT tag_import_imported_by_fkey FOREIGN KEY(imported_by) REFERENCES stowmesh.app_user (id)
+)
 GO
 
 CREATE TABLE stowmesh.inbound_order (

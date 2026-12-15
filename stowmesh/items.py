@@ -81,7 +81,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
     if item_id is None:
         raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
     given = sorted({_code_text(b) for b in barcodes or ()})
-    wanted = [b for b in given if _barcode_ok(b)]
+    wanted = _not_tags(c, [b for b in given if _barcode_ok(b)])
     if not wanted:
         raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
     lock(c, "item", item_id, "Artikel")
@@ -89,7 +89,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
     added = [b for b in wanted if b not in have]
     for b in added:
         insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
-    skipped = [b for b in given if not _barcode_ok(b)]
+    skipped = [b for b in given if b not in wanted]
     return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
 
 
@@ -158,6 +158,15 @@ def _barcode_ok(b):
             and not _TAG_LIKE.fullmatch(b))
 
 
+def _not_tags(c, codes):
+    """Z72: prevzatý kód štítka (tag_import) nie je čiarový kód artikla — sken by nebol jednoznačný."""
+    if not codes:
+        return codes
+    p = {}
+    tags = set(c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({in_list('b', codes, p)})", p))
+    return [b for b in codes if b not in tags]
+
+
 def set_barcodes(c, item_id, barcodes):
     """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú). U10: neplatný kód (mimo 4 až 64
     tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Keď nie je platný ani
@@ -165,7 +174,7 @@ def set_barcodes(c, item_id, barcodes):
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
     given = sorted({_code_text(b) for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
-    wanted = [b for b in given if _barcode_ok(b)]
+    wanted = _not_tags(c, [b for b in given if _barcode_ok(b)])
     if given and not wanted:              # Y5: zoznam iba zo zlých kódov je chyba zdroja, nie „zmaž všetky“
         return given
     p = {"i": item_id}
@@ -175,4 +184,4 @@ def set_barcodes(c, item_id, barcodes):
     for b in wanted:
         if b not in have:
             insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
-    return [b for b in given if not _barcode_ok(b)]
+    return [b for b in given if b not in wanted]

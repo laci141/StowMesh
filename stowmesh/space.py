@@ -572,6 +572,12 @@ def generate_layout(c, ctx, *, warehouse_id, code, name=None, parent_code=None, 
         raise _bad("Vzor kódu dáva rovnaké kódy rôznym lokáciám — doplň {aisle}, {bay}, {level} alebo {side}")
     created = 0
     if t["create_locations"]:
+        codes, taken = [x["code"] for x in locs], []
+        for i in range(0, len(codes), 1000):          # najviac 2 100 parametrov v SQL Serveri
+            p = {}
+            taken += c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({in_list('k', codes[i:i + 1000], p)})", p)
+        if taken:                                       # Z72: prevzatý štítok — sken by nebol jednoznačný
+            raise _bad(f"Kód lokácie je prevzatý štítok: {', '.join(sorted(taken)[:20])}")
         zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(z)s",
                         {"w": wh, "z": t["zone_code"]})
         if zone is None:
