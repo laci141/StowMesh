@@ -272,6 +272,10 @@ SELECT m.id FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_syst
 SELECT p.id FROM {S}.receipt_part p JOIN {S}.inbound_order o ON o.id = p.order_id
   JOIN {S}.erp_system e ON e.id = o.erp_system_id
  WHERE e.adapter = 'none' AND p.status <> 'confirmed'""",
+    # Z70: príjemka založená v sklade (nie vratka) je iba v sklade bez ERP a je hneď uzavretá
+    "20_free_receipt": f"""
+SELECT o.id FROM {S}.inbound_order o JOIN {S}.erp_system e ON e.id = o.erp_system_id
+ WHERE o.origin = 'wms' AND o.kind = 'purchase' AND (e.adapter <> 'none' OR o.status <> 'closed')""",
     # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
     # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
     "19_difference_batch_message": f"""

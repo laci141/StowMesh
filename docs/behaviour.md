@@ -69,6 +69,9 @@ Each process: trigger → steps → result → rules.
 - **Goods are sellable once the ERP confirms them.** An ERP will not sell goods it does not officially have yet, so
   stock of a received part is not allocated until the ERP confirms that part. Each part is its own lot, so the
   confirmation releases exactly its pieces even after they were moved or split. It never releases a quality hold.
+- **Without an ERP** (adapter `none`, Z70, Z71) every scan is a confirmed part at once. Goods that came without any
+  document are received with `receive_free`: one call creates, receives and closes a receipt `PR…`. A line received
+  per piece (default for items tracked by tags) gives every piece its own new tag with quantity 1.
 - **Valuation** (landed costs spread over a partial receipt) is done by the ERP or adapter; Stowmesh knows no prices.
 - A receipt open longer than N days is reported. A big receipt never blocks shipping: receiving and shipping share no
   locks and no message queue.

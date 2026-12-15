@@ -172,5 +172,7 @@ def test_purchase_is_not_a_return(ret):
         w.do("receive_return", order_id=o["order_id"], item_id=w.x, qty=1, location_id=w.dock, reason="WRONG_PART",
              condition="sellable")
     assert e.value.code == "bad_state"
-    with w.db.connect() as c, pytest.raises(Exception):         # doklad zo skladu je iba vratka (CHECK)
-        c.execute(f"UPDATE {S}.inbound_order SET origin = 'wms' WHERE id = %(o)s", {"o": o["order_id"]})
+    # doklad zo skladu je iba vratka alebo príjem bez dokladu v sklade bez ERP (CHECK; Z70 overuje invariant)
+    with w.db.connect() as c, pytest.raises(Exception):
+        c.execute(f"UPDATE {S}.inbound_order SET origin = 'wms', kind = 'transfer_in' WHERE id = %(o)s",
+                  {"o": o["order_id"]})

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from stowmesh.domain import DomainError, _insert
+from stowmesh.domain import Ctx, DomainError, _insert
 
 S = "stowmesh"
 
@@ -134,3 +134,60 @@ def test_erp_item_message_carries_category_and_minimum(ne):
     assert (item(w, iid).category, item(w, iid).min_qty) == ("Kovanie", Decimal("3.000"))
     w.do("upsert_item", ctx=w.clerk_ctx, erp_system_id=w.erp, erp_code="Z900", sku="Z-900", name="Zámok 2")
     assert (item(w, iid).name, item(w, iid).category, item(w, iid).min_qty) == ("Zámok 2", "Kovanie", Decimal("3.000"))
+
+
+# ------------------------------------------------------------------ príjem bez dokladu a po kusoch (G2, G4)
+
+def free(w, lines, ctx=None, **kw):
+    return w.do("receive_free", ctx=ctx or w.ctx, warehouse_id=w.wh, receipt_lines=lines, **kw)
+
+
+def test_free_receipt_bulk_and_per_piece(ne):
+    w = ne
+    bulk = save(w, sku="SKR-M8", name="Skrutka M8")["item_id"]
+    tent = save(w, sku="STAN-6", name="Stan 6 m", tag_tracked=True)["item_id"]
+    r = free(w, [{"item_id": bulk, "qty": Decimal("250"), "location_id": w.a1},
+                 {"item_id": tent, "qty": 3, "location_id": w.a2},                         # sledovaný → po kusoch
+                 {"item_id": bulk, "qty": 2, "location_id": w.a2, "per_piece": True}],
+             supplier="Würth", delivery_note="DL-77", note="doplnenie")
+    assert r["erp_system_id"] == w.none and r["erp_doc_no"] == f"PR{r['order_id']}"
+    assert [(ln["per_piece"], len(ln["stock"])) for ln in r["lines"]] == [(False, 1), (True, 3), (True, 2)]
+    assert len(r["tags"]) == 5 == len(set(r["tags"])) and all(t.startswith("TG") for t in r["tags"])
+    with w.db.connect() as c:
+        o = c.one(f"SELECT * FROM {S}.inbound_order WHERE id = %(o)s", {"o": r["order_id"]})
+        assert (o.status, o.origin, o.kind, o.supplier_ref, o.orig_doc_no, o.note) == (
+            "closed", "wms", "purchase", "Würth", "DL-77", "doplnenie")
+        assert c.column(f"SELECT status FROM {S}.receipt_part WHERE order_id = %(o)s", {"o": o.id}) == ["confirmed"]
+        tags = c.all(f"SELECT l.code, l.parent_id, s.qty FROM {S}.location l JOIN {S}.stock s ON s.location_id = l.id "
+                     "WHERE l.kind = 'tag' AND l.tag_item_id = %(i)s ORDER BY l.code", {"i": tent})
+    assert [(t.parent_id, t.qty) for t in tags] == [(w.a2, 1)] * 3
+    assert w.stock(w.a1, bulk) == (250, 0) and outbox(w) == 0
+    # tovar sa dá hneď vydať (časť potvrdená), kus z nálepky tiež
+    w.do("issue_stock", ctx=w.boss_ctx, warehouse_id=w.wh, reason="PROJ",
+         issue_lines=[{"location_id": w.a1, "item_id": bulk, "qty": 10}])
+    assert w.stock(w.a1, bulk) == (240, 0)
+
+
+def test_free_receipt_refusals(ne):
+    w = ne
+    bulk = save(w, sku="POPRUH", name="Popruh")["item_id"]
+    tent = save(w, sku="STAN-9", name="Stan 9 m", tag_tracked=True)["item_id"]
+    for lines, kw, code in (
+            ([], {}, "bad_payload"),
+            ([{"item_id": tent, "qty": Decimal("1.5"), "location_id": w.a1}], {}, "bad_qty"),     # po kusoch celé
+            ([{"item_id": tent, "qty": 1, "location_id": w.a1, "tag_code": "TG0000000018"}], {}, "bad_payload"),
+            ([{"item_id": bulk, "qty": 1001, "location_id": w.a1, "per_piece": True}], {}, "bad_qty"),
+            ([{"item_id": w.x, "qty": 1, "location_id": w.a1}], {}, "erp_owner"),                # artikel z ERP
+            ([{"item_id": bulk, "qty": 1, "location_id": w.a1}], {"erp_system_id": w.erp}, "erp_owner"),
+            ([{"item_id": bulk, "qty": 0, "location_id": w.a1}], {}, "bad_qty"),
+            ([{"item_id": bulk, "qty": 1, "location_id": w.a1},                                  # všetko, alebo nič
+              {"item_id": bulk, "qty": 1, "location_id": w.dock + 999999}], {}, "not_found")):
+        with pytest.raises(DomainError) as e:
+            free(w, lines, **kw)
+        assert e.value.code == code, lines
+    with pytest.raises(DomainError) as e:
+        free(w, [{"item_id": bulk, "qty": 1, "location_id": w.a1}], ctx=Ctx(user_id=w.boss + 999))
+    assert e.value.code == "forbidden"
+    assert w.stock(w.a1, bulk) == (0, 0)
+    with w.db.connect() as c:
+        assert not c.scalar(f"SELECT COUNT(*) FROM {S}.inbound_line WHERE item_id = %(i)s", {"i": bulk})

@@ -582,6 +582,7 @@ CREATE TABLE stowmesh.inbound_order (
     hold_on_receipt NVARCHAR(20) NULL,
     origin NVARCHAR(10) NOT NULL DEFAULT 'erp' CONSTRAINT inbound_order_origin_check CHECK (origin IN ('erp', 'wms')),
     orig_doc_no NVARCHAR(40) NULL,
+    note NVARCHAR(500) NULL,
     status NVARCHAR(20) NOT NULL DEFAULT 'expected' CONSTRAINT inbound_order_status_check CHECK (status IN ('expected', 'receiving', 'received', 'closed', 'cancelled')),
     cancel_reason NVARCHAR(500) NULL,
     discrepancies_confirmed_by INTEGER NULL,
@@ -592,7 +593,7 @@ CREATE TABLE stowmesh.inbound_order (
     CONSTRAINT inbound_order_ck1 CHECK (((discrepancies_confirmed_by IS NULL) AND (discrepancies_confirmed_at IS NULL)) OR (NOT (discrepancies_confirmed_by IS NULL) AND NOT (discrepancies_confirmed_at IS NULL))),
     CONSTRAINT inbound_order_ck2 CHECK (NOT (status IN ('cancelled')) OR cancel_reason IS NOT NULL),
     -- Z40: doklad založený v sklade je iba vratka od zákazníka
-    CONSTRAINT inbound_order_ck3 CHECK (origin = 'erp' OR kind = 'customer_return'),
+    CONSTRAINT inbound_order_ck3 CHECK (origin = 'erp' OR kind IN ('customer_return', 'purchase')),
     CONSTRAINT inbound_order_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
     CONSTRAINT inbound_order_erp_system_id_fkey FOREIGN KEY(erp_system_id) REFERENCES stowmesh.erp_system (id),
     CONSTRAINT inbound_order_hold_on_receipt_fkey FOREIGN KEY(hold_on_receipt) REFERENCES stowmesh.hold_code (code),

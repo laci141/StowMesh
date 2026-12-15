@@ -48,6 +48,7 @@ ROLES = {
     "correct_receipt": ("receiver", "supervisor"),
     "close_receipt_part": ("receiver", "supervisor"),
     "close_receipt": ("receiver", "supervisor", "office"),
+    "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
     "receive_return": ("receiver", "supervisor"),
@@ -136,6 +137,17 @@ class IssueLine(BaseModel):
     hold: str | None = None
 
 
+class FreeReceiptLine(BaseModel):
+    """Riadok príjmu bez dokladu v sklade bez ERP (Z70); per_piece None = podľa artikla."""
+    model_config = ConfigDict(extra="forbid")
+    item_id: INT
+    qty: QTY
+    location_id: INT
+    per_piece: bool | None = None
+    tag_code: str | None = None
+    best_before: date | None = None
+
+
 class DifferenceCategory(BaseModel):
     """Kategória riadku dávky rozdielov inventúry (Z69); category None ju zmaže."""
     model_config = ConfigDict(extra="forbid")
@@ -171,6 +183,7 @@ PARAMS = {
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,
+    "receipt_lines": _list(list[FreeReceiptLine], 100), "supplier": str, "delivery_note": str,
     "loan_id": INT, "borrower_id": INT, "owner_id": INT, "ident": str, "due_on": date,
     "barcodes": _list(list[str]),
     "location_ids": _list(list[INT]),
@@ -198,7 +211,7 @@ PARAMS = {
 # a vystrelil šablóny predčasne
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
+AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
         "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa"}
 
