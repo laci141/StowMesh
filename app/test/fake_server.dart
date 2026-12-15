@@ -798,6 +798,8 @@ class FakeServer {
           final holds = locations[l['tag_code']]?['tag_item_id'];
           if (holds != null && holds != l['item_id']) return _refuse('wrong_item', 'Nálepka ${l['tag_code']} patrí inému artiklu');
         }
+        final count = lines.where((l) => l['item_id'] == 41).fold<num>(0, (s, l) => s + num.parse('${l['qty']}'));
+        if (count > 1000) return _refuse('bad_qty', 'Po kusoch naraz najviac 1000 kusov, nie $count'); // MAX_PIECES
         final pieces = [
           for (final l in lines)
             if (l['item_id'] == 41) for (var i = 0; i < num.parse('${l['qty']}').toInt(); i++) 'TG00000005${'$i'.padLeft(2, '0')}'

@@ -28,6 +28,8 @@ import 'zebra_screen.dart';
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[
   9007, // 15.12.2026: S06 after typing the supplier, the keypad count of the next item went into the supplier field
+  622499, // 15.12.2026: 112 610 114 pieces of a tagged item: the fake server made a tag for each (out of memory);
+          // the real server refuses more than MAX_PIECES = 1000, the fake one now too
 ];
 
 const _brakes = '8580000000001', _filters = '8580000000099';
