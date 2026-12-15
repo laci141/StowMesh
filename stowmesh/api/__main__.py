@@ -13,6 +13,7 @@ Pripojenie k databáze z premenných prostredia:
     python -m stowmesh.api device RF-07 --server https://wms.example.com   # aj kód pripojenia pre QR (app/)
     python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1   # token adaptéra ERP viazaný na svoj systém ERP
     python -m stowmesh.api service PC-KANC ucto               # token služobného účtu bez systému ERP
+    python -m stowmesh.api user jana --name "Jana" --roles admin,supervisor --new-pin   # prvý správca
     python -m stowmesh.api pin jano                           # nastaví PIN (pýta sa)
     python -m stowmesh.api badge jano                         # nová osobná karta (vypíše kód na tlač čiarového kódu)
     python -m stowmesh.api badge jano --code 004711           # karta s vlastným kódom (napr. dochádzková karta)
@@ -23,6 +24,7 @@ import argparse
 import getpass
 import logging
 import os
+import secrets
 
 from ..db import Database
 from . import auth
@@ -62,6 +64,12 @@ def main():
     sv.add_argument("device_code")
     sv.add_argument("login")
     sv.add_argument("--erp", help="kód systému ERP (erp_system.code) — povinné pre adaptér ERP")
+    u = sub.add_parser("user", help="založí alebo zmení používateľa (aj prvého správcu novej inštalácie)")
+    u.add_argument("login")
+    u.add_argument("--name", required=True)
+    u.add_argument("--roles", required=True, help="zoznam rolí oddelený čiarkou, napr. admin,supervisor")
+    u.add_argument("--inactive", action="store_true", help="používateľ sa neprihlási")
+    u.add_argument("--new-pin", action="store_true", help="vygeneruje náhodný 6-miestny PIN a vypíše ho")
     p = sub.add_parser("pin")
     p.add_argument("login")
     b = sub.add_parser("badge")
@@ -92,6 +100,20 @@ def main():
         elif a.cmd == "service":
             auth.register_device(db, a.device_code, "integration")
             print(auth.issue_token(db, a.device_code, a.login, erp_code=a.erp))
+        elif a.cmd == "user":
+            from ..admin import put_user
+            from ..core import DomainError
+            roles = [r.strip() for r in a.roles.split(",") if r.strip()]
+            try:
+                with db.begin() as c:
+                    out = put_user(c, login=a.login, name=a.name, roles=roles, is_active=not a.inactive)
+            except DomainError as e:
+                raise SystemExit(str(e)) from None
+            print(f"{'založený' if out['created'] else 'zmenený'}: {out['login']} ({', '.join(out['roles'])})")
+            if a.new_pin:
+                pin = "".join(secrets.choice("0123456789") for _ in range(6))
+                auth.set_pin(db, a.login, pin)
+                print(f"PIN: {pin}")
         elif a.cmd == "pin":
             pin = getpass.getpass("PIN: ")
             if pin != getpass.getpass("PIN znova: "):

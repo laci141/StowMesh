@@ -1,7 +1,7 @@
 """Z80: správa z aplikácie — založenie lokácie s rolou locations a používatelia s rolami (admin), aj cez HTTP."""
 import pytest
 
-from stowmesh.admin import ASSIGNABLE, layout_codes
+from stowmesh.admin import ASSIGNABLE, layout_codes, put_user
 from stowmesh.api.auth import set_pin
 from stowmesh.core import Ctx
 from stowmesh.domain import DomainError, _insert
@@ -206,3 +206,24 @@ def test_free_receipt_offered_only_with_a_local_docs_system(adm):
         own = c.scalar(f"SELECT MIN(id) FROM {S}.owner")
         _insert(c, "erp_system", dict(code="BEZERP", adapter="none", owner_id=own))
     assert "receive_free" in commands()
+
+
+def test_first_admin_from_the_command_line(adm):
+    """Nová inštalácia nemá správcu: príkazový riadok servera (put_user) ho založí bez kontroly roly volajúceho;
+    rovnaké pravidlá loginu a rolí ako save_user, opakované volanie zmení roly."""
+    w = adm
+    with w.db.begin() as c:
+        out = put_user(c, login="prvy", name="Prvý správca", roles=["admin", "supervisor"])
+    assert out["created"] and out["roles"] == ["admin", "supervisor"]
+    set_pin(w.db, "prvy", "445566")
+    tok = w.api.login(w.api.rf1, "prvy", "445566")
+    me = w.api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()
+    assert "save_user" in me["commands"] and "create_location" in me["commands"]
+    with w.db.begin() as c:
+        assert put_user(c, login="prvy", name="Prvý", roles=["admin"])["created"] is False
+        with pytest.raises(DomainError) as e:
+            put_user(c, login="prvy", name="Prvý", roles=["boss"])
+        assert e.value.code == "invalid_value"
+        with pytest.raises(DomainError) as e:
+            put_user(c, login="erp", name="ERP", roles=["admin"])
+        assert e.value.code == "service_account"

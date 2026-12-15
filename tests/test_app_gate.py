@@ -33,7 +33,8 @@ def test_only_findings_of_the_simulators_are_skipped():
 
 def test_the_gate_runs_every_simulator_and_each_exists():
     files = [f for _, f in app_gate.SIMULATORS]
-    assert files == ["test/operator_monkey_test.dart", "test/count_monkey_test.dart", "test/receive_monkey_test.dart"]
+    assert files == ["test/operator_monkey_test.dart", "test/count_monkey_test.dart", "test/receive_monkey_test.dart",
+                     "test/receive_free_monkey_test.dart"]
     for f in files:
         assert (ROOT / "app" / f).exists(), f
 

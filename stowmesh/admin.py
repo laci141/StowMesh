@@ -180,6 +180,11 @@ def save_user(c, ctx, *, login, name, roles, is_active=True):
     Neaktívny používateľ sa neprihlási a jeho otvorené relácie skončia. Správca si nesmie vziať rolu admin ani
     sa vypnúť (nikto by potom práva nenastavil); služobné účty (rola integration) sa tu nemenia."""
     require_role(c, ctx, "admin")
+    return put_user(c, login=login, name=name, roles=roles, is_active=is_active, acting_user_id=ctx.user_id)
+
+
+def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None):
+    """save_user bez kontroly roly volajúceho: príkazový riadok servera (prvý správca novej inštalácie)."""
     login, name = str(login).strip(), str(name).strip()
     if not _LOGIN.fullmatch(login):
         raise DomainError("invalid_value", "Login má 2–64 znakov A–Z, a–z, 0–9, bodku, podčiarkovník a pomlčku")
@@ -199,7 +204,7 @@ def save_user(c, ctx, *, login, name, roles, is_active=True):
         p = {"u": uid}
         if c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role = 'integration'", p):
             raise DomainError("service_account", f"{login} je služobný účet — mení sa iba cez príkazový riadok")
-        if uid == ctx.user_id and ("admin" not in want or not is_active):
+        if uid == acting_user_id and ("admin" not in want or not is_active):
             raise DomainError("own_admin", "Vlastnú rolu admin si vziať ani sa vypnúť nemôžeš")
         update(c, "app_user", uid, {"display_name": name, "is_active": bool(is_active)})
     have = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": uid}))
