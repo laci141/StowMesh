@@ -1,7 +1,7 @@
 """Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
 import re
 
-from .core import (MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, no_erp, normalize_code, one, quantity,
+from .core import (MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, own_master, one, quantity,
                    require_role, update)
 
 from .orders import remap_error_lines
@@ -102,7 +102,7 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
     require_role(c, ctx, "office", "admin")
     erp = one(c, f"SELECT id, code, owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id},
               f"Systém ERP {erp_system_id}")
-    if not no_erp(c, erp.id):
+    if not own_master(c, erp.id):
         raise DomainError("erp_owner", f"Artikle systému ERP {erp.code} prichádzajú z ERP")
     sku = str(sku).strip()
     if not 1 <= len(sku) <= 40 or not str(name).strip():

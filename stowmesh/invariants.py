@@ -1,6 +1,6 @@
 """Kontrolór invariantov (docs/data-model.md; Z13, Z15, Z31, Z35): prenosné SELECTy,
 každý musí vrátiť 0 riadkov. Spúšťa sa po každom testovacom module a v prevádzke každú noc; nález = alarm."""
-from .core import CONTESTING_REPLAN
+from .core import CONTESTING_REPLAN, LOCAL_DOCS
 
 S = "stowmesh"
 
@@ -141,7 +141,7 @@ SELECT i.id FROM {S}.stock_issue i
  WHERE NOT EXISTS (SELECT 1 FROM {S}.stock_movement m WHERE m.issue_id = i.id AND m.kind = 'issue')""",
     "18_issue_message": f"""
 SELECT i.id FROM {S}.stock_issue i LEFT JOIN {S}.erp_system e ON e.id = i.erp_system_id
- WHERE CASE WHEN e.adapter IS NULL OR e.adapter = 'none' THEN 0 ELSE 1 END
+ WHERE CASE WHEN e.id IS NULL OR {LOCAL_DOCS} THEN 0 ELSE 1 END
     <> (SELECT COUNT(*) FROM {S}.outbox_message m
          WHERE m.aggregate_kind = 'stock_issue' AND m.aggregate_id = i.id AND m.message_type = 'stock.issued')""",
     # M1: každá požiadavka na preplánovanie má spracovateľa (hneď po kroku, inak plánovač do 2 min) — otvorená
@@ -264,18 +264,18 @@ SELECT i.id FROM {S}.stock_issue i
               WHERE aggregate_kind = 'stock_issue' AND message_type = 'stock.issued'
               GROUP BY aggregate_id) m ON m.aggregate_id = i.id
   LEFT JOIN {S}.erp_system e ON e.id = i.erp_system_id
- WHERE COALESCE(m.n, 0) <> CASE WHEN e.adapter IS NULL OR e.adapter = 'none' THEN 0 ELSE 1 END""",
-    # Z70: systém bez ERP (adaptér none) nemá správy a jeho príjem nečaká na potvrdenie
+ WHERE COALESCE(m.n, 0) <> CASE WHEN e.id IS NULL OR {LOCAL_DOCS} THEN 0 ELSE 1 END""",
+    # Z70: systém s dokladmi v Stowmeshi (adaptér none alebo doc_source wms) nemá správy a jeho príjem nečaká na potvrdenie
     "20_no_erp_outbox": f"""
-SELECT m.id FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id WHERE e.adapter = 'none'""",
+SELECT m.id FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id WHERE {LOCAL_DOCS}""",
     "20_no_erp_part_pending": f"""
 SELECT p.id FROM {S}.receipt_part p JOIN {S}.inbound_order o ON o.id = p.order_id
   JOIN {S}.erp_system e ON e.id = o.erp_system_id
- WHERE e.adapter = 'none' AND p.status <> 'confirmed'""",
+ WHERE {LOCAL_DOCS} AND p.status <> 'confirmed'""",
     # Z70: príjemka založená v sklade (nie vratka) je iba v sklade bez ERP a je hneď uzavretá
     "20_free_receipt": f"""
 SELECT o.id FROM {S}.inbound_order o JOIN {S}.erp_system e ON e.id = o.erp_system_id
- WHERE o.origin = 'wms' AND o.kind = 'purchase' AND (e.adapter <> 'none' OR o.status <> 'closed')""",
+ WHERE o.origin = 'wms' AND o.kind = 'purchase' AND (NOT {LOCAL_DOCS} OR o.status <> 'closed')""",
     # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
     # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
     "19_difference_batch_message": f"""

@@ -7,8 +7,8 @@ predvolene prijíma po kusoch.
 """
 from uuid import uuid4
 
-from .core import (S, DomainError, in_list, insert, location, lock, new_status, no_erp, one, quantity, require_role,
-                   update)
+from .core import (LOCAL_DOCS, S, DomainError, in_list, insert, location, lock, new_status, no_erp, one, quantity,
+                   require_role, update)
 from .receipt import close_receipt, confirm_now, receive_line
 from .stockops import print_tags
 
@@ -26,7 +26,7 @@ def _erp_of(c, item_ids, erp_system_id):
     """Systém bez ERP, do ktorého patria všetky artikle príjmu; bez erp_system_id jediný taký systém artiklov."""
     p = {}
     rows = c.all(f"SELECT DISTINCT r.erp_system_id FROM {S}.erp_item_ref r JOIN {S}.erp_system e "
-                 f"ON e.id = r.erp_system_id WHERE e.adapter = 'none' AND r.item_id IN ({in_list('i', item_ids, p)})", p)
+                 f"ON e.id = r.erp_system_id WHERE {LOCAL_DOCS} AND r.item_id IN ({in_list('i', item_ids, p)})", p)
     systems = sorted(r.erp_system_id for r in rows)
     if erp_system_id is None:
         if len(systems) != 1:

@@ -42,7 +42,9 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   the ERP) + `erp_version`. The unique key `(erp_system_id, erp_doc_id)` means **a change of a document is a new
   version of the same row, not a new document**. The adapter `none` (Z70) is a warehouse without an ERP: the office
   keeps items in Stowmesh (`save_item`, ERP code = SKU), no outbox messages are written and receipt parts are
-  confirmed at the scan.
+  confirmed at the scan. `doc_source = 'wms'` (default `erp`) gives the same document behaviour to a system whose
+  master data comes from a read-only source (e.g. an attendance system sending items and prices): items are not
+  edited in Stowmesh, documents are created and confirmed in Stowmesh, nothing is written back (Z73).
 - **`erp_item_ref`** — explicit mapping of an ERP code to an item, also 1:N. An unknown or ambiguous code stops only
   its line (state `error` with a message); the other lines go on.
 - **`inbox_message`** — received messages with document kind and action (`upsert`, `cancel`, `ack`, `nack`); the

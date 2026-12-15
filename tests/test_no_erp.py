@@ -191,3 +191,35 @@ def test_free_receipt_refusals(ne):
     assert w.stock(w.a1, bulk) == (0, 0)
     with w.db.connect() as c:
         assert not c.scalar(f"SELECT COUNT(*) FROM {S}.inbound_line WHERE item_id = %(i)s", {"i": bulk})
+
+
+def test_read_only_master_with_local_documents(ne):
+    """Kmeň z iného systému iba na čítanie (napr. Dochádzka) a doklady v Stowmeshi (doc_source wms): artikel sa
+    v Stowmeshi nemení, príjem bez dokladu a výdaj idú bez správ, príjem je hneď potvrdený."""
+    w = ne
+    with w.db.begin() as c:
+        doch = _insert(c, "erp_system", dict(code="DOCH", adapter="dochadzka", doc_source="wms", owner_id=w.own))
+    w.do("upsert_item", ctx=w.clerk_ctx, erp_system_id=doch, erp_code="KOD17", sku="KOD17", name="Lano 10 mm")
+    with w.db.connect() as c:
+        iid = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = 'KOD17'",
+                       {"e": doch})
+    with pytest.raises(DomainError) as e:                 # kmeň patrí zdroju — v Stowmeshi sa nemení
+        save(w, erp_system_id=doch, item_id=iid, sku="KOD17", name="iný názov")
+    assert e.value.code == "erp_owner"
+    r = free(w, [{"item_id": iid, "qty": 30, "location_id": w.a3}], supplier="Würth")
+    assert r["erp_system_id"] == doch
+    out = w.do("issue_stock", ctx=w.boss_ctx, warehouse_id=w.wh, reason="PROJ", erp_system_id=doch,
+               issue_lines=[{"location_id": w.a3, "item_id": iid, "qty": 12}])
+    assert out["erp_system_id"] == doch and w.stock(w.a3, iid) == (18, 0)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message WHERE erp_system_id = %(e)s", {"e": doch}) == 0
+        assert c.column(f"SELECT status FROM {S}.receipt_part WHERE order_id = %(o)s",
+                        {"o": r["order_id"]}) == ["confirmed"]
+    # artikel v dvoch systémoch s doklady v Stowmeshi: príjem bez dokladu musí určiť systém
+    with w.db.begin() as c:
+        _insert(c, "erp_item_ref", dict(erp_system_id=w.none, owner_id=w.own, erp_code="KOD17-V", item_id=iid),
+                returning=False)
+    with pytest.raises(DomainError) as e:
+        free(w, [{"item_id": iid, "qty": 1, "location_id": w.a3}])
+    assert e.value.code == "erp_owner"
+    assert free(w, [{"item_id": iid, "qty": 1, "location_id": w.a3}], erp_system_id=w.none)["erp_system_id"] == w.none

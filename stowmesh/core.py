@@ -311,12 +311,22 @@ def change_allocated(c, stock_id, delta):
 
 
 NO_ERP = "none"      # adaptér „vlastný kmeň“: sklad bez ERP, artikle a doklady vznikajú v Stowmeshi (Z70)
+# Z70: doklady vznikajú a potvrdzujú sa v Stowmeshi — adaptér none, alebo doc_source wms pri kmeni zo zdroja,
+# ktorý sa iba číta (napr. Dochádzka: artikle a ceny prichádzajú, doklady sa tam nezapisujú)
+LOCAL_DOCS = "(e.adapter = 'none' OR e.doc_source = 'wms')"
 
 
 def no_erp(c, erp_system_id):
-    """Systém ERP s adaptérom none: správy sa nezapisujú, doklady čakajúce na ERP sa potvrdia hneď (Z70)."""
-    return erp_system_id is not None and c.scalar(
-        f"SELECT adapter FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id}) == NO_ERP
+    """Systém, ktorého doklady vznikajú v Stowmeshi (LOCAL_DOCS): správy sa nezapisujú, doklady čakajúce na ERP
+    sa potvrdia hneď (Z70). Či artikle zakladá Stowmesh, určuje own_master."""
+    return erp_system_id is not None and bool(c.scalar(
+        f"SELECT COUNT(*) FROM {S}.erp_system e WHERE e.id = %(e)s AND {LOCAL_DOCS}", {"e": erp_system_id}))
+
+
+def own_master(c, erp_system_id):
+    """Artikle zakladá a mení kancelária v Stowmeshi iba v systéme s adaptérom none; kmeň iného adaptéra je
+    iba na čítanie (prichádza správami item)."""
+    return c.scalar(f"SELECT adapter FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id}) == NO_ERP
 
 
 def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, stock_effect=None,

@@ -183,7 +183,9 @@ CREATE TABLE stowmesh.erp_system (
     code VARCHAR(20) NOT NULL,
     adapter VARCHAR(40) NOT NULL,
     owner_id SMALLINT NOT NULL,
+    doc_source VARCHAR(10) DEFAULT 'erp' NOT NULL,
     CONSTRAINT erp_system_pkey PRIMARY KEY (id),
+    CONSTRAINT erp_system_doc_source_check CHECK (doc_source IN ('erp', 'wms')),
     CONSTRAINT erp_system_id_owner_id_key UNIQUE (id, owner_id),
     CONSTRAINT erp_system_code_key UNIQUE (code),
     CONSTRAINT erp_system_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES stowmesh.owner (id)
