@@ -9,6 +9,7 @@ import '../widgets/stow_ui.dart';
 import 'count.dart';
 import 'issue.dart';
 import 'loans.dart';
+import 'locations.dart';
 import 'merge.dart';
 import 'my_run.dart';
 import 'pick_list.dart';
@@ -115,6 +116,8 @@ final _entries = [
   ),
   _Entry('menu.issue', StowActivity.issue, Icons.outbox_outlined, 'issue_stock', (_) => const IssueScreen()),
   _Entry('menu.shelf', StowActivity.shelf, Icons.document_scanner_outlined, '', (_) => const ShelfCheckScreen()),
+  _Entry('menu.locations', StowActivity.shelf, Icons.add_location_alt_outlined, 'create_location',
+      (_) => const LocationsScreen()),
 ];
 
 /// [style] made smaller when the longest word of [text] would not fit [width] at the device font size — a long

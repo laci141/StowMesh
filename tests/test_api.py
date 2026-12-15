@@ -14,7 +14,7 @@ from stowmesh.core import S
 from stowmesh.db import DatabaseError
 from stowmesh.domain import COMMANDS, _insert
 
-ALL_ROLES = {"picker", "receiver", "counter", "packer", "supervisor", "office", "admin", "integration", "lender"}
+ALL_ROLES = {"picker", "receiver", "counter", "packer", "supervisor", "office", "admin", "integration", "lender", "locations"}
 
 
 class Api:

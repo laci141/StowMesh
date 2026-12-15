@@ -122,6 +122,10 @@ ROLES = {
     "import_space_model": ("supervisor", "admin"),
     "generate_layout": ("supervisor", "admin"),
     "derive_walk_seq": ("supervisor", "admin"),
+    # správa z aplikácie (Z80)
+    "create_location": ("locations", "admin"),
+    "create_locations": ("locations", "admin"),
+    "save_user": ("admin",),
 }
 
 # množstvo a miera: konečné, najviac 3 desatinné miesta ako stĺpce NUMERIC(…, 3) (K1); rozsah a znamienko
@@ -210,6 +214,8 @@ PARAMS = {
     "step": INT,
     # dávka rozdielov inventúry (Z69)
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
+    # správa (Z80)
+    "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
 }
 
 # U13: parametre iba pre skúšky v procese (čas plánovača) — cez HTTP by budúci čas vrátil rozrobené jazdy
@@ -218,7 +224,7 @@ LOCAL_ONLY = {"now"}
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
         "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
-        "waves": "vlny a jazdy", "space": "priestor a trasa"}
+        "waves": "vlny a jazdy", "space": "priestor a trasa", "admin": "správa"}
 
 
 def allowed_commands(roles):

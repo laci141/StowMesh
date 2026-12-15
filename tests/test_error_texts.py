@@ -15,8 +15,8 @@ EN = ROOT / "app" / "lib" / "l10n" / "en.dart"
 LITERAL = re.compile(r'(?<!class )(?:DomainError|ApiError)\(\s*(?:\d+\s*,\s*)?"([a-z_]+)"')
 ANY_CALL = re.compile(r'(?<!class )(?:DomainError|ApiError)\(')
 BODY = re.compile(r'_body\(\s*"([a-z_]+)"')
-# codes built at run time: returns.py raises f"{table}_required" for these tables
-BUILT = {"returns.py": {"warehouse_required", "erp_system_required"}}
+# codes built at run time: returns.py raises f"{table}_required" for these tables, admin.py the codes of _conflicts
+BUILT = {"returns.py": {"warehouse_required", "erp_system_required"}, "admin.py": {"bad_code", "duplicate", "code_taken"}}
 
 
 def server_codes():

@@ -29,7 +29,7 @@ INVALID = {"bad_qty", "bad_kind", "bad_mode", "bad_reason", "bad_scope", "bad_ss
            "item_required", "tag_required", "device_required", "step_required", "bad_rules", "bad_setting",
            "bad_template", "bad_cart", "bad_space", "bad_payload", "bad_wave", "cart_required",
            "warehouse_required", "location_required", "invalid_request", "order_required", "invalid_value",
-           "project_required"}
+           "project_required", "bad_code", "bad_pin"}
 STATUS = {"forbidden": 403, "not_found": 404}
 
 

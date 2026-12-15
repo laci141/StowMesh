@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 
 from ..scheduler import Scheduler
-from . import auth, commands, documents, erp, errors, history, labels, loans, reads, reports, waves, work
+from . import auth, commands, documents, erp, errors, history, labels, loans, reads, reports, users, waves, work
 from . import ui_events as ui_log
 
 log = logging.getLogger("stowmesh.api")
@@ -100,6 +100,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(reports.router)
     app.include_router(erp.router)
     app.include_router(ui_log.router)
+    app.include_router(users.router)
 
     @app.middleware("http")
     async def access_log(request: Request, call_next):

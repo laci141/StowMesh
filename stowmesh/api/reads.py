@@ -130,6 +130,22 @@ SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code 
     return {"rows": [row_out(r) for r in rows]}
 
 
+@router.get("/zones", summary="Zóny skladov s počtom lokácií a poslednou založenou lokáciou (Z80)")
+def zones(request: Request, warehouse_id: int | None = None, who: Principal = Depends(user)):
+    p, wh = {}, ""
+    if warehouse_id is not None:
+        wh, p["wh"] = "WHERE z.warehouse_id = %(wh)s", warehouse_id
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT z.id AS zone_id, z.warehouse_id, w.code AS warehouse_code, z.code, z.name,
+       (SELECT COUNT(*) FROM {S}.location l WHERE l.zone_id = z.id) AS locations,
+       (SELECT l.code FROM {S}.location l WHERE l.id =
+           (SELECT MAX(x.id) FROM {S}.location x WHERE x.zone_id = z.id)) AS last_code
+  FROM {S}.zone z JOIN {S}.warehouse w ON w.id = z.warehouse_id {wh}
+ ORDER BY z.warehouse_id, z.code""", p)
+    return {"rows": [row_out(r) for r in rows]}
+
+
 @router.get("/items/{item_id}/stock", summary="Súhrn zásoby artikla po skladoch (na sklade, voľné, blokované …)")
 def item_stock(item_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:

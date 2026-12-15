@@ -170,6 +170,11 @@ class FakeServer {
   }
   static const items = {'8580000000001': 40, 'BRZ-100': 40, '8580000000099': 41};
 
+  List<Map<String, Object?>> zones = [
+    {'zone_id': 1, 'warehouse_id': 1, 'code': 'A', 'name': 'A', 'locations': 12, 'last_code': 'A-01-02'},
+  ];
+  final createdLocations = <String>[]; // codes of create_location / create_locations
+
   /// Issue without a document and loans: reasons, one known borrower, filters lent to him and overdue.
   List<Map<String, Object?>> issueReasons = [
     {'code': 'DAMAGED', 'name': 'Poškodené'},
@@ -469,6 +474,7 @@ class FakeServer {
     if (path == '/v1/return-reasons') return _json(200, {'rows': returnReasons});
     if (path == '/v1/issue-reasons') return _json(200, {'rows': issueReasons});
     if (path == '/v1/projects') return _json(200, {'rows': projects});
+    if (path == '/v1/zones') return _json(200, {'rows': zones});
     if (path == '/v1/borrowers') {
       final ident = r.url.queryParameters['ident']?.toUpperCase();
       return _json(200, {'rows': [for (final b in borrowers) if (ident == null || b['ident'] == ident) b]});
@@ -795,6 +801,36 @@ class FakeServer {
           s['place_code'] = 'A-01-02';
         }
         result = {'moved': true, 'to': b['to_location_id']};
+      case 'create_location':
+        final code = '${b['code']}'.toUpperCase();
+        if (locations.containsKey(code) || createdLocations.contains(code)) {
+          return _refuse('duplicate', 'Lokácia $code už existuje');
+        }
+        createdLocations.add(code);
+        result = {'location_id': 500 + createdLocations.length, 'code': code, 'zone_code': b['zone_code'],
+                  'zone_created': !zones.any((z) => z['code'] == b['zone_code'])};
+      case 'create_locations':
+        final t = b['template'] as Map<String, dynamic>?;
+        final codes = t == null
+            ? (b['codes'] as List).cast<String>()
+            : [
+                for (final r in (t['racks'] as List))
+                  for (var s = 1; s <= (t['sections'] as int == 0 ? 1 : t['sections'] as int); s++)
+                    for (var p = 1; p <= (t['shelves'] as int); p++)
+                      t['sections'] == 0 ? '$r-$p' : '$r-${'$s'.padLeft(2, '0')}-$p'
+              ];
+        final conflicts = [
+          for (final c in codes)
+            if (locations.containsKey(c) || createdLocations.contains(c)) {'code': c, 'error': 'duplicate'}
+        ];
+        if (b['preview'] == true) {
+          result = {'codes': codes, 'conflicts': conflicts, 'created': 0, 'zone_code': b['zone_code']};
+        } else if (conflicts.isNotEmpty) {
+          return _refuse('duplicate', 'Lokácia ${conflicts.first['code']} už existuje');
+        } else {
+          createdLocations.addAll(codes);
+          result = {'codes': codes, 'conflicts': [], 'created': codes.length, 'zone_code': b['zone_code']};
+        }
       default:
         result = {'ok': true};
     }

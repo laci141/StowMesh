@@ -221,7 +221,7 @@ GO
 
 CREATE TABLE stowmesh.user_role (
     user_id INTEGER NOT NULL,
-    role NVARCHAR(20) NOT NULL CONSTRAINT user_role_role_check CHECK (role IN ('picker', 'receiver', 'counter', 'packer', 'supervisor', 'office', 'admin', 'integration', 'lender')),
+    role NVARCHAR(20) NOT NULL CONSTRAINT user_role_role_check CHECK (role IN ('picker', 'receiver', 'counter', 'packer', 'supervisor', 'office', 'admin', 'integration', 'lender', 'locations')),
     CONSTRAINT user_role_pkey PRIMARY KEY (user_id, role),
     CONSTRAINT user_role_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id) ON DELETE CASCADE
 )
