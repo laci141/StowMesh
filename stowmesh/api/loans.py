@@ -37,7 +37,14 @@ def _issue_out(r, who):
 @router.get("/issue-reasons", summary="Dôvody výdaja bez dokladu")
 def issue_reasons(request: Request):
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT code, name FROM {S}.issue_reason ORDER BY code")
+        rows = c.all(f"SELECT code, name, project_required FROM {S}.issue_reason ORDER BY code")
+    return {"rows": [{**row_out(r), "project_required": bool(r.project_required)} for r in rows]}
+
+
+@router.get("/projects", summary="Aktívne projekty na výber pri výdaji (Z74)")
+def projects(request: Request):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT code, name FROM {S}.project WHERE is_active = %(a)s ORDER BY code", {"a": True})
     return {"rows": [row_out(r) for r in rows]}
 
 

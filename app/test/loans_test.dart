@@ -64,6 +64,27 @@ void main() {
     expect(find.byKey(const Key('iss.line.0')), findsNothing);
   });
 
+  testWidgets('issue to a project: a reason that requires one asks for it, the project goes with the issue', (tester) async {
+    final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'iss.add');
+    await tap(tester, 'iss.reason.PROJ');
+    await tap(tester, 'iss.send');
+    expect(message(tester), 'Vyber projekt — tento dôvod ho vyžaduje');
+    expect(server.sent('issue_stock'), isEmpty);
+
+    await tap(tester, 'iss.project');
+    await tester.tap(find.byKey(const Key('iss.project.HALA-12')).last);
+    await tester.pumpAndSettle();
+    await tap(tester, 'iss.send');
+    await tap(tester, 'ask.yes');
+    final sent = server.sent('issue_stock').single;
+    expect((sent['reason'], sent['project']), ('PROJ', 'HALA-12'));
+    expect(message(tester), 'Vydané — VY31');
+  });
+
   testWidgets('a tagged piece is issued by its tag; the shelf alone asks for the tag', (tester) async {
     final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
     await tap(tester, 'iss.reason.DAMAGED');

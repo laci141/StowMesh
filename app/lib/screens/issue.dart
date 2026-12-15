@@ -24,6 +24,8 @@ class IssueScreen extends StatefulWidget {
 class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps {
   List<Map<String, dynamic>>? _reasons;
   String? _reason;
+  List<Map<String, dynamic>> _projects = const [];
+  String? _project;
   IssueStage _stage = IssueStage.place;
   ({int id, String code, int warehouseId})? _place;
   Map<String, dynamic>? _item;
@@ -51,8 +53,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     busy = true; // no setState: called from didChangeDependencies
     try {
       final r = await _get('/v1/issue-reasons');
+      final p = await _get('/v1/projects');
       if (!mounted) return;
-      setState(() => _reasons = (r['rows'] as List).cast<Map<String, dynamic>>());
+      setState(() {
+        _reasons = (r['rows'] as List).cast<Map<String, dynamic>>();
+        _projects = (p['rows'] as List).cast<Map<String, dynamic>>();
+      });
     } catch (e) {
       fail(e);
     } finally {
@@ -133,14 +139,19 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
 
   String get _reasonName => '${_reasons?.where((r) => r['code'] == _reason).firstOrNull?['name'] ?? _reason}';
 
+  bool get _projectRequired => _reasons?.where((r) => r['code'] == _reason).firstOrNull?['project_required'] == true;
+
   Future<void> _issue() async {
     if (_reason == null) return fail(t('iss.pick_reason'));
-    final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': _reasonName}));
+    if (_project == null && _projectRequired) return fail(t('iss.pick_project'));
+    final reason = _project == null ? _reasonName : '$_reasonName · $_project';
+    final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}));
     if (yes != true || !mounted) return;
     final recipient = _recipient.text.trim();
     await _send(WorkStep('issue_stock', {
       'warehouse_id': _place!.warehouseId,
       'reason': _reason,
+      if (_project != null) 'project': _project,
       'issue_lines': [for (final l in _lines) {'location_id': l.locationId, 'item_id': l.itemId, 'qty': l.qty}],
       if (recipient.isNotEmpty) 'recipient': recipient,
     }));
@@ -154,6 +165,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
       _lines.clear();
       _recipient.clear();
       _reason = null;
+      _project = null;
       _place = null;
       _stage = IssueStage.place;
     });
@@ -220,6 +232,30 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
                   onSelected: blocked ? null : (_) => setState(() => _reason = r['code'] as String),
                 ),
             ]),
+          ],
+          if (_projects.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            InputDecorator(
+              decoration: InputDecoration(labelText: t('iss.project')),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  key: const Key('iss.project'),
+                  value: _project,
+                  isExpanded: true,
+                  isDense: true,
+                  onChanged: blocked ? null : (v) => setState(() => _project = v),
+                  items: [
+                    DropdownMenuItem(value: null, child: Text(t('iss.no_project'))),
+                    for (final p in _projects)
+                      DropdownMenuItem(
+                        key: Key('iss.project.${p['code']}'),
+                        value: '${p['code']}',
+                        child: Text('${p['code']} · ${p['name']}', overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ],
           const SizedBox(height: 12),
           if (_lines.isNotEmpty) ListHeader(t.n('iss.lines', _lines.length)),

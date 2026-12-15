@@ -174,6 +174,10 @@ class FakeServer {
   List<Map<String, Object?>> issueReasons = [
     {'code': 'DAMAGED', 'name': 'Poškodené'},
     {'code': 'SAMPLE', 'name': 'Vzorka'},
+    {'code': 'PROJ', 'name': 'Na projekt', 'project_required': true},
+  ];
+  List<Map<String, Object?>> projects = [
+    {'code': 'HALA-12', 'name': 'Hala Senec'},
   ];
   List<Map<String, Object?>> borrowers = [
     {'borrower_id': 3, 'ident': 'OS-42', 'name': 'Ján Kováč', 'is_active': true, 'open_loans': 1},
@@ -464,6 +468,7 @@ class FakeServer {
     }
     if (path == '/v1/return-reasons') return _json(200, {'rows': returnReasons});
     if (path == '/v1/issue-reasons') return _json(200, {'rows': issueReasons});
+    if (path == '/v1/projects') return _json(200, {'rows': projects});
     if (path == '/v1/borrowers') {
       final ident = r.url.queryParameters['ident']?.toUpperCase();
       return _json(200, {'rows': [for (final b in borrowers) if (ident == null || b['ident'] == ident) b]});

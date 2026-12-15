@@ -2,6 +2,7 @@
 roly, čítania (dôvody, výdaje, držitelia, výpožičky po termíne) a token adaptéra ERP bez prístupu."""
 import uuid
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -61,7 +62,7 @@ def h(world):
 def test_lend_return_part_lose_rest_over_http(h):
     w = h.w
     assert h.cmd("ucto", "upsert_issue_reason", code="LOST", name="Strata")[0] == 200
-    assert h.get("vydajna", "/v1/issue-reasons")[1]["rows"] == [{"code": "LOST", "name": "Strata"}]
+    assert h.get("vydajna", "/v1/issue-reasons")[1]["rows"] == [{"code": "LOST", "name": "Strata", "project_required": False}]
 
     status, body = h.cmd("jano", "lend", location_id=h.shelf, item_id=w.x, qty="2", ident="EXT-1", name="Technik")
     assert (status, body["error"]) == (403, "forbidden")                    # skladník bez roly lender nepožičia
@@ -108,6 +109,34 @@ def test_issue_over_http_and_erp_adapter_sees_nothing(h):
     status, done = h.cmd("ucto", "issue_stock", warehouse_id=w.wh, reason="LOST", recipient="likvidácia",
                          issue_lines=[{"location_id": h.shelf, "item_id": w.x, "qty": "1"}])
     assert status == 200 and done["issue_no"].startswith("VY"), done
-    for path in ("/v1/issues", "/v1/loans", "/v1/borrowers", "/v1/issue-reasons"):
+    for path in ("/v1/issues", "/v1/loans", "/v1/borrowers", "/v1/issue-reasons", "/v1/projects"):
         status, body = h.get("erp", path)
         assert (status, body["error"]) == (403, "erp_adapter"), path
+
+
+def test_issue_to_project_with_the_app_payload(h):
+    """Výdaj na projekt tak, ako ho posiela čítačka (app/lib/screens/issue.dart): dôvod povie, či projekt treba,
+    projekty na výber dá /v1/projects (iba aktívne), výdaj uloží projekt aj cenu artikla v čase výdaja (Z74)."""
+    w = h.w
+    w.do("opening", ctx=w.boss_ctx, location_id=h.shelf, item_id=w.x, qty=4, migration_id=2)
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.item SET purchase_price = 12.5, currency = 'EUR' WHERE id = %(i)s", {"i": w.x})
+    assert h.cmd("ucto", "upsert_issue_reason", code="PROJ", name="Na projekt", project_required=True)[0] == 200
+    assert h.cmd("ucto", "upsert_project", code="HALA-12", name="Hala Senec")[0] == 200
+    assert h.cmd("ucto", "upsert_project", code="STARY", name="Uzavretý", is_active=False)[0] == 200
+    reasons = {r["code"]: r["project_required"] for r in h.get("jano", "/v1/issue-reasons")[1]["rows"]}
+    assert reasons["PROJ"] is True and reasons["LOST"] is False
+    assert h.get("jano", "/v1/projects")[1]["rows"] == [{"code": "HALA-12", "name": "Hala Senec"}]
+
+    app = dict(warehouse_id=w.wh, reason="PROJ", recipient="montér",
+               issue_lines=[{"location_id": h.shelf, "item_id": w.x, "qty": "2"}])
+    status, body = h.cmd("ucto", "issue_stock", **app)                    # bez projektu
+    assert (status, body["error"]) == (422, "project_required"), body
+    status, done = h.cmd("ucto", "issue_stock", **app, project="HALA-12")
+    assert status == 200 and done["project"] == "HALA-12", done
+    with w.db.connect() as c:
+        rows = c.all(f"SELECT p.code, m.qty, m.unit_price, m.currency FROM {S}.stock_issue i "
+                     f"JOIN {S}.project p ON p.id = i.project_id JOIN {S}.stock_movement m ON m.issue_id = i.id "
+                     "WHERE i.id = %(i)s", {"i": done["issue_id"]})          # pohyb na každý riadok zásoby
+    assert sum(r.qty for r in rows) == 2
+    assert {(r.code, r.unit_price, r.currency) for r in rows} == {("HALA-12", Decimal("12.5"), "EUR")}
