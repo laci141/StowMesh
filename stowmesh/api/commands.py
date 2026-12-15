@@ -34,6 +34,7 @@ ROLES = {
     "upsert_item": ("integration", "office"),
     "add_item_barcodes": ("integration", "office"),
     "save_item": ("office", "admin"),
+    "learn_barcode": ("receiver", "office", "supervisor"),
     "create_inbound_order": ("integration", "office"),
     "create_outbound_order": ("integration", "office"),
     "change_outbound_order": ("integration", "office"),
@@ -179,7 +180,7 @@ PARAMS = {
     # neboli potichu ten istý balík; S4: aj dĺžku hodnoty (jeden kód invalid_value pre príliš dlhé číslo)
     "tracking": Annotated[dict[str, str], Field(max_length=MAX_LIST)],
     "hold_on_receipt": str, "erp_code": str, "sku": str, "name": str, "uom": str,
-    "code": str, "condition": str, "orig_doc_no": str, "hold": str,
+    "code": str, "condition": str, "orig_doc_no": str, "hold": str, "barcode": str,
     "weight_kg": QTY, "volume_l": QTY, "min_qty": QTY, "category": str,
     "purchase_price": Annotated[Decimal, Field(allow_inf_nan=False, max_digits=14, decimal_places=4)],
     "currency": str, "project": str, "project_required": bool, "external_ref": str,

@@ -472,9 +472,13 @@ CREATE INDEX route_edge_to ON stowmesh.route_edge (to_node_id);
 CREATE TABLE stowmesh.item_barcode (
     item_id BIGINT NOT NULL,
     barcode VARCHAR(64) NOT NULL,
+    learned_by INTEGER,
+    learned_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT item_barcode_pkey PRIMARY KEY (item_id, barcode),
     CONSTRAINT item_barcode_ck1 CHECK (length(barcode) BETWEEN 4 AND 64),
     CONSTRAINT item_barcode_ck2 CHECK (barcode !~ '^TG[0-9]{10}$'),
+    CONSTRAINT item_barcode_ck3 CHECK ((learned_by IS NULL) = (learned_at IS NULL)),
+    CONSTRAINT item_barcode_learned_by_fkey FOREIGN KEY(learned_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT item_barcode_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
 );
 

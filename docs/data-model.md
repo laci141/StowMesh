@@ -29,7 +29,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   (building, hall, floor, aisle …), a route graph with distances and travel modes. Without it the walk sequence is
   used.
 - **`owner`, `item`, `item_barcode`.** An item belongs to an owner (one by default; several for third-party
-  logistics). An item may have many barcodes. Derived totals (on hand, allocated, free) are **not** in the item —
+  logistics). An item may have many barcodes; one learned from a scan (`learn_barcode`, Z75) records `learned_by` and
+  `learned_at`. Derived totals (on hand, allocated, free) are **not** in the item —
   the view `item_stock` computes them. `category` and `min_qty` (minimum stock, for the "below minimum" report) are
   optional, so is `purchase_price` with `currency` (both or neither; an issue copies it, Z74).
 - **Code lists:** `hold_code` (reasons for holding stock), `return_reason`, `issue_reason`, `parcel_type`,

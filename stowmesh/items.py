@@ -2,12 +2,12 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from .core import (MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, own_master, one, quantity,
-                   require_role, update)
+from .core import (DBNOW, LOCAL_DOCS, MEASURE_MAX, NOW, S, DomainError, barcode_candidates, in_list, insert, lock,
+                   normalize_code, own_master, one, quantity, raw_scan, require_role, scanned_code, update)
 
 from .orders import remap_error_lines
 
-COMMANDS = ("upsert_item", "add_item_barcodes", "save_item")
+COMMANDS = ("upsert_item", "add_item_barcodes", "save_item", "learn_barcode")
 
 
 def _measure(v, what):
@@ -112,6 +112,41 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
         insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
     skipped = [b for b in given if b not in wanted]
     return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
+
+
+def learn_barcode(c, ctx, *, item_id, barcode):
+    """Z75: neznámy čiarový kód zo skenu priradí obsluha k artiklu (učenie EAN, napr. pri preskladnení). Iba artiklu
+    systému s dokladmi v Stowmeshi (LOCAL_DOCS) — kmeň z ERP posiela kódy sám. Kód, ktorý by sken nerozlíšil (kód
+    iného artikla aj v inom tvare GTIN, SKU, kód lokácie, prevzatý štítok, tvar nálepky), sa odmietne. GS1 s AI 01
+    sa uloží ako GTIN-14. Kód, ktorý artikel už má, nič nezmení."""
+    require_role(c, ctx, "receiver", "office", "supervisor")
+    it = one(c, f"SELECT id, sku, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id}, f"Artikel {item_id}")
+    erp = c.column(f"SELECT e.id FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
+                   f"WHERE r.item_id = %(i)s AND {LOCAL_DOCS} ORDER BY e.id", {"i": it.id})
+    if not erp:
+        raise DomainError("erp_owner", f"Čiarové kódy artikla {it.sku} posiela ERP")
+    if not it.is_active:
+        raise DomainError("bad_state", f"Artikel {it.sku} je vyradený")
+    s = raw_scan(_code_text(barcode))
+    cands = barcode_candidates(s)
+    code = next((x for x in cands[1:] if len(x) == 14), s) if len(s) > 14 else s
+    if not _barcode_ok(code):
+        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
+    lock(c, "erp_system", erp[0], "Systém ERP")        # dve priradenia toho istého kódu naraz
+    lock(c, "item", it.id, "Artikel")
+    p = {"i": it.id, "s": s, "l": scanned_code(s)}
+    lst = in_list("b", cands, p)
+    have = c.column(f"SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({lst})", p)
+    if it.id in have:
+        return {"item_id": it.id, "barcode": code, "added": False}
+    clash = (have or c.column(f"SELECT id FROM {S}.item WHERE sku = %(s)s AND id <> %(i)s", p)
+             or c.column(f"SELECT id FROM {S}.location WHERE code = %(l)s", p)
+             or c.column(f"SELECT code FROM {S}.tag_import WHERE code = %(l)s", p))
+    if clash:
+        raise DomainError("duplicate_doc", f"Kód {s} je už čiarovým kódom, SKU, lokáciou alebo štítkom")
+    insert(c, "item_barcode", dict(item_id=it.id, barcode=code, learned_by=ctx.user_id, learned_at=DBNOW),
+           returning=False)
+    return {"item_id": it.id, "barcode": code, "added": True}
 
 
 def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weight_kg=None, volume_l=None,

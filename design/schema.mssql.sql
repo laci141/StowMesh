@@ -484,9 +484,13 @@ GO
 CREATE TABLE stowmesh.item_barcode (
     item_id BIGINT NOT NULL,
     barcode NVARCHAR(64) NOT NULL,
+    learned_by INTEGER,
+    learned_at DATETIMEOFFSET,
     CONSTRAINT item_barcode_pkey PRIMARY KEY (item_id, barcode),
     CONSTRAINT item_barcode_ck1 CHECK (LEN(barcode) BETWEEN 4 AND 64 AND DATALENGTH(barcode) = 2 * LEN(barcode)),
     CONSTRAINT item_barcode_ck2 CHECK (barcode NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2),
+    CONSTRAINT item_barcode_ck3 CHECK ((learned_by IS NULL AND learned_at IS NULL) OR (learned_by IS NOT NULL AND learned_at IS NOT NULL)),
+    CONSTRAINT item_barcode_learned_by_fkey FOREIGN KEY(learned_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT item_barcode_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
 )
 GO

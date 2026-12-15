@@ -79,7 +79,7 @@ Commands by area (the generated description has the fields and roles of each):
 
 | Area | Commands |
 |---|---|
-| Master data | `upsert_item`, `add_item_barcodes`, `save_item` (warehouse without an ERP, Z70), `upsert_local_item`, `set_setting` |
+| Master data | `upsert_item`, `add_item_barcodes`, `save_item` (warehouse without an ERP, Z70), `learn_barcode` (unknown scanned barcode assigned to an item, Z75), `upsert_local_item`, `set_setting` |
 | ERP documents | `create_inbound_order`, `create_outbound_order`, `change_outbound_order`, `cancel_order`, `ack_receipt_part`, `reject_receipt_part`, `resend_receipt_part` |
 | Receiving | `receive`, `correct_receipt`, `close_receipt_part`, `close_receipt`, `receive_free` (without an ERP, Z71) |
 | Returns | `create_return`, `receive_return`, `cancel_return`, `upsert_return_reason` |

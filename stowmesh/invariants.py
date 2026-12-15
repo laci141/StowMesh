@@ -290,6 +290,13 @@ SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
     OR (l.kind <> 'tag' AND t.code IS NOT NULL)
 UNION ALL
 SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode"""},
+    # Z75: naučený čiarový kód nemá žiadny iný artikel a artikel patrí systému s dokladmi v Stowmeshi
+    "22_learned_barcode": f"""
+SELECT b.item_id FROM {S}.item_barcode b
+ WHERE b.learned_by IS NOT NULL
+   AND (EXISTS (SELECT 1 FROM {S}.item_barcode o WHERE o.barcode = b.barcode AND o.item_id <> b.item_id)
+        OR NOT EXISTS (SELECT 1 FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
+                        WHERE r.item_id = b.item_id AND {LOCAL_DOCS}))""",
     # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
     # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
     "19_difference_batch_message": f"""
