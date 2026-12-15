@@ -177,6 +177,8 @@ CREATE TABLE stowmesh.item (
     tag_tracked BIT NOT NULL DEFAULT 0,
     fragile BIT NOT NULL DEFAULT 0,
     is_active BIT NOT NULL DEFAULT 1,
+    category NVARCHAR(40) NULL,
+    min_qty NUMERIC(12, 3) NULL CONSTRAINT item_min_qty_check CHECK (min_qty >= 0 AND min_qty <= 1000000),
     updated_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     CONSTRAINT item_pkey PRIMARY KEY (id),
     CONSTRAINT item_owner_id_sku_key UNIQUE (owner_id, sku),

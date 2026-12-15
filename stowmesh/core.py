@@ -310,13 +310,25 @@ def change_allocated(c, stock_id, delta):
               f"updated_at = {NOW[c.dialect]} WHERE id = %(id)s", {"d": delta, "id": stock_id})
 
 
+NO_ERP = "none"      # adaptér „vlastný kmeň“: sklad bez ERP, artikle a doklady vznikajú v Stowmeshi (Z70)
+
+
+def no_erp(c, erp_system_id):
+    """Systém ERP s adaptérom none: správy sa nezapisujú, doklady čakajúce na ERP sa potvrdia hneď (Z70)."""
+    return erp_system_id is not None and c.scalar(
+        f"SELECT adapter FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id}) == NO_ERP
+
+
 def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, stock_effect=None,
          idempotency_key=None):
     """Správa pre ERP v tej istej transakcii (B9); seq v rámci dokladu (doklad zamknutý volajúcim).
+    Systému bez ERP (adaptér none, Z70) sa nezapíše nič.
     stock_effect = [(kód artikla v ERP, ±množstvo)]: ako správa zmení zásobu v ERP. Nástroj mimo WMS, ktorý
     porovnáva zásobu s ERP (Z61), z neho spočíta tovar na ceste (správy, ktoré ERP ešte nepotvrdilo) — každý druh
     správy, ktorý mení zásobu, ho musí uviesť.
     idempotency_key = kľúč, podľa ktorého ERP rozpozná opakovanie (K6); bez neho je kľúčom id správy."""
+    if no_erp(c, erp_system_id):
+        return
     if stock_effect is not None:
         eff = {}
         for code, q in stock_effect:

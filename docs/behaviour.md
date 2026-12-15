@@ -14,6 +14,10 @@ moves, counting) and exchanges documents with any ERP through an adapter.
 as requests to the warehouse; Stowmesh sends back what physically happened. Tax and commercial rules belong to the
 ERP or its adapter.
 
+**It also works without an ERP** (Z70). A warehouse whose ERP system has the adapter `none` keeps its own master
+data: the office creates and edits items in Stowmesh (`save_item`), nothing is sent anywhere, and every receipt
+scan is confirmed at once. The warehouse can later be connected to a real ERP by changing the adapter.
+
 **It is universal.** Nothing is designed for one particular warehouse: picking methods, waves, routing, tags,
 counting while picking, returns without a document — everything is a setting of the warehouse. With no settings,
 the warehouse works the simplest way: order by order, in walk order, released by hand.

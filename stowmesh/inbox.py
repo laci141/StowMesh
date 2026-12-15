@@ -266,7 +266,8 @@ def _item(db, ctx, m, p):
     r = run(db, ctx, "upsert_item", erp_system_id=m.erp_system_id, erp_code=m.erp_doc_id, sku=_need(p, "sku"),
             name=_need(p, "name"), uom=p.get("uom", "ks"), weight_kg=p.get("weight_kg"), volume_l=p.get("volume_l"),
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
-            barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None))
+            barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None),
+            category=p.get("category"), min_qty=p.get("min_qty"))
     return "applied", r, None
 
 

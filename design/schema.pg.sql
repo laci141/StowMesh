@@ -168,6 +168,8 @@ CREATE TABLE stowmesh.item (
     tag_tracked BOOLEAN DEFAULT false NOT NULL,
     fragile BOOLEAN DEFAULT false NOT NULL,
     is_active BOOLEAN DEFAULT true NOT NULL,
+    category VARCHAR(40),
+    min_qty NUMERIC(12, 3) CONSTRAINT item_min_qty_check CHECK (min_qty >= 0 AND min_qty <= 1000000),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT item_pkey PRIMARY KEY (id),
     CONSTRAINT item_owner_id_sku_key UNIQUE (owner_id, sku),

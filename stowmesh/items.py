@@ -1,22 +1,31 @@
 """Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
 import re
 
-from .core import MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, quantity
+from .core import (MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, no_erp, normalize_code, one, quantity,
+                   require_role, update)
 
 from .orders import remap_error_lines
 
-COMMANDS = ("upsert_item", "add_item_barcodes")
+COMMANDS = ("upsert_item", "add_item_barcodes", "save_item")
 
 
 def _measure(v, what):
     return None if v is None else quantity(v, zero=True, maximum=MEASURE_MAX, what=what)
 
 
+def _category(v):
+    v = None if v is None else str(v).strip()
+    if v and len(v) > 40:
+        raise DomainError("bad_payload", "Kategória artikla má najviac 40 znakov")
+    return v or None
+
+
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
-                tag_tracked=False, is_active=True, barcodes=None, fragile=None):
+                tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
-    fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť)."""
+    fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
+    category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
@@ -27,6 +36,10 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
                 weight_kg=_measure(weight_kg, "weight_kg"), volume_l=_measure(volume_l, "volume_l"))
     if fragile is not None:
         vals["fragile"] = bool(fragile)
+    if category is not None:
+        vals["category"] = _category(category)
+    if min_qty is not None:
+        vals["min_qty"] = quantity(min_qty, zero=True, what="Minimálne množstvo")
     ref_sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s"
     ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if not ref:
@@ -78,6 +91,56 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
         insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
     skipped = [b for b in given if not _barcode_ok(b)]
     return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
+
+
+def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weight_kg=None, volume_l=None,
+              tag_tracked=False, is_active=True, barcodes=None, fragile=False, category=None, min_qty=None):
+    """Z70: artikel skladu bez ERP (systém ERP s adaptérom none) zakladá a mení kancelária v Stowmeshi.
+    Kód v ERP = SKU. item_id None = nový artikel (SKU nesmie existovať), inak zmena celého záznamu (category
+    a min_qty None = bez kategórie/minima; barcodes None = kódy nemeniť). SKU sa mení iba artiklu bez pohybov
+    a bez riadkov dokladov — inak by história a doklady ukazovali na iný kód."""
+    require_role(c, ctx, "office", "admin")
+    erp = one(c, f"SELECT id, code, owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id},
+              f"Systém ERP {erp_system_id}")
+    if not no_erp(c, erp.id):
+        raise DomainError("erp_owner", f"Artikle systému ERP {erp.code} prichádzajú z ERP")
+    sku = str(sku).strip()
+    if not 1 <= len(sku) <= 40 or not str(name).strip():
+        raise DomainError("item_required", "Artikel potrebuje SKU (1–40 znakov) a názov")
+    code = normalize_code(sku)
+    lock(c, "erp_system", erp.id, "Systém ERP")      # dve založenia toho istého SKU naraz
+    taken = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
+                     {"e": erp.id, "c": code})
+    if taken is None:
+        taken = c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s",
+                         {"o": erp.owner_id, "s": sku})
+    if item_id is None:
+        if taken is not None:
+            raise DomainError("duplicate_doc", f"Artikel so SKU {sku} už existuje ({taken})")
+    else:
+        old = c.scalar(f"SELECT erp_code FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND item_id = %(i)s",
+                       {"e": erp.id, "i": item_id})
+        if old is None:
+            raise DomainError("not_found", f"Artikel {item_id} v sklade {erp.code} nie je")
+        if taken is not None and taken != item_id:
+            raise DomainError("duplicate_doc", f"SKU {sku} už má iný artikel ({taken})")
+        if old != code:
+            lock(c, "item", item_id, "Artikel")
+            p = {"i": item_id}
+            used = c.scalar(f"SELECT CASE WHEN EXISTS (SELECT 1 FROM {S}.stock_movement WHERE item_id = %(i)s) "
+                            f"OR EXISTS (SELECT 1 FROM {S}.inbound_line WHERE item_id = %(i)s) "
+                            f"OR EXISTS (SELECT 1 FROM {S}.outbound_line WHERE item_id = %(i)s) "
+                            "THEN 1 ELSE 0 END", p)
+            if used:
+                raise DomainError("bad_state", f"Artikel {item_id} už má pohyby alebo doklady — SKU sa nedá zmeniť")
+            c.execute(f"UPDATE {S}.erp_item_ref SET erp_code = %(c)s WHERE erp_system_id = %(e)s AND item_id = %(i)s",
+                      {"c": code, "e": erp.id, "i": item_id})
+    r = upsert_item(c, ctx, erp_system_id=erp.id, erp_code=code, sku=sku, name=name, uom=uom, weight_kg=weight_kg,
+                    volume_l=volume_l, tag_tracked=tag_tracked, is_active=is_active, barcodes=barcodes,
+                    fragile=bool(fragile))
+    min_qty = None if min_qty is None else quantity(min_qty, zero=True, what="Minimálne množstvo")
+    update(c, "item", r["item_id"], {"category": _category(category), "min_qty": min_qty})
+    return {**r, "sku": sku}
 
 
 _TAG_LIKE = re.compile(r"TG[0-9]{10}")            # tvar nálepky (item_barcode_ck2) — kód by sa s ňou plietol

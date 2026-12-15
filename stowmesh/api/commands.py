@@ -33,6 +33,7 @@ ROLES = {
     # doklady z ERP a kancelária
     "upsert_item": ("integration", "office"),
     "add_item_barcodes": ("integration", "office"),
+    "save_item": ("office", "admin"),
     "create_inbound_order": ("integration", "office"),
     "create_outbound_order": ("integration", "office"),
     "change_outbound_order": ("integration", "office"),
@@ -165,7 +166,7 @@ PARAMS = {
     "tracking": Annotated[dict[str, str], Field(max_length=MAX_LIST)],
     "hold_on_receipt": str, "erp_code": str, "sku": str, "name": str, "uom": str,
     "code": str, "condition": str, "orig_doc_no": str, "hold": str,
-    "weight_kg": QTY, "volume_l": QTY,
+    "weight_kg": QTY, "volume_l": QTY, "min_qty": QTY, "category": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),

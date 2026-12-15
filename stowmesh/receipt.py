@@ -2,7 +2,7 @@
 import json
 
 from .core import (S, D, NOW, DomainError, DBNOW, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
-                   locked, move, new_status, one, parse_tag, quantity, require_role, set_status, setting, take_stock, update)
+                   locked, move, new_status, no_erp, one, parse_tag, quantity, require_role, set_status, setting, take_stock, update)
 
 CONDITIONS = ("sellable", "damaged")
 
@@ -123,6 +123,7 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     set_status(c, ctx, "inbound_line", line.id, line.status, to)
     move(c, ctx, "receipt", order.warehouse_id, line.item_id, lot_id, q, to_location_id=target, to_hold=hold,
          inbound_line_id=line.id, receipt_part_id=part_id, stock_to_id=stock_id)
+    _confirm_now(c, ctx, order, part_id)
     return {"stock_id": stock_id, "lot_id": lot_id, "part_id": part_id, "tag_id": tag_id, "qty_received": received,
             "line_status": to, "hold": hold}
 
@@ -149,7 +150,16 @@ def correct_receipt(c, ctx, *, stock_id, qty, reason):
     move(c, ctx, "unreceive", order.warehouse_id, st.item_id, st.lot_id, q, from_location_id=st.location_id,
          from_hold=st.hold_code, inbound_line_id=line.id, receipt_part_id=part_id, stock_from_id=st.id,
          reason_code=str(reason)[:20])
+    _confirm_now(c, ctx, order, part_id)
     return {"part_id": part_id, "qty_received": received}
+
+
+def _confirm_now(c, ctx, order, part_id):
+    """Z70: sklad bez ERP (adaptér none) nemá kto časť potvrdiť — sken je hneď potvrdená časť a tovar sa dá
+    hneď rezervovať a vydať."""
+    if no_erp(c, order.erp_system_id):
+        _queue_part(c, ctx, order, part_id)
+        ack_receipt_part(c, ctx, part_id=part_id)
 
 
 _SIGNED = "CASE WHEN m.kind = 'receipt' THEN m.qty ELSE -m.qty END"

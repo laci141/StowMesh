@@ -30,7 +30,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   used.
 - **`owner`, `item`, `item_barcode`.** An item belongs to an owner (one by default; several for third-party
   logistics). An item may have many barcodes. Derived totals (on hand, allocated, free) are **not** in the item —
-  the view `item_stock` computes them.
+  the view `item_stock` computes them. `category` and `min_qty` (minimum stock, for the "below minimum" report) are
+  optional.
 - **Code lists:** `hold_code` (reasons for holding stock), `return_reason`, `issue_reason`, `parcel_type`,
   `cart_type`, `putaway_rule` (location ranges for putaway).
 - **`setting`** — per-warehouse settings (see [behaviour.md](behaviour.md#6-settings)).
@@ -39,7 +40,9 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 
 - **`erp_system`** — every connected ERP. Documents carry `erp_system_id` + `erp_doc_id` (the stable document id in
   the ERP) + `erp_version`. The unique key `(erp_system_id, erp_doc_id)` means **a change of a document is a new
-  version of the same row, not a new document**.
+  version of the same row, not a new document**. The adapter `none` (Z70) is a warehouse without an ERP: the office
+  keeps items in Stowmesh (`save_item`, ERP code = SKU), no outbox messages are written and receipt parts are
+  confirmed at the scan.
 - **`erp_item_ref`** — explicit mapping of an ERP code to an item, also 1:N. An unknown or ambiguous code stops only
   its line (state `error` with a message); the other lines go on.
 - **`inbox_message`** — received messages with document kind and action (`upsert`, `cancel`, `ack`, `nack`); the
