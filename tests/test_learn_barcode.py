@@ -1,5 +1,7 @@
 """Učenie EAN (Z75): neznámy čiarový kód zo skenu sa po potvrdení obsluhou priradí k artiklu — iba artiklu systému,
 ktorého doklady vznikajú v Stowmeshi (adaptér none alebo doc_source wms); kmeň z ERP posiela kódy sám."""
+from decimal import Decimal
+
 import pytest
 
 from stowmesh.core import barcode_candidates, in_list
@@ -111,6 +113,47 @@ def test_only_items_with_local_documents(lb):
     with pytest.raises(DomainError) as e:
         learn(w, it, "8590000000048")
     assert e.value.code == "bad_state"
+
+
+def test_master_sync_keeps_learned_codes(lb):
+    """Z79: Dochádzka (kmeň bez EAN) posiela artikel znova pri každej zmene ceny — naučený EAN musí ostať, aj keď
+    správa nesie prázdny alebo iný zoznam kódov; kódy kmeňa sa nahrádzajú ako doteraz."""
+    from stowmesh.core import Ctx
+    from stowmesh.inbox import accept
+    w = lb
+    with w.db.begin() as c:
+        u = _insert(c, "app_user", dict(login="doch-in", display_name="Dochádzka"))
+        _insert(c, "user_role", dict(user_id=u, role="integration"), returning=False)
+    ctx, ver = Ctx(user_id=u, device_id=w.device), iter(range(1, 100))
+
+    def item(**extra):
+        r = accept(w.db, ctx, erp_system_id=w.att, doc_kind="item", action="upsert", erp_doc_id="PILNIK",
+                   erp_version=next(ver), payload={"sku": "PILNIK", "name": "Pilník", "purchase_price": "4.20",
+                                                   "currency": "EUR", **extra})
+        assert r["status"] == "applied", r
+        return r
+
+    def codes(it):
+        with w.db.connect() as c:
+            return c.all(f"SELECT barcode, learned_by FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode",
+                         {"i": it})
+
+    item()
+    with w.db.connect() as c:
+        it = c.scalar(f"SELECT id FROM {S}.item WHERE sku = 'PILNIK'")
+    assert learn(w, it, "5900000000026")["added"] is True
+    for extra in ({}, {"barcodes": []}, {"barcodes": ["4006381333931"]}, {"barcodes": []}):
+        item(**extra)
+        assert found(w, "5900000000026") == [it], extra
+    assert [(r.barcode, r.learned_by) for r in codes(it)] == [("5900000000026", w.worker)]
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT purchase_price FROM {S}.item WHERE id = %(i)s", {"i": it}) == Decimal("4.2000")
+        assert check(c).get("22_learned_barcode") is None
+    # kancelária (save_item, kmeň v Stowmeshi) spravuje všetky kódy — aj zle naučený kód môže odobrať
+    own = save(w, sku="PILA", name="Píla")
+    learn(w, own, "5900000000033")
+    w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, item_id=own, sku="PILA", name="Píla", barcodes=[])
+    assert found(w, "5900000000033") == []
 
 
 def test_invariant_catches_learned_code_shared_with_other_item(lb):

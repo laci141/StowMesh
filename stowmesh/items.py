@@ -194,8 +194,10 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
             c.execute(f"UPDATE {S}.erp_item_ref SET erp_code = %(c)s WHERE erp_system_id = %(e)s AND item_id = %(i)s",
                       {"c": code, "e": erp.id, "i": item_id})
     r = upsert_item(c, ctx, erp_system_id=erp.id, erp_code=code, sku=sku, name=name, uom=uom, weight_kg=weight_kg,
-                    volume_l=volume_l, tag_tracked=tag_tracked, is_active=is_active, barcodes=barcodes,
-                    fragile=bool(fragile))
+                    volume_l=volume_l, tag_tracked=tag_tracked, is_active=is_active, fragile=bool(fragile))
+    if barcodes is not None:
+        skipped = set_barcodes(c, r["item_id"], barcodes, keep_learned=False)
+        r = {**r, **({"skipped_barcodes": skipped} if skipped else {})}
     min_qty = None if min_qty is None else quantity(min_qty, zero=True, what="Minimálne množstvo")
     update(c, "item", r["item_id"], {"category": _category(category), "min_qty": min_qty, "purchase_price": price,
                                      "currency": cur})
@@ -226,10 +228,12 @@ def _not_tags(c, codes):
     return [b for b in codes if b not in tags]
 
 
-def set_barcodes(c, item_id, barcodes):
+def set_barcodes(c, item_id, barcodes, *, keep_learned=True):
     """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú). U10: neplatný kód (mimo 4 až 64
     tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Keď nie je platný ani
-    jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Vráti vynechané kódy."""
+    jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Z79: zoznam z kmeňa (správa item) nahrádza iba kódy
+    kmeňa — kód naučený zo skenu (Z75, learned_by) ostane; kancelária (save_item, keep_learned=False) mení všetky.
+    Vráti vynechané kódy."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
     given = sorted({_code_text(b) for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
@@ -238,6 +242,7 @@ def set_barcodes(c, item_id, barcodes):
         return given
     p = {"i": item_id}
     c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"
+              + (" AND learned_by IS NULL" if keep_learned else "")
               + (f" AND barcode NOT IN ({in_list('b', wanted, p)})" if wanted else ""), p)
     have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
     for b in wanted:
