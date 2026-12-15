@@ -123,6 +123,7 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/waves`, `/v1/waves/{id}`, `POST /v1/waves/preview` | waves; how the rules would split the pool into runs |
 | `/v1/pick-rules`, `/v1/wave-templates`, `/v1/settings` | configuration |
 | `/v1/space/model`, `/v1/space/check`, `/v1/space/route` | spatial model, its checks, a route between places |
+| `/v1/reports/stock`, `/v1/reports/issues`, `/v1/reports/tag?code=` | reports (Z77): stock per item with value at the current purchase price (`below_min=true` = what to reorder, `to_order`), issues of a period with costs at the price stored at the issue grouped by `project`, `category`, `reason` or `item`, and a tag with its stock and movements |
 | `POST /v1/labels` | PDF of labels for an ordinary printer (Z76): `kind` = `tags` (codes of printed or imported tags; a used tag adds SKU, name and the first receipt date), `items` (`item_ids`; QR = SKU) or `locations` (`warehouse_id` + `codes`, or all active locations, optionally by `prefix`); sheet layout `cols` × `rows` on A4, `margin_mm`, `gap_mm`, `border`; at most 1000 labels |
 
 The recount list and counting work are visible only to `counter` and `supervisor`; who did a movement (`user_id`,
