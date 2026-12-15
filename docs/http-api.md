@@ -54,7 +54,9 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 | `integration` | ERP adapters (service tokens) |
 
 The map role → command is in `stowmesh/api/commands.py` (`ROLES`); `GET /v1/auth/me` returns the commands allowed
-for the current user. The domain checks some roles itself as well (counting).
+for the current user. The domain checks some roles itself as well (counting). `receive_free` is listed only when the
+database has a system whose documents are made in the warehouse (adapter `none` or `doc_source = 'wms'`) — with an
+ERP alone the receipt comes from the ERP, so the app shows no tile for it.
 
 A token bound to an ERP system sees only the message exchange and the documents of its own ERP; warehouse reads
 (stock, locations, movements, work) are 403 `erp_adapter` for it.

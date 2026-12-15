@@ -189,3 +189,20 @@ def test_users_over_http(adm):
     assert gone.status_code == 401                                       # vypnutý používateľ: relácia skončila
     assert api.post("/v1/auth/login", api.rf1, login="miro", pin="111222").status_code == 401
     assert api.post("/v1/users/erp/pin", boss, pin="111222").json()["error"] == "service_account"
+
+
+def test_free_receipt_offered_only_with_a_local_docs_system(adm):
+    """/me neponúka príjem bez dokladu, kým v databáze nie je systém, ktorého doklady vznikajú v sklade."""
+    w = adm
+    api = w.api
+    set_pin(w.db, "jano", "112233")
+
+    def commands():
+        tok = api.login(api.rf1, "jano", "112233")
+        return api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()["commands"]
+
+    assert "receive" in commands() and "receive_free" not in commands()
+    with w.db.begin() as c:
+        own = c.scalar(f"SELECT MIN(id) FROM {S}.owner")
+        _insert(c, "erp_system", dict(code="BEZERP", adapter="none", owner_id=own))
+    assert "receive_free" in commands()

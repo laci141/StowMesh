@@ -75,6 +75,8 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
   @override
   void onScan(Scan scan) {
     if (blocked) return;
+    // the work goes on from the scan: the keypad types the count again, not the recipient typed before
+    FocusManager.instance.primaryFocus?.unfocus();
     final code = scan.code.trim();
     switch (_stage) {
       case IssueStage.place:
@@ -277,10 +279,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
               ]),
             ),
           if (_lines.isNotEmpty)
-            TextField(
-              key: const Key('iss.recipient'),
+            ScanThrough( // a scan still reaches the screen while the field has focus
               controller: _recipient,
-              decoration: InputDecoration(labelText: t('iss.recipient')),
+              child: TextField(
+                key: const Key('iss.recipient'),
+                controller: _recipient,
+                decoration: InputDecoration(labelText: t('iss.recipient')),
+              ),
             ),
         ],
       ),

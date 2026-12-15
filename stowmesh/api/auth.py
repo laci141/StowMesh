@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core import NOW, S, Ctx, insert
+from ..core import LOCAL_DOCS, NOW, S, Ctx, insert
 from ..db import PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 
@@ -422,6 +422,10 @@ def me(request: Request, who: Principal = Depends(principal)):
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
             u = c.one(f"SELECT login, display_name, lang FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})
+            # príjem bez dokladu má zmysel iba so systémom, ktorého doklady vznikajú v sklade: inak dlaždica nevisí
+            if "receive_free" in out["commands"] and not c.scalar(
+                    f"SELECT COUNT(*) FROM {S}.erp_system e WHERE {LOCAL_DOCS}"):
+                out["commands"].remove("receive_free")
         out["user"] = dict(u)
     return out
 

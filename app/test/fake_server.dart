@@ -555,7 +555,8 @@ class FakeServer {
         return _json(200, {
           'rows': [
             if (id != null)
-              {'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200', 'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks'}
+              {'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200', 'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks',
+               'tag_tracked': id == 41}  // filters are kept on tags: received piece by piece
           ]
         });
       case '/v1/work/count':
@@ -762,6 +763,21 @@ class FakeServer {
         result = _receiveReturn(b);
       case 'issue_stock' when (b['issue_lines'] as List).any((l) => l['location_id'] == 101 && l['item_id'] == 40):
         return _json(409, {'error': 'tag_required', 'message': 'Artikel je tu na nálepke — naskenuj nálepku (TG0000000026)'});
+      case 'receive_free':
+        final lines = (b['receipt_lines'] as List).cast<Map<String, dynamic>>();
+        for (final l in lines) {                               // what free_receipt.py refuses
+          final q = num.parse('${l['qty']}');
+          if (q <= 0) return _refuse('bad_qty', 'Počet musí byť väčší ako 0');
+          if (l['item_id'] == 41 && q != q.roundToDouble()) return _refuse('bad_qty', 'Po kusoch sa prijíma celý počet kusov, nie $q');
+          if (l['item_id'] == 41 && l['tag_code'] != null) return _refuse('bad_payload', 'Riadok po kusoch dostane nové nálepky — bez tag_code');
+          final holds = locations[l['tag_code']]?['tag_item_id'];
+          if (holds != null && holds != l['item_id']) return _refuse('wrong_item', 'Nálepka ${l['tag_code']} patrí inému artiklu');
+        }
+        final pieces = [
+          for (final l in lines)
+            if (l['item_id'] == 41) for (var i = 0; i < num.parse('${l['qty']}').toInt(); i++) 'TG00000005${'$i'.padLeft(2, '0')}'
+        ];
+        result = {'order_id': 60, 'erp_doc_no': 'PR60', 'erp_system_id': 2, 'lines': lines, 'tags': pieces};
       case 'issue_stock':
         result = {'issue_id': 31, 'issue_no': 'VY31', 'erp_system_id': 1, 'lines': b['issue_lines']};
       case 'lend':

@@ -10,10 +10,11 @@ import 'fake_server.dart';
 /// Every command that opens a tile on the home screen.
 const _all = ['take_next_run', 'merge_order', 'pick', 'pick_later', 'pick_short', 'open_parcel', 'close_parcel',
   'putaway', 'tag_move', 'count_scan', 'finish_location', 'receive', 'correct_receipt', 'close_receipt',
-  'receive_return', 'create_return', 'cancel_return', 'lend', 'return_loan', 'lose_loan', 'issue_stock'];
+  'receive_return', 'create_return', 'cancel_return', 'lend', 'return_loan', 'lose_loan', 'issue_stock', 'receive_free',
+  'create_location', 'create_locations'];
 
 const _tiles = ['menu.run', 'menu.merge', 'menu.pick', 'menu.putaway', 'menu.count', 'menu.receive', 'menu.returns',
-  'menu.loans', 'menu.issue', 'menu.shelf'];
+  'menu.loans', 'menu.receive_free', 'menu.issue', 'menu.shelf', 'menu.locations'];
 
 /// Texts of every language fit the screens of a small reader (Zebra: 360 × 640): no overflow anywhere.
 void main() {

@@ -6,7 +6,7 @@
 
 Poradie: Flutter presne vo verzii z app/.flutter-version → pub get --enforce-lockfile → žiadny preskočený test →
 flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy a rozloženie čítačky) → simulátory chýb
-obsluhy (vychystávanie, inventúra, príjem) s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
+obsluhy (vychystávanie, inventúra, príjem, príjem bez dokladu) s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
 Zebry, semienka posunuté podľa commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
 STOWMESH_COMMIT. APK sa staví iba z čistého stromu app/, aby verzia v aplikácii zodpovedala commitu. Na zariadenie
 (server) sa nahráva iba APK, ktoré prejde --verify: jeho SHA-256 je v build/app_gate.json s plným počtom behov
@@ -35,6 +35,7 @@ SIMULATORS = (
     ("vychystávanie", "test/operator_monkey_test.dart"),
     ("inventúra", "test/count_monkey_test.dart"),
     ("príjem", "test/receive_monkey_test.dart"),
+    ("príjem bez dokladu", "test/receive_free_monkey_test.dart"),
 )
 
 

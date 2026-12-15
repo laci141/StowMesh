@@ -9,6 +9,7 @@ wrote.
 | `operator_monkey_test.dart` | picking (VY-001) | picks every row from its place | every pick from where the goods lie, into a parcel of the order; each question answered once |
 | `count_monkey_test.dart` | counting A-01-02 | enters each thing as it is, finishes the place | the entries are the place as it is; each round finished once |
 | `receive_monkey_test.dart` | receiving PR-7 | receives what came, closes with the difference | the lines have what came; each take back took back the last receipt; closed once |
+| `receive_free_monkey_test.dart` | receipt without a document (no ERP) | removes the careless lines, receives 4 brake pads into one tag and 2 filters by piece on B-05-01 | one receipt per action, a written receipt is told and its lines are gone; the last receipt is the careful one, its new tags shown for printing |
 
 After every move of counting and receiving: no exception, a refusal of the server says so in red, one action writes
 one step at most, a scan in a modal window is not lost without a sign, and a step the server wrote is told to the
@@ -63,3 +64,4 @@ both.
 | S03 | receive simulator | A receipt (or a take back) written while the reload after it was lost showed only the red network error, as if nothing was received; the next try received it twice. | The line takes the new total from the answer at once; the screen says "Prijaté …" with "the list did not load" in orange. |
 | S04 | count simulator | A place finished while the answer was lost, left with Back, opened again from a list that did not reload: every entry was refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo". | A round that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange and has the new round. |
 | S05 | receive simulator | The same in receiving: every receipt into a receipt closed meanwhile was refused with "Príjemka PR-7 je closed". | A receipt that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange. |
+| S06 | free receipt simulator (Zebra, 15.12.2026) | After typing the supplier, the keypad count of the next scanned item went into the supplier field; a keyboard scanner would have typed the code there too. The issue screen had the same trap with "for whom". | A scan takes the focus from a typed field; the supplier, delivery note and "for whom" fields let a scanner through to the screen (`receive_free_test.dart`). |
