@@ -19,6 +19,7 @@ Pripojenie k databáze z premenných prostredia:
     python -m stowmesh.api badge jano --code 004711           # karta s vlastným kódom (napr. dochádzková karta)
     python -m stowmesh.api badge jano --clear                 # zruší kartu
     python -m stowmesh.api revoke RF-07                       # stratené zariadenie: zneplatní tokeny
+    python -m stowmesh.api upgrade-roles                      # staršia databáza: nové roly (napr. locations)
 """
 import argparse
 import getpass
@@ -79,6 +80,7 @@ def main():
     bx.add_argument("--clear", action="store_true", help="zruší kartu")
     r = sub.add_parser("revoke")
     r.add_argument("code")
+    sub.add_parser("upgrade-roles", help="existujúca databáza: doplní roly používateľov z dnešnej schémy")
     a = ap.parse_args()
 
     db = database(serve=a.cmd == "serve")
@@ -126,6 +128,10 @@ def main():
                 raise SystemExit(str(e)) from None
         elif a.cmd == "revoke":
             print(f"zneplatnených tokenov: {auth.revoke_device(db, a.code)}")
+        elif a.cmd == "upgrade-roles":
+            from ..ddl import upgrade_roles
+            added = upgrade_roles(db)
+            print(f"pridané roly: {', '.join(added)}" if added else "roly sú aktuálne")
     finally:
         db.close()
 

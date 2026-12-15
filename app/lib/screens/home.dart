@@ -18,6 +18,7 @@ import 'receive.dart';
 import 'receive_free.dart';
 import 'returns.dart';
 import 'shelf_check.dart';
+import 'users.dart';
 
 class _Entry {
   const _Entry(this.label, this.activity, this.icon, this.command, this.open, [this.waiting, this.countKey]);
@@ -121,6 +122,7 @@ final _entries = [
   _Entry('menu.shelf', StowActivity.shelf, Icons.document_scanner_outlined, '', (_) => const ShelfCheckScreen()),
   _Entry('menu.locations', StowActivity.shelf, Icons.add_location_alt_outlined, 'create_location',
       (_) => const LocationsScreen()),
+  _Entry('menu.users', StowActivity.shelf, Icons.manage_accounts_outlined, 'save_user', (_) => const UsersScreen()),
 ];
 
 /// [style] made smaller when the longest word of [text] would not fit [width] at the device font size — a long

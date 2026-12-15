@@ -175,6 +175,16 @@ class FakeServer {
   ];
   final createdLocations = <String>[]; // codes of create_location / create_locations
 
+  /// People and their roles (admin, Z80): GET /v1/users, save_user, POST /v1/users/{login}/pin.
+  List<Map<String, Object?>> users = [
+    {'user_id': 5, 'login': 'jano', 'display_name': 'Ján', 'is_active': true, 'has_pin': true, 'roles': ['admin']},
+    {'user_id': 7, 'login': 'dielna', 'display_name': 'Dielňa', 'is_active': true, 'has_pin': true,
+     'roles': ['locations', 'receiver']},
+    {'user_id': 8, 'login': 'erp', 'display_name': 'ERP', 'is_active': true, 'has_pin': false,
+     'roles': ['integration'], 'service': true},
+  ];
+  final pins = <String, String>{}; // login → PIN set by POST /v1/users/{login}/pin
+
   /// Issue without a document and loans: reasons, one known borrower, filters lent to him and overdue.
   List<Map<String, Object?>> issueReasons = [
     {'code': 'DAMAGED', 'name': 'Poškodené'},
@@ -475,6 +485,21 @@ class FakeServer {
     if (path == '/v1/issue-reasons') return _json(200, {'rows': issueReasons});
     if (path == '/v1/projects') return _json(200, {'rows': projects});
     if (path == '/v1/zones') return _json(200, {'rows': zones});
+    if (path == '/v1/users') {
+      return _json(200, {
+        'rows': users,
+        'roles_assignable': ['picker', 'receiver', 'counter', 'packer', 'supervisor', 'office', 'lender', 'locations',
+                             'admin'],
+        'me': userId,
+      });
+    }
+    if (path.startsWith('/v1/users/') && path.endsWith('/pin')) {
+      final login = path.substring('/v1/users/'.length, path.length - '/pin'.length);
+      final pin = (jsonDecode(r.body) as Map<String, dynamic>)['pin'] as String;
+      if (!RegExp(r'^\d+$').hasMatch(pin)) return _json(422, {'error': 'bad_pin', 'message': 'PIN sú iba číslice'});
+      pins[login] = pin;
+      return _json(200, {'login': login, 'pin_set': true});
+    }
     if (path == '/v1/borrowers') {
       final ident = r.url.queryParameters['ident']?.toUpperCase();
       return _json(200, {'rows': [for (final b in borrowers) if (ident == null || b['ident'] == ident) b]});
@@ -847,6 +872,17 @@ class FakeServer {
           createdLocations.addAll(codes);
           result = {'codes': codes, 'conflicts': [], 'created': codes.length, 'zone_code': b['zone_code']};
         }
+      case 'save_user':
+        final roles = List<String>.from(b['roles'] as List)..sort();
+        final u = users.where((x) => x['login'] == b['login']).firstOrNull;
+        if (u?['user_id'] == userId && (!roles.contains('admin') || b['is_active'] == false)) {
+          return _refuse('own_admin', 'Vlastnú rolu admin si vziať ani sa vypnúť nemôžeš');
+        }
+        final row = u ?? {'user_id': 100 + users.length, 'login': b['login'], 'has_pin': false};
+        row.addAll({'display_name': b['name'], 'roles': roles, 'is_active': b['is_active'] ?? true});
+        if (u == null) users.add(row);
+        result = {'user_id': row['user_id'], 'login': b['login'], 'created': u == null, 'roles': roles,
+                  'is_active': row['is_active']};
       default:
         result = {'ok': true};
     }

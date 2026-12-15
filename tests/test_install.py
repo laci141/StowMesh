@@ -2,7 +2,7 @@
 import pytest
 
 from stowmesh.db import MS, PG, Database, DatabaseError
-from stowmesh.ddl import install
+from stowmesh.ddl import install, upgrade_roles
 from tests.dbs import SERVERS, fresh_db
 
 
@@ -52,3 +52,29 @@ def test_mssql_requires_snapshot_isolation():
     with pytest.raises(RuntimeError, match="ALLOW_SNAPSHOT_ISOLATION"):
         install(db)
     db.close()
+
+
+@pytest.mark.parametrize("dialect", [PG, MS])
+def test_upgrade_roles_adds_missing_role_once(dialect):
+    """Staršia databáza bez roly locations (pred Z80): upgrade_roles ju doplní, druhé spustenie nič nemení."""
+    db = fresh_db(dialect, db="sm_roles_up")
+    try:
+        install(db)
+        old = ("CHECK (role IN ('picker', 'receiver', 'counter', 'packer', 'supervisor', 'office', 'admin', "
+               "'integration', 'lender'))")
+        with db.begin() as c:
+            c.execute("ALTER TABLE stowmesh.user_role DROP CONSTRAINT user_role_role_check")
+            c.execute(f"ALTER TABLE stowmesh.user_role ADD CONSTRAINT user_role_role_check {old}")
+            c.execute("INSERT INTO stowmesh.app_user (login, display_name) VALUES ('x', 'X')")
+            uid = c.scalar("SELECT id FROM stowmesh.app_user WHERE login = 'x'")
+        add = f"INSERT INTO stowmesh.user_role (user_id, role) VALUES ({uid}, %(r)s)"
+        with pytest.raises(DatabaseError), db.begin() as c:
+            c.execute(add, {"r": "locations"})
+        assert upgrade_roles(db) == ["locations"]
+        assert upgrade_roles(db) == []
+        with db.begin() as c:
+            c.execute(add, {"r": "locations"})
+        with pytest.raises(DatabaseError), db.begin() as c:
+            c.execute(add, {"r": "nobody"})
+    finally:
+        db.close()

@@ -2,6 +2,7 @@
 
 Oba súbory sú zdroj pravdy a píšu sa ručne; že sa nerozišli, stráži tests/test_schema_parity.py.
 """
+import re
 from pathlib import Path
 
 from .db import MS, PG
@@ -34,6 +35,29 @@ def without_roles(text):
     if "stowmesh_app" in out or "stowmesh_read" in out:
         raise RuntimeError("schema.pg.sql: roly sú aj mimo bloku práv")
     return out
+
+
+ROLE_CHECK = re.compile(r"CONSTRAINT user_role_role_check (CHECK \(role IN \(([^)]*)\)\))")
+ROLE_CHECK_NOW = {
+    PG: "SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace "
+        "WHERE n.nspname = 'stowmesh' AND k.conname = 'user_role_role_check'",
+    MS: "SELECT definition FROM sys.check_constraints "
+        "WHERE name = 'user_role_role_check' AND parent_object_id = OBJECT_ID('stowmesh.user_role')",
+}
+
+
+def upgrade_roles(db):
+    """Existujúca databáza: roly používateľov podľa dnešnej schémy (napr. locations, Z80) — obmedzenie user_role
+    sa nahradí tým zo schémy, ak mu niektorá rola chýba. Opakovanie nič nemení. Vráti pridané roly."""
+    m = ROLE_CHECK.search(FILES[db.dialect].read_text(encoding="utf-8"))
+    check, want = m.group(1), re.findall(r"'([a-z_]+)'", m.group(2))
+    with db.begin() as conn:
+        have = conn.scalar(ROLE_CHECK_NOW[db.dialect]) or ""
+        missing = [r for r in want if f"'{r}'" not in have]
+        if missing:
+            conn.execute("ALTER TABLE stowmesh.user_role DROP CONSTRAINT user_role_role_check")
+            conn.execute(f"ALTER TABLE stowmesh.user_role ADD CONSTRAINT user_role_role_check {check}")
+    return missing
 
 
 def install(db, roles=True):
