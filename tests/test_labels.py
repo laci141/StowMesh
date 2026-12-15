@@ -1,0 +1,121 @@
+"""Tlač štítkov do PDF (Z76): nálepky kusov, štítky artiklov a QR štítky lokácií; PDF bez knižnice musí byť
+platné (xref), QR sa kreslí z matice segno a text nesie aj slovenské znaky."""
+import re
+import zlib
+
+import pytest
+import segno
+from fastapi.testclient import TestClient
+
+from stowmesh.api import create_app
+from stowmesh.api.auth import issue_token, set_pin
+from stowmesh.labels_pdf import Label, Line, render
+
+S = "stowmesh"
+
+
+def parse(pdf):
+    """Overí štruktúru PDF (posuny v xref sedia na objekty) a vráti obsahy strán (rozbalené) a kódovanie."""
+    assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
+    start = int(re.search(rb"startxref\n(\d+)\n", pdf).group(1))
+    assert pdf[start:start + 4] == b"xref"
+    n = int(re.match(rb"xref\n0 (\d+)\n", pdf[start:]).group(1))
+    offs = re.findall(rb"(\d{10}) 00000 n ", pdf[start:])
+    assert len(offs) == n - 1
+    for i, o in enumerate(offs, 1):
+        assert pdf[int(o):].startswith(b"%d 0 obj" % i), i
+    pages = int(re.search(rb"/Type /Pages /Kids \[[^\]]*\] /Count (\d+)", pdf).group(1))
+    streams = [zlib.decompress(m) for m in re.findall(rb"stream\n(.*?)\nendstream", pdf, re.S)]
+    assert len(streams) == pages
+    enc = re.search(rb"/Differences \[128 ([^\]]*)\]", pdf)
+    return streams, ([g.lstrip("/") for g in enc.group(1).decode().split()] if enc else [])
+
+
+def texts(stream):
+    return [m.decode("latin-1") for m in re.findall(rb"\((.*?)\) Tj", stream)]
+
+
+def test_render_layout_qr_and_text():
+    labels = [Label(f"TG00000000{i:02d}", [Line(f"KOD{i}", 11, True), Line("Ťažný čep – ľavý", 8)]) for i in range(25)]
+    streams, glyphs = parse(render(labels, cols=3, rows=8))
+    assert len(streams) == 2                                     # 24 na hárku, 25. na druhom
+    assert texts(streams[1])[0] == "KOD24"
+    assert {"Tcaron", "zcaron", "ccaron", "endash", "lcaron"} <= set(glyphs)
+    first = texts(streams[0])[1]
+    assert first.startswith("\\") and "\\" in first             # znaky mimo ASCII ako osmičkové kódy 128+
+    # QR: počet obdĺžnikov = počet súvislých tmavých úsekov v riadkoch matice (plný QR, nie Micro)
+    rows = list(segno.make_qr("TG0000000000", error="m").matrix_iter(scale=1, border=2))
+    runs = sum(len(re.findall(r"1+", "".join("1" if v else "0" for v in r))) for r in rows)
+    one = streams[0].split(b"BT", 1)[0]
+    assert one.count(b" re") == runs
+
+
+def test_long_name_wraps_and_shortens():
+    name = "Hydraulická hadica vysokotlaková s rýchlospojkou a ochranným návlekom pre mobilné zariadenia dlhá"
+    streams, glyphs = parse(render([Label("X", [Line("SKU", 9), Line(name, 8, wrap=2)])], cols=3, rows=8))
+    t = texts(streams[0])
+    assert len(t) == 3 and t[1].startswith("Hydraulick")          # SKU + 2 riadky názvu
+    assert t[2].endswith("\\%03o" % (128 + glyphs.index("ellipsis")))    # zvyšok skrátený výpustkou
+
+
+def test_layout_limits():
+    for kw in ({"cols": 0}, {"rows": 41}, {"cols": 20, "margin": (100, 5)}):
+        with pytest.raises(ValueError):
+            render([Label("A", [])], **kw)
+
+
+@pytest.fixture(scope="module")
+def lab(world):
+    w = world
+    set_pin(w.db, "jano", "123456")
+    client = TestClient(create_app(w.db))
+    device = issue_token(w.db, "RF-01")
+    r = client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
+                    headers={"Authorization": f"Bearer {device}"})
+    assert r.status_code == 200, r.text
+    w.client, w.token = client, r.json()["token"]
+    (w.used, w.blank) = w.tags(2)
+    w.received_stock("X100", 4, to=w.a3, tag_code=w.used)
+    return w
+
+
+def post(w, **body):
+    return w.client.post("/v1/labels", json=body, headers={"Authorization": f"Bearer {w.token}"})
+
+
+def test_tag_labels(lab):
+    w = lab
+    r = post(w, kind="tags", codes=[w.blank.lower(), w.used], border=True)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    (s,), _ = parse(r.content)
+    t = texts(s)
+    assert t[0] == w.blank and t[1] == w.used                   # nepoužitá nálepka iba s kódom, poradie ako zadané
+    assert t[2:4] == ["X-100", "Filter X"] and re.fullmatch(r"\d+\. \d+\. \d{4}", t[4])
+    r = post(w, kind="tags", codes=[w.used, "TG0000000000", "NIECO"])
+    assert r.status_code == 422 and r.json()["error"] == "bad_tag"
+    assert post(w, kind="tags", codes=[]).status_code == 422
+
+
+def test_item_and_location_labels(lab):
+    w = lab
+    r = post(w, kind="items", item_ids=[w.y, w.x])
+    assert r.status_code == 200, r.text
+    (s,), _ = parse(r.content)
+    assert [x for x in texts(s) if x in ("X-100", "Y-200")] == ["Y-200", "X-100"]
+    assert post(w, kind="items", item_ids=[w.x, 99999]).status_code == 404
+    r = post(w, kind="locations", warehouse_id=w.wh, prefix="a-0", cols=2, rows=5)
+    assert r.status_code == 200, r.text
+    (s,), _ = parse(r.content)
+    assert [x for x in texts(s) if x.startswith("A-")] == ["A-01", "A-02", "A-03"]
+    r = post(w, kind="locations", warehouse_id=w.wh, codes=["A-03", "prijem"])
+    (s,), _ = parse(r.content)
+    assert [x for x in texts(s) if x in ("A-03", "PRIJEM")] == ["A-03", "PRIJEM"]
+    assert post(w, kind="locations", warehouse_id=w.wh, codes=["A-03", "Z-99"]).status_code == 404
+    assert post(w, kind="locations").json()["error"] == "warehouse_required"
+    assert post(w, kind="locations", warehouse_id=w.wh, margin_mm=[100, 5], cols=20).status_code == 422
+
+
+def test_labels_need_login(lab):
+    w = lab
+    assert w.client.post("/v1/labels", json={"kind": "items", "item_ids": [w.x]}).status_code == 401

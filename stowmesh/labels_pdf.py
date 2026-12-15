@@ -1,0 +1,223 @@
+"""Z76: PDF so štítkami pre bežnú tlačiareň — hárok A4 rozdelený na stĺpce × riadky (aršík samolepiek), na každom
+štítku QR kód (vektorovo, čítačka aj kamera mobilu) a riadky textu. Bez knižnice PDF: písma Helvetica zo
+základných 14 (netreba ich vkladať), znaky mimo ASCII cez vlastné kódovanie (Differences, mená glyfov ccaron …)."""
+import unicodedata
+import zlib
+from dataclasses import dataclass, field
+
+import segno
+
+PT = 72 / 25.4                     # bodov na milimeter
+A4 = (210.0, 297.0)
+MAX_LABELS = 1000
+
+# šírky Helvetica (AFM, tisíciny em) pre ASCII 32–126; tučné písmo počítame o 6 % širšie
+_W = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278] + [556] * 10 + [
+    278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556,
+    278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334,
+    260, 334, 584]
+_ACCENT = {"CARON": "caron", "ACUTE": "acute", "GRAVE": "grave", "CIRCUMFLEX": "circumflex", "DIAERESIS": "dieresis",
+           "RING ABOVE": "ring", "TILDE": "tilde", "CEDILLA": "cedilla", "OGONEK": "ogonek", "DOUBLE ACUTE": "hungarumlaut",
+           "DOT ABOVE": "dotaccent", "BREVE": "breve", "MACRON": "macron"}
+_SPECIAL = {"ß": "germandbls", "ł": "lslash", "Ł": "Lslash", "ø": "oslash", "Ø": "Oslash", "€": "Euro",
+            "–": "endash", "—": "emdash", "„": "quotedblbase", "“": "quotedblleft", "”": "quotedblright",
+            "‚": "quotesinglbase", "‘": "quoteleft", "’": "quoteright", "…": "ellipsis", "°": "degree",
+            "×": "multiply", "·": "periodcentered", "±": "plusminus", "§": "section", "²": "twosuperior",
+            "³": "threesuperior", "µ": "mu", "\u00a0": "space"}
+
+
+def _glyph(ch):
+    """Meno glyfu pre znak mimo ASCII (písmeno s diakritikou z latinky), inak None."""
+    if ch in _SPECIAL:
+        return _SPECIAL[ch]
+    name = unicodedata.name(ch, "")
+    for small, prefix in (("LATIN SMALL LETTER ", True), ("LATIN CAPITAL LETTER ", False)):
+        if name.startswith(small):
+            base, _, acc = name[len(small):].partition(" WITH ")
+            if len(base) == 1 and acc in _ACCENT:
+                return (base.lower() if prefix else base) + _ACCENT[acc]
+    return None
+
+
+def _ascii(ch):
+    """Náhrada znaku, ktorý písmo nemá: písmeno bez diakritiky, inak otáznik."""
+    s = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
+    return s or "?"
+
+
+@dataclass
+class Line:
+    text: str
+    size: float = 9.0            # body
+    bold: bool = False
+    wrap: int = 1                # najviac riadkov, na ktoré sa dlhý text zalomí (napr. názov artikla)
+
+
+@dataclass
+class Label:
+    qr: str | None               # obsah QR (None = štítok bez QR)
+    lines: list[Line] = field(default_factory=list)
+
+
+class _Enc:
+    """Kódovanie textu do bajtov písma: ASCII ostáva, ďalšie znaky dostanú kódy 128–255 (Differences)."""
+
+    def __init__(self):
+        self.codes, self.names = {}, []
+
+    def char(self, ch):
+        if " " <= ch <= "~":
+            return [ord(ch)]
+        if ch in self.codes:
+            return [self.codes[ch]]
+        g = _glyph(ch)
+        if g is None or len(self.names) >= 128:
+            return [ord(x) if " " <= x <= "~" else ord("?") for x in _ascii(ch)]
+        self.codes[ch] = 128 + len(self.names)
+        self.names.append(g)
+        return [self.codes[ch]]
+
+    def width(self, ch, size, bold):
+        """Šírka znaku v bodoch (znak s diakritikou ako jeho základné písmeno)."""
+        base = ch if " " <= ch <= "~" else (_ascii(ch)[:1] or "?")
+        w = _W[ord(base) - 32] if " " <= base <= "~" else 556
+        return w * size / 1000 * (1.06 if bold else 1.0)
+
+    def pdf_string(self, text):
+        out = bytearray()
+        for ch in text:
+            for b in self.char(ch):
+                out += b"\\%03o" % b if b > 126 or chr(b) in "()\\" else bytes([b])
+        return b"(" + bytes(out) + b")"
+
+
+def _fit(enc, text, size, bold, width, min_size=5.0):
+    """Text na šírku: najprv menšie písmo (najviac na min_size), potom skrátenie s výpustkou."""
+    text = " ".join(str(text).split())
+    def w(t, s):
+        return sum(enc.width(ch, s, bold) for ch in t)
+    while size > min_size and w(text, size) > width:
+        size = max(min_size, size - 0.5)
+    if w(text, size) <= width:
+        return text, size
+    while text and w(text + "…", size) > width:
+        text = text[:-1]
+    return text.rstrip() + "…", size
+
+
+def _lines(enc, ln, width):
+    """Riadok textu na šírku štítka: zalomenie po slovách na najviac ln.wrap riadkov (písmo sa zmenší najviac
+    na 2/3), posledný riadok sa podľa potreby skráti."""
+    words = " ".join(str(ln.text).split()).split(" ")
+    if ln.wrap <= 1 or _fit(enc, " ".join(words), ln.size, ln.bold, width, ln.size)[0] == " ".join(words):
+        return [_fit(enc, " ".join(words), ln.size, ln.bold, width)]
+    size = ln.size
+    while True:
+        out, cur = [], ""
+        for wd in words:
+            t = f"{cur} {wd}".strip()
+            if cur and sum(enc.width(ch, size, ln.bold) for ch in t) > width:
+                out.append(cur)
+                cur = wd
+            else:
+                cur = t
+        out.append(cur)
+        if len(out) <= ln.wrap or size <= ln.size * 2 / 3:
+            break
+        size -= 0.5
+    head = out[:ln.wrap - 1]
+    tail = " ".join(out[ln.wrap - 1:])
+    return [_fit(enc, t, size, ln.bold, width, size) for t in head] + [_fit(enc, tail, size, ln.bold, width, size)]
+
+
+def _qr_ops(data, x, y, side):
+    """QR kód (vždy plný QR, nie Micro QR — ten kamera mobilu často nečíta) ako vyplnené obdĺžniky; tiché pásmo
+    2 moduly je súčasťou strany side. Riadky súvislých tmavých modulov idú jedným obdĺžnikom."""
+    rows = list(segno.make_qr(data, error="m").matrix_iter(scale=1, border=2))
+    m = side / len(rows)
+    ops = []
+    for r, row in enumerate(rows):
+        c = 0
+        while c < len(row):
+            if row[c]:
+                start = c
+                while c < len(row) and row[c]:
+                    c += 1
+                ops.append(f"{x + start * m:.3f} {y + side - (r + 1) * m:.3f} {(c - start) * m:.3f} {m:.3f} re")
+            else:
+                c += 1
+    return ops + ["f"] if ops else []
+
+
+def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0), border=False):
+    """PDF (bajty) so štítkami po riadkoch zľava doprava. Rozmery v mm: page = (šírka, výška) hárku, margin =
+    (vľavo/vpravo, hore/dole), gap = medzera medzi štítkami (vodorovne, zvisle). border = tenký rámik štítka
+    (skúšobná tlač na obyčajný papier)."""
+    if not 1 <= cols <= 20 or not 1 <= rows <= 40:
+        raise ValueError("Štítkov na hárku je 1–20 stĺpcov a 1–40 riadkov")
+    labels = list(labels)
+    if len(labels) > MAX_LABELS:
+        raise ValueError(f"Najviac {MAX_LABELS} štítkov naraz")
+    pw, ph = page
+    lw = (pw - 2 * margin[0] - (cols - 1) * gap[0]) / cols
+    lh = (ph - 2 * margin[1] - (rows - 1) * gap[1]) / rows
+    if lw < 10 or lh < 8:
+        raise ValueError("Štítok je menší ako 10 × 8 mm")
+    enc, per, pages = _Enc(), cols * rows, []
+    for first in range(0, max(len(labels), 1), per):
+        ops = ["0 g"]
+        for i, lab in enumerate(labels[first:first + per]):
+            c, r = i % cols, i // cols
+            x0 = (margin[0] + c * (lw + gap[0])) * PT
+            y0 = (ph - margin[1] - (r + 1) * lh - r * gap[1]) * PT
+            w, h, pad = lw * PT, lh * PT, 1.5 * PT
+            if border:
+                ops.append(f"0.3 w {x0:.3f} {y0:.3f} {w:.3f} {h:.3f} re S")
+            tx = x0 + pad
+            if lab.qr:
+                side = min(h - 2 * pad, w * 0.5)
+                ops += _qr_ops(lab.qr, x0 + pad, y0 + (h - side) / 2, side)
+                tx = x0 + pad + side + pad
+            avail = x0 + w - pad - tx
+            if avail <= 0:
+                continue
+            fitted = [(t, s, ln.bold) for ln in lab.lines if str(ln.text).strip() for t, s in _lines(enc, ln, avail)]
+            total = sum(s * 1.2 for _, s, _ in fitted)
+            ty = y0 + (h + total) / 2
+            for text, size, bold in fitted:
+                ty -= size * 1.2
+                if ty < y0:
+                    break
+                ops.append(f"BT /F{2 if bold else 1} {size:.1f} Tf {tx:.3f} {ty + size * 0.25:.3f} Td "
+                           + enc.pdf_string(text).decode("latin-1") + " Tj ET")
+        pages.append("\n".join(ops).encode("latin-1"))
+    return _document(pages, enc.names, pw * PT, ph * PT)
+
+
+def _document(contents, glyphs, w, h):
+    """Zostaví PDF 1.4: katalóg, strany, dve písma Helvetica s rovnakým kódovaním, obsah strán zbalený (Flate)."""
+    diff = (b" /Differences [128 " + b" ".join(b"/" + g.encode() for g in glyphs) + b"]") if glyphs else b""
+    enc = b"<< /Type /Encoding /BaseEncoding /WinAnsiEncoding" + diff + b" >>"
+    objs = [None, None,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 5 0 R >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding 5 0 R >>",
+            enc]
+    kids = []
+    for content in contents:
+        data = zlib.compress(content)
+        objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(data) + data + b"\nendstream")
+        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R "
+                    b"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>" % (w, h, len(objs)))
+        kids.append(len(objs))
+    objs[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objs[1] = b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids) + b"] /Count %d >>" % len(kids)
+    out, offsets = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"), []
+    for n, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out)
