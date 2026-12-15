@@ -101,6 +101,34 @@ def test_issue_costs_by_project_and_category(rp):
     assert get(w, "/v1/reports/issues", since=tomorrow.isoformat())["rows"] == []
 
 
+def test_issue_lines_feed(rp):
+    """Z78: výdaje po pohyboch pre iný systém — od najstaršieho, stránkovanie, projekt, nálepka a cena z výdaja;
+    adaptér iného systému ERP ich nevidí."""
+    w = rp
+    rows = get(w, "/v1/issue-lines")["rows"]
+    assert [(r["sku"], Decimal(r["qty"]), r["project"]) for r in rows] == [
+        ("SENZ", 1, "HALA-1"), ("LANO", 30, "HALA-1"), ("LANO", 10, "HALA-2"), ("SKR", 100, "HALA-2"), ("LANO", 5, None)]
+    first = rows[0]
+    assert (first["from_location_code"], first["from_location_kind"], first["tag_source"], first["erp_item_code"],
+            Decimal(first["unit_price"]), first["currency"], first["reason_code"]) == (
+        w.tag, "tag", None, "SENZ", 200, "EUR", "PROJ")
+    assert (rows[2]["from_location_kind"], Decimal(rows[2]["unit_price"])) == ("storage", 2)   # cena z času výdaja
+    page1 = get(w, "/v1/issue-lines", limit=2)
+    assert len(page1["rows"]) == 2 and page1["next_after_id"] == rows[1]["movement_id"]
+    rest = get(w, "/v1/issue-lines", after_id=page1["next_after_id"])
+    assert [r["movement_id"] for r in rest["rows"]] == [r["movement_id"] for r in rows[2:]] and rest["next_after_id"] is None
+    assert [r["sku"] for r in get(w, "/v1/issue-lines", project="hala-2")["rows"]] == ["LANO", "SKR"]
+    with w.db.begin() as c:
+        u = _insert(c, "app_user", dict(login="erp-feed", display_name="Adaptér"))
+        _insert(c, "user_role", dict(user_id=u, role="integration"), returning=False)
+        _insert(c, "device", dict(code="ERP-FEED", kind="integration"))
+    other = {"Authorization": f"Bearer {issue_token(w.db, 'ERP-FEED', 'erp-feed', erp_code='ERP')}"}
+    assert w.client.get("/v1/issue-lines", headers=other).json()["rows"] == []             # výdaje iného systému
+    assert w.client.get("/v1/issue-lines", params={"erp_system_id": w.none}, headers=other).status_code == 403
+    own = {"Authorization": f"Bearer {issue_token(w.db, 'ERP-FEED', 'erp-feed', erp_code='VLASTNY')}"}
+    assert len(w.client.get("/v1/issue-lines", headers=own).json()["rows"]) == 5
+
+
 def test_tag_history(rp):
     w = rp
     t = get(w, "/v1/reports/tag", code=w.tag.lower())

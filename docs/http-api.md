@@ -118,6 +118,7 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/parcels/{id or SSCC}`, `/v1/shipments/{id}` | parcel with contents; shipment |
 | `/v1/return-reasons`, `/v1/issue-reasons`, `/v1/issues`, `/v1/borrowers`, `/v1/loans?overdue=true` | code lists, issues, loans; an issue reason carries `project_required` |
 | `/v1/projects` | active projects (`code`, `name`) to choose from at an issue (Z74) |
+| `/v1/issue-lines?after_id=` | issue movements one by one, oldest first (Z78): issue, reason, `project` + `project_ref`, item with `erp_item_code`, `from_location_code` / `from_location_kind` / `tag_source`, quantity, `unit_price` + `currency`; filters `erp_system_id`, `warehouse_id`, `project`; an ERP adapter token sees only its own system |
 | `/v1/work/pick`, `/v1/work/tasks/{id}` | what to pick (places of open tasks in walk order; with `order_id` also `places: {done, total}` of the whole document, so a progress counter goes on after coming back); one task and its current places |
 | `/v1/work/putaway`, `/v1/work/count`, `/v1/work/count/{id}` | what to put away; what to count |
 | `/v1/work/run`, `/v1/work/merge`, `/v1/runs`, `/v1/runs/{id}`, `/v1/runs/{id}/sort` | my run, merging, runs, sorting from a cart |

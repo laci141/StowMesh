@@ -7,7 +7,7 @@ import json
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..core import S
+from ..core import S, scanned_code
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
@@ -176,6 +176,39 @@ SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, c
                   r.on_shelves == 0 and r.cart_dropped_at is not None)} for r in parts]
     return {**out, "lines": [row_out(r) for r in lines], "allocations": [row_out(r) for r in allocs],
             "parcels": [row_out(r) for r in parcels], "parts": out_parts}
+
+
+# ------------------------------------------------------------------ výdaje bez dokladu
+
+ISSUE_LINES = f"""m.id AS movement_id, m.occurred_at, si.id AS issue_id, si.issue_no, si.warehouse_id, si.erp_system_id,
+       si.reason_code, p.code AS project, p.external_ref AS project_ref, m.item_id, i.sku,
+       (SELECT MIN(r.erp_code) FROM {S}.erp_item_ref r
+         WHERE r.item_id = m.item_id AND r.erp_system_id = si.erp_system_id) AS erp_item_code,
+       lf.code AS from_location_code, lf.kind AS from_location_kind, ti.source AS tag_source,
+       m.qty, m.unit_price, m.currency, si.recipient, si.note"""
+ISSUE_LINES_FROM = f"""FROM {S}.stock_movement m
+  JOIN {S}.stock_issue si ON si.id = m.issue_id
+  JOIN {S}.item i ON i.id = m.item_id
+  LEFT JOIN {S}.project p ON p.id = si.project_id
+  LEFT JOIN {S}.location lf ON lf.id = m.from_location_id
+  LEFT JOIN {S}.tag_import ti ON ti.code = lf.code AND lf.kind = 'tag'"""
+
+
+@router.get("/issue-lines", summary="Pohyby výdajov bez dokladu po jednom (pre iný systém, napr. náklady projektu)")
+def issue_lines(request: Request, who: Principal = Depends(user), erp_system_id: int | None = None,
+                warehouse_id: int | None = None, project: str | None = None,
+                after_id: int = Query(0, description="Iba pohyby s väčším movement_id (stránkovanie)"),
+                limit: int = Query(100, ge=1, le=MAX_LIMIT)):
+    """Z78: každý pohyb výdaja s projektom, nálepkou, z ktorej odišiel (tag_source = prevzatý kód, Z72), a cenou
+    z času výdaja (Z74). Token adaptéra ERP vidí iba výdaje svojho systému ERP (K12)."""
+    p = {"after": after_id}
+    where = ["m.kind = 'issue'", "m.id > %(after)s"] + _filters(
+        p, si__erp_system_id=erp_scope(who, erp_system_id), si__warehouse_id=warehouse_id,
+        p__code=scanned_code(project) if project is not None else None)
+    with request.app.state.db.connect() as c:
+        rows, nxt = page(c, ISSUE_LINES, f"{ISSUE_LINES_FROM} WHERE {' AND '.join(where)}", p,
+                         order="m.id", last="movement_id", limit=limit)
+    return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
 # ------------------------------------------------------------------ zásielky
