@@ -9,6 +9,7 @@ Do logov ide iba prvých 8 znakov tokenu.
 """
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import urllib.parse
@@ -345,6 +346,11 @@ def _take_attempt(db, login, device_id, subject=None):
     return None
 
 
+def _app_agent(request):
+    """Verzia aplikácie z User-Agent (napr. Stowmesh/0.1.0+9) — skrátená, do logu cez %r."""
+    return (request.headers.get("user-agent") or "-")[:100]
+
+
 @router.post("/login", summary="Prihlásenie človeka na zariadení (token zariadenia + login a PIN)")
 def login(body: LoginRequest, request: Request, who: Principal = Depends(principal)):
     if who.user_id is not None:
@@ -401,6 +407,10 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
         c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
                   {"m": minutes, "id": tid})
         roles = sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
+        agent = _app_agent(request)
+        insert(c, "event_log", dict(event_type="login", user_id=u.id, device_id=who.device_id, session_id=sid,
+                                    payload=json.dumps({"app": agent})), returning=False)
+    log.info("prihlásenie: login=%r zariadenie=%s aplikácia=%r", u.login, who.device_id, agent)
     return {"token": token, "session_id": sid, "expires_in_hours": hours, "idle_minutes": idle,   # U17: pre aplikáciu
             "user": {"id": u.id, "login": u.login, "display_name": u.display_name, "lang": u.lang}, "roles": roles}
 
@@ -431,6 +441,8 @@ def me(request: Request, who: Principal = Depends(principal)):
                     f"SELECT COUNT(*) FROM {S}.erp_system e WHERE {LOCAL_DOCS}"):
                 out["commands"].remove("receive_free")
         out["user"] = dict(u)
+    log.info("aplikácia: zariadenie=%s používateľ=%s aplikácia=%r", who.device_id, who.user_id or "-",
+             _app_agent(request))
     return out
 
 

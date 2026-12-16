@@ -1,4 +1,5 @@
 """HTTP API (stowmesh/api): prihlásenie, roly, príkazy cez HTTP, opakovanie kroku, preklad chýb, preťaženie."""
+import json
 import threading
 import time
 import urllib.parse
@@ -85,6 +86,24 @@ def test_tokens_and_login(api):
     me = api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()
     assert me["user"]["login"] == "jano" and me["device_id"] == api.w.device
     assert "pick" in me["commands"] and "create_outbound_order" not in me["commands"]
+
+
+def test_login_records_app_version(api, caplog):
+    """Prihlásenie zapíše verziu aplikácie (User-Agent) do event_log aj do logu; otvorenie aplikácie (/me) do logu."""
+    caplog.set_level("INFO", logger="stowmesh.api")
+    ua = {"Authorization": f"Bearer {api.rf1}", "User-Agent": "Stowmesh/0.1.0+9"}
+    r = api.client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"}, headers=ua)
+    assert r.status_code == 200, r.text
+    sid = r.json()["session_id"]
+    with api.w.db.connect() as c:
+        row = c.one(f"SELECT user_id, device_id, payload FROM {S}.event_log "
+                    "WHERE event_type = 'login' AND session_id = %(s)s", {"s": sid})
+    assert row.device_id == api.w.device and json.loads(row.payload) == {"app": "Stowmesh/0.1.0+9"}
+    assert "prihlásenie: login='jano'" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
+    caplog.clear()
+    api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['token']}",
+                                           "User-Agent": "Stowmesh/0.1.0+9"})
+    assert "aplikácia: zariadenie=" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
 
 
 def test_receipt_flow_over_http(api):
