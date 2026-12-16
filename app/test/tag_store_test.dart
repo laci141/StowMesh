@@ -30,7 +30,7 @@ Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester) async {
 void main() {
   testWidgets('place once, then a series of taken-over tags; each scan moves the whole tag', (tester) async {
     final (server, hub) = await openTagStore(tester);
-    expect(prompt(tester), 'Naskenuj miesto, kam nálepky ukladáš');
+    expect(prompt(tester), 'Naskenuj miesto, kam tovar presúvaš');
 
     await scan(tester, hub, '1127D1LD');                                  // a tag before the place
     expect(message(tester), 'Nálepka 1127D1LD: najprv naskenuj miesto');
