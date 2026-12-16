@@ -5,6 +5,11 @@ parametrov %(meno)s, takže ten istý text príkazu funguje na PostgreSQL aj SQL
 líšia (zámok, vrátenie id, čas), sú obe verzie napísané v kóde vedľa seba. Na SQL Serveri sa príkaz s parametrami
 obalí do sp_executesql (skutočné parametre namiesto hodnôt vložených do textu — jeden plán pre všetky hodnoty).
 
+MariaDB (PyMySQL, rovnaký zápis parametrov): schéma je tam databáza, preto sa „stowmesh.“ v texte príkazu nahradí
+menom databázy, ku ktorej je spojenie (na hostingu ho určuje poskytovateľ). Čas sa ukladá v UTC (relácia má
+time_zone +00:00): parameter s časovým pásmom sa prevedie na UTC, čas z výsledku dostane tzinfo UTC — ako na PG
+a SQL Serveri. Relácia beží v READ COMMITTED (ako PG a SQL Server s READ_COMMITTED_SNAPSHOT).
+
 STOWMESH_SQL_LOG=1 vypíše každý príkaz aj s parametrami na stderr (logger „stowmesh.sql“).
 
 Spojenia sa neotvárajú pre každú transakciu nanovo: Database drží zásobník otvorených spojení (pool), connect()
@@ -25,9 +30,11 @@ import psycopg2
 import psycopg2.extensions
 import psycopg2.extras
 import pymssql
+import pymysql
+import pymysql.err
 from pymssql import _mssql
 
-PG, MS = "postgresql", "mssql"
+PG, MS, MY = "postgresql", "mssql", "mariadb"
 
 log = logging.getLogger("stowmesh.sql")
 if os.environ.get("STOWMESH_SQL_LOG"):
@@ -55,42 +62,52 @@ class Overloaded(Exception):
     """Všetky spojenia zásobníka boli obsadené dlhšie, ako dovoľuje pool_timeout."""
 
 
-_INTEGRITY = (psycopg2.IntegrityError, pymssql.IntegrityError)
-_DRIVER_ERRORS = (psycopg2.Error, pymssql.Error)
+_INTEGRITY = (psycopg2.IntegrityError, pymssql.IntegrityError, pymysql.err.IntegrityError)
+_DRIVER_ERRORS = (psycopg2.Error, pymssql.Error, pymysql.err.MySQLError)
+# MariaDB: porušený CHECK (4025) PyMySQL nehlási ako IntegrityError — na PG a SQL Serveri je to porušené obmedzenie
+_MY_INTEGRITY = (4025, 3819)
+
+
+def _codes(err):
+    """(kód PG, číslo chyby SQL Servera, číslo chyby MariaDB) — vyplnený je len ten z databázy, ktorá chybu hlásila."""
+    o = getattr(err, "orig", None)
+    args = getattr(o, "args", ())
+    num = args[0] if args and isinstance(args[0], int) else None
+    if isinstance(o, pymysql.err.MySQLError):
+        return None, None, num
+    return getattr(o, "pgcode", None), num, None
 
 
 def is_retryable(err):
     """Z14 (N16): deadlock, chyba serializácie a porušenie unikátnosti (súbežné založenie riadku) —
     celá transakcia sa zopakuje v novej transakcii (PostgreSQL po chybe zruší celú transakciu, SQL Server iba príkaz)."""
-    o = getattr(err, "orig", None)
-    code = getattr(o, "pgcode", None)
-    if code is not None:
-        return code in ("40P01", "40001", "23505")
-    args = getattr(o, "args", ())
-    return bool(args) and args[0] in (1205, 3960, 2601, 2627)    # 3960 = konflikt pri SNAPSHOT (ako PG 40001)
-
-
-def _codes(err):
-    o = getattr(err, "orig", None)
-    args = getattr(o, "args", ())
-    return getattr(o, "pgcode", None), (args[0] if args and isinstance(args[0], int) else None)
+    pg, ms, my = _codes(err)
+    if pg is not None:
+        return pg in ("40P01", "40001", "23505")
+    if my is not None:
+        return my in (1213, 1020, 1062)         # 1020 = riadok sa zmenil od prečítania (ako PG 40001)
+    return ms in (1205, 3960, 2601, 2627)       # 3960 = konflikt pri SNAPSHOT (ako PG 40001)
 
 
 def is_unique_violation(err):
-    pg, ms = _codes(err)
-    return pg == "23505" or ms in (2601, 2627)
+    pg, ms, my = _codes(err)
+    return pg == "23505" or ms in (2601, 2627) or my == 1062
 
 
 # SQL Server: CHECK/cudzí kľúč, NULL, príliš dlhý text, pretečenie a prevod čísla či dátumu
 _MS_DATA = (547, 515, 2628, 8152, 8115, 220, 232, 8114, 245, 241, 242, 517)
+# MariaDB: NULL, príliš dlhý text, mimo rozsahu, zlá hodnota či dátum, orezané údaje, CHECK, cudzí kľúč, delenie nulou
+_MY_DATA = (1048, 1406, 1264, 1690, 1366, 1292, 1265, 1411, 4025, 3819, 1451, 1452, 1216, 1217, 1365)
 
 
 def is_data_error(err):
     """Trvalá chyba údajov (porušené obmedzenie, zlý typ, príliš dlhá hodnota) — opakovanie nepomôže.
     Porušenie unikátnosti sem nepatrí: môže byť súbeh (is_retryable)."""
-    pg, ms = _codes(err)
+    pg, ms, my = _codes(err)
     if pg is not None:
         return pg[:2] in ("22", "23") and pg != "23505"
+    if my is not None:
+        return my in _MY_DATA
     return ms in _MS_DATA
 
 
@@ -159,6 +176,54 @@ def _quote(v):
     return _mssql.quote_simple_value(v).decode()
 
 
+# relácia MariaDB: čas v UTC, prísne typy (chyba namiesto orezania), "x" = meno ako na PG a SQL Serveri, || = spojenie
+# textu ako na PG, READ COMMITTED ako PG a SQL Server s READ_COMMITTED_SNAPSHOT
+MY_SESSION = ("SET time_zone = '+00:00', sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ZERO_DATE,"
+              "NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', tx_isolation = 'READ-COMMITTED'")
+_MY_SCHEMA = re.compile(r"\bstowmesh\.")
+_UTC = datetime.timezone.utc
+
+
+def _my_param(v):
+    """PyMySQL zapíše čas bez ohľadu na tzinfo (ako miestny čas) — prevedie sa na UTC; čas bez tzinfo = UTC."""
+    if isinstance(v, datetime.datetime) and v.tzinfo is not None:
+        return v.astimezone(_UTC).replace(tzinfo=None)
+    if isinstance(v, uuid.UUID):
+        return str(v)
+    return v
+
+
+def _my_value(v):
+    return v.replace(tzinfo=_UTC) if type(v) is datetime.datetime else v
+
+
+def _my_text(sql, schema):
+    return sql if schema == "stowmesh" else _MY_SCHEMA.sub(f"`{schema}`.", sql)
+
+
+def my_statements(text):
+    """Skript pre MariaDB po príkazoch: príkaz končí oddeľovačom na konci riadku (predvolene „;“), riadok
+    DELIMITER xx oddeľovač zmení (telá triggerov) — rovnaký zápis ako pre klienta mariadb."""
+    def code(lines):
+        return any(x.strip() and not x.strip().startswith("--") for x in lines)
+
+    out, cur, delim = [], [], ";"
+    for line in text.splitlines():
+        s = line.strip()
+        if not code(cur) and s.upper().startswith("DELIMITER "):
+            delim = s.split(None, 1)[1]
+            cur = []
+            continue
+        cur.append(line)
+        if s.endswith(delim) and not s.startswith("--"):
+            if code(cur):
+                out.append("\n".join(cur).rstrip()[:-len(delim)].strip())
+            cur = []
+    if code(cur):
+        out.append("\n".join(cur).strip())
+    return out
+
+
 class Row(dict):
     """Riadok výsledku: r["qty"] aj r.qty."""
 
@@ -174,9 +239,10 @@ class Row(dict):
 class Conn:
     """Jedno spojenie. execute/all/one/scalar posielajú text príkazu bez zmeny (SQL Server: v sp_executesql)."""
 
-    def __init__(self, raw, dialect):
+    def __init__(self, raw, dialect, schema="stowmesh"):
         self.raw = raw
         self.dialect = dialect
+        self.schema = schema        # MariaDB: databáza, v ktorej sú tabuľky „stowmesh.“
         self.discarded = False
 
     def discard(self):
@@ -193,6 +259,10 @@ class Conn:
         try:
             if self.dialect == MS and isinstance(params, dict) and params:
                 sql, params = _ms_parameterized(sql, params)
+            elif self.dialect == MY:
+                sql = _my_text(sql, self.schema)
+                if isinstance(params, dict):
+                    params = {k: _my_param(v) for k, v in params.items()}
             if params is None:
                 # pymssql berie params=None ako jeden parameter s hodnotou NULL: '%d' v texte by prepísal na NULL
                 cur.execute(sql)
@@ -202,9 +272,17 @@ class Conn:
         except _INTEGRITY as e:
             raise IntegrityError(e) from e
         except _DRIVER_ERRORS as e:
+            if self.dialect == MY and _codes(DatabaseError(e))[2] in _MY_INTEGRITY:
+                raise IntegrityError(e) from e
             raise DatabaseError(e) from e
         finally:
             _close_quietly(cur)
+
+    def _rows(self, cur):
+        rows = cur.fetchall()
+        if self.dialect == MY:
+            rows = [tuple(_my_value(v) for v in r) for r in rows]
+        return rows
 
     def execute(self, sql, params=None):
         """Príkaz bez výsledku; vráti počet zasiahnutých riadkov."""
@@ -217,7 +295,7 @@ class Conn:
     def all(self, sql, params=None):
         def fetch(cur):
             names = [d[0] for d in cur.description]
-            return [Row(zip(names, r)) for r in cur.fetchall()]
+            return [Row(zip(names, r)) for r in self._rows(cur)]
         return self._run(sql, params, fetch)
 
     def one(self, sql, params=None):
@@ -227,17 +305,21 @@ class Conn:
     def scalar(self, sql, params=None):
         """Prvý stĺpec prvého riadku (prípadné ďalšie riadky sa dočítajú, aby spojenie ostalo čisté)."""
         def fetch(cur):
-            rows = cur.fetchall()
+            rows = self._rows(cur)
             return rows[0][0] if rows else None
         return self._run(sql, params, fetch)
 
     def column(self, sql, params=None):
-        return self._run(sql, params, lambda cur: [r[0] for r in cur.fetchall()])
+        return self._run(sql, params, lambda cur: [r[0] for r in self._rows(cur)])
 
     def script(self, text):
-        """Viac príkazov naraz (inštalácia schémy). SQL Server: dávky oddelené riadkom GO."""
+        """Viac príkazov naraz (inštalácia schémy). SQL Server: dávky oddelené riadkom GO; MariaDB: my_statements."""
         if self.dialect == PG:
             self.execute(text)
+            return
+        if self.dialect == MY:
+            for stmt in my_statements(text):
+                self.execute(stmt)
             return
         batch = []
         for line in text.splitlines():
@@ -274,7 +356,7 @@ class Database:
 
     def __init__(self, dialect, *, host, port, user, password, dbname, pool_size=20, pool_timeout=5.0,
                  idle_check=30.0):
-        if dialect not in (PG, MS):
+        if dialect not in (PG, MS, MY):
             raise ValueError(dialect)
         self.dialect = dialect
         self.params = dict(host=host, port=int(port), user=user, password=password, dbname=dbname)
@@ -299,6 +381,10 @@ class Database:
             psycopg2.extras.register_default_json(raw, loads=str)
             psycopg2.extras.register_default_jsonb(raw, loads=str)
             return raw
+        if self.dialect == MY:
+            return pymysql.connect(host=p["host"], port=p["port"], user=p["user"], password=p["password"],
+                                   database=p["dbname"], autocommit=autocommit, charset="utf8mb4",
+                                   init_command=MY_SESSION)
         return pymssql.connect(server=p["host"], port=str(p["port"]), user=p["user"], password=p["password"],
                                database=p["dbname"], autocommit=autocommit)
 
@@ -353,7 +439,7 @@ class Database:
             raw.rollback()
         except Exception:  # noqa: BLE001
             return False
-        return not (self.dialect == PG and raw.closed)
+        return not ((self.dialect == PG and raw.closed) or (self.dialect == MY and not raw.open))
 
     def _release(self, raw, broken):
         with self._cond:
@@ -382,12 +468,12 @@ class Database:
         if autocommit:
             raw = self.raw_connect(autocommit=True)
             try:
-                yield Conn(raw, self.dialect)
+                yield Conn(raw, self.dialect, self.params["dbname"])
             finally:
                 raw.close()
             return
         raw = self._acquire()
-        conn = Conn(raw, self.dialect)
+        conn = Conn(raw, self.dialect, self.params["dbname"])
         try:
             yield conn
         finally:
@@ -401,11 +487,15 @@ class Database:
         a pymssql už má otvorenú transakciu: nastaví sa, prázdna transakcia sa potvrdí (ďalšia začne v SNAPSHOT)
         a spojenie sa potom nevráti do zásobníka."""
         raw = self._acquire()
-        conn = Conn(raw, self.dialect)
+        conn = Conn(raw, self.dialect, self.params["dbname"])
         try:
             if snapshot:
                 if self.dialect == PG:
                     conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                elif self.dialect == MY:
+                    # úroveň iba pre nasledujúcu transakciu; tá hneď začne s jedným stavom databázy
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                    conn.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT")
                 else:
                     conn.discard()
                     conn.execute("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")

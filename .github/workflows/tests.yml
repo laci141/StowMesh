@@ -1,4 +1,5 @@
-# Celá sada testov na PostgreSQL 17 aj SQL Serveri 2022 (Linux) + umelý sklad zo seedu cez doménu.
+# Celá sada testov na PostgreSQL 17 aj SQL Serveri 2022 (Linux) + umelý sklad zo seedu cez doménu;
+# MariaDB 10.11 zatiaľ pre testy ovládača (tests/test_db_mariadb.py).
 # Seed umelého skladu = číslo behu; neúspešný beh sa zopakuje lokálne:
 #   python tools/synth.py domain --size tiny --seed <číslo behu>
 name: tests
@@ -37,11 +38,20 @@ jobs:
         options: >-
           --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Stowmesh_Test_2026 -Q 'SELECT 1' || exit 1"
           --health-interval 3s --health-retries 40
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: stowmesh
+        ports: ["53306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 2s --health-retries 30
     env:
       STOWMESH_PG_HOST: 127.0.0.1
       STOWMESH_PG_PORT: "55432"
       STOWMESH_MSSQL_HOST: 127.0.0.1
       STOWMESH_MSSQL_PORT: "51433"
+      STOWMESH_MARIADB_HOST: 127.0.0.1
+      STOWMESH_MARIADB_PORT: "53306"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4

@@ -1,5 +1,6 @@
 psycopg2-binary==2.9.13
 pymssql==2.4.6
+PyMySQL==1.1.1
 fastapi==0.165.1
 uvicorn==0.55.0
 pytest==9.2.0
