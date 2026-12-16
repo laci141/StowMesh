@@ -334,3 +334,48 @@ def test_movements(st, out):
                          "A-03" in (m["from_location_code"], m["to_location_code"]) for m in at_a3)
     assert [m["kind"] for m in rd.rows("/v1/movements", item_id=w.x, kind="pick")] == ["pick"]
     assert rd.get("/v1/movements").json()["error"] == "invalid_request"
+
+
+# ------------------------------------------------------------------ papierový test Petra 16.12. (Z6)
+
+def test_paper_test_findings(st):
+    """Zoznam výdajok menuje zákazníka; jazda a miesto spojenia iba v sklade, ktorý jazdy skladá; prepočet po
+    „Nenašiel som“ povie prečo a pri ktorej výdajke."""
+    from stowmesh.core import set_status
+    from stowmesh.domain import _allowed
+    from stowmesh.pickrules import uses_runs
+    rd, _ = st
+    w = rd.w
+    with w.db.connect() as c:
+        assert not uses_runs(c)
+    commands = rd.get("/v1/auth/me").json()["commands"]
+    assert "pick" in commands and "take_next_run" not in commands and "merge_order" not in commands
+    w.set("pick_assign", "push")
+    try:
+        assert "take_next_run" in rd.get("/v1/auth/me").json()["commands"]
+    finally:
+        w.set("pick_assign", "pull")
+
+    o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="OBJ-Z6", erp_doc_no="OBJ-Z6",
+             lines=[("1", "X100", 1)], customer_ref="C-77", ship_to={"name": " Autoservis Novák s.r.o. "})
+    plain = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="OBJ-Z6B",
+                 erp_doc_no="OBJ-Z6B", lines=[("1", "X100", 1)], customer_ref="C-88")
+    for x in (o, plain):
+        w.do("allocate", order_id=x["order_id"])
+        w.do("release", order_id=x["order_id"])
+    by_id = {x["order_id"]: x for x in rd.rows("/v1/work/pick/orders")}
+    assert by_id[o["order_id"]]["customer"] == "Autoservis Novák s.r.o."
+    assert by_id[plain["order_id"]]["customer"] == "C-88"                  # bez mena v adrese: odkaz ERP
+
+    (row,) = rd.rows("/v1/work/pick", order_id=o["order_id"])
+    with w.db.begin() as c:                      # celé kolo z test_work_count by prepočet artikla prevzalo
+        c.allowed = _allowed(w.db, c)
+        for cl in c.all(f"SELECT id, status FROM {S}.count_location WHERE location_id = %(l)s "
+                        "AND status IN ('pending', 'counting')", {"l": row["location_id"]}):
+            set_status(c, w.boss_ctx, "count_location", cl.id, cl.status, "cancelled", "koniec testu")
+    w.do("pick_short", task_id=row["task_id"], location_id=row["location_id"])
+    (cnt,) = [r for r in rd.rows("/v1/work/count") if r["count_kind"] == "recount" and r["item_id"] == w.x
+              and r["location_id"] == row["location_id"]]
+    why = cnt["why"]
+    assert (why["reason"], why["erp_doc_no"], why["customer"]) == ("not_found", "OBJ-Z6", "Autoservis Novák s.r.o.")
+    assert why["by"] and why["at"]

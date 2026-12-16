@@ -463,6 +463,7 @@ def logout(request: Request, who: Principal = Depends(principal)):
 
 @router.get("/me", summary="Kto som a ktoré príkazy smiem volať")
 def me(request: Request, who: Principal = Depends(principal)):
+    from ..pickrules import uses_runs
     from .commands import allowed_commands
     out = {"device_id": who.device_id, "user_id": who.user_id, "session_id": who.session_id,
            "erp_system_id": who.erp_system_id,
@@ -475,6 +476,10 @@ def me(request: Request, who: Principal = Depends(principal)):
             if "receive_free" in out["commands"] and not c.scalar(
                     f"SELECT COUNT(*) FROM {S}.erp_system e WHERE {LOCAL_DOCS}"):
                 out["commands"].remove("receive_free")
+            # jazda a miesto spojenia majú zmysel iba v sklade, ktorý jazdy naozaj skladá; inak je jazda len iný
+            # pohľad na tú istú výdajku a dlaždice mätú (papierový test 16.12.: „jazda je len iný spôsob vychystávania“)
+            if not uses_runs(c):
+                out["commands"] = [x for x in out["commands"] if x not in ("take_next_run", "merge_order")]
         out["user"] = dict(u)
     log.info("aplikácia: zariadenie=%s používateľ=%s aplikácia=%r", who.device_id, who.user_id or "-",
              _app_agent(request))

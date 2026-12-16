@@ -78,7 +78,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
     expect(server.refused, 1);
-    expect(message(tester), 'Na naskenovanom mieste systém tento artikel neeviduje');
+    expect(message(tester), 'Na A-01-03 BRZ-100 podľa evidencie nie je. Naskenuj A-01-02.');
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
 
     await scan(tester, hub, 'A-01-02');

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
 import '../scan.dart';
@@ -6,9 +7,9 @@ import '../session.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
 import '../update.dart';
+import '../version.dart';
 import '../widgets/language_button.dart';
 import '../widgets/scan_bar.dart';
-import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 import 'count.dart';
 import 'issue.dart';
@@ -40,7 +41,18 @@ class _Entry {
 Future<int> _rows(Session s, String path, [Map<String, Object?>? query]) async =>
     ((await s.api!.get(path, token: s.token, query: query))['rows'] as List).length;
 
+// the most frequent work first (paper test 16.12.); a run and the merge place come only where the warehouse builds runs
+// (the server leaves their commands out of /me otherwise)
 final _entries = [
+  _Entry(
+    'menu.pick',
+    StowActivity.pick,
+    Icons.shopping_basket_outlined,
+    'pick',
+    (_) => const PickListScreen(),
+    (s) => _rows(s, '/v1/work/pick/orders'),
+    'pick.docs',
+  ),
   _Entry(
     'menu.run',
     StowActivity.pick,
@@ -58,15 +70,6 @@ final _entries = [
     (_) => const MergeScreen(),
     (s) => _rows(s, '/v1/work/merge'),
     'home.merge',
-  ),
-  _Entry(
-    'menu.pick',
-    StowActivity.pick,
-    Icons.shopping_basket_outlined,
-    'pick',
-    (_) => const PickListScreen(),
-    (s) => _rows(s, '/v1/work/pick/orders'),
-    'pick.docs',
   ),
   _Entry(
     'menu.putaway',
@@ -267,33 +270,80 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     );
   }
 
-  /// Dark band: who is logged in, how much work waits, log out.
+  /// One thin dark line (paper test 16.12.: the big greeting took half the screen and the picker does not need it):
+  /// the version of the app, who is logged in after a tap, language, log out. The tiles show the waiting work.
   Widget _header(BuildContext context) {
     final app = App.of(context);
     final t = app.t;
     final s = app.session;
-    final total = _waiting.values.fold(0, (a, b) => a + b);
-    return BrandHeader(
-      over: t('home.hello_short'),
-      title: s.user?.displayName ?? '',
-      titleKey: const Key('home.name'),
-      under: total > 0 ? BrandPill(t('home.waiting', {'n': '$total'}), key: const Key('home.waiting')) : null,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const LanguageButton(),
-          const SizedBox(width: 4),
-          IconButton(
-            key: const Key('home.logout'),
-            tooltip: t('home.logout'),
-            style: IconButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.5), width: 2),
+    const white = Colors.white;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Container(
+        color: const Color(0xFF0B0F0D),
+        padding: EdgeInsets.fromLTRB(4, MediaQuery.paddingOf(context).top, 8, 0),
+        child: IconTheme.merge(
+          data: const IconThemeData(color: white),
+          child: Row(children: [
+            Expanded(
+              child: InkWell(
+                key: const Key('home.who'),
+                onTap: () => _who(context),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: StowSizes.touchMin),
+                  child: Row(children: [
+                    const SizedBox(width: 8),
+                    const Icon(Icons.account_circle, size: 26),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(t('home.version', {'version': appVersion}),
+                          key: const Key('home.version'),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 14, color: white.withValues(alpha: 0.75))),
+                    ),
+                  ]),
+                ),
+              ),
             ),
-            icon: const Icon(Icons.logout),
-            onPressed: s.logout,
-          ),
-        ],
+            const LanguageButton(),
+            const SizedBox(width: 4),
+            IconButton(
+              key: const Key('home.logout'),
+              tooltip: t('home.logout'),
+              style: IconButton.styleFrom(
+                foregroundColor: white,
+                side: BorderSide(color: white.withValues(alpha: 0.5), width: 2),
+              ),
+              icon: const Icon(Icons.logout),
+              onPressed: s.logout,
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Who is logged in and which build runs — after a tap on the line.
+  Future<void> _who(BuildContext context) {
+    final app = App.of(context);
+    final t = app.t;
+    final u = app.session.user;
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t('home.who'), style: TextStyle(fontSize: 15, color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+            Text(u?.displayName ?? '', key: const Key('home.name'),
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 16),
+            Text(appCommit.isEmpty
+                ? t('home.version', {'version': appVersion})
+                : '${t('home.version', {'version': appVersion})} · $appCommit'),
+          ]),
+        ),
       ),
     );
   }

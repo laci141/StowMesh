@@ -88,7 +88,7 @@ void main() {
     expect(find.text('12345 nie je štítok balíka (18 číslic)'), findsOneWidget);
     await scan(tester, hub, '000000000000000123');
     expect(server.sent('open_parcel').single['order_id'], 3);
-    expect(find.text('000000000000000123'), findsOneWidget);
+    expect(find.text('Balík …00000123', findRichText: true), findsOneWidget);
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
 
     await scan(tester, hub, 'a-01-02', ScanSource.camera);

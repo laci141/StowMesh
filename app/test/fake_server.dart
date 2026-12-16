@@ -926,7 +926,7 @@ class FakeServer {
           final differ = counted.where((e) => num.parse('${e['qty_counted']}') != exp(e)).toList();
           final unchecked = differ.where((e) => !countChecks.containsKey(key(e))).toList();
           if (unchecked.isNotEmpty) {
-            return _refuse('count_check', 'Nesedí počet: ${unchecked.length}', {'items': [for (final e in unchecked) item(e)]});
+            return _refuse('count_check', 'Počet nesedí so stavom: ${[for (final e in unchecked) item(e)['sku']].join(', ')} — spočítaj ešte raz', {'items': [for (final e in unchecked) item(e)]});
           }
           uncertain = [
             for (final e in differ)

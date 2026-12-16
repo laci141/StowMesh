@@ -357,7 +357,7 @@ void main() {
       await key(tester, LogicalKeyboardKey.enter);
       expect(server.sent('pick_short'), isEmpty, reason: 'Enter wrote "not found"');
       expect(find.byKey(const Key('ask.yes')), findsOneWidget);
-      expect(find.text('Tu Enter neplatí — ťukni Áno alebo Nie'), findsOneWidget);
+      expect(find.text('Enter tu neodpovedá — ťukni na jedno z dvoch tlačidiel'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.escape); // ESC is "no"
       expect(find.byKey(const Key('ask.yes')), findsNothing);
       await tester.tap(find.byKey(const Key('pick.close_parcel_now')));

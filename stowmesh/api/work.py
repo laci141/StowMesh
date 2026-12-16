@@ -6,9 +6,11 @@ stavu: zásoba na príjmových lokáciách a otvorené kolá inventúry. Poradie
 na koniec, potom priorita a termín, nakoniec trasa skladom (walk_seq). Prázdne hodnoty idú vždy na koniec
 (na PG aj MSSQL).
 """
+import json
+
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..core import S, setting
+from ..core import S, in_list, setting
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, TOP, out, row_out
@@ -87,6 +89,21 @@ SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
     return out
 
 
+def _customers(c, order_ids):
+    """Komu výdajka ide, ako to skladník pozná (papierový test 16.12.: číslo dokladu mu nič nepovie): meno z adresy dodania
+    od ERP, inak odkaz na zákazníka. Sklad zákazníkov neeviduje — iba to, čo poslal adaptér ERP."""
+    out = {}
+    ids = sorted(order_ids)
+    for k in range(0, len(ids), 500):
+        p = {}
+        for r in c.all(f"SELECT id, customer_ref, ship_to FROM {S}.outbound_order "
+                       f"WHERE id IN ({in_list('o', ids[k:k + 500], p)})", p):
+            ship = r.ship_to if isinstance(r.ship_to, dict) else json.loads(r.ship_to or "{}")
+            name = ship.get("name") if isinstance(ship, dict) else None
+            out[r.id] = (str(name).strip() if name else None) or r.customer_ref
+    return out
+
+
 @router.get("/pick/orders", summary="Čo vychystať po výdajkách: jedna výdajka = jeden riadok (miesta až v nej)")
 def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
                 limit: int = Query(200, ge=1, le=MAX)):
@@ -94,12 +111,14 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     /pick (moja rozrobená, potom priorita, termín, trasa); prvé miesto = kde výdajka začína."""
     with request.app.state.db.connect() as c:
         _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000)
+        customers = _customers(c, {r.order_id for r in rows})
     orders = {}
     for r in rows:
         o = orders.get(r.order_id)
         if o is None:
             o = orders[r.order_id] = {
-                "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "priority": r.priority, "due_at": out(r.due_at),
+                "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "customer": customers.get(r.order_id),
+                "priority": r.priority, "due_at": out(r.due_at),
                 "mine": r.picker_id == who.user_id, "first_place": r.place_code, "places": 0, "later": 0,
                 "units": {}}
         o["places"] += 1
@@ -241,7 +260,34 @@ SELECT {TOP[c.dialect]} cl.id AS count_location_id, cl.count_id, d.kind AS count
    {' '.join(where)}
  ORDER BY CASE WHEN cl.status = 'counting' AND cl.counted_by = %(me)s THEN 0 ELSE 1 END, {_last('d.planned_for')},
           {_last('l.walk_seq')}, l.code, cl.id {LIMIT[c.dialect]}""", p)
-    return {"rows": [{**row_out(r), "uncertain": bool(r.uncertain)} for r in rows]}
+        why = {r.count_location_id: _why(c, r) for r in rows if r.scope == "item" and r.count_kind == "recount"}
+    return {"rows": [{**row_out(r), "uncertain": bool(r.uncertain), "why": why.get(r.count_location_id)}
+                     for r in rows]}
+
+
+def _why(c, r):
+    """Prečo sa artikel prepočítava (papierový test 16.12.: prepočet bez dôvodu vyzerá ako iné miesto): otvorená kontrola
+    zásoby (Nenašiel som pri vychystávaní, nedopočítaná inventúra) — kto, kedy, pri ktorej výdajke."""
+    k = c.one(f"""SELECT {TOP[c.dialect]} k.reason, k.opened_at, u.display_name FROM {S}.stock_check k
+                    JOIN {S}.app_user u ON u.id = k.opened_by
+                   WHERE k.location_id = %(l)s AND k.item_id = %(i)s AND k.status = 'open'
+                   ORDER BY k.id DESC {LIMIT[c.dialect]}""", {"l": r.location_id, "i": r.item_id, "limit": 1})
+    if k is None:
+        return None
+    o = None
+    if k.reason == "not_found":
+        # „Nenašiel som“ rezerváciu zruší s dôvodom (nič nevychystané), inak ju uzavrie na vychystanom množstve
+        o = c.one(f"""SELECT {TOP[c.dialect]} o.erp_doc_no, o.id FROM {S}.allocation a
+                        JOIN {S}.stock s ON s.id = a.stock_id
+                        JOIN {S}.location_effective le ON le.id = s.location_id
+                        JOIN {S}.outbound_order o ON o.id = a.order_id
+                       WHERE le.effective_id = %(l)s AND a.item_id = %(i)s
+                         AND (a.status = 'done' OR a.status = 'cancelled' AND a.cancel_reason IN ('not_found', 'short'))
+                       ORDER BY CASE WHEN a.status = 'cancelled' THEN 0 ELSE 1 END, a.id DESC {LIMIT[c.dialect]}""",
+                  {"l": r.location_id, "i": r.item_id, "limit": 1})
+    return {"reason": k.reason, "by": k.display_name, "at": out(k.opened_at),
+            "erp_doc_no": o.erp_doc_no if o else None,
+            "customer": _customers(c, {o.id}).get(o.id) if o else None}
 
 
 @router.get("/count/{count_location_id}",

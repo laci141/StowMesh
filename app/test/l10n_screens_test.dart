@@ -13,7 +13,7 @@ const _all = ['take_next_run', 'merge_order', 'pick', 'pick_later', 'pick_short'
   'receive_return', 'create_return', 'cancel_return', 'lend', 'return_loan', 'lose_loan', 'issue_stock', 'receive_free',
   'create_location', 'create_locations', 'save_user'];
 
-const _tiles = ['menu.run', 'menu.merge', 'menu.pick', 'menu.putaway', 'menu.count', 'menu.receive', 'menu.returns',
+const _tiles = ['menu.pick', 'menu.run', 'menu.merge', 'menu.putaway', 'menu.count', 'menu.receive', 'menu.returns',
   'menu.loans', 'menu.receive_free', 'menu.issue', 'menu.shelf', 'menu.locations', 'menu.users'];
 
 /// Texts of every language fit the screens of a small reader (Zebra: 360 × 640): no overflow anywhere.
@@ -46,7 +46,7 @@ void main() {
       await session.login('jano', '1234');
       await tester.pumpAndSettle();
       check('home');
-      expect(find.text(T(lang.code)('home.hello_short')), findsOneWidget);
+      expect(find.byTooltip(T(lang.code)('home.logout')), findsOneWidget);
 
       for (final tile in _tiles) {
         final f = find.byKey(Key(tile));

@@ -37,7 +37,7 @@ void main() {
 
     // decided: finishing goes on by itself and stops at the total that does not match (5, the system has 3)
     expect(server.sent('finish_location'), hasLength(1));
-    expect(message(tester), startsWith('Nesedí počet: 1.'));
+    expect(message(tester), startsWith('Počet nesedí so stavom: '));
     expect(find.byKey(const Key('count.check.40')), findsOneWidget);
     expect(find.text('5 ks'), findsNothing);                                // blind: the first total is hidden
     await tap(tester, 'count.check.40');
@@ -64,7 +64,7 @@ void main() {
     await tap(tester, 'count.finish');
     await tap(tester, 'count.skip.TG0000000026');
     expect(server.sent('finish_location').single, containsPair('partial', true));
-    expect(message(tester), startsWith('Nesedí počet: 1.'));
+    expect(message(tester), startsWith('Počet nesedí so stavom: '));
     await tap(tester, 'count.check.40');
     await typeOnKeypad(tester, '6');                                        // 4, then 6, the system has 3
     await tap(tester, 'count.check_btn');

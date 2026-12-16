@@ -19,16 +19,33 @@ class CountRow {
         locationId = j['location_id'] as int,
         locationCode = '${j['location_code']}',
         sku = j['scope'] == 'item' ? j['sku'] as String? : null,
+        itemName = j['scope'] == 'item' ? j['item_name'] as String? : null,
         started = j['status'] == 'counting',
-        uncertain = j['uncertain'] == true;
+        uncertain = j['uncertain'] == true,
+        why = j['why'] as Map<String, dynamic>?;
 
   final int id;
   final int countId;
   final int locationId;
   final String locationCode;
   final String? sku; // only this item is counted
+  final String? itemName;
   final bool started;
   final bool uncertain; // Z81: counted twice differently by a colleague — someone else counts it
+  final Map<String, dynamic>? why; // why the item is counted again: reason, by whom, at which order
+
+  /// "After „Not found“ — J. Novák, order CV261216-P3 · Autodiely Horváth" (paper test 16.12.: a recount without a reason
+  /// looked like another place).
+  String? whyText(T t) {
+    final w = why;
+    if (w == null) return null;
+    final order = w['erp_doc_no'] == null
+        ? ''
+        : t('count.why_order', {'no': w['erp_doc_no']}) + (w['customer'] == null ? '' : ' · ${w['customer']}');
+    return t(w['reason'] == 'not_found' ? 'count.why_not_found' : 'count.why_incomplete',
+            {'by': w['by'] ?? ''}) +
+        (order.isEmpty ? '' : ', $order');
+  }
 }
 
 /// What to count: open counting rounds by place, in the walk order. Scanning a place opens it.
@@ -130,6 +147,19 @@ class _CountListScreenState extends State<CountListScreen> with ScanListener, Wo
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.warn)),
                     ]),
                 ]),
+                if (r.itemName != null && r.itemName!.isNotEmpty)
+                  Text(r.itemName!, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                if (r.whyText(t) case final why?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.info_outline, size: 18, color: muted),
+                      const SizedBox(width: 4),
+                      Expanded(
+                          child: Text(why,
+                              key: Key('count.why.${r.id}'), style: TextStyle(fontSize: 15, color: muted))),
+                    ]),
+                  ),
               ]),
             ),
         ],
@@ -418,12 +448,25 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     final place = row.locationCode;
     final unsure = [for (final i in (res['uncertain'] as List?) ?? const []) '${(i as Map)['sku']}'];
     final skipped = res['skipped'] as int? ?? 0;
-    Navigator.pop(context, switch (res['status']) {
+    final text = switch (res['status']) {
       'done' => t('count.finished', {'place': place}),
       _ when unsure.isNotEmpty => t('count.finished_uncertain', {'place': place, 'skus': unsure.join(', ')}),
       _ when skipped > 0 => t('count.finished_skipped', {'place': place, 'n': skipped}),
       _ => t('count.finished_incomplete', {'place': place}),
-    });
+    };
+    // what the count changed in the stock, item by item (paper test 16.12.: after the check count the difference was
+    // written without a word)
+    final sku = {for (final e in _entries ?? const <CountEntry>[]) e.itemId: e.sku};
+    final changed = [
+      for (final ch in (res['changes'] as List?) ?? const [])
+        if ((ch as Map)['expected'] != null)
+          t('count.changed', {
+            'sku': sku[ch['item_id']] ?? '${ch['item_id']}',
+            'from': formatQty('${ch['expected']}'),
+            'to': formatQty('${ch['counted']}'),
+          }),
+    ];
+    Navigator.pop(context, changed.isEmpty ? text : '$text\n${changed.join('\n')}');
   }
 
   @override
@@ -442,7 +485,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       await _load();
       if (!mounted) return;
       setState(() => _toCheck = items);
-      warn(t('count.check_q', {'n': items.length}));
+      // which items, not just how many (paper test 16.12.: "Nesedí počet: 1" — one what?)
+      warn(t('count.check_items', {'skus': [for (final i in items) '${i['sku'] ?? i['item_id']}'].join(', ')}));
     }
   }
 

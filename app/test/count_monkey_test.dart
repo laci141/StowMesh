@@ -352,7 +352,7 @@ class _Counter extends Operator {
     final text = banner ?? '';
     final told = has('work.retry') || text.contains(': $total') || text.contains('sa medzitým pohol') ||
         // Z81: a check count or "not found" (no total), or the next step of the check right after it
-        text.contains('kontrolný počet zadaný') || text.contains('nenašiel som') || text.startsWith('Nesedí počet') ||
+        text.contains('kontrolný počet zadaný') || text.contains('nenašiel som') || text.startsWith('Počet nesedí') ||
         text.startsWith('Nespočítané artikle');
     if (!told) violation = 'the server wrote an entry (total $total), the screen says "${banner ?? '-'}"';
   }
@@ -408,7 +408,7 @@ void main() {
         expect(e, isNull, reason: 'exception $e\n${run.report}');
         run.checkMove(before);
         expect(run.violation, isNull, reason: run.report);
-        final guided = RegExp(r'^(Nespočítané artikle|Nesedí počet):').hasMatch(server.lastRefusal ?? ''); // orange
+        final guided = RegExp(r'^(Nespočítané artikle|Počet nesedí so stavom):').hasMatch(server.lastRefusal ?? ''); // orange
         if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound && !guided) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');

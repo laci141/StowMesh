@@ -296,7 +296,9 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
                      {"l": eff.effective_id, "i": e.item_id}):
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,
                                          "result": "difference" if delta != 0 else "was_there"})
-    return {"location_id": cl.location_id, "item_id": e.item_id, "delta": delta, "held": held, "deferred": deferred}
+    # expected/counted: čítačka po uzavretí povie, čo sa zapísalo (papierový test 16.12.: po kontrolnom počte nevedel rozdiel)
+    return {"location_id": cl.location_id, "item_id": e.item_id, "delta": delta, "held": held, "deferred": deferred,
+            "expected": e.expected_qty, "counted": counted}
 
 
 def _verdict(e, check):
@@ -363,8 +365,10 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
                               "Zatiaľ preskočiť", data={"items": _items(c, todo)})
         todo = [(cl, e) for cl in live for e in valid[cl.id] if e.qty_counted != e.expected_qty and e.check_qty is None]
         if todo:
-            raise DomainError("count_check", f"Nesedí počet: {len(todo)} — spočítaj ešte raz",
-                              data={"items": _items(c, todo)})
+            items = _items(c, todo)                   # papierový test 16.12.: „Nesedí počet: 1“ nepovie, ktorý artikel
+            raise DomainError("count_check", "Počet nesedí so stavom: "
+                              f"{', '.join(str(i.get('sku') or i.get('item_id')) for i in items)} — spočítaj ešte raz",
+                              data={"items": items})
 
     verdict = {e.id: _verdict(e, check) for cl in live for e in valid[cl.id]}
     net, expected = {}, {}

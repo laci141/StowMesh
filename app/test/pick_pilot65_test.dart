@@ -80,6 +80,6 @@ void main() {
     await tester.tap(find.byKey(const Key('pick.order.3')));
     await tester.pumpAndSettle();
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
-    expect(find.text('000000000000000123'), findsWidgets);
+    expect(find.text('Balík …00000123', findRichText: true), findsWidgets);
   });
 }

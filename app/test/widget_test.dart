@@ -438,7 +438,11 @@ void main() {
     await tester.enterText(find.byKey(const Key('login.pin')), '1234');
     await tester.tap(find.byKey(const Key('login.button')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home.who')));
+    await tester.pumpAndSettle();
     expect(find.text('Ján'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('menu.pick')), findsOneWidget);
     expect(find.byKey(const Key('menu.count')), findsNothing); // no counter role
 
@@ -536,20 +540,20 @@ void main() {
 
     await session.login('jano', '1234');                                    // no language of their own yet
     await tester.pumpAndSettle();
-    expect(find.text(sk('home.hello_short')), findsOneWidget);
+    expect(find.byTooltip(sk('home.logout')), findsOneWidget);
     await choose('en');
     expect(server.userLang, 'en');                                          // the person's language, on the server
-    expect(find.text(en('home.hello_short')), findsOneWidget);
+    expect(find.byTooltip(en('home.logout')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('home.logout')));
     await tester.pumpAndSettle();
     expect(find.text(sk('login.title')), findsWidgets);                   // the device keeps its own
     await session.login('jano', '1234');
     await tester.pumpAndSettle();
-    expect(find.text(en('home.hello_short')), findsOneWidget);           // follows the person
+    expect(find.byTooltip(en('home.logout')), findsOneWidget);           // follows the person
 
     await choose('device');                                                 // back to the language of the device
     expect(server.userLang, isNull);
-    expect(find.text(sk('home.hello_short')), findsOneWidget);
+    expect(find.byTooltip(sk('home.logout')), findsOneWidget);
   });
 }

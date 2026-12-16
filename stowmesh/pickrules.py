@@ -282,6 +282,17 @@ def active(c, wh, at=None):
             if r.id is not None]
 
 
+def uses_runs(c):
+    """Skladá niektorý sklad jazdy z viac ako jednej výdajky alebo ich delí po zónach (cluster, batch, split_by),
+    uvoľňuje prácu priebežne alebo ju prideľuje vedúci? Inak je jazda iba iný pohľad na výdajku."""
+    for wh in c.column(f"SELECT id FROM {S}.warehouse"):
+        if setting(c, wh, "pick_release") != "manual" or setting(c, wh, "pick_assign") != "pull":
+            return True
+        if any(r["method"] != "discrete" or r["params"].get("split_by") for r in active(c, wh)):
+            return True
+    return False
+
+
 def rule_by_id(c, rule_id):
     if rule_id is None:
         return dict(DEFAULT)

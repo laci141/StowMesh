@@ -100,7 +100,7 @@ class _Run {
   bool has(String key) => find.byKey(Key(key)).evaluate().isNotEmpty;
   bool shows(String text) => find.textContaining(text).evaluate().isNotEmpty;
   bool get onOrder => find.byType(PickOrderScreen).evaluate().isNotEmpty;
-  bool get askedShort => shows('Miesto sa prepočíta');
+  bool get askedShort => shows('niekto miesto prepočíta');
   bool get askedClose => shows('Ďalšie kusy pôjdu do nového balíka');
 
   bool enabled(String key) {

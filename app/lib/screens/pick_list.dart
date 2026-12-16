@@ -66,10 +66,12 @@ class PickOrderRow {
     required this.later,
     required this.mine,
     required this.units,
+    this.customer,
   });
 
   final int orderId;
   final String docNo;
+  final String? customer; // whom it goes to (name from the ERP): the picker knows the order by it, not the number
   final String firstPlace;
   final int places;
   final int later;
@@ -79,6 +81,7 @@ class PickOrderRow {
   static PickOrderRow fromJson(Map<String, dynamic> j) => PickOrderRow(
         orderId: j['order_id'] as int,
         docNo: '${j['erp_doc_no'] ?? j['order_id']}',
+        customer: (j['customer'] as String?)?.trim().isEmpty ?? true ? null : (j['customer'] as String).trim(),
         firstPlace: '${j['first_place'] ?? ''}',
         places: j['places'] as int,
         later: j['later'] as int? ?? 0,
@@ -191,17 +194,23 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
       key: Key('pick.order.${r.orderId}'),
       onTap: () async {
         await Navigator.push(
-            context, stowRoute(context, (_) => PickOrderScreen(orderId: r.orderId, docNo: r.docNo)));
+            context,
+            stowRoute(context,
+                (_) => PickOrderScreen(orderId: r.orderId, docNo: r.docNo, customer: r.customer)));
         if (mounted) _load();
       },
       trailing: one == null ? null : QtyHero(one.$1, one.$2, size: 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // Wrap, not Row: the marks go to the next line in a long language (pl, uk) instead of off the card
         Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text(r.docNo, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          // paper test 16.12.: the number says nothing to the picker — the customer is big, the number small under it
+          Text(r.customer ?? r.docNo,
+              key: Key('pick.order_title.${r.orderId}'),
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
           if (r.mine) _mark(Icons.play_circle, t('pick.started'), c.done),
           if (r.later > 0) _mark(Icons.schedule, t('pick.later'), c.warn),
         ]),
+        if (r.customer != null) Text(r.docNo, style: monoStyle(context, 14, muted)),
         Wrap(crossAxisAlignment: WrapCrossAlignment.end, children: [
           Text('${t('pick.first_place')} ', style: TextStyle(fontSize: 14, color: muted)),
           Text(r.firstPlace, style: monoStyle(context, 18, c.locationText)),

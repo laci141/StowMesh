@@ -220,9 +220,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     ];
   }
 
-  /// Yes/no question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
-  /// [careful]: see [PadAnswer.careful].
-  Future<bool?> askYesNo(String text, {IconData icon = Icons.help, bool careful = false}) =>
+  /// Question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
+  /// [yes] / [no] name what each answer does (paper test 16.12.: a bare Yes/No to "is it not there?" says nothing);
+  /// [detail] = what follows, smaller under the question. [careful]: see [PadAnswer.careful].
+  Future<bool?> askYesNo(String text,
+          {IconData icon = Icons.help, bool careful = false, String? yes, String? no, String? detail}) =>
       showModalBottomSheet<bool>(
         context: context,
         isDismissible: false,
@@ -241,6 +243,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
                 ),
               );
           const half = StowSizes.gapSecondary / 2;
+          // a named answer is a few words: smaller letters, so it fits half the strip in two lines
+          const named = WidgetStatePropertyAll(TextStyle(fontSize: 18, height: 1.15, fontWeight: FontWeight.w800));
           return PadAnswer(careful: careful, child: SafeArea(
             top: false,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -250,7 +254,16 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: SingleChildScrollView(
-                    child: Text(text, textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.headlineSmall),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(text, textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.headlineSmall),
+                      if (detail != null) ...[
+                        const SizedBox(height: 8),
+                        Text(detail,
+                            key: const Key('ask.detail'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 17, height: 1.25, color: cs.onSurfaceVariant)),
+                      ],
+                    ]),
                   ),
                 ),
               ),
@@ -260,18 +273,18 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
                   zone(const Key('ask.no.zone'), const EdgeInsets.fromLTRB(20, 12, half, 20), () => Navigator.pop(ctx, false),
                       OutlinedButton.icon(
                         key: const Key('ask.no'),
-                        style: StowTheme.answerNo(cs),
+                        style: no == null ? StowTheme.answerNo(cs) : StowTheme.answerNo(cs).copyWith(textStyle: named),
                         onPressed: () => Navigator.pop(ctx, false),
-                        icon: const Icon(Icons.close),
-                        label: Text(t('ask.no').toUpperCase()),
+                        icon: Icon(no == null ? Icons.close : Icons.arrow_back),
+                        label: Text(no ?? t('ask.no').toUpperCase(), textAlign: TextAlign.center),
                       )),
                   zone(const Key('ask.yes.zone'), const EdgeInsets.fromLTRB(half, 12, 20, 20), () => PadAnswer.yes(inPanel),
                       FilledButton.icon(
                         key: const Key('ask.yes'),
-                        style: StowTheme.answerYes(),
+                        style: yes == null ? StowTheme.answerYes() : StowTheme.answerYes().copyWith(textStyle: named),
                         onPressed: () => PadAnswer.yes(inPanel),
                         icon: const Icon(Icons.check),
-                        label: Text(t('ask.yes').toUpperCase()),
+                        label: Text(yes ?? t('ask.yes').toUpperCase(), textAlign: TextAlign.center),
                       )),
                 ]),
               ),
