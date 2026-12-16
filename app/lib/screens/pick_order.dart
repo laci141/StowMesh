@@ -356,7 +356,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
     _putOff.add(row.taskId);
     final step = WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId});
+    // "Later" says nothing itself: a red refusal shown before it (e.g. of a pick tapped just before) stays, or the
+    // person never learns the pick did not count (gate seed 209409: confirm, then Later 50 ms after the refusal)
+    final shown = error;
     await _send(step);
+    if (mounted && shown != null && pending == null && error == null) setState(() => error = shown);
   }
 
   /// What happens after a successful step: questions from the server, then the next place.
