@@ -66,7 +66,7 @@ def num(v, places=None):
     return s.replace(",", "\u00a0").replace(".", ",")
 
 
-def money(totals):
+def amount(totals):
     return " · ".join(f"{num(v, 2)} {cur}" for cur, v in sorted(totals.items())) or "—"
 
 
@@ -80,7 +80,7 @@ def when(v, tz):
     return v.astimezone(tz).strftime("%d.%m.%Y %H:%M")
 
 
-env.filters.update(num=num, money=money, when=when)
+env.filters.update(num=num, amount=amount, when=when)
 env.globals.update(kinds=KINDS)
 
 

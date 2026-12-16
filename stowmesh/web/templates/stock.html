@@ -30,7 +30,7 @@
 {% else %}
     <p class="mb-3 text-sm text-text-mute">
         {{ total|num }} {{ 'artikel' if total == 1 else ('artikle' if total < 5 else 'artiklov') }}
-        {% if not below_min %} · hodnota spolu <span class="font-semibold text-text">{{ totals|money }}</span>{% endif %}
+        {% if not below_min %} · hodnota spolu <span class="font-semibold text-text">{{ totals|amount }}</span>{% endif %}
     </p>
     {% if total > rows|length %}{{ ui.notice('Zobrazených je prvých ' ~ rows|length ~ ' z ' ~ total ~ ' artiklov. Celý zoznam stiahnete cez CSV.') }}{% endif %}
     {% if cut %}{{ ui.notice('Výber je príliš veľký — súčty a CSV obsahujú iba prvých ' ~ total ~ ' artiklov. Zúžte výber skladom alebo kategóriou.') }}{% endif %}

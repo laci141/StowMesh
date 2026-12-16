@@ -113,7 +113,7 @@ void main() {
       expect(s.api, isNull);
     });
 
-    test('revoked device token: login and start go to the connect screen, never "wrong PIN" (Robert 16.12.)',
+    test('revoked device token: login and start go to the connect screen, never "wrong PIN" (pilot 16.12.)',
         () async {
       final server = FakeServer();
       final store = MemoryStore();
