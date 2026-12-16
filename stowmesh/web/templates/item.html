@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ item.sku }} · {{ app_name }}{% endblock %}
+{% block crumb %}Artikel {{ item.sku }}{% endblock %}
+{% block content %}
+{{ ui.header(item.sku ~ ' — ' ~ item.name, None, None, ('/web/search', 'Hľadať')) }}
+
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+    {% for label, value in [('Kategória', extra.category or '—'), ('Minimum', extra.min_qty|num ~ ' ' ~ item.uom if extra.min_qty is not none else '—'),
+                            ('Nákupná cena', (extra.purchase_price|num(2) ~ ' ' ~ extra.currency) if extra.purchase_price is not none else '—'),
+                            ('Čiarové kódy', item.barcodes|join(', ') or '—')] %}
+    <section class="card">
+        <div class="eyebrow">{{ label }}</div>
+        <div class="mt-1 text-base font-semibold text-text">{{ value }}</div>
+    </section>
+    {% endfor %}
+</div>
+
+<h2 class="mb-2 text-lg font-semibold text-text">Zásoba</h2>
+{% if not item.warehouses %}
+    {{ ui.empty('Artikel nemá zásobu.') }}
+{% else %}
+<div class="mb-4 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Sklad') }}{{ ui.th('Na sklade', True) }}{{ ui.th('Voľné', True) }}{{ ui.th('Rezervované', True) }}{{ ui.th('Blokované', True) }}{{ ui.th('Čaká na ERP', True) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for w in item.warehouses %}
+            <tr>
+                <td class="px-3 py-2">{{ whs[w.warehouse_id].code if w.warehouse_id in whs else w.warehouse_id }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ w.on_hand|num }} <span class="text-xs text-text-mute">{{ item.uom }}</span></td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ w.available|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ w.allocated|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ w.held|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ w.erp_pending|num }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+{% if stock %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Lokácia') }}{{ ui.th('Nálepka') }}{{ ui.th('Množstvo', True) }}{{ ui.th('Voľné', True) }}{{ ui.th('Blokované') }}{{ ui.th('Prijaté') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for s in stock %}
+            <tr class="hover:bg-surface">
+                <td class="px-3 py-2">{{ ui.place(s.place_code, None, s.place_id) }}</td>
+                <td class="px-3 py-2">{% if s.location_kind == 'tag' %}{{ ui.place(s.location_code, None, s.location_id) }}{% else %}—{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.qty|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.available|num }}</td>
+                <td class="px-3 py-2 text-xs {% if s.hold_code %}text-danger{% endif %}">{{ s.hold_code or ('čaká na ERP' if s.erp_pending else '—') }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ s.received_at|when(tz) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<div class="mb-2 mt-8 flex items-end justify-between gap-4">
+    <h2 class="text-lg font-semibold text-text">Posledné pohyby</h2>
+    {% if more %}<a href="/web/movements?item={{ item.sku|urlencode }}" class="text-sm text-primary hover:underline">Všetky pohyby</a>{% endif %}
+</div>
+{% if recent %}{{ ui.moves_table(recent, where, tz, False) }}{% else %}{{ ui.empty('Artikel zatiaľ nemá pohyby.') }}{% endif %}
+{% endblock %}

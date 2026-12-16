@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ title }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ title }}{% endblock %}
+{% block content %}
+{% if below_min %}
+{{ ui.header(title, 'Artikle s nastaveným minimom, ktorých voľná zásoba je pod ním. Doobjednať = minimum − voľné.', csv_url if total else None) }}
+{% else %}
+{{ ui.header(title, 'Zásoba po artikloch. Hodnota = na sklade × súčasná nákupná cena artikla.', csv_url if total else None) }}
+{% endif %}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, f.warehouse) }}
+    {% call ui.field('Kategória') %}
+    <select name="category" class="input">
+        <option value="">Všetky kategórie</option>
+        {% for c in cats %}<option value="{{ c }}" {% if f.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% if not below_min %}
+    <label class="flex h-10 items-center gap-2 text-sm text-text">
+        <input type="checkbox" name="zero" value="1" {% if f.zero %}checked{% endif %}> Aj artikle bez zásoby
+    </label>
+    {% endif %}
+    {{ ui.filter_submit() }}
+</form>
+
+{% if not total %}
+    {{ ui.empty('Žiadne artikle pod minimom.' if below_min else 'Žiadna zásoba pre tento výber.') }}
+{% else %}
+    <p class="mb-3 text-sm text-text-mute">
+        {{ total|num }} {{ 'artikel' if total == 1 else ('artikle' if total < 5 else 'artiklov') }}
+        {% if not below_min %} · hodnota spolu <span class="font-semibold text-text">{{ totals|money }}</span>{% endif %}
+    </p>
+    {% if total > rows|length %}{{ ui.notice('Zobrazených je prvých ' ~ rows|length ~ ' z ' ~ total ~ ' artiklov. Celý zoznam stiahnete cez CSV.') }}{% endif %}
+    {% if cut %}{{ ui.notice('Výber je príliš veľký — súčty a CSV obsahujú iba prvých ' ~ total ~ ' artiklov. Zúžte výber skladom alebo kategóriou.') }}{% endif %}
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>
+                    {{ ui.th('Kód') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}
+                    {{ ui.th('Na sklade', True) }}{{ ui.th('Voľné', True, 'Na sklade bez blokovaných, rezervovaných a nepotvrdených z ERP') }}
+                    {{ ui.th('Blokované', True) }}{{ ui.th('Minimum', True) }}
+                    {% if below_min %}{{ ui.th('Doobjednať', True) }}{% endif %}
+                    {{ ui.th('Cena', True) }}{{ ui.th('Hodnota', True) }}
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for r in rows %}
+                <tr class="hover:bg-surface align-top">
+                    <td class="px-3 py-2 whitespace-nowrap"><a href="/web/item/{{ r.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.sku }}</a></td>
+                    <td class="px-3 py-2 text-text">{{ r.name }}</td>
+                    <td class="px-3 py-2 text-xs text-text-mute">{{ r.category or '—' }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ r.on_hand|num }} <span class="text-xs text-text-mute">{{ r.uom }}</span></td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ r.available|num }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums {% if r.held|float > 0 %}text-danger{% else %}text-text-mute{% endif %}">{{ r.held|num }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums text-text-mute">{{ r.min_qty|num }}</td>
+                    {% if below_min %}<td class="px-3 py-2 text-right tabular-nums font-semibold text-danger">{{ r.to_order|num }}</td>{% endif %}
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap text-text-mute">{% if r.purchase_price %}{{ r.purchase_price|num(2) }} {{ r.currency }}{% else %}—{% endif %}</td>
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{% if r.value %}{{ r.value|num(2) }} {{ r.currency }}{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endif %}
+{% endblock %}

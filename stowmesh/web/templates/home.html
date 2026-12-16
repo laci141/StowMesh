@@ -10,5 +10,17 @@
     </section>
     {% endfor %}
 </div>
-<p class="mt-6 text-sm text-text-mute">Prehľady (stav skladu, pod minimom, pohyby, výdaje na projekt) pribudnú v menu.</p>
+<form method="get" action="/web/search" class="card mt-6 flex flex-wrap items-end gap-3">
+    <label class="flex min-w-0 flex-1 flex-col gap-1">
+        <span class="eyebrow">Hľadať nálepku, lokáciu alebo artikel</span>
+        <input name="q" class="input" placeholder="napr. TG000123, A-01-02, lano">
+    </label>
+    <button type="submit" class="btn btn-md btn-primary">{{ icon('search', 'w-4 h-4') }}Hľadať</button>
+</form>
+<div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+    {% for href, label, ico in [('/web/stock', 'Stav skladu', 'bar-chart'), ('/web/to-order', 'Treba doobjednať', 'alert-triangle'),
+                                ('/web/movements', 'Pohyby', 'clock'), ('/web/issues', 'Výdaje', 'file-text')] %}
+    <a href="{{ href }}" class="card flex items-center gap-3 text-text hover:bg-surface">{{ icon(ico, 'w-5 h-5 text-primary') }}<span class="font-semibold">{{ label }}</span></a>
+    {% endfor %}
+</div>
 {% endblock %}

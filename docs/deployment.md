@@ -173,6 +173,12 @@ The same process serves the office web console at `/web/` (log in with login and
 development without TLS set `STOWMESH_WEB_COOKIE_SECURE=0`. Single sign-on from another system is optional:
 [web-sso.md](web-sso.md).
 
+Reports in the console: stock with value (`/web/stock`), items below their minimum (`/web/to-order`), movements of
+the whole warehouse with filters (`/web/movements`), issue costs by project, category, reason or item
+(`/web/issues`) and search by tag, location, item code, barcode or name (`/web/search`) with item and location detail
+pages. Every list has a CSV download that Excel opens directly (semicolon, decimal comma, UTF-8 with BOM). Times are
+shown in the warehouse's `time_zone`.
+
 ## 5. Scanner app
 
 The Android app is in [`app/`](../app/README.md): build, signing key, installation on rugged scanners (the app sets up

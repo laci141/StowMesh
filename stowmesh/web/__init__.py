@@ -37,7 +37,9 @@ env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select
 env.globals.update(icon=icon, app_name="Stowmesh")
 
 NAV = [   # (sekcia, [(cesta, text, ikona)])
-    ("Prehľad", [("/web/", "Domov", "home")]),
+    ("Prehľad", [("/web/", "Domov", "home"), ("/web/search", "Hľadať", "search")]),
+    ("Sklad", [("/web/stock", "Stav skladu", "bar-chart"), ("/web/to-order", "Treba doobjednať", "alert-triangle"),
+               ("/web/movements", "Pohyby", "clock"), ("/web/issues", "Výdaje", "file-text")]),
 ]
 
 
@@ -243,6 +245,6 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import sso                                   # noqa: F401 — zaregistruje /web/sso na router
+    from . import reports, sso                          # noqa: F401 — zaregistrujú svoje stránky na router
     app.include_router(router)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

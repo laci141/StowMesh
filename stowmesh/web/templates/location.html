@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ loc.code }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ 'Nálepka' if is_tag else 'Lokácia' }} {{ loc.code }}{% endblock %}
+{% block content %}
+{{ ui.header(('Nálepka ' if is_tag else 'Lokácia ') ~ loc.code, None, None, ('/web/search', 'Hľadať')) }}
+
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+    <section class="card"><div class="eyebrow">Sklad</div><div class="mt-1 text-base font-semibold text-text">{{ loc.warehouse_code }} — {{ loc.warehouse_name }}</div></section>
+    <section class="card"><div class="eyebrow">{{ 'Leží na' if is_tag else 'Patrí do' }}</div>
+        <div class="mt-1 text-base font-semibold text-text">{% if loc.parent_id %}{{ ui.place(loc.parent_code, None, loc.parent_id) }}{% else %}—{% endif %}</div></section>
+    {% if is_tag %}
+    <section class="card"><div class="eyebrow">Artikel nálepky</div>
+        <div class="mt-1 text-base font-semibold text-text">{% if loc.item_id %}<a href="/web/item/{{ loc.item_id }}" class="text-primary hover:underline">{{ loc.sku }}</a> {{ loc.item_name }}{% else %}—{% endif %}</div></section>
+    <section class="card"><div class="eyebrow">Kód pochádza z</div>
+        <div class="mt-1 text-base font-semibold text-text">{{ loc.imported_from or 'Stowmesh' }}{% if loc.imported_at %} <span class="text-xs font-normal text-text-mute">{{ loc.imported_at|when(tz) }}</span>{% endif %}</div></section>
+    {% else %}
+    <section class="card"><div class="eyebrow">Zóna</div><div class="mt-1 text-base font-semibold text-text">{{ loc.zone_code or '—' }}{% if loc.zone_name %} — {{ loc.zone_name }}{% endif %}</div></section>
+    <section class="card"><div class="eyebrow">Stav</div><div class="mt-1 text-base font-semibold text-text">{{ 'aktívna' if loc.is_active else 'vyradená' }}</div></section>
+    {% endif %}
+</div>
+
+<h2 class="mb-2 text-lg font-semibold text-text">Čo tu je</h2>
+{% if not stock %}
+    {{ ui.empty('Prázdne.') }}
+{% else %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Artikel') }}{% if not is_tag %}{{ ui.th('Nálepka') }}{% endif %}{{ ui.th('Množstvo', True) }}{{ ui.th('Voľné', True) }}{{ ui.th('Blokované') }}{{ ui.th('Prijaté') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for s in stock %}
+            <tr class="hover:bg-surface">
+                <td class="px-3 py-2"><a href="/web/item/{{ s.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.sku }}</a> {{ s.item_name }}</td>
+                {% if not is_tag %}<td class="px-3 py-2">{% if s.location_kind == 'tag' %}{{ ui.place(s.location_code, None, s.location_id) }}{% else %}—{% endif %}</td>{% endif %}
+                <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ s.qty|num }} <span class="text-xs text-text-mute">{{ s.uom }}</span></td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.available|num }}</td>
+                <td class="px-3 py-2 text-xs {% if s.hold_code %}text-danger{% endif %}">{{ s.hold_code or ('čaká na ERP' if s.erp_pending else '—') }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ s.received_at|when(tz) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<div class="mb-2 mt-8 flex items-end justify-between gap-4">
+    <h2 class="text-lg font-semibold text-text">Posledné pohyby</h2>
+    {% if more %}<a href="/web/movements?location={{ loc.code|urlencode }}" class="text-sm text-primary hover:underline">Všetky pohyby</a>{% endif %}
+</div>
+{% if recent %}{{ ui.moves_table(recent, where, tz) }}{% else %}{{ ui.empty('Zatiaľ žiadne pohyby.') }}{% endif %}
+{% endblock %}

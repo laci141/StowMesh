@@ -1,0 +1,6 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block crumb %}Nenájdené{% endblock %}
+{% block content %}
+{{ ui.header('Nenájdené', what, None, ('/web/search', 'Hľadať')) }}
+{% endblock %}

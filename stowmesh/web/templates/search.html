@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Hľadať · {{ app_name }}{% endblock %}
+{% block crumb %}Hľadať{% endblock %}
+{% block content %}
+{{ ui.header('Hľadať', 'Nálepka, lokácia, kód alebo čiarový kód artikla, alebo časť názvu.') }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    <label class="flex min-w-0 flex-1 flex-col gap-1">
+        <span class="eyebrow">Hľadaný text</span>
+        <input name="q" value="{{ q }}" class="input" autofocus placeholder="napr. TG000123, A-01-02, 8590000000001, lano">
+    </label>
+    {{ ui.filter_submit() }}
+</form>
+
+{% if q %}
+    {% if not places and not items %}
+        {{ ui.empty('Nič sa nenašlo pre „' ~ q ~ '“.') }}
+    {% endif %}
+    {% if places %}
+    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">Lokácie a nálepky</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kód') }}{{ ui.th('Druh') }}{{ ui.th('Kde') }}{{ ui.th('Artikel') }}</tr></thead>
+            <tbody class="divide-y divide-border">
+                {% for p in places %}
+                <tr class="hover:bg-surface">
+                    <td class="px-3 py-2"><a href="/web/location/{{ p.id }}" class="font-mono text-xs text-primary hover:underline">{{ p.code }}</a></td>
+                    <td class="px-3 py-2">{{ 'Nálepka' if p.kind == 'tag' else 'Lokácia' }}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ p.parent_code or '—' }}</td>
+                    <td class="px-3 py-2">{% if p.sku %}<span class="font-mono text-xs">{{ p.sku }}</span> {{ p.item_name }}{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% if items %}
+    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">Artikle</h2>
+    {% if cut %}{{ ui.notice('Zobrazených je prvých ' ~ items|length ~ ' artiklov — spresnite hľadaný text.') }}{% endif %}
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kód') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}{{ ui.th('MJ') }}</tr></thead>
+            <tbody class="divide-y divide-border">
+                {% for i in items %}
+                <tr class="hover:bg-surface">
+                    <td class="px-3 py-2"><a href="/web/item/{{ i.id }}" class="font-mono text-xs text-primary hover:underline">{{ i.sku }}</a></td>
+                    <td class="px-3 py-2">{{ i.name }}{% if not i.is_active %} <span class="badge">vyradený</span>{% endif %}</td>
+                    <td class="px-3 py-2 text-xs text-text-mute">{{ i.category or '—' }}</td>
+                    <td class="px-3 py-2 text-xs text-text-mute">{{ i.uom }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

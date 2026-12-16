@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Výdaje · {{ app_name }}{% endblock %}
+{% block crumb %}Výdaje{% endblock %}
+{% block content %}
+{{ ui.header('Výdaje', 'Výdaje bez dokladu za obdobie. Náklady = množstvo × cena uložená pri výdaji, neskoršia zmena ceny ich nemení.', csv_url if rows else None) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field('Podľa') %}
+    <select name="group" class="input">
+        {% for k, label in groups.items() %}<option value="{{ k }}" {% if group == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% call ui.field('Od') %}<input type="date" name="since" value="{{ f.since }}" class="input">{% endcall %}
+    {% call ui.field('Do') %}<input type="date" name="until" value="{{ f.until }}" class="input">{% endcall %}
+    {{ ui.warehouse_select(whs, f.warehouse) }}
+    {% call ui.field('Projekt') %}
+    <select name="project" class="input">
+        <option value="">Všetky projekty</option>
+        {% for p in projects %}<option value="{{ p.code }}" {% if f.project == p.code %}selected{% endif %}>{{ p.code }} — {{ p.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+
+{% if not rows %}
+    {{ ui.empty('Za toto obdobie nie sú žiadne výdaje.') }}
+{% else %}
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>
+                    {{ ui.th(groups[group]) }}{{ ui.th('Názov') }}{{ ui.th('Výdajov', True) }}{{ ui.th('Pohybov', True) }}
+                    {{ ui.th('Bez ceny', True, 'Pohyby, pri ktorých artikel nemal nákupnú cenu — v nákladoch nie sú') }}
+                    {% for cur in currencies %}{{ ui.th('Náklady ' ~ cur, True) }}{% endfor %}
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for r in rows %}
+                <tr class="hover:bg-surface align-top">
+                    <td class="px-3 py-2 whitespace-nowrap font-mono text-xs">
+                        {% if r.href %}<a href="{{ r.href }}" class="text-primary hover:underline">{{ r.key }}</a>{% else %}{{ r.key or '(bez)' }}{% endif %}
+                    </td>
+                    <td class="px-3 py-2 text-text">{{ r.name or '' }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ r.issues|num }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ r.movements|num }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums {% if r.without_price %}text-danger{% else %}text-text-mute{% endif %}">{{ r.without_price|num }}</td>
+                    {% for cur in currencies %}<td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ r.cost.get(cur)|num(2) if r.cost.get(cur) else '—' }}</td>{% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot class="bg-surface font-semibold">
+                <tr>
+                    <td class="px-3 py-2" colspan="5">Spolu</td>
+                    {% for cur in currencies %}<td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ totals[cur]|num(2) }}</td>{% endfor %}
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+{% endif %}
+{% endblock %}
