@@ -420,7 +420,6 @@ const Map<String, String> en = {
   'pick.parcel_label': 'Parcel label',
   'pick.sscc_hint': 'SSCC, 18 digits',
   'pick.parcel_now': 'Take a new parcel and scan its label',
-  'pick.then': 'Next',
   'pick.new_btn': 'New',
   'pick.close_btn': 'Close',
   'pick.and_confirm': 'and confirm',

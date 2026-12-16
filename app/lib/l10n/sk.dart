@@ -425,7 +425,6 @@ const Map<String, String> sk = {
   'pick.parcel_label': 'Štítok balíka',
   'pick.sscc_hint': 'SSCC, 18 číslic',
   'pick.parcel_now': 'Vezmi nový balík a naskenuj jeho štítok',
-  'pick.then': 'Potom',
   'pick.new_btn': 'Nový',
   'pick.close_btn': 'Uzavrieť',
   'pick.and_confirm': 'a potvrď',

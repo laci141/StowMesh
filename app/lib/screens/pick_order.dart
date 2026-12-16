@@ -827,9 +827,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ],
     ];
     if (_stage == PickStage.parcel) {
-      // paper test 16.12.: while the parcel label is to be scanned, the place is not what the eye should land on —
-      // the parcel is the big thing; the first place and item are only a small preview of what comes next
-      final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+      // paper test 16.12.: while the parcel label is to be scanned, nothing else is shown — a visible place code
+      // made a new picker scan the place instead of the parcel; place and item appear only at their own step
       return TaskCard(children: [
         ScanFocus(
           active: true,
@@ -844,26 +843,6 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             ),
           ]),
         ),
-        SizedBox(height: small ? 8 : 16),
-        FieldLabel(t('pick.then')),
-        const SizedBox(height: 2),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(row.placeCode, key: const Key('pick.place'), style: monoStyle(context, small ? 17 : 20, c.locationText)),
-              Text(row.itemName,
-                  key: const Key('pick.item_name'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: small ? 14 : 16, color: muted)),
-              Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, small ? 13 : 15, c.articleText)),
-            ]),
-          ),
-          const SizedBox(width: 8),
-          Text('${row.qty} ${row.uom}',
-              key: const Key('pick.qty_to_pick'),
-              style: TextStyle(fontSize: small ? 17 : 20, fontWeight: FontWeight.w700, color: muted)),
-        ]),
         if (!small) ...[
           const SizedBox(height: 14),
           steps,

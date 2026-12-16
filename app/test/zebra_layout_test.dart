@@ -98,8 +98,10 @@ void main() {
 
       await _shot(tester, '1_parcel$x');
       _whole(tester, bar, 'what to scan');
-      _whole(tester, find.byKey(const Key('pick.place')), 'the place');
-      _whole(tester, find.byKey(const Key('pick.sku')), 'the item');
+      _whole(tester, find.byKey(const Key('pick.parcel_now')), 'the parcel prompt');
+      // paper test 16.12.: a visible place made a new picker scan it instead of the parcel
+      expect(find.byKey(const Key('pick.place')), findsNothing);
+      expect(find.byKey(const Key('pick.sku')), findsNothing);
 
       await scan(tester, hub, '000000000000000123');
       await scan(tester, hub, 'ZZ-99-99'); // unknown place: a red message

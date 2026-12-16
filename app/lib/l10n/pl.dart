@@ -431,7 +431,6 @@ const Map<String, String> pl = {
   'pick.parcel_label': 'Etykieta paczki',
   'pick.sscc_hint': 'SSCC, 18 cyfr',
   'pick.parcel_now': 'Weź nową paczkę i zeskanuj jej etykietę',
-  'pick.then': 'Potem',
   'pick.new_btn': 'Nowa',
   'pick.close_btn': 'Zamknij',
   'pick.and_confirm': 'i potwierdź',
