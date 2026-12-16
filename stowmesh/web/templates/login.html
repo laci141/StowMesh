@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}Prihlásenie · {{ app_name }}{% endblock %}
+{% block crumb %}Prihlásenie{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-md py-12">
+    <div class="rounded-lg border border-border bg-white p-8 shadow-card">
+        <div class="mb-6 text-center">
+            <div class="mx-auto mb-4 flex items-center justify-center gap-3 rounded-lg bg-navy px-6 py-4 text-white">
+                {{ icon('package', 'w-8 h-8') }}<span class="text-xl font-semibold">{{ app_name }}</span>
+            </div>
+            <p class="mt-2 text-sm text-text-mute">Prihlás sa menom a PIN-om zo skladu.</p>
+        </div>
+
+        {% if error %}
+        <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">{{ error }}</div>
+        {% endif %}
+
+        {% if sso.sso_login_url %}
+        <a href="{{ sso.sso_login_url }}"
+           class="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2">
+            {{ sso.sso_button or 'Prihlásiť cez firemný systém' }}
+        </a>
+        <div class="my-7 flex items-center gap-3" aria-hidden="true">
+            <div class="h-px flex-1 bg-border"></div>
+            <span class="text-xs uppercase tracking-wide text-text-faint">alebo menom a PIN-om</span>
+            <div class="h-px flex-1 bg-border"></div>
+        </div>
+        {% endif %}
+
+        <form method="post" action="/web/login" class="space-y-4">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="{{ next }}">
+            <div>
+                <label for="login" class="mb-1 block text-sm font-medium text-text">Meno (login)</label>
+                <input id="login" name="login" type="text" required maxlength="64" autocomplete="username"
+                       autocapitalize="none" spellcheck="false" value="{{ login or '' }}"
+                       class="block w-full rounded-md border border-border-strong bg-white px-3 py-2 text-sm text-text shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20">
+            </div>
+            <div>
+                <label for="pin" class="mb-1 block text-sm font-medium text-text">PIN</label>
+                <input id="pin" name="pin" type="password" required inputmode="numeric" minlength="6" maxlength="32"
+                       autocomplete="current-password"
+                       class="block w-full rounded-md border border-border-strong bg-white px-3 py-2 text-center font-mono text-lg text-text shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20">
+            </div>
+            <button type="submit"
+                    class="inline-flex h-10 w-full items-center justify-center rounded-md {% if sso.sso_login_url %}border border-primary bg-white text-primary hover:bg-primary-soft{% else %}bg-primary text-white hover:bg-primary-hover{% endif %} px-4 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2">
+                Prihlásiť PIN-om
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}

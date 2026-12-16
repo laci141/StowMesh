@@ -87,6 +87,7 @@ CREATE TABLE stowmesh.app_user (
     lang VARCHAR(3),   -- ISO 639; NULL = language of the device
     pin_hash VARCHAR(200),
     badge VARCHAR(64),   -- code of the personal card: scanned at login instead of typing the login (the PIN stays)
+    email VARCHAR(254),   -- lower case; web console single sign-on matches the pass subject to it (docs/web-sso.md)
     is_active BOOLEAN DEFAULT true NOT NULL,
     CONSTRAINT app_user_lang_check CHECK (lang REGEXP '^[a-z]{2,3}$'),
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
@@ -94,6 +95,8 @@ CREATE TABLE stowmesh.app_user (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE UNIQUE INDEX app_user_badge ON stowmesh.app_user (badge);
+
+CREATE UNIQUE INDEX app_user_email ON stowmesh.app_user (email);
 
 -- Z64: držiteľ výpožičky — meno (voľný text) a jedinečný identifikátor (osobné číslo, karta, IČO), voliteľne používateľ
 CREATE TABLE stowmesh.borrower (
@@ -116,6 +119,14 @@ CREATE TABLE stowmesh.pin_throttle (
     window_until DATETIME(6),
     CONSTRAINT pin_throttle_failures_check CHECK (failures >= 0),
     CONSTRAINT pin_throttle_pkey PRIMARY KEY (subject)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- web: jednorazový priepustok jednotného prihlásenia (docs/web-sso.md) — jti sa prijme raz
+CREATE TABLE stowmesh.sso_pass (
+    jti VARCHAR(128) NOT NULL,
+    issuer VARCHAR(64) NOT NULL,
+    used_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    CONSTRAINT sso_pass_pkey PRIMARY KEY (jti)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE stowmesh.device (

@@ -157,7 +157,10 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 
 - **`app_user`, `user_role`, `device`, `work_session`, `api_token`, `pin_throttle`** — one open session per device;
   tokens are stored only as hashes; failed PIN counters per login and per device. `app_user.badge` is the code of
-  the person's card, scanned at login instead of typing the login (the PIN stays).
+  the person's card, scanned at login instead of typing the login (the PIN stays). Each web console login creates
+  its own device of kind `pc` (`web-…`) with a session; failed web PINs count per login and per IP address.
+- **`sso_pass`** — ids (`jti`) of accepted single sign-on passes, so each is accepted once; `app_user.email`
+  (lower case) is what a pass's subject is matched to ([web-sso.md](web-sso.md)).
 - **`client_command`** — idempotency of steps. The key is (`step_scope`, `client_step_id`): a scanner step lives in
   the scope of its device, an ERP message step in the scope of the inbox. The domain inserts it as the first
   statement of the transaction; a repeated step hits the key, the transaction rolls back and the stored result is

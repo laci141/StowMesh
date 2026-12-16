@@ -72,6 +72,51 @@ def upgrade_roles(db):
     return missing
 
 
+HAS_COLUMN = {
+    PG: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'stowmesh' AND table_name = %(t)s "
+        "AND column_name = %(c)s",
+    MS: "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s) AND name = %(c)s",
+    MY: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = %(t)s "
+        "AND column_name = %(c)s",
+}
+HAS_TABLE = {
+    PG: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'stowmesh' AND table_name = %(t)s",
+    MS: "SELECT COUNT(*) FROM sys.tables WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s)",
+    MY: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %(t)s",
+}
+HAS_ROLE = "SELECT COUNT(*) FROM pg_roles WHERE rolname = %(r)s"
+
+
+def _statement(text, start):
+    """Príkaz zo súboru schémy začínajúci textom start (po ';' alebo GO)."""
+    i = text.index(start)
+    end = re.search(r";\s*$|^GO\s*$", text[i:], re.M)
+    return text[i:i + end.start()].rstrip().rstrip(";")
+
+
+def upgrade_web(db):
+    """Existujúca databáza: app_user.email a tabuľka sso_pass pre web (docs/web-sso.md). Opakovanie nič nemení.
+    Vráti zoznam zmien."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "app_user", "c": "email"}):
+            typ = "NVARCHAR(254) NULL" if db.dialect == MS else "VARCHAR(254)"
+            c.execute(f"ALTER TABLE stowmesh.app_user ADD email {typ}")
+            c.execute(_statement(text, "CREATE UNIQUE INDEX app_user_email"))
+            done.append("app_user.email")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "sso_pass"}):
+            c.execute(_statement(text, "CREATE TABLE stowmesh.sso_pass"))
+            done.append("sso_pass")
+        if db.dialect == PG and done:
+            if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.sso_pass TO stowmesh_app")
+            if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                c.execute("GRANT SELECT ON stowmesh.sso_pass TO stowmesh_read")
+                c.execute("GRANT SELECT (email) ON stowmesh.app_user TO stowmesh_read")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

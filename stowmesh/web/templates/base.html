@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="sk" class="h-full bg-surface">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#0d1b2a">
+    <title>{% block title %}{{ app_name }}{% endblock %}</title>
+    <link rel="stylesheet" href="/web/static/app.css">
+</head>
+<body class="min-h-full bg-surface font-sans text-text antialiased flex flex-col">
+
+<header class="h-topbar shrink-0 bg-navy text-white border-b border-white/10">
+    <div class="flex h-full items-center gap-4 px-4 sm:px-5">
+        {% if me %}
+        <button type="button" class="lg:hidden -ml-2 inline-flex h-10 w-10 items-center justify-center rounded text-white/80 hover:bg-white/10 hover:text-white"
+                aria-label="Otvoriť menu" aria-controls="app-sidebar" aria-expanded="false"
+                onclick="this.setAttribute('aria-expanded', document.documentElement.classList.toggle('nav-open') ? 'true' : 'false')">
+            {{ icon('menu', 'w-5 h-5') }}
+        </button>
+        {% endif %}
+        <a href="/web/" class="flex w-auto lg:w-[220px] shrink-0 items-center gap-3 text-white">
+            {{ icon('package', 'w-6 h-6 shrink-0') }}
+            <span class="text-base font-semibold">{{ app_name }}</span>
+        </a>
+        <div class="hidden min-w-0 items-center gap-1 text-caption text-white/60 md:flex">
+            <span class="truncate font-semibold text-white">{% block crumb %}Sklad{% endblock %}</span>
+        </div>
+        <div class="flex-1"></div>
+        {% if me %}
+            <div class="flex items-center gap-2 rounded px-1 py-1">
+                <span class="inline-flex w-9 h-9 items-center justify-center rounded-full bg-primary-soft text-primary text-sm font-semibold">{{ me.name[:1]|upper }}</span>
+                <div class="hidden leading-tight sm:block">
+                    <div class="max-w-[180px] truncate text-[13px] font-semibold text-white">{{ me.name }}</div>
+                    <div class="text-[11px] font-medium text-white/55">{{ me.login }}</div>
+                </div>
+            </div>
+            <form method="post" action="/web/logout" class="contents">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button type="submit" class="inline-flex h-10 w-10 items-center justify-center rounded text-white/75 hover:bg-white/10 hover:text-white"
+                        aria-label="Odhlásiť" title="Odhlásiť">{{ icon('log-out', 'w-5 h-5') }}</button>
+            </form>
+        {% endif %}
+    </div>
+</header>
+
+<div class="flex flex-1 min-h-0 bg-surface">
+    {% if me %}
+    <nav id="app-sidebar" class="hidden w-sidebar shrink-0 overflow-y-auto bg-navy py-3 text-[13px] text-white/70 lg:block">
+        {% for label, items in nav %}
+        <div class="mb-3">
+            <div class="px-5 pb-1.5 pt-2 text-eyebrow font-bold uppercase tracking-wider text-white/45">{{ label }}</div>
+            <ul class="space-y-0.5">
+                {% for it in items %}
+                <li>
+                    <a href="{{ it.href }}"
+                       class="relative flex h-[34px] items-center gap-2.5 px-5 font-medium transition-colors hover:bg-white/5 hover:text-white {% if it.active %}bg-navy-alt font-semibold text-white{% endif %}">
+                        {% if it.active %}<span class="absolute left-0 top-1 bottom-1 w-[3px] rounded-r-sm bg-primary"></span>{% endif %}
+                        {{ icon(it.icon, 'w-4 h-4 shrink-0') }}
+                        <span class="truncate">{{ it.label }}</span>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endfor %}
+    </nav>
+    {% endif %}
+
+    <main class="flex-1 min-w-0 overflow-auto">
+        <div class="mx-auto max-w-content p-4 sm:p-6 lg:p-8">
+            {% block content %}{% endblock %}
+        </div>
+    </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block crumb %}Domov{% endblock %}
+{% block content %}
+<h1 class="mb-6 text-xl font-semibold text-text">Dobrý deň, {{ me.name }}</h1>
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    {% for label, value in [('Artikle so zásobou', stats['items']), ('Lokácie', stats['locations']), ('Nálepky', stats['tags'])] %}
+    <section class="rounded-lg border border-border bg-white p-4 shadow-sm">
+        <div class="text-sm text-text-mute">{{ label }}</div>
+        <div class="mt-1 text-2xl font-semibold tabular-nums text-text">{{ '{:,}'.format(value or 0).replace(',', ' ') }}</div>
+    </section>
+    {% endfor %}
+</div>
+<p class="mt-6 text-sm text-text-mute">Prehľady (stav skladu, pod minimom, pohyby, výdaje na projekt) pribudnú v menu.</p>
+{% endblock %}

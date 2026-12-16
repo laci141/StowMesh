@@ -86,6 +86,7 @@ CREATE TABLE stowmesh.app_user (
     lang NVARCHAR(3) NULL CONSTRAINT app_user_lang_check CHECK (lang NOT LIKE '%[^a-z]%' COLLATE Latin1_General_BIN2 AND LEN(lang) BETWEEN 2 AND 3 AND DATALENGTH(lang) = 2 * LEN(lang)),   -- ISO 639; NULL = language of the device
     pin_hash NVARCHAR(200) NULL,
     badge NVARCHAR(64) NULL,   -- code of the personal card: scanned at login instead of typing the login (the PIN stays)
+    email NVARCHAR(254) NULL,   -- lower case; web console single sign-on matches the pass subject to it (docs/web-sso.md)
     is_active BIT NOT NULL DEFAULT 1,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
     CONSTRAINT app_user_login_key UNIQUE (login)
@@ -93,6 +94,9 @@ CREATE TABLE stowmesh.app_user (
 GO
 
 CREATE UNIQUE INDEX app_user_badge ON stowmesh.app_user (badge) WHERE badge IS NOT NULL
+GO
+
+CREATE UNIQUE INDEX app_user_email ON stowmesh.app_user (email) WHERE email IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.borrower (
@@ -115,6 +119,15 @@ CREATE TABLE stowmesh.pin_throttle (
     locked_until DATETIMEOFFSET NULL,
     window_until DATETIMEOFFSET NULL,
     CONSTRAINT pin_throttle_pkey PRIMARY KEY (subject)
+)
+GO
+
+-- web: jednorazový priepustok jednotného prihlásenia (docs/web-sso.md) — jti sa prijme raz
+CREATE TABLE stowmesh.sso_pass (
+    jti NVARCHAR(128) NOT NULL,
+    issuer NVARCHAR(64) NOT NULL,
+    used_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT sso_pass_pkey PRIMARY KEY (jti)
 )
 GO
 

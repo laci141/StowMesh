@@ -139,6 +139,23 @@ def set_badge(db, login, badge=None):
     return badge
 
 
+def set_email(db, login, email=None):
+    """E-mail používateľa (malými písmenami), podľa neho jednotné prihlásenie do webu nájde človeka
+    (docs/web-sso.md). None alebo prázdny reťazec e-mail zruší. Vráti uložený e-mail alebo None."""
+    email = (email or "").strip().lower() or None
+    if email is not None and (len(email) > 254 or email.count("@") != 1 or any(ch.isspace() for ch in email)):
+        raise ValueError(f"Neplatný e-mail: {email}")
+    with db.begin() as c:
+        try:
+            if not c.execute(f"UPDATE {S}.app_user SET email = %(e)s WHERE login = %(l)s", {"e": email, "l": login}):
+                raise ValueError(f"Používateľ {login} neexistuje")
+        except DatabaseError as e:
+            if is_unique_violation(e):
+                raise ValueError("Tento e-mail už má iný používateľ") from None
+            raise
+    return email
+
+
 def set_pin(db, login, pin):
     if not (PIN_MIN_LEN <= len(pin) <= 32):
         raise ValueError(f"PIN musí mať {PIN_MIN_LEN} až 32 znakov")
@@ -313,16 +330,17 @@ def _ensure_throttle(db, subjects):
     return True
 
 
-def _take_attempt(db, login, device_id, subject=None):
+def _take_attempt(db, login, device_id, subject=None, source=None):
     """Vezme pokus o PIN ešte pred jeho overením — na zariadenie aj na login (aj neexistujúci, aby 429 neprezradilo,
     či login existuje). Každý podmienený UPDATE zamkne svoj riadok, takže ani súbežné požiadavky neoveria viac ako
     PIN_MAX_FAILURES PIN-ov na login a PIN_DEVICE_FAILURES na zariadenie; potom je prihlásenie zablokované na
     PIN_LOCK_MINUTES. Počíta sa v okne PIN_LOCK_MINUTES od prvej chyby (staré preklepy sa nesčítajú naprieč zmenami).
-    subject = vlastné počítadlo namiesto loginu (neznáma karta: 'badge:…').
+    subject = vlastné počítadlo namiesto loginu (neznáma karta: 'badge:…'); source = vlastné počítadlo namiesto
+    zariadenia (web: 'ip:…', prehliadač nemá trvalé zariadenie).
     Úspešné prihlásenie vynuluje počítadlo svojho loginu, zariadeniu vráti iba svoj pokus — inak by skladník
     vlastným PIN-om medzi pokusmi mazal limit hádania cudzích loginov. Vráti None (pokus vzatý), "device" alebo "login"."""
     with db.connect() as c:
-        subjects = (_device_subject(device_id), subject or _login_subject(c, login))
+        subjects = (source or _device_subject(device_id), subject or _login_subject(c, login))
     if not _ensure_throttle(db, subjects):
         return "device"
     try:
@@ -344,6 +362,43 @@ def _take_attempt(db, login, device_id, subject=None):
     except _Locked as e:
         return e.args[0]
     return None
+
+
+def forgive_attempt(c, login_name, source):
+    """Správny PIN: vynuluje počítadlo loginu; zdroju (zariadenie, IP) vráti iba tento pokus, chyby pred ním ostanú
+    (K13: vlastný PIN nemaže limit hádania cudzích loginov)."""
+    if login_name is not None:
+        c.execute(f"UPDATE {S}.pin_throttle SET failures = 0, locked_until = NULL, window_until = NULL "
+                  "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)",
+                  {"b": _login_subject(c, login_name)})
+    if source is not None:
+        c.execute(f"UPDATE {S}.pin_throttle SET failures = failures - 1 "
+                  "WHERE subject = %(a)s AND failures > 0 AND locked_until IS NULL", {"a": source})
+
+
+def open_session(c, *, user_id, login_name, device_id, hours, idle, source):
+    """Po overenom PIN (alebo priepustku webu): ukončí reláciu zariadenia, vynuluje počítadlo loginu, zdroju
+    (zariadenie, IP) vráti iba tento pokus a otvorí novú reláciu s tokenom. Vráti (token, session_id)."""
+    token = new_token()
+    now, p = NOW[c.dialect], {"d": device_id}
+    c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id IN "
+              f"(SELECT id FROM {S}.work_session WHERE device_id = %(d)s AND ended_at IS NULL)", p)
+    c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE device_id = %(d)s AND ended_at IS NULL", p)
+    c.execute(f"UPDATE {S}.device SET last_seen = {now} WHERE id = %(d)s", p)
+    forgive_attempt(c, login_name, source)
+    sid = insert(c, "work_session", dict(user_id=user_id, device_id=device_id))
+    tid = insert(c, "api_token", dict(token_hash=token_hash(token), device_id=device_id, user_id=user_id,
+                                      session_id=sid))
+    minutes = min(int(hours * 60), idle) if idle > 0 else int(hours * 60)     # M15: potom sa posúva po požiadavkách
+    c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
+              {"m": minutes, "id": tid})
+    return token, sid
+
+
+def end_session(c, session_id):
+    now, p = NOW[c.dialect], {"s": session_id}
+    c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id = %(s)s AND revoked_at IS NULL", p)
+    c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE id = %(s)s AND ended_at IS NULL", p)
 
 
 def _app_agent(request):
@@ -384,28 +439,10 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
     if u is None or not u.is_active or not ok:
         log.warning("prihlásenie zamietnuté: login=%r zariadenie=%s", shown, who.device_id)  # %r: bez CR/LF (M22)
         raise ApiError(401, "bad_login", "Nesprávne meno alebo PIN")
-    token = new_token()
-    hours = request.app.state.session_hours
+    hours, idle = request.app.state.session_hours, request.app.state.idle_minutes
     with db.begin() as c:
-        now, p = NOW[c.dialect], {"d": who.device_id}
-        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id IN "
-                  f"(SELECT id FROM {S}.work_session WHERE device_id = %(d)s AND ended_at IS NULL)", p)
-        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE device_id = %(d)s AND ended_at IS NULL", p)
-        c.execute(f"UPDATE {S}.device SET last_seen = {now} WHERE id = %(d)s", p)
-        c.execute(f"UPDATE {S}.pin_throttle SET failures = 0, locked_until = NULL, window_until = NULL "
-                  "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)",
-                  {"b": _login_subject(c, login_name)})
-        # zariadeniu sa vráti iba tento pokus, chyby pred ním ostanú (K13: vlastný PIN nemaže limit hádania)
-        c.execute(f"UPDATE {S}.pin_throttle SET failures = failures - 1 "
-                  "WHERE subject = %(a)s AND failures > 0 AND locked_until IS NULL",
-                  {"a": _device_subject(who.device_id)})
-        sid = insert(c, "work_session", dict(user_id=u.id, device_id=who.device_id))
-        tid = insert(c, "api_token", dict(token_hash=token_hash(token), device_id=who.device_id, user_id=u.id,
-                                          session_id=sid))
-        idle = request.app.state.idle_minutes
-        minutes = min(int(hours * 60), idle) if idle > 0 else int(hours * 60)     # M15: potom sa posúva po požiadavkách
-        c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
-                  {"m": minutes, "id": tid})
+        token, sid = open_session(c, user_id=u.id, login_name=login_name, device_id=who.device_id, hours=hours,
+                                  idle=idle, source=_device_subject(who.device_id))
         roles = sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
         agent = _app_agent(request)
         insert(c, "event_log", dict(event_type="login", user_id=u.id, device_id=who.device_id, session_id=sid,
@@ -420,9 +457,7 @@ def logout(request: Request, who: Principal = Depends(principal)):
     if who.session_id is None:
         raise ApiError(403, "session_required", "Odhlásiť sa dá iba token relácie")
     with request.app.state.db.begin() as c:
-        now, p = NOW[c.dialect], {"s": who.session_id}
-        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id = %(s)s AND revoked_at IS NULL", p)
-        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE id = %(s)s AND ended_at IS NULL", p)
+        end_session(c, who.session_id)
     return {"session_id": who.session_id, "ended": True}
 
 

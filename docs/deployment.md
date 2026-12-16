@@ -166,6 +166,13 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
+### Office web console
+
+The same process serves the office web console at `/web/` (log in with login and PIN; roles `office`,
+`supervisor` or `admin`). Its session cookie is marked `Secure`, so the console works only behind HTTPS; for local
+development without TLS set `STOWMESH_WEB_COOKIE_SECURE=0`. Single sign-on from another system is optional:
+[web-sso.md](web-sso.md).
+
 ## 5. Scanner app
 
 The Android app is in [`app/`](../app/README.md): build, signing key, installation on rugged scanners (the app sets up

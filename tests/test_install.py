@@ -78,3 +78,26 @@ def test_upgrade_roles_adds_missing_role_once(dialect):
             c.execute(add, {"r": "nobody"})
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("dialect", [PG, MS, MY])
+def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
+    """Databáza spred webu (bez app_user.email a sso_pass): upgrade_web ich doplní, druhé spustenie nič nemení."""
+    from stowmesh.ddl import upgrade_web
+    db = fresh_db(dialect, db="sm_web_up")
+    try:
+        install(db)
+        with db.begin() as c:
+            c.execute("DROP TABLE stowmesh.sso_pass")
+            c.execute("DROP INDEX app_user_email ON stowmesh.app_user" if dialect != PG
+                      else "DROP INDEX stowmesh.app_user_email")
+            c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN email")
+        assert upgrade_web(db) == ["app_user.email", "sso_pass"]
+        assert upgrade_web(db) == []
+        with db.begin() as c:
+            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@x.sk')")
+            c.execute("INSERT INTO stowmesh.sso_pass (jti, issuer) VALUES ('j' , 'i')")
+        with pytest.raises(DatabaseError), db.begin() as c:
+            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@x.sk')")
+    finally:
+        db.close()

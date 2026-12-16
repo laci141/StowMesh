@@ -68,8 +68,8 @@ def test_open_session_unique_per_device_only_while_open(db):
     """work_session_open: PG čiastočný index WHERE ended_at IS NULL."""
     ins = "INSERT INTO stowmesh.work_session (user_id, device_id, ended_at) VALUES (1, 1, %(e)s)"
     run(db, ins, {"e": None})
-    run(db, ins, {"e": "2026-12-16 10:00:00"})
-    run(db, ins, {"e": "2026-12-16 11:00:00"})
+    run(db, ins, {"e": "2099-01-01 10:00:00"})   # ended_at >= started_at (now) — pevný dátum v minulosti test časom zhodí
+    run(db, ins, {"e": "2099-01-01 11:00:00"})
     with pytest.raises(IntegrityError) as e:
         run(db, ins, {"e": None})
     assert "work_session_open" in str(e.value)

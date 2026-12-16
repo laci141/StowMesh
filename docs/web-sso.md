@@ -15,8 +15,8 @@ below the feature is off.
 |---|---|
 | `STOWMESH_SSO_SECRET` | Shared secret, at least 32 bytes, random. Same value in the issuer's configuration. Never in a repository. |
 | `STOWMESH_SSO_ISSUER` | Expected `iss` claim, e.g. `intranet`. Passes from any other issuer are refused. |
-| `STOWMESH_SSO_LOGIN_URL` | Optional. Where the issuer starts the flow; the login page then shows a button "Log in via …". |
-| `STOWMESH_SSO_NAME` | Optional. Name of the issuer on that button. |
+| `STOWMESH_SSO_LOGIN_URL` | Optional. Where the issuer starts the flow; the login page then shows a button leading there. |
+| `STOWMESH_SSO_BUTTON` | Optional. Text of that button, e.g. `Log in via the intranet`. |
 
 ## The pass
 

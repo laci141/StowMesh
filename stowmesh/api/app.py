@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
+from .. import web
 from ..scheduler import Scheduler
 from . import auth, commands, documents, erp, errors, history, labels, loans, reads, reports, users, waves, work
 from . import ui_events as ui_log
@@ -51,13 +52,16 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
     return value
 
 
-def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None):
+def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None,
+               web_cookie_secure=None):
     """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
     idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
     tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; bez neho vypnutý —
     s varovaním v logu. Parameter None = premenná prostredia STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
     (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve).
-    ui_events = 1: server zapisuje záznam ovládania aplikácie (ui_events.py); None = STOWMESH_UI_EVENTS (0)."""
+    ui_events = 1: server zapisuje záznam ovládania aplikácie (ui_events.py); None = STOWMESH_UI_EVENTS (0).
+    Web pre kanceláriu (/web/, stowmesh/web): web_cookie_secure None = STOWMESH_WEB_COOKIE_SECURE (1; 0 iba bez HTTPS
+    pri vývoji); jednotné prihlásenie STOWMESH_SSO_* (docs/web-sso.md)."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
     # Q7: relácia aspoň 1 min (kratšia by vypršala hneď po prihlásení), plánovač 0 (vypnutý) alebo aspoň 1 s
     session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366, least=1 / 60, zero=False)
@@ -101,6 +105,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(erp.router)
     app.include_router(ui_log.router)
     app.include_router(users.router)
+    web.install(app, web_cookie_secure)
 
     @app.middleware("http")
     async def access_log(request: Request, call_next):

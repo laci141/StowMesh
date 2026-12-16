@@ -81,6 +81,10 @@ def main():
     r = sub.add_parser("revoke")
     r.add_argument("code")
     sub.add_parser("upgrade-roles", help="existujúca databáza: doplní roly používateľov z dnešnej schémy")
+    sub.add_parser("upgrade-web", help="existujúca databáza: app_user.email a sso_pass pre web (docs/web-sso.md)")
+    e = sub.add_parser("email", help="e-mail používateľa pre jednotné prihlásenie do webu (docs/web-sso.md)")
+    e.add_argument("login")
+    e.add_argument("address", nargs="?", help="bez adresy sa e-mail zruší")
     a = ap.parse_args()
 
     db = database(serve=a.cmd == "serve")
@@ -132,6 +136,15 @@ def main():
             from ..ddl import upgrade_roles
             added = upgrade_roles(db)
             print(f"pridané roly: {', '.join(added)}" if added else "roly sú aktuálne")
+        elif a.cmd == "upgrade-web":
+            from ..ddl import upgrade_web
+            done = upgrade_web(db)
+            print(f"doplnené: {', '.join(done)}" if done else "schéma webu je aktuálna")
+        elif a.cmd == "email":
+            try:
+                print(auth.set_email(db, a.login, a.address) or "e-mail zrušený")
+            except ValueError as e:
+                raise SystemExit(str(e)) from None
     finally:
         db.close()
 
