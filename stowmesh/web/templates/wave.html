@@ -1,0 +1,90 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Vlna {{ w.wave_no }} · {{ app_name }}{% endblock %}
+{% block crumb %}Vlna {{ w.wave_no }}{% endblock %}
+{% block content %}
+{% if live %}<meta http-equiv="refresh" content="30">{% endif %}
+{{ ui.header('Vlna ' ~ w.wave_no, wave_status.get(w.status, w.status) ~ (' — stránka sa obnovuje každých 30 s' if live else ''), None, ('/web/waves', 'Vlny')) }}
+{{ ui.done(done) }}
+{{ ui.errors([error] if error else []) }}
+
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+    <section class="card"><div class="eyebrow">Založil</div><div class="mt-1 text-base font-semibold text-text">{{ w.created_name or '—' }}</div>
+        <div class="text-xs text-text-mute">{{ w.created_at|when(tz) }}</div></section>
+    <section class="card"><div class="eyebrow">Uvoľnil</div><div class="mt-1 text-base font-semibold text-text">{{ w.released_name or '—' }}</div>
+        <div class="text-xs text-text-mute">{{ w.released_at|when(tz) if w.released_at else '' }}</div></section>
+    <section class="card"><div class="eyebrow">Jazdy hotové</div>
+        <div class="mt-1 text-base font-semibold text-text">{{ runs|selectattr('status', 'equalto', 'done')|list|length }} / {{ runs|rejectattr('status', 'equalto', 'cancelled')|list|length }}</div></section>
+    <section class="card"><div class="eyebrow">Výdajky vychystané</div>
+        <div class="mt-1 text-base font-semibold text-text">{{ orders|selectattr('status', 'in', ['picked', 'packed', 'confirmed', 'shipped'])|list|length }} / {{ orders|length }}</div></section>
+</div>
+{% if w.cancel_reason %}{{ ui.notice('Zrušená: ' ~ w.cancel_reason) }}{% endif %}
+
+{% if can_release or can_unrelease or can_cancel %}
+<div class="mb-6 flex flex-wrap items-start gap-3">
+    {% if can_release %}
+    <form method="post" class="card">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="release">
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('truck', 'w-4 h-4') }}Uvoľniť skladníkom</button></form>
+    {% endif %}
+    {% if can_unrelease %}
+    <form method="post" class="card">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="unrelease">
+        <button type="submit" class="btn btn-md btn-secondary">Vrátiť (zatiaľ nikto nezačal)</button></form>
+    {% endif %}
+    {% if can_cancel %}
+    <form method="post" class="card flex flex-wrap items-end gap-3">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="cancel">
+        {% call ui.field('Dôvod zrušenia') %}<input name="reason" class="input" maxlength="500">{% endcall %}
+        <button type="submit" class="btn btn-md btn-ghost text-danger">Zrušiť vlnu</button></form>
+    {% endif %}
+</div>
+{% endif %}
+
+<h2 class="mb-2 text-lg font-semibold text-text">Jazdy</h2>
+{% if not runs %}
+    {{ ui.empty('Jazdy vzniknú po uvoľnení vlny.') }}
+{% else %}
+<div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Jazda') }}{{ ui.th('Stav') }}{{ ui.th('Skladník') }}{{ ui.th('Miesta hotové', True) }}{{ ui.th('Vozík') }}{{ ui.th('Začal') }}{{ ui.th('Naposledy') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in runs %}
+            <tr class="hover:bg-surface">
+                <td class="px-3 py-2 tabular-nums">{{ r.id }}{% if r.part_no %} <span class="text-xs text-text-mute">časť {{ r.part_no }}</span>{% endif %}</td>
+                <td class="px-3 py-2">{{ run_status.get(r.status, r.status) }}</td>
+                <td class="px-3 py-2">{{ r.assigned_name or '—' }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.tasks_done }} / {{ r.tasks }}</td>
+                <td class="px-3 py-2 font-mono text-xs">{{ r.cart_code or '—' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.started_at|when(tz) }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.last_seen_at|when(tz) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<h2 class="mb-2 text-lg font-semibold text-text">Výdajky</h2>
+{% if not orders %}
+    {{ ui.empty('Vo vlne nie sú výdajky.') }}
+{% else %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Číslo') }}{{ ui.th('Odberateľ') }}{{ ui.th('Vychystané', True) }}{{ ui.th('Chýba', True) }}{{ ui.th('Stav') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for o in orders %}
+            <tr class="hover:bg-surface">
+                <td class="px-3 py-2"><a href="/web/orders/{{ o.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ o.erp_doc_no }}</a></td>
+                <td class="px-3 py-2">{{ o.customer_ref or '—' }}</td>
+                <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ o.qty_picked|num }} / {{ o.qty_ordered|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums {% if o.qty_short|float > 0 %}text-danger{% endif %}">{{ o.qty_short|num }}</td>
+                <td class="px-3 py-2">{{ ui.order_badge(o.status) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+{% endblock %}

@@ -40,6 +40,7 @@ NAV = [   # (sekcia, [(cesta, text, ikona)])
     ("Prehľad", [("/web/", "Domov", "home"), ("/web/search", "Hľadať", "search")]),
     ("Sklad", [("/web/stock", "Stav skladu", "bar-chart"), ("/web/to-order", "Treba doobjednať", "alert-triangle"),
                ("/web/movements", "Pohyby", "clock"), ("/web/issues", "Výdaje", "file-text")]),
+    ("Vychystávanie", [("/web/orders", "Výdajky", "inbox"), ("/web/waves", "Vlny", "truck")]),
 ]
 
 
@@ -85,11 +86,13 @@ def safe_next(value):
     return "/web/"
 
 
-async def read_form(request):
+async def read_form(request, multi=()):
+    """Pole formulára → prvá hodnota; polia v multi → zoznam všetkých hodnôt (zaškrtávacie políčka)."""
     body = await request.body()
     if len(body) > MAX_FORM:
         return {}
-    return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True).items()}
+    form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    return {k: (v if k in multi else v[0]) for k, v in form.items()}
 
 
 def csrf_ok(request, form):
@@ -245,6 +248,6 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import reports, sso                          # noqa: F401 — zaregistrujú svoje stránky na router
+    from . import orders, reports, sso                  # noqa: F401 — zaregistrujú svoje stránky na router
     app.include_router(router)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

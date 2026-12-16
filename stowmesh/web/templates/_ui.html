@@ -57,6 +57,27 @@
 <div class="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{{ text }}</div>
 {% endmacro %}
 
+{% macro done(text) %}
+{% if text %}<div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{{ text }}</div>{% endif %}
+{% endmacro %}
+
+{% macro errors(items) %}
+{% if items %}
+<div class="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+    {% for e in items %}<div>{{ e }}</div>{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro step_fields(csrf, step) %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="step" value="{{ step }}">
+{% endmacro %}
+
+{% macro order_badge(status) %}
+<span class="badge {{ 'badge-success' if status in ('shipped', 'confirmed', 'picked', 'packed') else ('badge-primary' if status in ('released', 'picking') else '') }} {{ 'bg-rose-50 text-rose-700' if status in ('short', 'cancelled', 'cancel_pending') else '' }} {{ 'bg-slate-100 text-text' if status in ('new', 'allocated') else '' }}">{{ order_status.get(status, status) }}</span>
+{% endmacro %}
+
 {% macro place(code, parent, id=None) %}
 {% if code is none %}<span class="text-text-faint">—</span>
 {% elif id %}<a href="/web/location/{{ id }}" class="font-mono text-xs text-primary hover:underline">{% if parent %}{{ parent }} › {% endif %}{{ code }}</a>

@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Nová výdajka · {{ app_name }}{% endblock %}
+{% block crumb %}Nová výdajka{% endblock %}
+{% block content %}
+{{ ui.header('Nová výdajka', 'Ručná výdajka v sklade bez ERP. Číslo dostane sama (V + dátum + poradie).', None, ('/web/orders', 'Výdajky')) }}
+
+{% if not allowed %}
+    {{ ui.empty('Ručnú výdajku zakladá kancelária.') }}
+{% elif not systems %}
+    {{ ui.empty('Tento sklad má výdajky z ERP — ručná výdajka sa tu nezakladá.') }}
+{% else %}
+{{ ui.errors(errors) }}
+<form method="post" class="card flex flex-col gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    <div class="flex flex-wrap items-end gap-3">
+        {% if whs|length > 1 %}
+        {% call ui.field('Sklad') %}
+        <select name="warehouse" class="input" required>
+            {% for w in whs %}<option value="{{ w.id }}" {% if form.warehouse == w.id|string %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% endif %}
+        {% if systems|length > 1 %}
+        {% call ui.field('Kmeň artiklov') %}
+        <select name="erp" class="input" required>
+            {% for s in systems %}<option value="{{ s.id }}" {% if form.erp == s.id|string %}selected{% endif %}>{{ s.code }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% endif %}
+        {% call ui.field('Pre koho (odberateľ, projekt)') %}<input name="customer" value="{{ form.customer or '' }}" maxlength="100" class="input">{% endcall %}
+        {% call ui.field('Priorita') %}
+        <select name="priority" class="input">
+            {% for v, label in priorities.items() %}<option value="{{ v }}" {% if (form.priority or '50') == v|string %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% call ui.field('Termín') %}<input type="date" name="due" value="{{ form.due or '' }}" class="input">{% endcall %}
+    </div>
+    <label class="flex flex-col gap-1">
+        <span class="eyebrow">Riadky — kód artikla (alebo čiarový kód) a množstvo, jeden na riadok</span>
+        <textarea name="lines" rows="10" class="input font-mono" style="height:auto;padding-top:.5rem" required
+                  placeholder="LANO-12 25&#10;SKR-M8;100&#10;8590000000001 2">{{ form.lines or '' }}</textarea>
+        <span class="text-xs text-text-mute">Dá sa vložiť aj z Excelu (dva stĺpce: kód, množstvo). Desatinná čiarka aj bodka.</span>
+    </label>
+    <div class="flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="allocate" value="1" {% if form.allocate != '0' %}checked{% endif %}> hneď rezervovať tovar</label>
+        <div class="flex-1"></div>
+        <button type="submit" class="btn btn-md btn-primary">Založiť výdajku</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Výdajky · {{ app_name }}{% endblock %}
+{% block crumb %}Výdajky{% endblock %}
+{% block content %}
+<header class="mb-6 flex items-end justify-between gap-4 flex-wrap">
+    <div>
+        <h1 class="text-2xl font-semibold text-text">Výdajky</h1>
+        <p class="text-sm text-text-mute mt-1">Výdajky z ERP aj ručné. Vyberte rezervované výdajky a zostavte z nich vlnu na vychystanie.</p>
+    </div>
+    {% if can_create %}
+    <a href="/web/orders-new" class="btn btn-md btn-primary">{{ icon('file-text', 'w-4 h-4') }}Nová výdajka</a>
+    {% endif %}
+</header>
+{{ ui.done(done) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field('Zobraziť') %}
+    <select name="view" class="input">
+        {% for k, label in views.items() %}<option value="{{ k }}" {% if view == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.warehouse_select(whs, f.warehouse) }}
+    {% if systems|length > 1 %}
+    {% call ui.field('Zdroj') %}
+    <select name="erp" class="input">
+        <option value="">Všetky</option>
+        {% for s in systems %}<option value="{{ s.id }}" {% if f.erp == s.id %}selected{% endif %}>{{ s.code }}{% if s.local_doc %} (bez ERP){% endif %}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% endif %}
+    {% call ui.field('Číslo alebo odberateľ') %}<input name="q" value="{{ f.q or '' }}" class="input">{% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+
+{% if not rows %}
+    {{ ui.empty('Žiadne výdajky pre tento výber.') }}
+{% else %}
+{% if cut %}{{ ui.notice('Zobrazených je ' ~ rows|length ~ ' najnovších výdajok — zúžte výber.') }}{% endif %}
+<form method="post" action="/web/waves">
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="back" value="{{ back }}">
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>
+                    <th class="px-3 py-2"></th>
+                    {{ ui.th('Číslo') }}{{ ui.th('Zdroj') }}{{ ui.th('Odberateľ') }}{{ ui.th('Termín') }}{{ ui.th('Riadky', True) }}
+                    {{ ui.th('Vychystané', True) }}{{ ui.th('Stav') }}{{ ui.th('Vlna') }}
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for o in rows %}
+                <tr class="hover:bg-surface align-top">
+                    <td class="px-3 py-2">
+                        {% if (o.status == 'allocated' and o.wave_id is none) or o.status in ('new', 'short') %}
+                        <input type="checkbox" name="order_id" value="{{ o.order_id }}" aria-label="Vybrať {{ o.erp_doc_no }}">
+                        {% endif %}
+                    </td>
+                    <td class="px-3 py-2 whitespace-nowrap"><a href="/web/orders/{{ o.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ o.erp_doc_no }}</a></td>
+                    <td class="px-3 py-2 text-xs text-text-mute">{{ 'ručná' if o.local_doc else o.erp_code }}</td>
+                    <td class="px-3 py-2">{{ o.customer_ref or '—' }}</td>
+                    <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ o.due_at|when(tz) if o.due_at else '—' }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ o.line_count }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ o.qty_picked|num }} / {{ o.qty_ordered|num }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">{{ ui.order_badge(o.status) }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap">{% if o.wave_id %}<a href="/web/waves/{{ o.wave_id }}" class="text-primary hover:underline">{{ o.wave_no }}</a>{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_wave or can_allocate %}
+    <div class="card mt-4 flex flex-wrap items-center gap-3">
+        <span class="text-sm text-text-mute">Vybrané výdajky:</span>
+        {% if can_allocate %}
+        <button type="submit" formaction="/web/orders/allocate" class="btn btn-md btn-secondary">Rezervovať</button>
+        {% endif %}
+        {% if can_wave %}
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('truck', 'w-4 h-4') }}Zostaviť vlnu</button>
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="release" value="1" checked> a hneď ju uvoľniť skladníkom</label>
+        {% endif %}
+    </div>
+    {% endif %}
+</form>
+{% endif %}
+{% endblock %}

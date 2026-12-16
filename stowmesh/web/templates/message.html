@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block crumb %}{{ title }}{% endblock %}
+{% block content %}
+{{ ui.header(title) }}
+{{ ui.errors(errors) }}
+<a href="{{ back }}" class="btn btn-md btn-secondary">Späť</a>
+{% endblock %}

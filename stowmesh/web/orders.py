@@ -1,0 +1,495 @@
+"""Výdajky a vlny na webe (W5): zoznam a detail výdajok, ručná výdajka v sklade bez ERP, rezervovanie,
+zostavenie vlny z vybraných výdajok, uvoľnenie, vrátenie a zrušenie vlny a sledovanie jej jázd.
+
+Zapisuje sa iba príkazmi domény (domain.run) s tými istými oprávneniami ako cez API (api/commands.ROLES). Každý
+formulár nesie vlastné ID kroku: odoslanie toho istého formulára druhýkrát (obnovenie stránky, dvojklik) vráti
+pôvodný výsledok a nič nezaloží znova (Z8).
+
+Výdajky z ERP sú na webe iba na čítanie — mení a ruší ich ERP; sklad ich iba rezervuje a skladá do vĺn. Ručná
+výdajka (a jej zrušenie) je iba v systéme, ktorého doklady vznikajú v Stowmeshi (adaptér none alebo doc_source
+wms, core.LOCAL_DOCS). Číslo dostane V<rrmmdd>-<poradie>, kód riadku je kód artikla v tom systéme (alebo jeho
+čiarový kód).
+"""
+import json
+import re
+import uuid
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
+
+from ..api import waves as WV
+from ..api.commands import ROLES
+from ..api.documents import OUTBOUND, OUTBOUND_FROM
+from ..api.reads import LIMIT, TOP
+from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
+from ..domain import run
+from . import csrf_ok, current_user, env, read_form, render, router, to_login
+from .reports import _int, _text, api, query_url, warehouses, zone_of
+
+LIST_MAX = 500
+LINES_MAX = 200
+
+ORDER_STATUS = {
+    "new": "Nová", "allocated": "Rezervovaná", "short": "Chýba tovar", "released": "Uvoľnená",
+    "picking": "Vychystáva sa", "picked": "Vychystaná", "packed": "Zabalená", "confirmed": "Potvrdená",
+    "shipped": "Odoslaná", "cancel_pending": "Ruší sa", "cancelled": "Zrušená",
+}
+LINE_STATUS = {"open": "Otvorený", "allocated": "Rezervovaný", "short": "Chýba tovar", "picked": "Vychystaný",
+               "error": "Chyba", "cancelled": "Zrušený"}
+WAVE_STATUS = {"open": "Otvorená", "released": "Uvoľnená", "picking": "Vychystáva sa", "done": "Hotová",
+               "cancelled": "Zrušená"}
+RUN_STATUS = {"open": "Čaká", "assigned": "Pridelená", "in_progress": "Prebieha", "done": "Hotová",
+              "cancelled": "Zrušená"}
+ACTIVE = ("new", "allocated", "short", "released", "picking", "picked", "packed", "cancel_pending")
+VIEWS = {"active": "Rozpracované", "pool": "Na vlnu (rezervované bez vlny)", "new": "Na rezervovanie",
+         "done": "Odoslané a zrušené", "all": "Všetky"}
+PRIORITIES = {20: "Nízka", 50: "Bežná", 80: "Vysoká"}
+DONE = {   # hlásenie po úspešnom kroku (?done=…) — pevné texty, nie text z adresy
+    "created": "Výdajka je založená.", "allocated": "Rezervované.", "cancelled": "Výdajka je zrušená.",
+    "wave": "Vlna je zostavená.", "released": "Vlna je uvoľnená — skladníci ju vidia v čítačke.",
+    "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
+}
+EXPIRED = "Formulár vypršal, skúste to znova."
+
+env.globals.update(order_status=ORDER_STATUS, line_status=LINE_STATUS, wave_status=WAVE_STATUS,
+                   run_status=RUN_STATUS)
+
+
+# ------------------------------------------------------------------ pomocné
+
+def can(me, command):
+    return bool(me.who.roles & set(ROLES[command]))
+
+
+def do(request, me, command, step, **kw):
+    """Príkaz domény za prihláseného človeka: (výsledok, None) alebo (None, text chyby)."""
+    if not can(me, command):
+        return None, "Na tento krok nemáte oprávnenie."
+    try:
+        step_id = uuid.UUID(step)
+    except (TypeError, ValueError):
+        return None, "Formulár je neplatný, načítajte stránku znova."
+    try:
+        return run(request.app.state.db, me.who.ctx(step_id), command, **kw), None
+    except DomainError as e:
+        return None, str(e)
+
+
+def local_systems(c):
+    return c.all(f"SELECT e.id, e.code FROM {S}.erp_system e WHERE {LOCAL_DOCS} ORDER BY e.id")
+
+
+def _back_url(form):
+    """Návrat na zoznam výdajok s tými istými filtrami (iba cesta /web/orders…, nič cudzie)."""
+    url = form.get("back") or ""
+    return url if url.startswith("/web/orders") and "//" not in url and "\\" not in url else "/web/orders"
+
+
+def back(path, done):
+    return RedirectResponse(f"{path}{'&' if '?' in path else '?'}done={done}", status_code=303)
+
+
+async def posted(request, multi=()):
+    """(prihlásený, formulár) pre POST; None ako prihlásený = presmerovať na prihlásenie."""
+    form = await read_form(request, multi)
+    me = await run_in_threadpool(current_user, request)
+    return me, form
+
+
+# ------------------------------------------------------------------ zoznam výdajok
+
+def _orders(c, view, f):
+    p, where = {"limit": LIST_MAX}, []
+    if view == "pool":
+        where.append("o.status = 'allocated' AND o.wave_id IS NULL")
+    elif view == "new":
+        where.append("o.status IN ('new', 'short')")
+    elif view == "done":
+        where.append("o.status IN ('confirmed', 'shipped', 'cancelled')")
+    elif view == "active":
+        where.append(f"o.status IN ({in_list('st', ACTIVE, p)})")
+    for col, name in (("o.warehouse_id", "warehouse"), ("o.erp_system_id", "erp")):
+        if f.get(name):
+            where.append(f"{col} = %({name})s")
+            p[name] = f[name]
+    if f.get("q"):
+        where.append("(o.erp_doc_no = %(q)s OR o.customer_ref = %(q)s)")
+        p["q"] = f["q"]
+    return c.all(f"""
+SELECT {TOP[c.dialect]} {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc,
+       w.wave_no
+  {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id LEFT JOIN {S}.wave w ON w.id = o.wave_id
+ {('WHERE ' + ' AND '.join(where)) if where else ''}
+ ORDER BY o.id DESC {LIMIT[c.dialect]}""", p)
+
+
+@router.get("/orders")
+def orders_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    q = request.query_params
+    view = q.get("view") if q.get("view") in VIEWS else "active"
+    f = dict(warehouse=_int(q.get("warehouse")), erp=_int(q.get("erp")), q=_text(q.get("q"), 100))
+    with request.app.state.db.connect() as c:
+        rows = _orders(c, view, f)
+        whs = warehouses(c)
+        systems = c.all(f"SELECT e.id, e.code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc "
+                        f"FROM {S}.erp_system e ORDER BY e.id")
+        tz = zone_of(whs, f["warehouse"])
+    params = {"view": view, **f}
+    return render(request, "orders.html", me=me, rows=rows, view=view, views=VIEWS, whs=whs, systems=systems, f=params,
+                  tz=tz, cut=len(rows) == LIST_MAX, can_wave=can(me, "create_wave"),
+                  can_create=can(me, "create_outbound_order") and any(s.local_doc for s in systems),
+                  can_allocate=can(me, "allocate"), step=str(uuid.uuid4()), done=DONE.get(q.get("done")),
+                  back=query_url("/web/orders", params))
+
+
+@router.post("/orders/allocate")
+async def orders_allocate(request: Request):
+    """Rezervuje vybrané výdajky (každú samostatne; chyba jednej ostatné nezastaví)."""
+    me, form = await posted(request, multi=("order_id",))
+    if me is None:
+        return to_login(request)
+    nxt = _back_url(form)
+    if not csrf_ok(request, form):
+        return render(request, "message.html", 400, me=me, title="Rezervovanie", errors=[EXPIRED], back=nxt)
+    ids = [i for i in (_int(x) for x in form.get("order_id", [])) if i is not None][:LIST_MAX]
+    errors = []
+    for oid in ids:
+        _, err = await run_in_threadpool(do, request, me, "allocate", str(uuid.uuid4()), order_id=oid)
+        if err:
+            errors.append(err)
+    if errors:
+        return render(request, "message.html", 409, me=me, title="Rezervovanie", errors=errors, back=nxt)
+    return back(nxt, "allocated")
+
+
+# ------------------------------------------------------------------ detail výdajky
+
+def _order(c, order_id):
+    head = c.one(f"""
+SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc, w.wave_no
+  {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id LEFT JOIN {S}.wave w ON w.id = o.wave_id
+ WHERE o.id = %(o)s""", {"o": order_id})
+    if head is None:
+        return None, []
+    lines = c.all(f"""
+SELECT l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom, l.qty_ordered, l.qty_allocated,
+       l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason
+  FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
+ WHERE l.order_id = %(o)s ORDER BY l.line_no""", {"o": order_id})
+    return head, lines
+
+
+def _order_page(request, me, order_id, status=200, error=None, step=None):
+    with request.app.state.db.connect() as c:
+        head, lines = _order(c, order_id)
+        if head is None:
+            return render(request, "notfound.html", 404, me=me, what=f"Výdajka {order_id} neexistuje.")
+        tz = zone_of(warehouses(c), head.warehouse_id)
+    return render(request, "order.html", status, me=me, o=head, lines=lines, tz=tz, error=error,
+                  step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
+                  can_allocate=can(me, "allocate") and head.status in ("new", "short", "allocated"),
+                  can_cancel=(can(me, "cancel_order") and bool(head.local_doc)
+                              and head.status in ("new", "allocated", "short", "released", "picking")))
+
+
+@router.get("/orders/{order_id}")
+def order_page(request: Request, order_id: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _order_page(request, me, order_id)
+
+
+@router.post("/orders/{order_id}")
+async def order_action(request: Request, order_id: int):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_order_page, request, me, order_id, 400, EXPIRED)
+    action, step = form.get("action"), form.get("step")
+
+    def act():
+        if action == "allocate":
+            return do(request, me, "allocate", step, order_id=order_id), "allocated"
+        if action == "cancel":
+            with request.app.state.db.connect() as c:
+                head, _ = _order(c, order_id)
+            if head is None or not head.local_doc:                # výdajku z ERP ruší ERP
+                return (None, "Výdajku z ERP ruší ERP."), None
+            reason = (form.get("reason") or "").strip()[:500]
+            if not reason:
+                return (None, "Napíšte dôvod zrušenia."), None
+            return do(request, me, "cancel_order", step, order_id=order_id, reason=reason), "cancelled"
+        return (None, "Neznámy krok."), None
+    (result, err), done = await run_in_threadpool(act)
+    if err:
+        return await run_in_threadpool(_order_page, request, me, order_id, 409, err, step)
+    return back(f"/web/orders/{order_id}", done)
+
+
+# ------------------------------------------------------------------ ručná výdajka
+
+_SPLIT = re.compile(r"[\t;]+|\s+")
+
+
+def parse_lines(text):
+    """Riadky „kód množstvo“ (aj kód;množstvo alebo stĺpce skopírované z Excelu). Vráti (riadky, chyby)."""
+    out, errors = [], []
+    for n, raw in enumerate((text or "").splitlines(), 1):
+        raw = raw.strip()
+        if not raw:
+            continue
+        parts = [x for x in _SPLIT.split(raw) if x]
+        if len(parts) < 2:
+            errors.append(f"Riadok {n}: chýba množstvo („{raw[:60]}“)")
+            continue
+        code, qty = " ".join(parts[:-1]), parts[-1].replace(",", ".")
+        try:
+            q = Decimal(qty)
+        except InvalidOperation:
+            errors.append(f"Riadok {n}: „{parts[-1]}“ nie je množstvo")
+            continue
+        if not q.is_finite() or q <= 0 or q != q.quantize(Decimal("0.001")):
+            errors.append(f"Riadok {n}: množstvo musí byť kladné, najviac 3 desatinné miesta")
+            continue
+        out.append((n, code, q))
+    if len(out) > LINES_MAX:
+        errors.append(f"Výdajka má najviac {LINES_MAX} riadkov")
+    return out, errors
+
+
+def resolve_codes(c, erp_system_id, lines):
+    """Kód riadku → kód artikla v systéme (SKU, alebo čiarový kód artikla). Vráti ([(kód, množstvo)], chyby)."""
+    out, errors = [], []
+    for n, code, qty in lines:
+        erp_code = normalize_code(raw_scan(code))
+        found = c.column(f"SELECT erp_code FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
+                         {"e": erp_system_id, "c": erp_code})
+        if not found:
+            p = {"e": erp_system_id}
+            found = c.column(f"""
+SELECT DISTINCT r.erp_code FROM {S}.item_barcode b JOIN {S}.erp_item_ref r ON r.item_id = b.item_id
+ WHERE r.erp_system_id = %(e)s AND b.barcode IN ({in_list('bc', barcode_candidates(code), p)})""", p)
+        if len(found) != 1:
+            errors.append(f"Riadok {n}: " + (f"neznámy kód artikla „{code}“" if not found
+                                              else f"kód „{code}“ patrí viacerým artiklom"))
+        else:
+            out.append((found[0], qty))
+    return out, errors
+
+
+def _replayed(db, me, step):
+    """Výsledok formulára ručnej výdajky, ktorý už raz prešiel (druhé odoslanie): číslo dokladu by bolo iné,
+    takže by ho doména nespoznala ako opakovanie — výdajka by vznikla dvakrát."""
+    try:
+        step_id = uuid.UUID(step)
+    except (TypeError, ValueError):
+        return None
+    with db.connect() as c:
+        r = c.one(f"SELECT command, result FROM {S}.client_command WHERE step_scope = %(d)s "
+                  "AND client_step_id = %(s)s AND final = %(t)s", {"d": me.who.device_id, "s": step_id, "t": True})
+    if r is None or r.command != "create_outbound_order":
+        return None
+    return json.loads(r.result) if isinstance(r.result, str) else r.result
+
+
+def _next_doc_no(c, erp_system_id, today):
+    prefix = f"V{today:%y%m%d}-"
+    n = c.scalar(f"SELECT COUNT(*) FROM {S}.outbound_order WHERE erp_system_id = %(e)s AND erp_doc_id LIKE %(p)s",
+                 {"e": erp_system_id, "p": prefix + "%"})
+    return f"{prefix}{n + 1:03d}"
+
+
+def _new_form(request, me, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        systems, whs = local_systems(c), warehouses(c)
+    form = form or {}
+    return render(request, "order_new.html", status, me=me, systems=systems, whs=whs, priorities=PRIORITIES,
+                  errors=errors or [], form=form, step=form.get("step") or str(uuid.uuid4()),
+                  allowed=can(me, "create_outbound_order"))
+
+
+@router.get("/orders-new")
+def order_new_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _new_form(request, me)
+
+
+def _create(request, me, form):
+    """Založí ručnú výdajku (a ak treba, hneď ju rezervuje). Vráti (id výdajky, chyby)."""
+    db = request.app.state.db
+    with db.connect() as c:
+        systems, whs = {s.id: s for s in local_systems(c)}, {w.id: w for w in warehouses(c)}
+        erp = _int(form.get("erp")) or (next(iter(systems)) if len(systems) == 1 else None)
+        wh = _int(form.get("warehouse")) or (next(iter(whs)) if len(whs) == 1 else None)
+        errors = []
+        if erp not in systems:
+            errors.append("Vyberte sklad bez ERP (ručné výdajky sa v sklade s ERP nezakladajú).")
+        if wh not in whs:
+            errors.append("Vyberte sklad.")
+        lines, bad = parse_lines(form.get("lines"))
+        errors += bad
+        if not lines and not bad:
+            errors.append("Zadajte aspoň jeden riadok: kód artikla a množstvo.")
+        if errors:
+            return None, errors
+        resolved, bad = resolve_codes(c, erp, lines)
+        if bad:
+            return None, bad
+        tz = ZoneInfo(whs[wh].time_zone)
+    priority = _int(form.get("priority"))
+    due = None
+    if form.get("due"):
+        try:
+            d = date.fromisoformat(form["due"])
+            due = datetime(d.year, d.month, d.day, 12, tzinfo=tz)
+        except ValueError:
+            return None, ["Termín nie je platný dátum."]
+    kw = dict(warehouse_id=wh, erp_system_id=erp, priority=priority if priority in PRIORITIES else 50,
+              lines=[(str(i), code, qty) for i, (code, qty) in enumerate(resolved, 1)],
+              customer_ref=_text(form.get("customer"), 100), due_at=due)
+    result, err = _replayed(db, me, form.get("step")), None
+    for _ in range(0 if result else 3):    # číslo si súčasne mohol vziať iný človek — skúsi ďalšie
+        with db.connect() as c:
+            no = _next_doc_no(c, erp, datetime.now(tz).date())
+        result, err = do(request, me, "create_outbound_order", form.get("step"), erp_doc_id=no, erp_doc_no=no, **kw)
+        if err is None or "už existuje" not in err:
+            break
+    if err:
+        return None, [err]
+    oid = result["order_id"]
+    if form.get("allocate") == "1":
+        do(request, me, "allocate", str(uuid.uuid5(uuid.UUID(form["step"]), "allocate")), order_id=oid)
+    return oid, []
+
+
+@router.post("/orders-new")
+async def order_new_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_new_form, request, me, 400, [EXPIRED], form)
+    oid, errors = await run_in_threadpool(_create, request, me, form)
+    if errors:
+        return await run_in_threadpool(_new_form, request, me, 400, errors, form)
+    return back(f"/web/orders/{oid}", "created")
+
+
+# ------------------------------------------------------------------ vlny
+
+@router.post("/waves")
+async def wave_create(request: Request):
+    """Vlna z vybraných výdajok (rezervované, bez vlny, jeden sklad); release=1 ju hneď uvoľní."""
+    me, form = await posted(request, multi=("order_id",))
+    if me is None:
+        return to_login(request)
+    nxt = _back_url(form)
+    if not csrf_ok(request, form):
+        return render(request, "message.html", 400, me=me, title="Vlna", errors=[EXPIRED], back=nxt)
+    ids = sorted({i for i in (_int(x) for x in form.get("order_id", [])) if i is not None})[:1000]
+
+    def make():
+        if not ids:
+            return None, "Vyberte aspoň jednu výdajku."
+        with request.app.state.db.connect() as c:
+            p = {}
+            whs = c.column(f"SELECT DISTINCT warehouse_id FROM {S}.outbound_order WHERE id IN ({in_list('o', ids, p)})",
+                           p)
+        if len(whs) != 1:
+            return None, "Vlna je vždy z jedného skladu — vyberte výdajky toho istého skladu."
+        return do(request, me, "create_wave", form.get("step"), warehouse_id=whs[0], order_ids=ids,
+                  release=form.get("release") == "1")
+    result, err = await run_in_threadpool(make)
+    if err:
+        return render(request, "message.html", 409, me=me, title="Vlna", errors=[err], back=nxt)
+    return back(f"/web/waves/{result['wave_id']}", "released" if result["status"] == "released" else "wave")
+
+
+@router.get("/waves")
+def waves_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    q = request.query_params
+    wh, status = _int(q.get("warehouse")), q.get("status") if q.get("status") in WAVE_STATUS else None
+    rows = api(WV.wave_list, request, warehouse_id=wh, status=status, limit=200)["rows"]
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+    return render(request, "waves.html", me=me, rows=rows, whs=whs, tz=zone_of(whs, wh),
+                  f={"warehouse": wh, "status": status})
+
+
+def _wave_page(request, me, wave_id, status=200, error=None, step=None):
+    with request.app.state.db.connect() as c:
+        w = c.one(f"""
+SELECT w.id, w.wave_no, w.warehouse_id, w.status, w.release_mode, w.cancel_reason, w.created_at, w.released_at,
+       w.done_at, t.code AS template_code, cu.display_name AS created_name, ru.display_name AS released_name
+  FROM {S}.wave w LEFT JOIN {S}.wave_template t ON t.id = w.template_id
+  LEFT JOIN {S}.app_user cu ON cu.id = w.created_by LEFT JOIN {S}.app_user ru ON ru.id = w.released_by
+ WHERE w.id = %(w)s""", {"w": wave_id})
+        if w is None:
+            return render(request, "notfound.html", 404, me=me, what=f"Vlna {wave_id} neexistuje.")
+        orders = c.all(f"""
+SELECT {OUTBOUND}, e.code AS erp_code
+  {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id
+ WHERE o.wave_id = %(w)s ORDER BY o.id""", {"w": wave_id})
+        runs = c.all(f"""
+SELECT r.id, r.method, r.status, r.part_no, r.slots, r.planned_s, r.started_at, r.last_seen_at, r.done_at,
+       u.display_name AS assigned_name, cl.code AS cart_code,
+       (SELECT COUNT(*) FROM {S}.task t WHERE t.pick_run_id = r.id) AS tasks,
+       (SELECT COUNT(*) FROM {S}.task t WHERE t.pick_run_id = r.id AND t.status IN ('done', 'cancelled')) AS tasks_done
+  FROM {S}.pick_run r LEFT JOIN {S}.app_user u ON u.id = r.assigned_to
+  LEFT JOIN {S}.location cl ON cl.id = r.cart_location_id
+ WHERE r.wave_id = %(w)s ORDER BY r.id""", {"w": wave_id})
+        tz = zone_of(warehouses(c), w.warehouse_id)
+    allowed = {n: can(me, n) for n in ("release_wave", "unrelease_wave", "cancel_wave")}
+    return render(request, "wave.html", status, me=me, w=w, orders=orders, runs=runs, tz=tz, error=error,
+                  step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
+                  can_release=allowed["release_wave"] and w.status == "open",
+                  can_cancel=allowed["cancel_wave"] and w.status == "open",
+                  can_unrelease=(allowed["unrelease_wave"] and w.status == "released"
+                                 and not any(r.status not in ("open", "cancelled") for r in runs)),
+                  live=w.status in ("released", "picking"))
+
+
+@router.get("/waves/{wave_id}")
+def wave_page(request: Request, wave_id: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _wave_page(request, me, wave_id)
+
+
+@router.post("/waves/{wave_id}")
+async def wave_action(request: Request, wave_id: int):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_wave_page, request, me, wave_id, 400, EXPIRED)
+    action, step = form.get("action"), form.get("step")
+
+    def act():
+        if action == "release":
+            return do(request, me, "release_wave", step, wave_id=wave_id), "released"
+        if action == "unrelease":
+            return do(request, me, "unrelease_wave", step, wave_id=wave_id), "unreleased"
+        if action == "cancel":
+            reason = (form.get("reason") or "").strip()[:500] or "zrušené na webe"
+            return do(request, me, "cancel_wave", step, wave_id=wave_id, reason=reason), "wave_cancelled"
+        return (None, "Neznámy krok."), None
+    (result, err), done = await run_in_threadpool(act)
+    if err:
+        return await run_in_threadpool(_wave_page, request, me, wave_id, 409, err, step)
+    return back(f"/web/waves/{wave_id}", done)

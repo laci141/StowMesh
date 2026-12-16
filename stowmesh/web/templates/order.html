@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ o.erp_doc_no }} · {{ app_name }}{% endblock %}
+{% block crumb %}Výdajka {{ o.erp_doc_no }}{% endblock %}
+{% block content %}
+{{ ui.header('Výdajka ' ~ o.erp_doc_no, ('Ručná výdajka' if o.local_doc else 'Výdajka z ERP ' ~ o.erp_code ~ ' — mení a ruší ju ERP'), None, ('/web/orders', 'Výdajky')) }}
+{{ ui.done(done) }}
+{{ ui.errors([error] if error else []) }}
+
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+    <section class="card"><div class="eyebrow">Stav</div><div class="mt-1">{{ ui.order_badge(o.status) }}</div></section>
+    <section class="card"><div class="eyebrow">Odberateľ</div><div class="mt-1 text-base font-semibold text-text">{{ o.customer_ref or '—' }}</div></section>
+    <section class="card"><div class="eyebrow">Termín</div><div class="mt-1 text-base font-semibold text-text">{{ o.due_at|when(tz) if o.due_at else '—' }}</div></section>
+    <section class="card"><div class="eyebrow">Vlna</div><div class="mt-1 text-base font-semibold text-text">{% if o.wave_id %}<a href="/web/waves/{{ o.wave_id }}" class="text-primary hover:underline">{{ o.wave_no }}</a>{% else %}—{% endif %}</div></section>
+</div>
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('#') }}{{ ui.th('Artikel') }}{{ ui.th('Objednané', True) }}{{ ui.th('Rezervované', True) }}{{ ui.th('Vychystané', True) }}{{ ui.th('Chýba', True) }}{{ ui.th('Stav') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for l in lines %}
+            <tr class="hover:bg-surface align-top">
+                <td class="px-3 py-2 text-xs text-text-mute">{{ l.line_no }}</td>
+                <td class="px-3 py-2">{% if l.item_id %}<a href="/web/item/{{ l.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ l.sku }}</a> {{ l.item_name }}{% else %}<span class="font-mono text-xs">{{ l.erp_item_code }}</span>{% endif %}
+                    {% if l.error_text %}<div class="text-xs text-danger">{{ l.error_text }}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ l.qty_ordered|num }} <span class="text-xs text-text-mute">{{ l.uom or '' }}</span></td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_allocated|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_picked|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums {% if l.qty_short|float > 0 %}text-danger{% endif %}">{{ l.qty_short|num }}</td>
+                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ line_status.get(l.status, l.status) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% if can_allocate or can_cancel %}
+<div class="mt-4 flex flex-wrap items-start gap-3">
+    {% if can_allocate %}
+    <form method="post" class="card flex items-center gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="action" value="allocate">
+        <button type="submit" class="btn btn-md btn-secondary">Rezervovať tovar</button>
+    </form>
+    {% endif %}
+    {% if can_cancel %}
+    <form method="post" class="card flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="action" value="cancel">
+        {% call ui.field('Dôvod zrušenia') %}<input name="reason" class="input" maxlength="500" required>{% endcall %}
+        <button type="submit" class="btn btn-md btn-ghost text-danger">Zrušiť výdajku</button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
