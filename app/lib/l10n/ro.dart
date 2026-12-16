@@ -424,6 +424,8 @@ const Map<String, String> ro = {
   'pick.qty_to_pick': 'Cantitate de cules',
   'pick.parcel_label': 'Eticheta coletului',
   'pick.sscc_hint': 'SSCC, 18 cifre',
+  'pick.parcel_now': 'Ia un colet nou și scanează-i eticheta',
+  'pick.then': 'Apoi',
   'pick.new_btn': 'Nou',
   'pick.close_btn': 'Închide',
   'pick.and_confirm': 'și confirmă',

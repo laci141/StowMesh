@@ -418,6 +418,8 @@ const Map<String, String> hu = {
   'pick.qty_to_pick': 'Kiszedendő mennyiség',
   'pick.parcel_label': 'Csomagcímke',
   'pick.sscc_hint': 'SSCC, 18 számjegy',
+  'pick.parcel_now': 'Vegyél egy új csomagot, és olvasd be a címkéjét',
+  'pick.then': 'Utána',
   'pick.new_btn': 'Új',
   'pick.close_btn': 'Lezár',
   'pick.and_confirm': 'és erősítsd meg',

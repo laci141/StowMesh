@@ -62,29 +62,29 @@ class UpdateBanner extends StatefulWidget {
   State<UpdateBanner> createState() => _UpdateBannerState();
 }
 
-class _UpdateBannerState extends State<UpdateBanner> {
+class _UpdateBannerState extends State<UpdateBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _offer;
   bool _checked = false;
   double? _progress; // downloading: 0..1, or -1 while the size is unknown
   String? _state; // confirm, permission, bad_hash, failed
   String _detail = '';
-  late final AppLifecycleListener _lifecycle = AppLifecycleListener(onResume: _resumed);
 
   @override
   void initState() {
     super.initState();
-    _lifecycle; // created now, so a return from the system settings is heard
+    WidgetsBinding.instance.addObserver(this); // a return from the system settings is heard
   }
 
   @override
   void dispose() {
-    _lifecycle.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   /// Back from the "Install unknown apps" setting: once allowed, the update goes on by itself — no second tap.
-  Future<void> _resumed() async {
-    if (_state != 'permission' || _progress != null) return;
+  @override
+  Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
+    if (state != AppLifecycleState.resumed || _state != 'permission' || _progress != null) return;
     if (await installAllowed() && mounted && _state == 'permission') _update();
   }
 

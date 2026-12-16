@@ -418,6 +418,8 @@ const Map<String, String> it = {
   'pick.qty_to_pick': 'Quantità da prelevare',
   'pick.parcel_label': 'Etichetta del collo',
   'pick.sscc_hint': 'SSCC, 18 cifre',
+  'pick.parcel_now': 'Prendi un nuovo collo e scansiona la sua etichetta',
+  'pick.then': 'Poi',
   'pick.new_btn': 'Nuovo',
   'pick.close_btn': 'Chiudi',
   'pick.and_confirm': 'e conferma',

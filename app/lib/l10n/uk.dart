@@ -430,6 +430,8 @@ const Map<String, String> uk = {
   'pick.qty_to_pick': 'Кількість до відбору',
   'pick.parcel_label': 'Етикетка пакунка',
   'pick.sscc_hint': 'SSCC, 18 цифр',
+  'pick.parcel_now': 'Візьми нову посилку й відскануй її етикетку',
+  'pick.then': 'Потім',
   'pick.new_btn': 'Новий',
   'pick.close_btn': 'Закрити',
   'pick.and_confirm': 'і підтвердь',

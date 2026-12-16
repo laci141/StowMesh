@@ -418,6 +418,8 @@ const Map<String, String> nl = {
   'pick.qty_to_pick': 'Te picken aantal',
   'pick.parcel_label': 'Colli-etiket',
   'pick.sscc_hint': 'SSCC, 18 cijfers',
+  'pick.parcel_now': 'Pak een nieuw pakket en scan het etiket',
+  'pick.then': 'Daarna',
   'pick.new_btn': 'Nieuw',
   'pick.close_btn': 'Sluiten',
   'pick.and_confirm': 'en bevestig',

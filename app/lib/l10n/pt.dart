@@ -418,6 +418,8 @@ const Map<String, String> pt = {
   'pick.qty_to_pick': 'Quantidade a separar',
   'pick.parcel_label': 'Etiqueta do volume',
   'pick.sscc_hint': 'SSCC, 18 dígitos',
+  'pick.parcel_now': 'Pega num volume novo e lê a etiqueta',
+  'pick.then': 'Depois',
   'pick.new_btn': 'Novo',
   'pick.close_btn': 'Fechar',
   'pick.and_confirm': 'e confirmar',

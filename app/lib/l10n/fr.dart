@@ -418,6 +418,8 @@ const Map<String, String> fr = {
   'pick.qty_to_pick': 'Quantité à prélever',
   'pick.parcel_label': 'Étiquette du colis',
   'pick.sscc_hint': 'SSCC, 18 chiffres',
+  'pick.parcel_now': 'Prends un nouveau colis et scanne son étiquette',
+  'pick.then': 'Ensuite',
   'pick.new_btn': 'Nouveau',
   'pick.close_btn': 'Fermer',
   'pick.and_confirm': 'et confirmer',
