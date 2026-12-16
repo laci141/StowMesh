@@ -180,7 +180,7 @@ class _Run {
   /// Back on the list: the picker opens the document again.
   Future<void> reopen() async {
     final row = find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
-        RegExp(r'^pick\.\d+\.').hasMatch((w.key! as ValueKey<String>).value));
+        RegExp(r'^pick\.order\.\d+$').hasMatch((w.key! as ValueKey<String>).value));
     if (row.evaluate().isEmpty) return;
     log.add('open the document again');
     await tester.tap(row.first, warnIfMissed: false);

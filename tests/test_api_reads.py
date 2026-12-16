@@ -232,6 +232,18 @@ def test_work_pick(st, out):
     assert places == {"done": done, "total": done + open_} and places["total"] - places["done"] == len(rows)
     assert rd.get("/v1/work/pick", order_id=999999).json()["places"] == {"done": 0, "total": 0}
     assert "places" not in rd.get("/v1/work/pick").json()
+    # otvorený balík výdajky (pilot 16.12.: po návrate na doklad čítačka pýtala nový štítok)
+    with w.db.connect() as c:
+        p = c.one("SELECT id, sscc FROM stowmesh.parcel WHERE outbound_order_id = %(o)s AND status = 'open' "
+                  "ORDER BY id DESC", {"o": order_id})
+    assert rd.get("/v1/work/pick", order_id=order_id).json()["parcel"] == \
+        (None if p is None else {"parcel_id": p.id, "sscc": p.sscc})
+    assert rd.get("/v1/work/pick", order_id=999999).json()["parcel"] is None
+    assert "parcel" not in rd.get("/v1/work/pick").json()
+    # zoznam po výdajkách (pilot 16.12.: stovky kariet miest)
+    (o,) = [x for x in rd.rows("/v1/work/pick/orders") if x["order_id"] == order_id]
+    assert (o["places"], o["first_place"], o["mine"], o["later"]) == (len(rows), rows[0]["place_code"], True, 0)
+    assert [(u["uom"], float(u["qty"])) for u in o["units"]] == [(rows[0]["uom"], 2)]
 
     t = rd.get(f"/v1/work/tasks/{task_id}").json()
     assert (t["kind"], t["status"], t["order_id"], t["qty_done"], t["assigned_to"]) == \

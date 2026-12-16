@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -227,7 +227,7 @@ void main() {
     await holdEnter(tester);
     expect(server.picks, 1);
     expect(server.sent('answer_check'), isEmpty);
-    expect(find.text('Bol to posledný kus BRZ-100 na mieste A-01-02?'), findsOneWidget);
+    expect(find.text('Podľa stavu zásob by na mieste A-01-02 už nemal ostať žiadny kus BRZ-100. Je to tak?'), findsOneWidget);
   });
 
   testWidgets('the question after the pick names the item; Enter answers yes, ESC no', (tester) async {
@@ -242,7 +242,7 @@ void main() {
     await scan(tester, hub, 'A-01-02');
     await scan(tester, hub, '8580000000001');
     await key(tester, LogicalKeyboardKey.enter);
-    expect(find.text('Bol to posledný kus BRZ-100 na mieste A-01-02?'), findsOneWidget);
+    expect(find.text('Podľa stavu zásob by na mieste A-01-02 už nemal ostať žiadny kus BRZ-100. Je to tak?'), findsOneWidget);
     await key(tester, LogicalKeyboardKey.enter);
     expect(server.sent('answer_check').single, containsPair('ok', true));
 

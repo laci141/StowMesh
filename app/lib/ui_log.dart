@@ -57,6 +57,7 @@ class UiLog with WidgetsBindingObserver {
   Timer? _soon, _tick;
   String? _screen;
   final _down = <int, (Offset, DateTime, Map<String, Object?>?, int)>{}; // finger -> where, when, what, fingers
+  final _far = <int, double>{}; // finger -> farthest from where it came down
 
   late final observer = UiRouteObserver(this);
 
@@ -328,6 +329,12 @@ class UiLog with WidgetsBindingObserver {
         _down.length + 1,
       );
     },
+    onPointerMove: (e) {
+      // the farthest point of the touch: a finger that slid away and back reads as a tap by [mv] alone
+      // (pilot 16.12.: a tap with mv 4 did nothing)
+      final down = _down[e.pointer];
+      if (down != null) _far[e.pointer] = max(_far[e.pointer] ?? 0, (e.position - down.$1).distance);
+    },
     onPointerUp: (e) => _touch(e, false),
     onPointerCancel: (e) => _touch(e, true),
     child: child,
@@ -338,11 +345,13 @@ class UiLog with WidgetsBindingObserver {
     if (down == null) return;
     final (at, t0, what, fingers) = down;
     final moved = (e.position - at).distance;
+    final far = max(_far.remove(e.pointer) ?? 0, moved);
     add('tap', {
       ...?what,
       'x': at.dx.round(),
       'y': at.dy.round(),
       'mv': moved.round(),
+      if (far.round() > moved.round()) 'far': far.round(),
       'ms': _clock().difference(t0).inMilliseconds,
       if (fingers > 1) 'fingers': fingers,
       if (cancelled) 'cancel': true,

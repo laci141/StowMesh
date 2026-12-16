@@ -596,9 +596,35 @@ class FakeServer {
         return _json(200, {
           'rows': pickRows,
           // like the server: places of the whole document when asked for one document
-          if (r.url.queryParameters.containsKey('order_id'))
+          if (r.url.queryParameters.containsKey('order_id')) ...{
             'places': {'done': placesDone, 'total': placesDone + pickRows.length},
+            // like the server: the newest open parcel of the document goes on after a return to it
+            'parcel': [
+              for (final p in parcels.values)
+                if ('${p['outbound_order_id']}' == r.url.queryParameters['order_id'] && p['status'] == 'open')
+                  {'parcel_id': p['parcel_id'], 'sscc': p['sscc']},
+            ].lastOrNull,
+          },
         });
+      case '/v1/work/pick/orders':
+        final orders = <Object?, Map<String, Object?>>{};
+        for (final x in pickRows) {
+          final o = orders.putIfAbsent(x['order_id'], () => {
+                'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
+                'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
+              });
+          o['places'] = (o['places'] as int) + 1;
+          if (x['later_at'] != null) o['later'] = (o['later'] as int) + 1;
+          final units = o['units'] as List<Map<String, Object?>>;
+          final u = units.where((u) => u['uom'] == x['uom']).firstOrNull;
+          final q = num.parse('${x['qty_to_pick']}');
+          if (u == null) {
+            units.add({'uom': x['uom'], 'qty': '$q'});
+          } else {
+            u['qty'] = '${num.parse('${u['qty']}') + q}';
+          }
+        }
+        return _json(200, {'rows': orders.values.toList()});
       case '/v1/work/run':
         return _json(200, {'run': runTaken && _runLive && !cartDropped ? _runJson() : null});
       case '/v1/work/merge':

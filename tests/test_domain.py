@@ -75,6 +75,8 @@ def test_receipt_to_count(world):
     with pytest.raises(DomainError) as e:
         w.do("pick", task_id=w.task(allocs[0].id), qty=5, parcel_id=parcel)
     assert e.value.code == "over_pick"
+    # pilot 16.12.: pre skladníka bez čísla rezervácie a bez „4.000“; zvyšok pre čítačku v data
+    assert (str(e.value), e.value.data) == ("Z tohto miesta treba vziať najviac 4, nie 5", {"rest": "4"})
     w.do("pick", task_id=w.task(allocs[0].id), qty=4, parcel_id=parcel)
     assert w.stock(w.a1, w.x) == (0, 0)
     w.do("pick", task_id=w.task(allocs[1].id), qty=2, parcel_id=parcel)

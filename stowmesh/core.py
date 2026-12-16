@@ -59,10 +59,23 @@ DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník 
 }
 
 
+_DECIMAL = re.compile(r"(?<![\w.,])(\d+)\.(\d+)(?![\w.])")
+
+
+def human_numbers(text):
+    """Množstvá v texte pre človeka: 1.000 -> 1, 2.500 -> 2,5 (pilot 16.12.: „má na vychystanie 1.000, nie 2.000“).
+    Kódy a dátumy s bodkami (A.01.002, 16.12.2026) ostanú — číslo nesmie susediť s ďalšou bodkou ani písmenom."""
+    def one(m):
+        frac = m.group(2).rstrip("0")
+        return m.group(1) + ("," + frac if frac else "")
+    return _DECIMAL.sub(one, text)
+
+
 class DomainError(Exception):
     """Odmietnutie kroku. signals/replans sa zapíšu samostatnou transakciou po vrátení kroku (Z30, Z38)."""
 
     def __init__(self, code, message, *, signals=None, replans=None, data=None):
+        message = human_numbers(message)
         super().__init__(message)
         self.code = code
         self.signals = signals or []

@@ -306,7 +306,7 @@ void main() {
       await tester.binding.handlePopRoute(); // back to the list
       await tester.pumpAndSettle();
       server.loseNextGet = '/v1/work/pick';
-      await tester.tap(find.byKey(const Key('pick.7.A-01-02')));
+      await tester.tap(find.byKey(const Key('pick.order.3')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('work.error')), findsOneWidget);
       await scan(tester, hub, '000000000000000123');

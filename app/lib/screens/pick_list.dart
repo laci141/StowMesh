@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../scan.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
+import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 import '../theme/activity.dart';
@@ -54,7 +56,42 @@ class PickRow {
       );
 }
 
-/// What to pick: open tasks of released orders, my started work first.
+/// One order to pick (row of GET /v1/work/pick/orders): its places come only after the tap.
+class PickOrderRow {
+  const PickOrderRow({
+    required this.orderId,
+    required this.docNo,
+    required this.firstPlace,
+    required this.places,
+    required this.later,
+    required this.mine,
+    required this.units,
+  });
+
+  final int orderId;
+  final String docNo;
+  final String firstPlace;
+  final int places;
+  final int later;
+  final bool mine;
+  final List<(String, String)> units; // (quantity, unit)
+
+  static PickOrderRow fromJson(Map<String, dynamic> j) => PickOrderRow(
+        orderId: j['order_id'] as int,
+        docNo: '${j['erp_doc_no'] ?? j['order_id']}',
+        firstPlace: '${j['first_place'] ?? ''}',
+        places: j['places'] as int,
+        later: j['later'] as int? ?? 0,
+        mine: j['mine'] == true,
+        units: [
+          for (final u in (j['units'] as List? ?? const []))
+            (formatQty('${(u as Map<String, dynamic>)['qty']}'), '${u['uom'] ?? ''}'),
+        ],
+      );
+}
+
+/// What to pick: one card per order (pilot 16.12.: hundreds of place cards are no list to choose from), my started
+/// order first; the places of an order come after the tap.
 class PickListScreen extends StatefulWidget {
   const PickListScreen({super.key});
 
@@ -62,8 +99,8 @@ class PickListScreen extends StatefulWidget {
   State<PickListScreen> createState() => _PickListScreenState();
 }
 
-class _PickListScreenState extends State<PickListScreen> {
-  List<PickRow>? _rows;
+class _PickListScreenState extends State<PickListScreen> with ScanListener {
+  List<PickOrderRow>? _rows;
   String? _error;
 
   @override
@@ -75,15 +112,24 @@ class _PickListScreenState extends State<PickListScreen> {
   Future<void> _load() async {
     final t = App.of(context).t;
     try {
-      final r = await withSession(context, (s) => s.api!.get('/v1/work/pick', token: s.token));
+      final r = await withSession(context, (s) => s.api!.get('/v1/work/pick/orders', token: s.token));
       if (!mounted) return;
       setState(() {
-        _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
+        _rows = [for (final x in r['rows'] as List) PickOrderRow.fromJson(x as Map<String, dynamic>)];
         _error = null;
       });
     } catch (e) {
       if (mounted) setState(() => _error = errorText(t, e));
     }
+  }
+
+  /// A scan here picks nothing — but it must not vanish without a word (pilot 16.12.: parcel labels scanned on the
+  /// list, five times nothing happened): the label belongs inside the order.
+  @override
+  void onScan(Scan scan) {
+    final t = App.of(context).t;
+    final text = t(ssccOf(scan.code.trim()) != null ? 'pick.label_first' : 'pick.list_scan');
+    sayNotHere(context, text);
   }
 
   @override
@@ -109,14 +155,13 @@ class _PickListScreenState extends State<PickListScreen> {
       primary = FilledButton.icon(
           onPressed: _load, icon: const Icon(Icons.refresh), label: Text(t('common.refresh').toUpperCase()));
     } else {
-      final docs = {for (final r in rows) r.orderId}.length;
       body = RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            ListHeader('${t.n('home.pick', rows.length)} · ${t.n('pick.docs', docs)}'),
+            ListHeader(t.n('pick.docs', rows.length)),
             for (final r in rows) _tile(context, t, r),
           ],
         ),
@@ -138,37 +183,39 @@ class _PickListScreenState extends State<PickListScreen> {
     );
   }
 
-  Widget _tile(BuildContext context, T t, PickRow r) {
+  Widget _tile(BuildContext context, T t, PickOrderRow r) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final c = context.stowColors;
+    final one = r.units.length == 1 ? r.units.first : null;
     return ListCard(
-      key: Key('pick.${r.taskId}.${r.locationCode}'),
+      key: Key('pick.order.${r.orderId}'),
       onTap: () async {
         await Navigator.push(
             context, stowRoute(context, (_) => PickOrderScreen(orderId: r.orderId, docNo: r.docNo)));
         if (mounted) _load();
       },
-      trailing: QtyHero(r.qty, r.uom, size: 34),
+      trailing: one == null ? null : QtyHero(one.$1, one.$2, size: 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Flexible(child: Text(r.placeCode, style: monoStyle(context, 26, context.stowColors.locationText))),
-          if (r.later) ...[
-            const SizedBox(width: 8),
-            Icon(Icons.schedule, size: 18, color: c.warn),
-            Text(' ${t('pick.later')}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.warn)),
-          ],
+        // Wrap, not Row: the marks go to the next line in a long language (pl, uk) instead of off the card
+        Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(r.docNo, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          if (r.mine) _mark(Icons.play_circle, t('pick.started'), c.done),
+          if (r.later > 0) _mark(Icons.schedule, t('pick.later'), c.warn),
         ]),
-        Text.rich(
-          TextSpan(children: [
-            TextSpan(text: r.sku, style: monoStyle(context, 17, context.stowColors.articleText)),
-            TextSpan(text: '  ${r.itemName}'),
-          ]),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.end, children: [
+          Text('${t('pick.first_place')} ', style: TextStyle(fontSize: 14, color: muted)),
+          Text(r.firstPlace, style: monoStyle(context, 18, c.locationText)),
+        ]),
+        Text(
+          [t('pick.left', {'n': r.places}), if (one == null) for (final u in r.units) '${u.$1} ${u.$2}'].join(' · '),
+          style: TextStyle(fontSize: 14, color: muted),
         ),
-        Text(r.docNo, style: TextStyle(fontSize: 14, color: muted)),
       ]),
     );
   }
+
+  Widget _mark(IconData icon, String text, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 18, color: color),
+        Text(' $text', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+      ]);
 }

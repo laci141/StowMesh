@@ -9,7 +9,7 @@ from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, one,
                    open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
-                   update)
+                   update, j)
 from .counting import _new_count_location, ensure_recount
 from .signals import suspicion_at
 from .tasks import line_task, picked, settle, task_allocation, task_state
@@ -536,8 +536,10 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     if a.status != "open" and c.scalar(f"SELECT COUNT(*) FROM {S}.allocation WHERE task_id = %(t)s "
                                        "AND status = 'open'", {"t": task.id}):
         raise Retry()                       # súbežná výmena/preplánovanie zmenila rezerváciu — znova od začiatku
-    if a.status != "open" or q > rest:
-        raise DomainError("over_pick", f"Rezervácia {a.id} ({a.status}) má na vychystanie {rest}, nie {q}")
+    if a.status != "open":
+        raise DomainError("over_pick", "Táto úloha sa medzitým zmenila — pokračuj podľa nového zoznamu")
+    if q > rest:                            # pilot 16.12.: text pre skladníka, nie číslo rezervácie
+        raise DomainError("over_pick", f"Z tohto miesta treba vziať najviac {rest}, nie {q}", data={"rest": j(rest)})
     stocks = lock_stock(c, [a.stock_id] + swap_rows)
 
     if swap_rows:
@@ -654,8 +656,10 @@ def to_cart(c, ctx, task_id, a0, q, cart, entry_method):
                                        "AND status = 'open'", {"t": task.id}):
         raise Retry()                       # súbežná zmena rezervácie — znova od začiatku
     rest = a.qty - a.picked_qty - a.short_qty
-    if a.status != "open" or q > rest:
-        raise DomainError("over_pick", f"Rezervácia {a.id} ({a.status}) má na zber {rest}, nie {q}")
+    if a.status != "open":
+        raise DomainError("over_pick", "Táto úloha sa medzitým zmenila — pokračuj podľa nového zoznamu")
+    if q > rest:
+        raise DomainError("over_pick", f"Z tohto miesta treba vziať najviac {rest}, nie {q}", data={"rest": j(rest)})
     if own and allocs[own].status != "open":
         raise Retry()
     src = lock_stock(c, [a.stock_id] + ([tgt] if tgt else []))[a.stock_id]

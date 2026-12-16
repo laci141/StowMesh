@@ -30,9 +30,7 @@ def _last(col):
     return f"CASE WHEN {col} IS NULL THEN 1 ELSE 0 END, {col}"
 
 
-@router.get("/pick", summary="Čo vychystať: miesta otvorených úloh uvoľnených výdajok v poradí trasy")
-def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
-         order_id: int | None = None, run_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
+def _pick_rows(c, who, warehouse_id, order_id, run_id, limit):
     p, where = {"me": who.user_id, "limit": limit}, []
     if warehouse_id is not None:
         where.append("AND a.warehouse_id = %(wh)s")
@@ -43,8 +41,7 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
     if run_id is not None:                       # iba zastávky jazdy (časť výdajky v inej zóne má inú jazdu)
         where.append("AND t.pick_run_id = %(r)s")
         p["r"] = run_id
-    with request.app.state.db.connect() as c:
-        rows = c.all(f"""
+    return p, c.all(f"""
 SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to, t.later_at, t.qty_done AS task_done,
        t.pick_run_id AS run_id, t.stop_seq, t.slot_no,
        a.order_id, o.erp_doc_no, o.status AS order_status, o.priority, o.due_at,
@@ -66,8 +63,20 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
  ORDER BY CASE WHEN o.picker_id = %(me)s THEN 0 ELSE 1 END, CASE WHEN t.later_at IS NULL THEN 0 ELSE 1 END,
           t.later_at, o.priority DESC, {_last('o.due_at')}, a.order_id, {_last('t.stop_seq')},
           {_last('COALESCE(pl.walk_seq, l.walk_seq)')}, COALESCE(pl.code, l.code), t.id, a.id {LIMIT[c.dialect]}""", p)
+
+
+@router.get("/pick", summary="Čo vychystať: miesta otvorených úloh uvoľnených výdajok v poradí trasy")
+def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
+         order_id: int | None = None, run_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
+    with request.app.state.db.connect() as c:
+        p, rows = _pick_rows(c, who, warehouse_id, order_id, run_id, limit)
         out = {"rows": [row_out(r) for r in rows]}
-        if order_id is not None:        # miesta celej výdajky (jazdy): počítadlo nezačne od nuly po návrate na doklad
+        if order_id is not None:
+            # otvorený balík výdajky: po návrate na doklad sa pokračuje doň, nepýta sa nový štítok (pilot 16.12.)
+            parcel = c.one(f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
+                           f"AND status = 'open' ORDER BY id DESC {LIMIT[c.dialect]}", {"o": order_id, "limit": 1})
+            out["parcel"] = None if parcel is None else {"parcel_id": parcel.id, "sscc": parcel.sscc}
+            # miesta celej výdajky (jazdy): počítadlo nezačne od nuly po návrate na doklad
             run = "AND t.pick_run_id = %(r)s" if run_id is not None else ""
             n = c.one(f"""
 SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
@@ -76,6 +85,30 @@ SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
  WHERE a.order_id = %(o)s {run}""", p)
             out["places"] = {"done": int(n.done), "total": int(n.total)}
     return out
+
+
+@router.get("/pick/orders", summary="Čo vychystať po výdajkách: jedna výdajka = jeden riadok (miesta až v nej)")
+def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
+                limit: int = Query(200, ge=1, le=MAX)):
+    """Pilot 16.12.: pri stovkách riadkov je zoznam miest neprehľadný — skladník vyberá výdajku. Poradie ako
+    /pick (moja rozrobená, potom priorita, termín, trasa); prvé miesto = kde výdajka začína."""
+    with request.app.state.db.connect() as c:
+        _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000)
+    orders = {}
+    for r in rows:
+        o = orders.get(r.order_id)
+        if o is None:
+            o = orders[r.order_id] = {
+                "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "priority": r.priority, "due_at": out(r.due_at),
+                "mine": r.picker_id == who.user_id, "first_place": r.place_code, "places": 0, "later": 0,
+                "units": {}}
+        o["places"] += 1
+        o["later"] += r.later_at is not None
+        o["units"][r.uom] = o["units"].get(r.uom, 0) + r.qty_to_pick
+    res = list(orders.values())[:limit]
+    for o in res:
+        o["units"] = [{"uom": u, "qty": out(q)} for u, q in o["units"].items()]
+    return {"rows": res}
 
 
 @router.get("/tasks/{task_id}", summary="Úloha: stav a jej miesta teraz (po preplánovaní sa miesta zmenia, ID nie)")

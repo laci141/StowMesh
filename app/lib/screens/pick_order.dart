@@ -64,6 +64,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// Loads the rows; false when it failed ([quiet]: without the red error — the caller says what happened).
   Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
+    final first = _rows == null;
     try {
       final r = await withSession(
           context,
@@ -80,6 +81,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           // (pilot video 11. 12.: 2/12 turned 0/10)
           _total = places['total'] as int;
           _hidden = (_total - (places['done'] as int) - _rows!.length).clamp(0, _total);
+        }
+        // back on the document: its open parcel goes on, no new label (pilot 16.12.: two empty parcels per document).
+        // Only when the document opens — "+" later leaves the old parcel open on purpose. Not in a run: there the
+        // parcel sits in its slot of the cart and the run screen leads.
+        final parcel = r['parcel'];
+        if (first && widget.runId == null && _parcelId == null && parcel is Map<String, dynamic>) {
+          _parcelId = parcel['parcel_id'] as int;
+          _sscc = '${parcel['sscc']}'.trim();
         }
         _resetPlace();
       });
@@ -157,7 +166,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   @override
   Future<void> onRejected(ApiException e) async {
-    if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
+    final data = e.data;
+    final rest = e.code == 'over_pick' && data is Map ? data['rest'] : null;
+    if (rest != null && _stage == PickStage.qty && mounted) {
+      // more than the place has for the task: the picker stays at the quantity, with what is left there
+      // (pilot 16.12.: back to "scan the place" after each refusal, the place and the item scanned again)
+      setState(() {
+        _qty.text = formatQty('$rest');
+        _qtyTyped = false;
+      });
+    } else if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
       await _load(); // expired: the task got another place; over_pick: the task changed meanwhile
     } else if (_placeRefused.contains(e.code) && _stage == PickStage.qty && mounted) {
       setState(_resetPlace); // the error stays; the picker scans the place again
@@ -204,13 +222,26 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       _atTag(code);
       return;
     }
+    if (ssccOf(code) != null) {
+      // pilot 16.12.: eight parcel labels in a row at "scan the place", each "place 0200… is not in the system"
+      fail(t('pick.label_at_place', {'place': _current!.placeCode}));
+      return;
+    }
     await guard(() async {
       final place = await _findPlace(code);
-      if (place == null) {
-        fail(t('pick.unknown_place', {'code': code}));
+      if (place != null) {
+        _atPlace(place);
         return;
       }
-      _atPlace(place);
+      // the item before the place (pilot 16.12.: "place <EAN> is not in the system")
+      if (!mounted) return;
+      final items = await withSession(context, (s) => s.api!.get('/v1/items', token: s.token, query: {'code': code}));
+      if (!mounted) return;
+      if ((items['rows'] as List).isNotEmpty) {
+        fail(t('pick.item_at_place', {'place': _current!.placeCode}));
+      } else {
+        fail(isWebLink(code) ? t('scan.web_link') : t('pick.unknown_place', {'code': code}));
+      }
     });
   }
 
@@ -264,6 +295,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _scanItem(String code, bool manual) async {
     if (tagRe.hasMatch(code.toUpperCase())) {
       _atTag(code.toUpperCase());
+      return;
+    }
+    if (ssccOf(code) != null) {
+      fail(t('pick.label_at_item', {'sku': _current!.sku}));
       return;
     }
     await guard(() async {
@@ -328,6 +363,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       fail(t('pick.bad_qty'));
       return;
     }
+    final most = _most(row);
+    if (most != null && q > most) {
+      // pilot 16.12.: "+" went over the task and the server refused it in words of a reservation
+      fail(t('pick.too_many', {'qty': formatQty('$most'), 'uom': row.uom}));
+      return;
+    }
     final step = WorkStep('pick', {
       'task_id': row.taskId,
       'qty': formatQty(q.toString()),
@@ -336,6 +377,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       'entry_method': _manual ? 'manual' : 'scan',
     });
     await _send(step);
+  }
+
+  /// The most the task takes at the place scanned: its rows at that very place (two lots there = two rows, one
+  /// pick splits over them). Null at another place or a tag — the server knows what lies there.
+  num? _most(PickRow row) {
+    if (_tagCode != null || (_scannedPlace != row.placeCode && _scannedPlace != row.locationCode)) return null;
+    return _rows!
+        .where((x) => x.taskId == row.taskId && x.locationCode == row.locationCode)
+        .fold<num>(0, (a, x) => a + (num.tryParse(x.qty) ?? 0));
   }
 
   Future<void> _short() async {
@@ -685,7 +735,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
           const SizedBox(height: 8),
         ],
-        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small),
+        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 1, max: _most(row)),
         if (!small) ...[
           const SizedBox(height: 16),
           steps,

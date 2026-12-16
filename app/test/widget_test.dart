@@ -500,7 +500,7 @@ void main() {
     await session.login('jano', '1234');
     await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
     await tester.pumpAndSettle();
-    expect(find.text('1 úloha'), findsOneWidget);                   // one pick task waits
+    expect(find.text('1 doklad'), findsOneWidget);                  // one pick order waits
     expect(find.byKey(const Key('menu.returns')), findsNothing);
 
     server.userCommands = [...server.userCommands, 'receive_return'];   // new version / new role on the server

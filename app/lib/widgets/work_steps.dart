@@ -283,16 +283,28 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
 /// Quantity with big round − / + buttons; the number can also be typed.
 class QtyField extends StatelessWidget {
-  const QtyField({super.key, required this.controller, required this.uom, required this.fieldKey, this.small = false});
+  const QtyField({
+    super.key,
+    required this.controller,
+    required this.uom,
+    required this.fieldKey,
+    this.small = false,
+    this.min = 0,
+    this.max,
+  });
 
   final TextEditingController controller;
   final String uom;
   final Key fieldKey;
   final bool small; // one line inside a card (returns)
+  final num min; // − stops here (picking: 1 — "0" was only a refusal, pilot 16.12.)
+  final num? max; // + stops here (picking: what the task takes at the place)
 
   void _add(int d) {
-    final q = (num.tryParse(controller.text.replaceAll(',', '.')) ?? 0) + d;
-    if (q >= 0) controller.text = formatQty(q.toString());
+    var q = (num.tryParse(controller.text.replaceAll(',', '.')) ?? 0) + d;
+    if (max != null && q > max!) q = max!;
+    if (q < min) q = min;
+    controller.text = formatQty(q.toString());
   }
 
   @override
@@ -357,6 +369,19 @@ String isoDate(DateTime d) =>
 
 /// Code of a tag (sticker on a place or a pallet): TG + 10 digits.
 final tagRe = RegExp(r'^TG[0-9]{10}$');
+
+/// A scan on a screen that takes none (a list, the menu): said at the bottom with a buzz, never lost in silence.
+void sayNotHere(BuildContext context, String text) {
+  HapticFeedback.mediumImpact();
+  uiLog.message('warn', text);
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      key: const Key('scan.not_here'),
+      content: Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      duration: const Duration(seconds: 5),
+    ));
+}
 
 final _ssccRe = RegExp(r'^(?:00)?([0-9]{18})$');
 

@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../scan.dart';
 import '../session.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
 import '../update.dart';
 import '../widgets/language_button.dart';
+import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
+import '../widgets/work_steps.dart';
 import 'count.dart';
 import 'issue.dart';
 import 'loans.dart';
@@ -62,8 +65,8 @@ final _entries = [
     Icons.shopping_basket_outlined,
     'pick',
     (_) => const PickListScreen(),
-    (s) => _rows(s, '/v1/work/pick'),
-    'home.pick',
+    (s) => _rows(s, '/v1/work/pick/orders'),
+    'pick.docs',
   ),
   _Entry(
     'menu.putaway',
@@ -154,9 +157,13 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with ScanListener {
   final Map<String, int> _waiting = {};
   bool _loaded = false;
+
+  /// A scan on the menu does nothing — said so (pilot 16.12.: a parcel label scanned here, no answer).
+  @override
+  void onScan(Scan scan) => sayNotHere(context, App.of(context).t('home.scan_first'));
 
   @override
   void didChangeDependencies() {

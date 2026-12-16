@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -119,12 +120,18 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
             // Zebra: smaller big type, and the device font size counts at most ×1.15 (Android "Large") — the work
             // texts are big already; at "Largest" the item would drop off the pick screen.
             builder: (context, child) => uiLog.wrap(
-              MediaQuery.sizeOf(context).width < 380
-                  ? MediaQuery.withClampedTextScaling(
-                      maxScaleFactor: 1.15,
-                      child: Theme(data: StowTheme.compact(Theme.of(context)), child: child!),
-                    )
-                  : child!,
+              // A tap may slide as far as on other platforms (18 dp), not only the Android slop (Zebra: 8 dp):
+              // a glove or a thumb slid 8–19 dp and the tile or Back did nothing (pilot 16.12.: 5 taps on
+              // "Picking", 2 on Back in the record without effect, the one with less than 8 dp worked).
+              MediaQuery(
+                data: MediaQuery.of(context).copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: kTouchSlop)),
+                child: MediaQuery.sizeOf(context).width < 380
+                    ? MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.15,
+                        child: Theme(data: StowTheme.compact(Theme.of(context)), child: child!),
+                      )
+                    : child!,
+              ),
             ),
             home: switch (session.stage) {
               Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
