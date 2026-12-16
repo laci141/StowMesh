@@ -1,7 +1,7 @@
 """Inštalácia: SQL Server bez READ_COMMITTED_SNAPSHOT sa odmietne (bez neho čítanie blokuje zápis)."""
 import pytest
 
-from stowmesh.db import MS, PG, Database, DatabaseError
+from stowmesh.db import MS, MY, PG, Database, DatabaseError
 from stowmesh.ddl import install, upgrade_roles
 from tests.dbs import SERVERS, fresh_db
 
@@ -54,7 +54,7 @@ def test_mssql_requires_snapshot_isolation():
     db.close()
 
 
-@pytest.mark.parametrize("dialect", [PG, MS])
+@pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_roles_adds_missing_role_once(dialect):
     """Staršia databáza bez roly locations (pred Z80): upgrade_roles ju doplní, druhé spustenie nič nemení."""
     db = fresh_db(dialect, db="sm_roles_up")

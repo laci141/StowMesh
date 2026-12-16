@@ -1,6 +1,6 @@
 -- Stowmesh — schéma v4 pre PostgreSQL 15+ (popis: docs/data-model.md, rozhodnutia Z…: docs/decisions.md).
--- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.mssql.sql;
--- tests/test_schema_parity.py porovná katalógy oboch databáz po inštalácii.
+-- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.mssql.sql a schema.mariadb.sql;
+-- tests/test_schema_parity.py porovná katalógy všetkých troch databáz po inštalácii.
 
 CREATE SCHEMA IF NOT EXISTS stowmesh;
 

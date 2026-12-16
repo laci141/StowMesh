@@ -1,14 +1,24 @@
-"""Inštalácia schémy: spustí design/schema.pg.sql alebo design/schema.mssql.sql tak, ako sú napísané.
+"""Inštalácia schémy: spustí design/schema.pg.sql, schema.mssql.sql alebo schema.mariadb.sql tak, ako sú napísané.
 
-Oba súbory sú zdroj pravdy a píšu sa ručne; že sa nerozišli, stráži tests/test_schema_parity.py.
+Všetky tri súbory sú zdroj pravdy a píšu sa ručne; že sa nerozišli, stráži tests/test_schema_parity.py.
 """
 import re
 from pathlib import Path
 
-from .db import MS, PG
+from .db import MS, MY, PG
 
 DESIGN = Path(__file__).resolve().parent.parent / "design"
-FILES = {PG: DESIGN / "schema.pg.sql", MS: DESIGN / "schema.mssql.sql"}
+FILES = {PG: DESIGN / "schema.pg.sql", MS: DESIGN / "schema.mssql.sql", MY: DESIGN / "schema.mariadb.sql"}
+MARIADB_MIN = (10, 11)
+
+
+def require_mariadb(conn):
+    """Schéma pre MariaDB potrebuje typ UUID (od 10.7) a zostupné indexy (od 10.8); podporovaná je 10.11 LTS a novšia.
+    MySQL nie je MariaDB (iný REGEXP, chýba typ UUID ani INVISIBLE stĺpce v tomto tvare)."""
+    v = conn.scalar("SELECT VERSION()")
+    nums = tuple(int(x) for x in re.findall(r"\d+", v)[:2])
+    if "mariadb" not in v.lower() or nums < MARIADB_MIN:
+        raise RuntimeError(f"potrebná MariaDB {'.'.join(map(str, MARIADB_MIN))} alebo novšia, server je {v}")
 
 
 def require_rcsi(conn):
@@ -43,6 +53,8 @@ ROLE_CHECK_NOW = {
         "WHERE n.nspname = 'stowmesh' AND k.conname = 'user_role_role_check'",
     MS: "SELECT definition FROM sys.check_constraints "
         "WHERE name = 'user_role_role_check' AND parent_object_id = OBJECT_ID('stowmesh.user_role')",
+    MY: "SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() "
+        "AND table_name = 'user_role' AND constraint_name = 'user_role_role_check'",
 }
 
 
@@ -64,13 +76,18 @@ def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 
     roles=False (iba PostgreSQL): bez rolí stowmesh_app/stowmesh_read — pre hosting, kde vlastník databázy nesmie
-    zakladať roly (bez CREATEROLE). API potom beží pod vlastníkom; nemennosť pohybov a histórie strážia triggery."""
+    zakladať roly (bez CREATEROLE). API potom beží pod vlastníkom; nemennosť pohybov a histórie strážia triggery.
+    MariaDB roly nezakladá nikdy (hosting to vlastníkovi databázy nedovolí) — správa sa vždy ako roles=False.
+    MariaDB vykoná každý CREATE/ALTER hneď (bez transakcie): pri chybe ostane databáza napoly — zmazať a znova."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     if not roles:
-        if db.dialect != PG:
+        if db.dialect == MS:
             raise ValueError("roles=False je iba pre PostgreSQL (na SQL Serveri vlastník databázy roly zakladá)")
-        text = without_roles(text)
+        if db.dialect == PG:
+            text = without_roles(text)
     with db.begin() as conn:
         if db.dialect == MS:
             require_rcsi(conn)
+        elif db.dialect == MY:
+            require_mariadb(conn)
         conn.script(text)

@@ -1,6 +1,6 @@
 -- Stowmesh — schéma v4 pre SQL Server 2017+ (popis: docs/data-model.md, rozhodnutia Z…: docs/decisions.md).
--- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.pg.sql;
--- tests/test_schema_parity.py porovná katalógy oboch databáz po inštalácii.
+-- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.pg.sql a schema.mariadb.sql;
+-- tests/test_schema_parity.py porovná katalógy všetkých troch databáz po inštalácii.
 -- Databáza musí mať READ_COMMITTED_SNAPSHOT ON. PARAMETERIZATION nechať SIMPLE: FORCED nahradí parametrom aj konštantu
 -- vo WHERE qty > 0 a čiastočné indexy (stock_item …) sa prestanú používať (zásoba artikla 1,5 → 22 ms, záťaž 180 → 76 zápisov/s).
 

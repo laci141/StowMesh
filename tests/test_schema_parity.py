@@ -1,21 +1,26 @@
-"""Obe schémy sa píšu ručne (design/schema.pg.sql, design/schema.mssql.sql). Po inštalácii sa porovnajú katalógy:
-tabuľky, pohľady, stĺpce (typ, dĺžka, NULL), obmedzenia podľa mena a druhu, indexy, prechody stavov, nemennosť.
-Akýkoľvek rozdiel = zmena urobená len v jednom súbore."""
+"""Všetky tri schémy sa píšu ručne (design/schema.pg.sql, schema.mssql.sql, schema.mariadb.sql). Po inštalácii sa
+porovnajú katalógy: tabuľky, pohľady, stĺpce (typ, dĺžka, NULL), obmedzenia podľa mena a druhu, indexy, prechody
+stavov, nemennosť. Akýkoľvek rozdiel = zmena urobená len v jednom súbore."""
+import re
+
 import pytest
 
-from stowmesh.db import MS, PG
-from stowmesh.ddl import install
+from stowmesh.db import MS, MY, PG
+from stowmesh.ddl import FILES, install
 from tests.dbs import fresh_db
 
 SCHEMA = "stowmesh"
+# MariaDB: CHECK nesmie použiť stĺpec AUTO_INCREMENT — také obmedzenie stráži trigger <meno obmedzenia>_insert/_update
+MY_CHECK_TRIGGER = re.compile(r"^(\w+_ck\d+)_(insert|update)$")
 
 
 def _type(dialect, r):
-    """Typ stĺpca do spoločného tvaru (PG a SQL Server ho pomenúvajú inak)."""
+    """Typ stĺpca do spoločného tvaru (PG, SQL Server a MariaDB ho pomenúvajú inak)."""
     t = r.data_type.lower()
     same = {"smallint": "int16", "integer": "int32", "int": "int32", "bigint": "int64", "date": "date",
-            "boolean": "bool", "bit": "bool", "uuid": "uuid", "uniqueidentifier": "uuid",
-            "timestamp with time zone": "timestamptz", "datetimeoffset": "timestamptz", "jsonb": "text_or_json"}
+            "boolean": "bool", "bit": "bool", "tinyint": "bool", "uuid": "uuid", "uniqueidentifier": "uuid",
+            "timestamp with time zone": "timestamptz", "datetimeoffset": "timestamptz", "datetime": "timestamptz",
+            "jsonb": "text_or_json", "longtext": "text_or_json"}
     if t in same:
         return same[t]
     if t in ("numeric", "decimal"):
@@ -31,22 +36,46 @@ def _type(dialect, r):
 
 
 def catalog(db):
+    my = db.dialect == MY
+    # MariaDB: schéma = databáza (meno určí hosting)
+    where = "table_schema = DATABASE()" if my else "table_schema = %(s)s"
     with db.connect() as c:
-        p = {"s": SCHEMA}
-        tables = {(r.table_name, r.table_type) for r in c.all(
-            "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = %(s)s", p)}
+        p = None if my else {"s": SCHEMA}
+        # MariaDB ukazuje sekvencie (wave_no_seq, tag_code_seq) medzi tabuľkami
+        all_tables = c.all(f"SELECT table_name, table_type FROM information_schema.tables WHERE {where}", p)
+        sequences = {r.table_name for r in all_tables if r.table_type == "SEQUENCE"}
+        tables = {(r.table_name, r.table_type) for r in all_tables if r.table_name not in sequences}
         views = {t for t, kind in tables if kind == "VIEW"}
         cols = {}
+        # MariaDB: generované neviditeľné stĺpce nahrádzajú čiastočné unikátne indexy PG — nie sú súčasť modelu
+        gen = " AND is_generated = 'NEVER'" if my else ""
         for r in c.all("SELECT table_name, column_name, data_type, character_maximum_length, numeric_precision, "
-                       "numeric_scale, is_nullable FROM information_schema.columns WHERE table_schema = %(s)s", p):
+                       f"numeric_scale, is_nullable FROM information_schema.columns WHERE {where}{gen}", p):
+            if r.table_name in sequences:
+                continue
             # pohľady: typ vypočítaného stĺpca si každá databáza odvodí inak — porovná sa len meno
             cols[(r.table_name, r.column_name)] = (
                 "view" if r.table_name in views else (_type(db.dialect, r), r.is_nullable))
         # *_not_null: PG ukazuje NOT NULL ako CHECK; *_json: SQL Server nemá typ JSON, stráži ho CHECK ISJSON
         cons = {(r.table_name, r.constraint_name, r.constraint_type) for r in c.all(
             "SELECT table_name, constraint_name, constraint_type FROM information_schema.table_constraints "
-            "WHERE table_schema = %(s)s", p) if not r.constraint_name.endswith(("_not_null", "_json"))}
-        if db.dialect == PG:
+            f"WHERE {where.replace('table_schema', 'constraint_schema')}", p)
+            if not r.constraint_name.endswith(("_not_null", "_json"))}
+        if my:
+            # primárny kľúč sa v MariaDB volá vždy PRIMARY; CREATE UNIQUE INDEX vyzerá ako obmedzenie UNIQUE
+            unique_idx = set(re.findall(r"^CREATE UNIQUE INDEX (\w+)", FILES[MY].read_text(encoding="utf-8"), re.M))
+            cons = {(t, f"{t}_pkey" if k == "PRIMARY KEY" else n, k) for t, n, k in cons if n not in unique_idx}
+            idx = c.all("SELECT DISTINCT table_name AS t, index_name AS i FROM information_schema.statistics "
+                        f"WHERE {where} AND index_name <> 'PRIMARY'")
+            trig = []
+            for r in c.all("SELECT trigger_name, event_object_table FROM information_schema.triggers "
+                           "WHERE trigger_schema = DATABASE()"):
+                m = MY_CHECK_TRIGGER.match(r.trigger_name)
+                if m:
+                    cons.add((r.event_object_table, m.group(1), "CHECK"))
+                else:
+                    trig.append(r.event_object_table)
+        elif db.dialect == PG:
             idx = c.all("SELECT tablename AS t, indexname AS i FROM pg_indexes WHERE schemaname = %(s)s", p)
             trig = c.column("SELECT DISTINCT event_object_table FROM information_schema.triggers "
                             "WHERE trigger_schema = %(s)s", p)
@@ -65,7 +94,7 @@ def catalog(db):
 @pytest.fixture(scope="module")
 def catalogs():
     out = {}
-    for d in (PG, MS):
+    for d in (PG, MS, MY):
         db = fresh_db(d, db="sm_parity")
         install(db)
         out[d] = catalog(db)
@@ -73,12 +102,13 @@ def catalogs():
     return out
 
 
+@pytest.mark.parametrize("other", [MS, MY])
 @pytest.mark.parametrize("part", ["tables", "columns", "constraints", "indexes", "immutable", "transitions"])
-def test_same_schema(catalogs, part):
-    pg, ms = catalogs[PG][part], catalogs[MS][part]
+def test_same_schema(catalogs, part, other):
+    pg, ot = catalogs[PG][part], catalogs[other][part]
     if isinstance(pg, dict):
-        diff = {k: (pg.get(k), ms.get(k)) for k in pg.keys() | ms.keys() if pg.get(k) != ms.get(k)}
+        diff = {k: (pg.get(k), ot.get(k)) for k in pg.keys() | ot.keys() if pg.get(k) != ot.get(k)}
     else:
-        diff = {"only_pg": sorted(pg - ms), "only_mssql": sorted(ms - pg)} if pg != ms else {}
+        diff = {"only_pg": sorted(pg - ot), f"only_{other}": sorted(ot - pg)} if pg != ot else {}
     assert not diff, diff
-    assert pg, f"{part}: prázdny katalóg"
+    assert pg and ot, f"{part}: prázdny katalóg"
