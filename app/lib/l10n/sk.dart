@@ -9,6 +9,7 @@ const Map<String, String> sk = {
   'connect.bad_link': 'Toto nie je kód pripojenia Stowmeshu',
   'connect.read': 'Prečítané ({source}):',
   'connect.insecure': 'Nešifrované spojenie (http) — token a PIN môže ktokoľvek na sieti odpočuť. Použite https.',
+  'connect.revoked': 'Server už toto zariadenie neprijíma (bol vydaný nový kód pripojenia). Naskenujte nový QR kód pripojenia od vedúceho — login a PIN ostávajú rovnaké.',
   'scan.src.device': 'skener zariadenia',
   'scan.src.keyboard': 'skener ako klávesnica',
   'scan.src.camera': 'kamera',

@@ -95,6 +95,29 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // the server stopped accepting this device: say why the login screen is gone and what to do
+                if (_error == null && app.session.disconnectedWhy == 'revoked') ...[
+                  Card(
+                    key: const Key('connect.revoked'),
+                    color: c.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(Icons.link_off, size: 32, color: c.onErrorContainer),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              t('connect.revoked'),
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 if (_error != null)
                   Card(
                     color: c.errorContainer,

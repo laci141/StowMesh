@@ -12,6 +12,7 @@ const deviceToken = 'dev-token';
 class FakeServer {
   String? session;
   bool loggedOut = false;
+  bool deviceRevoked = false; // a new connection code was issued: the old device token no longer works
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   final calls = <String>[];
@@ -466,7 +467,7 @@ class FakeServer {
       throw http.ClientException('connection reset');
     }
     final token = (r.headers['Authorization'] ?? '').replaceFirst('Bearer ', '');
-    final isDevice = token == deviceToken;
+    final isDevice = token == deviceToken && !deviceRevoked;
     final isSession = session != null && token == session;
     if (!isDevice && !isSession) return _json(401, {'error': 'invalid_token', 'message': 'Neplatný token'});
     final path = r.url.path;

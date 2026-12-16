@@ -106,6 +106,10 @@ class Session extends ChangeNotifier {
   /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
   String? loggedOutWhy;
 
+  /// Why the device is not connected without anyone disconnecting it: 'revoked' (the server no longer accepts
+  /// its token, e.g. a new connection code was issued); the connect screen says it.
+  String? disconnectedWhy;
+
   /// What happened after the login to the step kept from before the logout: ('unsent_ok' | 'unsent_refused' |
   /// 'unsent_unknown' | 'unsent_other', error); the home screen says it until dismissed.
   (String, ApiException?)? notice;
@@ -144,19 +148,36 @@ class Session extends ChangeNotifier {
       return;
     }
     api = _clientFactory(server);
-    if (_sessionToken == null) {
-      _set(Stage.loggedOut);
-      return;
+    if (_sessionToken != null) {
+      try {
+        await _loadMe();
+        touch();
+        _set(Stage.loggedIn);
+        return;
+      } on ApiException catch (e) {
+        if (e.status == 401) await _dropSession();
+        // also without network: who is logged in is unknown, log in again — and do not wait out a second timeout
+        if (e.isNetwork) return _set(Stage.loggedOut);
+      }
     }
-    try {
-      await _loadMe();
-      touch();
-      _set(Stage.loggedIn);
-    } on ApiException catch (e) {
-      if (e.status == 401) await _dropSession();
-      _set(Stage.loggedOut); // also without network: who is logged in is unknown, log in again
-    }
+    if (await _deviceRevoked()) return;
+    _set(Stage.loggedOut);
   }
+
+  /// Asks the server whether it still accepts the device token; when it does not, the device goes back to the
+  /// connect screen at once — instead of a login screen where every PIN fails. Without network nothing changes.
+  Future<bool> _deviceRevoked() async {
+    try {
+      await api!.get('/v1/auth/me', token: _deviceToken!);
+      return false;
+    } on ApiException catch (e) {
+      if (!_isRevoked(e)) return false;
+    }
+    await disconnect(why: 'revoked');
+    return true;
+  }
+
+  static bool _isRevoked(ApiException e) => e.status == 401 && e.code == 'invalid_token';
 
   /// Connects the device: checks that the server answers and the device token is valid.
   Future<void> connect(String server, String deviceToken) async {
@@ -170,10 +191,12 @@ class Session extends ChangeNotifier {
     await store.write('server', client.baseUrl);
     await store.write('device_token', _deviceToken);
     await _dropSession();
+    disconnectedWhy = null;
     _set(Stage.loggedOut);
   }
 
-  Future<void> disconnect() async {
+  /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
+  Future<void> disconnect({String? why}) async {
     final t = _sessionToken, client = api;
     await _dropSession();
     // end the session on the server too, but do not wait for it: without network the device would hang for the
@@ -183,13 +206,21 @@ class Session extends ChangeNotifier {
     await store.write('device_token', null);
     _deviceToken = null;
     api = null;
+    disconnectedWhy = why;
     _set(Stage.disconnected);
   }
 
   /// Login with the typed login, or with the scanned personal card ([badge]) instead of it.
   Future<void> login(String login, String pin, {String? badge}) async {
     final who = badge != null ? {'badge': badge} : {'login': login.trim()};
-    final r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {...who, 'pin': pin});
+    final Map<String, dynamic> r;
+    try {
+      r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {...who, 'pin': pin});
+    } on ApiException catch (e) {
+      if (!_isRevoked(e)) rethrow;
+      await disconnect(why: 'revoked'); // the login call carries only the device token: it is the one the server refused
+      return;
+    }
     _sessionToken = r['token'] as String;
     await store.write('session_token', _sessionToken);
     final idle = r['idle_minutes'];

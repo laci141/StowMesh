@@ -9,6 +9,7 @@ const Map<String, String> hu = {
   'connect.bad_link': 'Ez nem Stowmesh csatlakozási kód',
   'connect.read': 'Beolvasva ({source}):',
   'connect.insecure': 'Titkosítatlan kapcsolat (http) — a tokent és a PIN-t bárki lehallgathatja a hálózaton. Használjon https-t.',
+  'connect.revoked': 'A szerver már nem fogadja el ezt az eszközt (új csatlakozási kód készült). Olvasd be a vezetőtől kapott új csatlakozási QR-kódot — a felhasználónév és a PIN nem változik.',
   'scan.src.device': 'beépített olvasó',
   'scan.src.keyboard': 'billentyűzetként működő olvasó',
   'scan.src.camera': 'kamera',

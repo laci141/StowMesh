@@ -113,6 +113,46 @@ void main() {
       expect(s.api, isNull);
     });
 
+    test('revoked device token: login and start go to the connect screen, never "wrong PIN" (Robert 16.12.)',
+        () async {
+      final server = FakeServer();
+      final store = MemoryStore();
+      final s = newSession(server, store);
+      await s.start();
+      await s.connect('127.0.0.1:8080', deviceToken);
+      server.deviceRevoked = true; // a new connection sheet was printed
+      await s.login('jano', '1234'); // no exception: the login screen is replaced, it shows no error
+      expect(s.stage, Stage.disconnected);
+      expect(s.disconnectedWhy, 'revoked');
+      expect(store.values['device_token'], isNull);
+
+      // the same on start: an app left on the login screen does not wait for a PIN that cannot work
+      server.deviceRevoked = false;
+      await s.connect('127.0.0.1:8080', deviceToken);
+      expect(s.disconnectedWhy, isNull);
+      server.deviceRevoked = true;
+      final again = newSession(server, store);
+      await again.start();
+      expect(again.stage, Stage.disconnected);
+      expect(again.disconnectedWhy, 'revoked');
+
+      // a logged-in session that the server ended also checks the device
+      server.deviceRevoked = false;
+      await again.connect('127.0.0.1:8080', deviceToken);
+      await again.login('jano', '1234');
+      server.session = null;
+      server.deviceRevoked = true;
+      final third = newSession(server, store);
+      await third.start();
+      expect(third.stage, Stage.disconnected);
+
+      // a person who disconnects on purpose sees no warning
+      server.deviceRevoked = false;
+      await third.connect('127.0.0.1:8080', deviceToken);
+      await third.disconnect();
+      expect(third.disconnectedWhy, isNull);
+    });
+
     test('M15: after a long pause the next refresh logs out; disconnect ends the session on the server', () async {
       final server = FakeServer();
       var now = DateTime(2026, 12, 9, 8);
@@ -273,6 +313,32 @@ void main() {
     scanner.dataWedge.value = const DataWedgeStatus(version: '11.4.40', profile: 'SUCCESS');
     await tester.pump();
     expect(find.text('DataWedge 11.4.40  ·  Stowmesh profile active'), findsOneWidget);
+    scanner.dispose();
+  });
+
+  testWidgets('revoked device: the PIN screen turns into the connect screen that says to scan the new code',
+      (tester) async {
+    final server = FakeServer();
+    final session = newSession(server);
+    final scanner = ScanHub();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await session.start();
+    await session.connect('https://10.0.0.5', deviceToken);
+    await tester.pumpAndSettle();
+    server.deviceRevoked = true;
+    await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+    await tester.enterText(find.byKey(const Key('login.pin')), '1234');
+    await tester.tap(find.byKey(const Key('login.button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('connect.revoked')), findsOneWidget);
+    expect(find.textContaining('Scan the new connection QR code'), findsOneWidget);
+    expect(find.text('The device token is not valid'), findsNothing); // the old message that read as a wrong PIN
+
+    server.deviceRevoked = false; // the new sheet's code
+    scanner.add(Scan(const ConnectLink('https://10.0.0.5', deviceToken).format(), ScanSource.device));
+    await tester.pumpAndSettle();
+    expect(session.stage, Stage.loggedOut);
+    expect(find.byKey(const Key('login.button')), findsOneWidget);
     scanner.dispose();
   });
 

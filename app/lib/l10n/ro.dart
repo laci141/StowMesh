@@ -9,6 +9,7 @@ const Map<String, String> ro = {
   'connect.bad_link': 'Nu este un cod de conectare Stowmesh',
   'connect.read': 'Citit de {source}:',
   'connect.insecure': 'Conexiune necriptată (http) — oricine din rețea poate citi tokenul și PIN-ul. Folosiți https.',
+  'connect.revoked': 'Serverul nu mai acceptă acest dispozitiv (s-a emis un nou cod de conectare). Scanează noul cod QR de conectare de la șef — loginul și PIN-ul rămân aceleași.',
   'scan.src.device': 'scanerul integrat',
   'scan.src.keyboard': 'un scaner ca tastatură',
   'scan.src.camera': 'camera',

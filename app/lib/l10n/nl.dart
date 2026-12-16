@@ -9,6 +9,7 @@ const Map<String, String> nl = {
   'connect.bad_link': 'Dit is geen Stowmesh-koppelcode',
   'connect.read': 'Gelezen door {source}:',
   'connect.insecure': 'Onversleutelde verbinding (http) — iedereen op het netwerk kan token en pincode meelezen. Gebruik https.',
+  'connect.revoked': 'De server accepteert dit apparaat niet meer (er is een nieuwe koppelcode uitgegeven). Scan de nieuwe koppel-QR-code van de leidinggevende — login en pincode blijven hetzelfde.',
   'scan.src.device': 'de ingebouwde scanner',
   'scan.src.keyboard': 'een scanner als toetsenbord',
   'scan.src.camera': 'de camera',

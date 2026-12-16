@@ -9,6 +9,7 @@ const Map<String, String> pl = {
   'connect.bad_link': 'To nie jest kod połączenia Stowmesh',
   'connect.read': 'Odczytano ({source}):',
   'connect.insecure': 'Połączenie nieszyfrowane (http) — token i PIN może podsłuchać każdy w sieci. Użyj https.',
+  'connect.revoked': 'Serwer nie akceptuje już tego urządzenia (wydano nowy kod połączenia). Zeskanuj nowy kod QR połączenia od kierownika — login i PIN pozostają bez zmian.',
   'scan.src.device': 'skaner urządzenia',
   'scan.src.keyboard': 'skaner jako klawiatura',
   'scan.src.camera': 'kamera',

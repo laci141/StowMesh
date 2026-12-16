@@ -10,6 +10,7 @@ const Map<String, String> en = {
   'connect.bad_link': 'This is not a Stowmesh connection code',
   'connect.read': 'Read by {source}:',
   'connect.insecure': 'Unencrypted connection (http) — anyone on the network can read the token and PIN. Use https.',
+  'connect.revoked': 'The server no longer accepts this device (a new connection code was issued). Scan the new connection QR code from your supervisor — your login and PIN stay the same.',
   'scan.src.device': 'the built-in scanner',
   'scan.src.keyboard': 'a scanner acting as a keyboard',
   'scan.src.camera': 'the camera',
