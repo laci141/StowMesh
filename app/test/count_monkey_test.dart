@@ -91,10 +91,12 @@ class _Counter extends Operator {
         final p => p,
       };
 
-  /// The state of the screen, e.g. "qty+retry", "item+question", "list".
+  /// The state of the screen, e.g. "qty+retry", "item+question", "list". With the check (Z81) the question
+  /// "finish anyway?" does not exist: step 1 (not found / skip for each missing item) is the question at finish.
   String get state {
     if (!onPlace) return onList ? 'list' : 'home';
-    return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry'].join('+');
+    final question = has('ask.yes') || rows('count.not_found.').isNotEmpty;
+    return [stage, if (question) 'question', if (has('work.retry')) 'retry'].join('+');
   }
 
   /// Entries of the place the server still misses (not entered, to recount) — what "finish" would ask about.
