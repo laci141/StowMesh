@@ -22,7 +22,12 @@ class GoneMeanwhile {
 /// Common part of the work screens: busy state, error/info banner, sending a step with "Retry" after a lost
 /// answer (same step id, so the server writes it once), yes/no questions.
 mixin WorkSteps<W extends StatefulWidget> on State<W> {
-  bool busy = false;
+  /// Work on the way (a load, a lookup, a step): `busy = true` starts one, `busy = false` ends one, and the screen
+  /// is busy until the last one ends. With a plain flag the first to end unblocked the screen while another still
+  /// waited, and its late answer switched the item under a quantity typed meanwhile (gate seed 883029, 16.12.2026).
+  int _busyCount = 0;
+  bool get busy => _busyCount > 0;
+  set busy(bool on) => _busyCount = on ? _busyCount + 1 : (_busyCount > 0 ? _busyCount - 1 : 0);
   String? error;
   String? info;
   bool infoWarn = false; // the info is a warning (orange), not a success
