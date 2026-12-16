@@ -29,7 +29,7 @@ CREATE TABLE stowmesh.setting (
     name NVARCHAR(40) NOT NULL,
     value NVARCHAR(200) NOT NULL,
     CONSTRAINT setting_pkey PRIMARY KEY (warehouse_id, name),
-    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes')),
+    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 )
 GO
@@ -1272,19 +1272,27 @@ CREATE TABLE stowmesh.count_entry (
     needs_recount BIT NOT NULL DEFAULT 0,
     entered_by INTEGER NULL,
     entered_at DATETIMEOFFSET NULL,
+    check_qty NUMERIC(15, 3) NULL CONSTRAINT count_entry_check_qty_check CHECK (check_qty >= 0),
+    check_by INTEGER NULL,
+    outcome NVARCHAR(10) NULL CONSTRAINT count_entry_outcome_check CHECK (outcome IN ('skipped', 'uncertain')),
+    recount_location_id BIGINT NULL,
     CONSTRAINT count_entry_pkey PRIMARY KEY (id),
     CONSTRAINT count_entry_count_location_id_item_id_key UNIQUE (count_location_id, item_id),
     CONSTRAINT count_entry_ck1 CHECK (entries = 0 OR (expected_qty IS NOT NULL AND expected_ver IS NOT NULL AND first_ver IS NOT NULL AND entered_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck2 CHECK (check_qty IS NULL OR (entries > 0 AND check_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck3 CHECK (outcome <> 'uncertain' OR check_qty IS NOT NULL),
     CONSTRAINT count_entry_count_location_id_fkey FOREIGN KEY(count_location_id) REFERENCES stowmesh.count_location (id),
     CONSTRAINT count_entry_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
-    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id)
+    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 )
 GO
 
 CREATE TABLE stowmesh.count_entry_log (
     id BIGINT NOT NULL IDENTITY(1,1),
     count_entry_id BIGINT NOT NULL,
-    mode NVARCHAR(10) NOT NULL CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount')),
+    mode NVARCHAR(10) NOT NULL CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount', 'check', 'not_found')),
     qty NUMERIC(15, 3) NOT NULL CONSTRAINT count_entry_log_qty_check CHECK (qty >= 0),
     from_qty NUMERIC(15, 3) NOT NULL,
     to_qty NUMERIC(15, 3) NOT NULL,

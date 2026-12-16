@@ -117,6 +117,47 @@ def upgrade_web(db):
     return done
 
 
+CHECK_NOW = {
+    PG: "SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace "
+        "WHERE n.nspname = 'stowmesh' AND k.conname = %(k)s",
+    MS: "SELECT definition FROM sys.check_constraints WHERE name = %(k)s AND parent_object_id = OBJECT_ID('stowmesh.' + %(t)s)",
+    MY: "SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() "
+        "AND table_name = %(t)s AND constraint_name = %(k)s",
+}
+
+
+def _widen_check(c, dialect, text, table, name, column, need):
+    """Obmedzenie „column IN (…)“ sa nahradí tým zo schémy, ak v ňom chýba hodnota need. Vráti, či sa menilo."""
+    if f"'{need}'" in (c.scalar(CHECK_NOW[dialect], {"t": table, "k": name}) or ""):
+        return False
+    check = re.search(rf"CONSTRAINT {name} (CHECK \({column} IN \([^)]*\)\))", text).group(1)
+    c.execute(f"ALTER TABLE stowmesh.{table} DROP CONSTRAINT {name}")
+    c.execute(f"ALTER TABLE stowmesh.{table} ADD CONSTRAINT {name} {check}")
+    return True
+
+
+def upgrade_count(db):
+    """Existujúca databáza: inventúra s kontrolou (Z81) — count_entry.check_qty/check_by/outcome/recount_location_id,
+    režimy check a not_found v count_entry_log, nastavenie count_check. Opakovanie nič nemení. Vráti zoznam zmien."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    typ = "NVARCHAR(10)" if db.dialect == MS else "VARCHAR(10)"
+    done = []
+    with db.begin() as c:
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "count_entry", "c": "check_qty"}):
+            for col in ("check_qty NUMERIC(15, 3)", "check_by INTEGER", f"outcome {typ}", "recount_location_id BIGINT"):
+                c.execute(f"ALTER TABLE stowmesh.count_entry ADD {col}")
+            for name in ("count_entry_check_qty_check", "count_entry_outcome_check", "count_entry_ck2",
+                         "count_entry_ck3", "count_entry_check_by_fkey", "count_entry_recount_location_id_fkey"):
+                body = re.search(rf"CONSTRAINT {name} ([^\n]*?),?\n", text).group(1)
+                c.execute(f"ALTER TABLE stowmesh.count_entry ADD CONSTRAINT {name} {body}")
+            done.append("count_entry.check_qty")
+        if _widen_check(c, db.dialect, text, "count_entry_log", "count_entry_log_mode_check", "mode", "not_found"):
+            done.append("count_entry_log.mode")
+        if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "count_check"):
+            done.append("setting.count_check")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

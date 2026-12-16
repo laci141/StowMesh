@@ -41,6 +41,7 @@ DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník 
     "issue_unannounced": "1",       # Z63: výdaj bez dokladu z ERP (vedúci, kancelária)
     "hold_erp_codes": "",           # Z68: kódy blokovania, o ktorých sa ERP dozvie (stock.hold_changed), čiarkou
     "loan_days": "0",               # Z64: predvolený termín vrátenia výpožičky v dňoch (0 = bez termínu)
+    "count_check": "1",             # Z81: inventúra s kontrolou — chýbajúce rozhodnúť, nesediace prepočítať naslepo
     # docs/behaviour.md 3.5: vychystávanie (vlny, jazdy, zlučovanie, trasa)
     "pick_grouping": "none",        # najvyššia úroveň zlučovania zásielok: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # čo tvorí zásielku (polia výdajky, attrs.X)

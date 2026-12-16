@@ -31,7 +31,7 @@ CREATE TABLE stowmesh.setting (
                                           'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
                                           'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
                                           'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
-                                          'issue_unannounced', 'loan_days', 'hold_erp_codes')),
+                                          'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
@@ -1195,7 +1195,9 @@ CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
 CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL;
 
--- Z18, Z20, Z33: aktuálny súčet artikla v kole; snímka (množstvo aj verzia obsahu) posledného zadania
+-- Z18, Z20, Z33: aktuálny súčet artikla v kole; snímka (množstvo aj verzia obsahu) posledného zadania.
+-- Z81: check_qty = kontrolné počítanie nesediaceho počtu (naslepo); outcome skipped = preskočený pri čiastočnom
+-- počítaní, uncertain = dva počty sa líšia od seba aj od stavu → zásoba bez zmeny, prepočet recount_location_id
 CREATE TABLE stowmesh.count_entry (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     count_location_id BIGINT NOT NULL,
@@ -1209,19 +1211,27 @@ CREATE TABLE stowmesh.count_entry (
     needs_recount BOOLEAN DEFAULT false NOT NULL,
     entered_by INTEGER,
     entered_at TIMESTAMP WITH TIME ZONE,
+    check_qty NUMERIC(15, 3) CONSTRAINT count_entry_check_qty_check CHECK (check_qty >= 0),
+    check_by INTEGER,
+    outcome VARCHAR(10) CONSTRAINT count_entry_outcome_check CHECK (outcome IN ('skipped', 'uncertain')),
+    recount_location_id BIGINT,
     CONSTRAINT count_entry_pkey PRIMARY KEY (id),
     CONSTRAINT count_entry_count_location_id_item_id_key UNIQUE (count_location_id, item_id),
     CONSTRAINT count_entry_ck1 CHECK (entries = 0 OR (expected_qty IS NOT NULL AND expected_ver IS NOT NULL AND first_ver IS NOT NULL AND entered_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck2 CHECK (check_qty IS NULL OR (entries > 0 AND check_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck3 CHECK (outcome <> 'uncertain' OR check_qty IS NOT NULL),
     CONSTRAINT count_entry_count_location_id_fkey FOREIGN KEY(count_location_id) REFERENCES stowmesh.count_location (id),
     CONSTRAINT count_entry_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
-    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id)
+    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 );
 
 -- Z18: každé zadanie (nemenné)
 CREATE TABLE stowmesh.count_entry_log (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     count_entry_id BIGINT NOT NULL,
-    mode VARCHAR(10) NOT NULL CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount')),
+    mode VARCHAR(10) NOT NULL CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount', 'check', 'not_found')),
     qty NUMERIC(15, 3) NOT NULL CONSTRAINT count_entry_log_qty_check CHECK (qty >= 0),
     from_qty NUMERIC(15, 3) NOT NULL,
     to_qty NUMERIC(15, 3) NOT NULL,

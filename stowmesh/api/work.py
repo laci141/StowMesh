@@ -8,7 +8,7 @@ na koniec, potom priorita a termín, nakoniec trasa skladom (walk_seq). Prázdne
 """
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..core import S
+from ..core import S, setting
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, TOP, out, row_out
@@ -190,11 +190,16 @@ def count(request: Request, who: Principal = Depends(counter), warehouse_id: int
     if count_id is not None:
         where.append("AND cl.count_id = %(cid)s")
         p["cid"] = count_id
+    if "supervisor" not in who.roles:              # Z81: neistý artikel neprepočíta ten, kto ho dvakrát počítal
+        where.append(f"AND NOT EXISTS (SELECT 1 FROM {S}.count_entry x WHERE x.recount_location_id = cl.id "
+                     "AND (x.entered_by = %(me)s OR x.check_by = %(me)s))")
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} cl.id AS count_location_id, cl.count_id, d.kind AS count_kind, d.planned_for, cl.warehouse_id,
        cl.location_id, l.code AS location_code, l.walk_seq, cl.scope, cl.item_id, i.sku, i.name AS item_name,
-       cl.status, cl.started_at, cl.counted_by
+       cl.status, cl.started_at, cl.counted_by,
+       CASE WHEN EXISTS (SELECT 1 FROM {S}.count_entry x WHERE x.recount_location_id = cl.id) THEN 1 ELSE 0 END
+         AS uncertain
   FROM {S}.count_location cl
   JOIN {S}.count_doc d ON d.id = cl.count_id
   JOIN {S}.location l ON l.id = cl.location_id
@@ -203,7 +208,7 @@ SELECT {TOP[c.dialect]} cl.id AS count_location_id, cl.count_id, d.kind AS count
    {' '.join(where)}
  ORDER BY CASE WHEN cl.status = 'counting' AND cl.counted_by = %(me)s THEN 0 ELSE 1 END, {_last('d.planned_for')},
           {_last('l.walk_seq')}, l.code, cl.id {LIMIT[c.dialect]}""", p)
-    return {"rows": [row_out(r) for r in rows]}
+    return {"rows": [{**row_out(r), "uncertain": bool(r.uncertain)} for r in rows]}
 
 
 @router.get("/count/{count_location_id}",
@@ -214,7 +219,7 @@ def count_round(count_location_id: int, request: Request, who: Principal = Depen
     with request.app.state.db.connect() as c:
         cl = c.one(f"""
 SELECT cl.id AS count_location_id, cl.count_id, cl.parent_id, cl.location_id, l.code AS location_code, cl.status,
-       cl.scope, cl.item_id
+       cl.scope, cl.item_id, cl.warehouse_id
   FROM {S}.count_location cl JOIN {S}.location l ON l.id = cl.location_id
  WHERE cl.id = %(cl)s""", {"cl": count_location_id})
         if cl is None or cl.parent_id is not None:
@@ -227,21 +232,23 @@ SELECT cl.id AS count_location_id, cl.count_id, cl.parent_id, cl.location_id, l.
             rows = c.all(f"""
 SELECT DISTINCT s.item_id, i.sku, i.name AS item_name, i.uom,
        CASE WHEN l.id = %(loc)s THEN NULL ELSE l.code END AS tag_code, 0 AS entries, 0 AS qty_counted,
-       0 AS needs_recount
+       0 AS needs_recount, 0 AS checked
   FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id JOIN {S}.item i ON i.id = s.item_id
  WHERE s.qty > 0 AND (l.id = %(loc)s OR (l.parent_id = %(loc)s AND l.kind = 'tag')) {scope}""", p)
         else:
             rows = c.all(f"""
 SELECT e.item_id, i.sku, i.name AS item_name, i.uom,
-       CASE WHEN x.parent_id IS NULL THEN NULL ELSE l.code END AS tag_code, e.entries, e.qty_counted, e.needs_recount
+       CASE WHEN x.parent_id IS NULL THEN NULL ELSE l.code END AS tag_code, e.entries, e.qty_counted, e.needs_recount,
+       CASE WHEN e.check_qty IS NULL THEN 0 ELSE 1 END AS checked
   FROM {S}.count_entry e
   JOIN {S}.count_location x ON x.id = e.count_location_id
   JOIN {S}.location l ON l.id = x.location_id
   JOIN {S}.item i ON i.id = e.item_id
  WHERE x.id = %(cl)s OR (x.parent_id = %(cl)s AND x.status <> 'cancelled')""", p)
+        check = setting(c, cl.warehouse_id, "count_check") == "1"
     entries = sorted(({"item_id": r.item_id, "sku": r.sku, "item_name": r.item_name, "uom": r.uom,
                        "tag_code": r.tag_code, "entered": r.entries > 0,
                        "qty_counted": out(r.qty_counted) if r.entries > 0 else None,
-                       "needs_recount": bool(r.needs_recount)} for r in rows),
+                       "needs_recount": bool(r.needs_recount), "checked": bool(r.checked)} for r in rows),
                      key=lambda e: (e["tag_code"] is not None, e["tag_code"] or "", e["sku"]))
-    return {**row_out(cl), "entries": entries}
+    return {**row_out(cl), "check": check, "entries": entries}   # Z81: inventúra s kontrolou (nastavenie count_check)

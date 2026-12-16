@@ -49,6 +49,8 @@ class World:
                 _insert(c, "user_role", dict(user_id=user, role=role), returning=False)
             self.device = ins(c, "device", code="RF-01", kind="scanner")
             _insert(c, "hold_code", dict(code="QC", name="Kontrola kvality"), returning=False)
+            # scenáre jedného počítania (Z4–Z33); kontrolu počtu (Z81) skúša tests/test_count_check.py
+            _insert(c, "setting", dict(warehouse_id=self.wh, name="count_check", value="0"), returning=False)
         self.ctx = Ctx(user_id=self.worker, device_id=self.device)
         self.boss_ctx = Ctx(user_id=self.boss)
         self.clerk_ctx = Ctx(user_id=self.clerk)

@@ -216,13 +216,22 @@ goods**.
   one in), the system cannot know whether the piece left the counted or uncounted part — the scanner asks to recount
   that item as a whole. Everything else goes on.
 - **Blind count**, session kept on the server — every entry is stored at once, an interruption loses nothing.
-- **Repeated entry is never silent:** the worker sees what he has counted so far and chooses "Add → 11" or
-  "Correct to 6". Every entry and correction is logged; a difference where the worker added or corrected is marked
-  "edited while counting".
+- **Repeated entry is never silent:** the worker sees what he has counted so far and chooses "Add" or
+  "Correct to" — both on purpose, Enter does nothing. Every entry and correction is logged; a difference where the
+  worker added or corrected is marked "edited while counting".
 - **Whole location: an item not scanned is never zeroed.** Before finishing, the scanner lists items the system has
   there but that were not entered; the worker enters each one, also 0. If he finishes anyway, the location is
   **incomplete**: those items stay unchanged but unverified, the location does not count for coverage and gets a new
   count.
+- **Counting with a check** (setting `count_check`, on by default, Z81). "Place counted" goes in two steps:
+  1. Items the system has there and nobody entered: the worker looks once more and answers each **Not found** (0) or
+     **Skip for now** (stock unchanged, no new count). He does not have to count the whole place — but an item he
+     counts, he counts whole.
+  2. Items whose total differs from the stock: **count once more**, blind (the first total is not shown either).
+     The same number again → written. The stock's number → the first count was a mistake, nothing changes. A third
+     number → **uncertain**: the stock does not change, all three numbers are kept with the entry, and that one
+     item is recounted later by someone else.
+  This catches the classic mistake of adding a second box instead of correcting (2 + 3 = 5 where there are 3).
 - **A difference changes WMS stock at once** (a `count` movement) and is kept as an immutable record (item,
   location, expected, counted, who, device, time). Differences are **never sent to the ERP automatically or one by
   one** (Z69). A supervisor or the office creates a **difference batch** from the differences not yet in a batch
@@ -342,6 +351,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `issue_unannounced` | 1 | issues without an ERP document are allowed |
 | `hold_erp_codes` | (none) | hold codes, comma separated, whose hold and release go to the ERP as `stock.hold_changed` |
 | `loan_days` | 0 | default loan period in days (0 = no due date) |
+| `count_check` | 1 | counting with a check: decide items not entered, count differing totals once more (Z81) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |
 | `pick_release` | manual | manual, or continuous ("next work" builds a run) |

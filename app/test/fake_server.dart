@@ -263,6 +263,11 @@ class FakeServer {
      'status': 'pending', 'sku': null},
   ];
   bool countStarted = false;
+  /// counting.py Z81 (setting count_check): undecided items and totals that differ from [countExpected] stop
+  /// "finish"; a check count (mode check) decides. Off by default, as the older tests count without it.
+  bool countCheck = false;
+  final countExpected = <String, num>{'40': 3, 'TG0000000026': 2}; // key: tag code or item id
+  final countChecks = <String, num>{};
   bool moveBetweenEntries = false; // the next "add" finds the item moved since the first entry
   List<Map<String, Object?>> entries = [
     {'item_id': 40, 'sku': 'BRZ-100', 'item_name': 'Brzdové platničky', 'uom': 'ks', 'tag_code': null,
@@ -338,6 +343,29 @@ class FakeServer {
            'tag_code': tag, 'entered': false, 'qty_counted': null, 'needs_recount': false};
       entries.add(e);
     }
+    final key = tag ?? '$itemId';
+    final mode = b['mode'];
+    final entered = e['entered'] == true && e['needs_recount'] != true;
+    if (mode == 'check') {
+      if (!entered) return _refuse('bad_state', 'Artikel ešte nie je spočítaný — najprv zadaj počet');
+      final moved = moveBetweenEntries;
+      moveBetweenEntries = false;
+      if (moved) {
+        e['needs_recount'] = true;
+        countChecks.remove(key);
+      } else {
+        countChecks[key] = num.parse('${b['qty']}');
+      }
+      return {'entry_id': 1, 'count_location_id': 301, 'qty_counted': e['qty_counted'], 'needs_recount': moved};
+    }
+    if (mode == 'not_found') {
+      if (num.parse('${b['qty']}') != 0) return _refuse('bad_qty', 'Nenašiel som = počet 0');
+      if (entered) return _refuse('bad_state', 'Artikel už je spočítaný — oprav počet');
+      e..['qty_counted'] = '0'..['entered'] = true..['needs_recount'] = false;
+      countChecks[key] = 0;
+      return {'entry_id': 1, 'count_location_id': 301, 'qty_counted': '0', 'needs_recount': false};
+    }
+    countChecks.remove(key);
     final now = num.parse('${e['qty_counted'] ?? 0}');
     if (b['from_qty'] != null && num.parse('${b['from_qty']}') != now) {
       return _refuse('count_conflict', 'Medzitým zadal niekto iný', {'qty_counted': e['qty_counted']});
@@ -359,6 +387,7 @@ class FakeServer {
   /// start; the entries of the place are those of the new round.
   void _recountRound(Map<String, Object?> round) {
     recountRounds++;
+    countChecks.clear();
     countRows.add({...round, 'count_location_id': 400 + recountRounds, 'count_id': 20 + recountRounds,
                    'status': 'pending'});
     countStarted = false;
@@ -482,7 +511,7 @@ class FakeServer {
       final id = int.parse(path.substring('/v1/work/count/'.length));
       final open = countRows.any((r) => r['count_location_id'] == id); // finished rounds still answer, like work.py
       final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
-      return _json(200, {'count_location_id': id, 'status': status, 'entries': entries});
+      return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
     }
     if (path == '/v1/inbound-orders') {
       lastInboundQuery = {
@@ -856,11 +885,34 @@ class FakeServer {
         if (!countRows.any((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id'])) {
           return _refuse('not_found', 'Lokácia ${b['location_id']} nemá v inventúre ${b['count_id']} otvorené kolo');
         }
-        final todo = entries.where((e) => e['entered'] != true || e['needs_recount'] == true).length;
+        final open = entries.where((e) => e['entered'] != true || e['needs_recount'] == true).toList();
+        final todo = open.length;
+        Map<String, Object?> item(Map<String, Object?> e) =>
+            {'item_id': e['item_id'], 'sku': e['sku'], 'tag_code': e['tag_code']};
+        String key(Map<String, Object?> e) => '${e['tag_code'] ?? e['item_id']}';
+        var uncertain = <Map<String, Object?>>[];
+        if (countCheck) {
+          if (open.isNotEmpty && b['partial'] != true) {
+            return _refuse('count_open', 'Nespočítané artikle: ${open.length}', {'items': [for (final e in open) item(e)]});
+          }
+          final counted = entries.where((e) => !open.contains(e)).toList();
+          num exp(Map<String, Object?> e) => countExpected[key(e)] ?? 0;
+          final differ = counted.where((e) => num.parse('${e['qty_counted']}') != exp(e)).toList();
+          final unchecked = differ.where((e) => !countChecks.containsKey(key(e))).toList();
+          if (unchecked.isNotEmpty) {
+            return _refuse('count_check', 'Nesedí počet: ${unchecked.length}', {'items': [for (final e in unchecked) item(e)]});
+          }
+          uncertain = [
+            for (final e in differ)
+              if (countChecks[key(e)] != num.parse('${e['qty_counted']}') && countChecks[key(e)] != exp(e)) item(e)
+          ];
+        }
         final round = countRows.firstWhere((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id']);
         countRows.remove(round);
-        if (todo > 0) _recountRound(round);
-        result = {'count_id': b['count_id'], 'status': todo > 0 ? 'incomplete' : 'done', 'changes': []};
+        final skipped = countCheck && b['partial'] == true ? todo : 0;
+        if (todo > 0 && skipped == 0) _recountRound(round);
+        result = {'count_id': b['count_id'], 'status': todo > 0 || uncertain.isNotEmpty ? 'incomplete' : 'done',
+                  'changes': [], 'uncertain': uncertain, 'skipped': skipped};
       case 'tag_move':
         final to = b['to_location_id'] as int;
         final was = tagParents[b['tag_code']] ?? locations[b['tag_code']]?['parent_id'];

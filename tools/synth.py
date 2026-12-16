@@ -1665,6 +1665,26 @@ class DomainRun:
             self.missing[key] += x
             self.calls["nastrčené manko"] += 1
 
+    def finish_count(self, counter, cl, real):
+        """Z81: nesediaci počet skladník spočíta ešte raz naslepo (napočíta to isté); nálepky, ktoré nepočítal,
+        zatiaľ preskočí."""
+        from stowmesh.domain import DomainError
+        partial = False
+        for _ in range(3):
+            try:
+                return self.do(counter, "finish_location", count_id=cl.count_id, location_id=cl.location_id,
+                               **({"partial": True} if partial else {}))
+            except DomainError as e:
+                if e.code == "count_open":
+                    partial = True
+                elif e.code == "count_check":
+                    for it in e.data["items"]:
+                        self.do(counter, "count_scan", count_id=cl.count_id, location_id=cl.location_id, mode="check",
+                                qty=real[it["item_id"]], item_id=it["item_id"])
+                else:
+                    raise
+        raise RuntimeError(f"inventúra {cl.count_id} sa nedala ukončiť")
+
     def counts(self):
         """Denný zoznam prepočtov (signály + cyklická inventúra) a spočítanie všetkých čakajúcich kôl."""
         counter = self.boss
@@ -1675,11 +1695,10 @@ class DomainRun:
                           "GROUP BY item_id ORDER BY item_id", {"l": cl.location_id})
             if cl.scope == "item":
                 rows = [r for r in rows if r.item_id == cl.item_id]
-            for r in rows:
-                real = max(Decimal(0), r.q - self.missing[(cl.location_id, r.item_id)])
-                self.do(counter, "count_scan", count_id=cl.count_id, location_id=cl.location_id, item_id=r.item_id,
-                        qty=real)
-            res = self.do(counter, "finish_location", count_id=cl.count_id, location_id=cl.location_id)
+            real = {r.item_id: max(Decimal(0), r.q - self.missing[(cl.location_id, r.item_id)]) for r in rows}
+            for item, q in real.items():
+                self.do(counter, "count_scan", count_id=cl.count_id, location_id=cl.location_id, item_id=item, qty=q)
+            res = self.finish_count(counter, cl, real)
             for ch in res["changes"]:
                 key = (ch["location_id"], ch["item_id"])
                 if self.missing[key] and Decimal(ch["delta"]) < 0:

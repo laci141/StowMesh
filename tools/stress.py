@@ -201,10 +201,19 @@ class Worker:
         with self.db.connect() as c:
             rows = c.all(f"SELECT item_id, SUM(qty) AS q FROM {S}.stock WHERE location_id = %(l)s AND qty > 0 "
                          "GROUP BY item_id", {"l": loc})
+        counted = {}
         for r in rows:
-            q = r.q - 1 if (r.q > 0 and rnd.random() < 0.2) else r.q      # 20 % manko 1 ks
+            q = counted[r.item_id] = r.q - 1 if (r.q > 0 and rnd.random() < 0.2) else r.q   # 20 % manko 1 ks
             self.do("count_scan", count_id=cid, location_id=loc, item_id=r.item_id, qty=q)
-        self.do("finish_location", count_id=cid, location_id=loc)
+        try:
+            self.do("finish_location", count_id=cid, location_id=loc)
+        except DomainError as e:
+            if e.code != "count_check":
+                raise
+            for it in e.data["items"]:                               # Z81: druhé počítanie naslepo, rovnaký počet
+                self.do("count_scan", count_id=cid, location_id=loc, item_id=it["item_id"], qty=counted[it["item_id"]],
+                        mode="check")
+            self.do("finish_location", count_id=cid, location_id=loc)
 
     # ---- čítania
     def read(self):

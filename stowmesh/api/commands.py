@@ -202,7 +202,7 @@ PARAMS = {
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
     "travel_mode": str, "cart_code": str,
     "max_volume_l": QTY, "max_weight_kg": QTY,
-    "release": bool,
+    "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,
     "customer_ref": str, "channel": str,
     "ship_to": dict, "attrs": dict,

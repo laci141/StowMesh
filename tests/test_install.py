@@ -101,3 +101,40 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@x.sk')")
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("dialect", [PG, MS, MY])
+def test_upgrade_count_adds_check_columns_once(dialect):
+    """Databáza spred Z81 (bez kontroly počtu): upgrade_count doplní stĺpce, režimy a nastavenie, druhé spustenie
+    nič nemení; obmedzenia platia ako po čistej inštalácii."""
+    from stowmesh.ddl import upgrade_count
+    db = fresh_db(dialect, db="sm_count_up")
+    try:
+        install(db)
+        with db.begin() as c:
+            for k in ("count_entry_check_qty_check", "count_entry_outcome_check", "count_entry_ck2", "count_entry_ck3",
+                      "count_entry_check_by_fkey", "count_entry_recount_location_id_fkey"):
+                kind = "FOREIGN KEY" if k.endswith("fkey") and dialect == MY else "CONSTRAINT"
+                c.execute(f"ALTER TABLE stowmesh.count_entry DROP {kind} {k}")
+            if dialect == MY:                        # MariaDB nechá po cudzom kľúči index
+                c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_check_by_fkey")
+                c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_recount_location_id_fkey")
+            for col in ("check_qty", "check_by", "outcome", "recount_location_id"):
+                c.execute(f"ALTER TABLE stowmesh.count_entry DROP COLUMN {col}")
+            c.execute("ALTER TABLE stowmesh.count_entry_log DROP CONSTRAINT count_entry_log_mode_check")
+            c.execute("ALTER TABLE stowmesh.count_entry_log ADD CONSTRAINT count_entry_log_mode_check "
+                      "CHECK (mode IN ('add', 'set', 'recount'))")
+            c.execute("ALTER TABLE stowmesh.setting DROP CONSTRAINT setting_ck1")
+            c.execute("ALTER TABLE stowmesh.setting ADD CONSTRAINT setting_ck1 CHECK (name IN ('live'))")
+            c.execute("INSERT INTO stowmesh.warehouse (code, name) VALUES ('W', 'W')")
+        assert upgrade_count(db) == ["count_entry.check_qty", "count_entry_log.mode", "setting.count_check"]
+        assert upgrade_count(db) == []
+        with db.begin() as c:
+            wh = c.scalar("SELECT id FROM stowmesh.warehouse WHERE code = 'W'")
+            c.execute(f"INSERT INTO stowmesh.setting (warehouse_id, name, value) VALUES ({wh}, 'count_check', '0')")
+            assert c.scalar("SELECT COUNT(*) FROM stowmesh.count_entry WHERE check_qty IS NULL "
+                            "AND outcome IS NULL AND recount_location_id IS NULL AND check_by IS NULL") == 0
+        with pytest.raises(DatabaseError), db.begin() as c:
+            c.execute(f"INSERT INTO stowmesh.setting (warehouse_id, name, value) VALUES ({wh}, 'nothing', '0')")
+    finally:
+        db.close()

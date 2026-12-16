@@ -33,7 +33,7 @@ CREATE TABLE stowmesh.setting (
     'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
     'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
-    'issue_unannounced', 'loan_days', 'hold_erp_codes')),
+    'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -1330,15 +1330,25 @@ CREATE TABLE stowmesh.count_entry (
     needs_recount BOOLEAN DEFAULT false NOT NULL,
     entered_by INTEGER,
     entered_at DATETIME(6),
+    check_qty NUMERIC(15, 3),
+    check_by INTEGER,
+    outcome VARCHAR(10),
+    recount_location_id BIGINT,
     CONSTRAINT count_entry_qty_counted_check CHECK (qty_counted >= 0),
     CONSTRAINT count_entry_entries_check CHECK (entries >= 0),
     CONSTRAINT count_entry_edits_check CHECK (edits >= 0),
+    CONSTRAINT count_entry_check_qty_check CHECK (check_qty >= 0),
+    CONSTRAINT count_entry_outcome_check CHECK (outcome IN ('skipped', 'uncertain')),
     CONSTRAINT count_entry_pkey PRIMARY KEY (id),
     CONSTRAINT count_entry_count_location_id_item_id_key UNIQUE (count_location_id, item_id),
     CONSTRAINT count_entry_ck1 CHECK (entries = 0 OR (expected_qty IS NOT NULL AND expected_ver IS NOT NULL AND first_ver IS NOT NULL AND entered_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck2 CHECK (check_qty IS NULL OR (entries > 0 AND check_by IS NOT NULL)),
+    CONSTRAINT count_entry_ck3 CHECK (outcome <> 'uncertain' OR check_qty IS NOT NULL),
     CONSTRAINT count_entry_count_location_id_fkey FOREIGN KEY(count_location_id) REFERENCES stowmesh.count_location (id),
     CONSTRAINT count_entry_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
-    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id)
+    CONSTRAINT count_entry_entered_by_fkey FOREIGN KEY(entered_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Z18: každé zadanie (nemenné)
@@ -1357,7 +1367,7 @@ CREATE TABLE stowmesh.count_entry_log (
     session_id BIGINT,
     client_step_id UUID,
     entered_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
-    CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount')),
+    CONSTRAINT count_entry_log_mode_check CHECK (mode IN ('add', 'set', 'recount', 'check', 'not_found')),
     CONSTRAINT count_entry_log_qty_check CHECK (qty >= 0),
     CONSTRAINT count_entry_log_pkey PRIMARY KEY (id),
     CONSTRAINT count_entry_log_count_entry_id_fkey FOREIGN KEY(count_entry_id) REFERENCES stowmesh.count_entry (id),

@@ -26,6 +26,10 @@ import 'zebra_screen.dart';
 /// weighted by what the screen shows; with 100+ seeds every state must get 5 % of the moves. Environment: see
 /// [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
+/// Odd seeds count with a check (Z81, count_check): "finish" first asks about the items nobody entered (not found /
+/// skip for now), then every total that differs from the stock is counted once more; the careless counter also taps
+/// those buttons and enters wrong check counts.
+///
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[
   994555, // 12.12.2026: S04 counting a round finished meanwhile: every entry refused
@@ -42,15 +46,16 @@ String _code(String key) => _codeOf[key] ?? key;
 
 final _states = StateTable('count simulator', const ['place', 'item', 'qty', 'question', 'retry']);
 
-FakeServer _warehouse() => FakeServer()
+FakeServer _warehouse({bool check = false}) => FakeServer()
+  ..countCheck = check
   ..userCommands = ['count_scan', 'finish_location']
   ..countRows = [
     {'count_location_id': 301, 'count_id': 9, 'location_id': _locationId, 'location_code': _place, 'scope': 'full',
      'status': 'pending', 'sku': null},
   ];
 
-Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
-  final server = _warehouse();
+Future<(FakeServer, ScanHub)> _open(WidgetTester tester, {bool check = false}) async {
+  final server = _warehouse(check: check);
   final session = newSession(server);
   final hub = ScanHub();
   await session.start();
@@ -66,7 +71,9 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
 }
 
 class _Counter extends Operator {
-  _Counter(super.tester, super.server, super.hub, super.seed);
+  _Counter(super.tester, super.server, super.hub, super.seed, {this.check = false});
+
+  final bool check; // counting with a check (Z81)
 
   /// The careful counter asked to finish the place (tapped "counted" or said yes to "finish anyway?").
   bool carefulFinished = false;
@@ -107,7 +114,15 @@ class _Counter extends Operator {
     if (keys.isNotEmpty) await tap(keys[rnd.nextInt(keys.length)]);
   }
 
-  String get primary => has('count.recount_btn') ? 'count.recount_btn' : (has('count.add') ? 'count.add' : 'count.confirm');
+  String get primary => has('count.recount_btn')
+      ? 'count.recount_btn'
+      : (has('count.check_btn') ? 'count.check_btn' : (has('count.add') ? 'count.add' : 'count.confirm'));
+
+  /// The key of an item of the simulator for a row key, e.g. count.check.40 -> i40.
+  String rowItem(String rowKey) {
+    final k = rowKey.substring(rowKey.lastIndexOf('.') + 1);
+    return k.startsWith('TG') ? k : 'i$k';
+  }
 
   /// A colleague's reader enters the same item meanwhile (the next "add" sees another total: count_conflict).
   Future<void> secondReader() async {
@@ -118,6 +133,7 @@ class _Counter extends Operator {
     e
       ..['qty_counted'] = '$q'
       ..['entered'] = true;
+    server.countChecks.remove('${e['tag_code'] ?? e['item_id']}'); // a new entry clears the check (counting.py)
     server.countStarted = true;
   }
 
@@ -178,6 +194,12 @@ class _Counter extends Operator {
           (2, () => tapRow('count.todo.')),
           (2, () => tapRow('count.done.')),
           if (serverTodo) (8, () => tap('count.finish')),            // the question "finish anyway?"
+          if (check) ...[
+            (3, () => tap('count.finish')),                            // step 1 or 2 of the check
+            (3, () => tapRow('count.check.')),
+            (2, () => tapRow('count.not_found.')),
+            (2, () => tapRow('count.skip.')),
+          ],
           (1, () => type('${rnd.nextInt(10)}')),
           (1, () => enter()),
           (1, () => key(LogicalKeyboardKey.escape)),
@@ -248,7 +270,9 @@ class _Counter extends Operator {
     return [
       for (final k in {..._physical.keys, ...byKey.keys})
         if (byKey[k] == null || byKey[k]!['entered'] != true || byKey[k]!['needs_recount'] == true ||
-            num.parse('${byKey[k]!['qty_counted']}') != (_physical[k] ?? 0))
+            num.parse('${byKey[k]!['qty_counted']}') != (_physical[k] ?? 0) ||
+            // a wrong check count of the careless one: entered again ("correct to" clears the check)
+            (server.countChecks[k.startsWith('i') ? k.substring(1) : k] ?? (_physical[k] ?? 0)) != (_physical[k] ?? 0))
           k,
     ];
   }
@@ -283,13 +307,20 @@ class _Counter extends Operator {
           await tap('count.cancel');
           continue;
         }
-        final button = has('count.recount_btn') ? 'count.recount_btn' : (has('count.set') ? 'count.set' : 'count.confirm');
+        final button = has('count.recount_btn')
+            ? 'count.recount_btn'
+            : (has('count.check_btn') ? 'count.check_btn' : (has('count.set') ? 'count.set' : 'count.confirm'));
         await type('${_physical[want] ?? 0}');
         await tap(button);
         want = null;
       } else if (stage == 'item') {
         final r = remaining();
-        if (r.isEmpty) {
+        final checks = rows('count.check.');
+        if (r.isEmpty && checks.isNotEmpty) {                        // step 2: count once more what differs
+          final k = checks[rnd.nextInt(checks.length)];
+          want = rowItem(k);
+          await tap(k);
+        } else if (r.isEmpty) {
           carefulFinished = true;
           await tap('count.finish');
         } else {
@@ -317,7 +348,10 @@ class _Counter extends Operator {
     final r = server.stepResults[steps.single]!;
     final total = formatQty('${r['qty_counted']}');
     final text = banner ?? '';
-    final told = has('work.retry') || text.contains(': $total') || text.contains('sa medzitým pohol');
+    final told = has('work.retry') || text.contains(': $total') || text.contains('sa medzitým pohol') ||
+        // Z81: a check count or "not found" (no total), or the next step of the check right after it
+        text.contains('kontrolný počet zadaný') || text.contains('nenašiel som') || text.startsWith('Nesedí počet') ||
+        text.startsWith('Nespočítané artikle');
     if (!told) violation = 'the server wrote an entry (total $total), the screen says "${banner ?? '-'}"';
   }
 
@@ -357,10 +391,11 @@ void main() {
   tearDownAll(() => _states.report(env));
 
   for (final seed in env.seeds) {
-    testWidgets('careless counter, seed $seed${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+    final check = seed.isOdd;
+    testWidgets('careless counter, seed $seed${check ? ' (check)' : ''}${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
-      final (server, hub) = await _open(tester);
-      final run = _Counter(tester, server, hub, seed);
+      final (server, hub) = await _open(tester, check: check);
+      final run = _Counter(tester, server, hub, seed, check: check);
       _states.runs++;
       await run.startAt(run.rnd.nextInt(6));
 
@@ -371,7 +406,8 @@ void main() {
         expect(e, isNull, reason: 'exception $e\n${run.report}');
         run.checkMove(before);
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound) {
+        final guided = RegExp(r'^(Nespočítané artikle|Nesedí počet):').hasMatch(server.lastRefusal ?? ''); // orange
+        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound && !guided) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }

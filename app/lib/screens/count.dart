@@ -19,7 +19,8 @@ class CountRow {
         locationId = j['location_id'] as int,
         locationCode = '${j['location_code']}',
         sku = j['scope'] == 'item' ? j['sku'] as String? : null,
-        started = j['status'] == 'counting';
+        started = j['status'] == 'counting',
+        uncertain = j['uncertain'] == true;
 
   final int id;
   final int countId;
@@ -27,6 +28,7 @@ class CountRow {
   final String locationCode;
   final String? sku; // only this item is counted
   final bool started;
+  final bool uncertain; // Z81: counted twice differently by a colleague — someone else counts it
 }
 
 /// What to count: open counting rounds by place, in the walk order. Scanning a place opens it.
@@ -115,6 +117,12 @@ class _CountListScreenState extends State<CountListScreen> with ScanListener, Wo
                       Text(t('count.only', {'sku': r.sku}),
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.articleText)),
                     ]),
+                  if (r.uncertain)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.rule, size: 18, color: c.warn),
+                      Text(' ${t('count.uncertain')}',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.warn)),
+                    ]),
                   if (r.started)
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       Icon(Icons.pending, size: 18, color: c.warn),
@@ -140,7 +148,8 @@ class CountEntry {
         tagCode = j['tag_code'] as String?,
         entered = j['entered'] == true,
         counted = j['qty_counted'] == null ? null : formatQty('${j['qty_counted']}'),
-        needsRecount = j['needs_recount'] == true;
+        needsRecount = j['needs_recount'] == true,
+        checked = j['checked'] == true;
 
   final int itemId;
   final String sku;
@@ -150,11 +159,17 @@ class CountEntry {
   final bool entered;
   final String? counted;
   final bool needsRecount; // moved between two entries: count the whole item again
+  final bool checked; // counted a second time (Z81)
 
   bool get todo => !entered || needsRecount;
 
+  /// The same item or tag in an entry, a target and a list of the server ("items" of a refusal).
+  String get key => countKey(tagCode, itemId);
+
   String label(T t) => tagCode == null ? sku : '$sku · ${t('count.in_tag', {'tag': tagCode})}';
 }
+
+String countKey(String? tagCode, int? itemId) => tagCode ?? '$itemId';
 
 /// What is being counted now: an item, or the content of a tag.
 class _Target {
@@ -165,12 +180,19 @@ class _Target {
   final String name;
   final String uom;
   final String? tagCode;
+
+  String get key => countKey(tagCode, itemId);
 }
 
 enum CountStage { place, item, qty }
 
 /// Counting one place blind (the expected quantity is never shown): place, then item or tag, then the quantity.
 /// Before finishing, the items the system has there and nobody entered are listed — enter them, even as 0.
+///
+/// Counting with a check (Z81, warehouse setting count_check): "Place counted" first lists the
+/// items the system has there and nobody entered — look once more and answer each "Not found" (0) or "Skip for now"
+/// (stock unchanged); then the items whose total does not match are counted once more, blind. A second entry of an
+/// item already entered always asks "add or correct" — Enter does nothing (the old WMS silently added 2 + 3).
 class CountPlaceScreen extends StatefulWidget {
   const CountPlaceScreen({super.key, required this.row, this.placeScanned = false});
 
@@ -183,8 +205,14 @@ class CountPlaceScreen extends StatefulWidget {
 
 class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, WorkSteps {
   List<CountEntry>? _entries;
+  bool _check = false; // the warehouse counts with a check (Z81)
   late CountStage _stage = widget.placeScanned ? CountStage.item : CountStage.place;
   _Target? _target;
+  bool _checking = false; // the target is counted once more (mode check)
+  bool _deciding = false; // step 1: not entered items, each "not found" or "skip for now"
+  final _skipped = <String>{};
+  List<Map<String, dynamic>>? _toCheck; // step 2: items whose total does not match, from the server
+  String _what = ''; // the item of the step being sent (also for "Retry")
   final _qty = TextEditingController();
 
   CountRow get row => widget.row;
@@ -215,7 +243,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
         return;
       }
-      setState(() => _entries = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)]);
+      setState(() {
+        _check = r['check'] == true;
+        _entries = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)];
+      });
     } catch (e) {
       fail(e);
     } finally {
@@ -225,6 +256,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   CountEntry? _entryOf(_Target x) =>
       _entries?.where((e) => e.tagCode == x.tagCode && (x.tagCode != null || e.itemId == x.itemId)).firstOrNull;
+
+  bool _inCheck(String key) => _toCheck?.any((i) => countKey(i['tag_code'] as String?, i['item_id'] as int?) == key) ?? false;
+
+  /// Not entered and not yet decided (step 1).
+  List<CountEntry> get _undecided =>
+      (_entries ?? const <CountEntry>[]).where((e) => e.todo && !_skipped.contains(e.key)).toList();
 
   @override
   void onScan(Scan scan) {
@@ -241,15 +278,27 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     }
   }
 
+  /// What the main button (and Enter) does now; null = no main button: an item entered before must be added to or
+  /// corrected by a deliberate choice.
+  String? _mode() {
+    final x = _target;
+    if (x == null) return null;
+    final before = _entryOf(x);
+    if (before != null && before.needsRecount) return 'recount';
+    if (_checking) return 'check';
+    return before != null && before.entered ? null : 'set';
+  }
+
   /// Keypad: the counted quantity and Enter = the main button (review v16 A2).
   @override
   void onKey(PadKey key) {
     final x = _target;
     if (blocked || _stage != CountStage.qty || x == null) return;
-    final before = _entryOf(x);
-    final again = before != null && before.entered;
-    final mode = before != null && before.needsRecount ? 'recount' : (again ? 'add' : 'set');
-    qtyKey(key, _qty, () => _enter(mode));
+    final mode = _mode();
+    qtyKey(key, _qty, () async {
+      if (mode == null) return fail(t('count.choose'));
+      await _enter(mode);
+    });
   }
 
   Future<void> _scanItem(String code) async {
@@ -273,6 +322,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   void _select(_Target x) {
     if (row.sku != null && x.tagCode == null && x.sku != row.sku) return fail(t('count.out_of_scope', {'sku': row.sku}));
     _target = x;
+    final before = _entryOf(x);
+    _checking = _inCheck(x.key) && before != null && before.entered && !before.needsRecount;
     _qty.clear(); // blind: never prefilled
     _stage = CountStage.qty;
     ok();
@@ -280,20 +331,46 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   void _selectEntry(CountEntry e) => _select(_Target(e.itemId, e.sku, e.itemName, e.uom, e.tagCode));
 
+  void _cancel() => setState(() {
+        _target = null;
+        _checking = false;
+        _stage = CountStage.item;
+      });
+
   Future<void> _enter(String mode) async {
     final x = _target!;
     final q = num.tryParse(_qty.text.replaceAll(',', '.'));
     if (q == null || q < 0) return fail(t('count.bad_qty'));
     final before = _entryOf(x);
     final qty = formatQty(q.toString());
+    _what = x.sku;
     await _send(WorkStep('count_scan', {
       'count_id': row.countId,
       'location_id': row.locationId,
       'qty': qty,
       if (x.tagCode != null) 'tag_code': x.tagCode else 'item_id': x.itemId,
       'mode': mode,
-      if (before != null && before.entered && mode != 'recount') 'from_qty': before.counted,
+      if (before != null && before.entered && (mode == 'add' || mode == 'set')) 'from_qty': before.counted,
     }));
+  }
+
+  /// Step 1: looked once more and it is not there — 0.
+  Future<void> _notFound(CountEntry e) async {
+    _what = e.label(t);
+    await _send(WorkStep('count_scan', {
+      'count_id': row.countId,
+      'location_id': row.locationId,
+      'qty': '0',
+      if (e.tagCode != null) 'tag_code': e.tagCode else 'item_id': e.itemId,
+      'mode': 'not_found',
+    }));
+  }
+
+  /// Step 1: not counted now — the stock stays as it is.
+  Future<void> _skip(CountEntry e) async {
+    setState(() => _skipped.add(e.key));
+    ok(t('count.skipped_one', {'sku': e.label(t)}));
+    await _continue();
   }
 
   Future<void> _send(WorkStep step) async {
@@ -301,29 +378,72 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     await guard(() async => r = await run(step));
     if (r == null || !mounted) return;
     final res = r!;
-    if (step.command == 'finish_location') {
-      final done = res['status'] == 'done';
-      Navigator.pop(context, t(done ? 'count.finished' : 'count.finished_incomplete', {'place': row.locationCode}));
-      return;
-    }
-    final x = _target!;
+    if (step.command == 'finish_location') return _finished(res);
+    final mode = step.args['mode'];
+    final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
+    final uom = _target?.uom ?? '';
     await guard(_load);
     if (!mounted) return;
     setState(() {
       _target = null;
+      _checking = false;
       _stage = CountStage.item;
+      if (mode == 'check' || res['needs_recount'] == true) {
+        _toCheck?.removeWhere((i) => countKey(i['tag_code'] as String?, i['item_id'] as int?) == key);
+      }
     });
-    if (res['needs_recount'] == true) {
-      fail(t('count.recount', {'sku': x.sku}));
-    } else {
-      ok(t('count.entered', {'sku': x.sku, 'qty': formatQty('${res['qty_counted']}'), 'uom': x.uom}));
+    if (res['needs_recount'] == true) return fail(t('count.recount', {'sku': _what}));
+    ok(switch (mode) {
+      'not_found' => t('count.not_found_done', {'sku': _what}),
+      'check' => t('count.checked', {'sku': _what}),
+      _ => t('count.entered', {'sku': _what, 'qty': formatQty('${res['qty_counted']}'), 'uom': uom}),
+    });
+    if (mode == 'not_found' || mode == 'check') await _continue(); // a plain count does not finish by itself
+  }
+
+  /// After a step of the check: everything decided (step 1) or counted once more (step 2) — finish again.
+  Future<void> _continue() async {
+    if (!_check) return;
+    if (_deciding && _undecided.isEmpty) {
+      setState(() => _deciding = false);
+      return _finish();
     }
+    if (!_deciding && _toCheck != null && _toCheck!.isEmpty) {
+      setState(() => _toCheck = null);
+      return _finish();
+    }
+  }
+
+  void _finished(Map<String, dynamic> res) {
+    final place = row.locationCode;
+    final unsure = [for (final i in (res['uncertain'] as List?) ?? const []) '${(i as Map)['sku']}'];
+    final skipped = res['skipped'] as int? ?? 0;
+    Navigator.pop(context, switch (res['status']) {
+      'done' => t('count.finished', {'place': place}),
+      _ when unsure.isNotEmpty => t('count.finished_uncertain', {'place': place, 'skus': unsure.join(', ')}),
+      _ when skipped > 0 => t('count.finished_skipped', {'place': place, 'n': skipped}),
+      _ => t('count.finished_incomplete', {'place': place}),
+    });
   }
 
   @override
   Future<void> onRejected(ApiException e) async {
     // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
     if (e.code == 'count_conflict' || e.code == 'not_found') await _load();
+    if (!mounted) return;
+    final data = e.data;
+    final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;
+    if (e.code == 'count_open') {           // step 1 (the server knows of an item the list did not have yet)
+      await _load();
+      if (!mounted) return;
+      setState(() => _deciding = true);
+      warn(t('count.missing_q', {'n': _undecided.length}));
+    } else if (e.code == 'count_check' && items != null) {   // step 2
+      await _load();
+      if (!mounted) return;
+      setState(() => _toCheck = items);
+      warn(t('count.check_q', {'n': items.length}));
+    }
   }
 
   @override
@@ -333,12 +453,24 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   }
 
   Future<void> _finish() async {
-    final todo = (_entries ?? const <CountEntry>[]).where((e) => e.todo).toList();
-    if (todo.isNotEmpty) {
-      final yes = await askYesNo(t('count.finish_incomplete_q', {'n': todo.length}));
-      if (yes != true || !mounted) return;
+    if (_check) {
+      final open = _undecided;
+      if (open.isNotEmpty) {
+        setState(() => _deciding = true);
+        warn(t('count.missing_q', {'n': open.length}));
+        return;
+      }
+      _deciding = false;
+    } else {
+      final todo = (_entries ?? const <CountEntry>[]).where((e) => e.todo).toList();
+      if (todo.isNotEmpty) {
+        final yes = await askYesNo(t('count.finish_incomplete_q', {'n': todo.length}));
+        if (yes != true || !mounted) return;
+      }
     }
-    await _send(WorkStep('finish_location', {'count_id': row.countId, 'location_id': row.locationId}));
+    final partial = _check && (_entries ?? const <CountEntry>[]).any((e) => e.todo && _skipped.contains(e.key));
+    await _send(WorkStep('finish_location',
+        {'count_id': row.countId, 'location_id': row.locationId, if (partial) 'partial': true}));
   }
 
   String _prompt() => switch (_stage) {
@@ -354,18 +486,57 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
             title: _target?.sku ?? ''),
       };
 
+  Widget _qtyLabel(String text, String uom) => ListenableBuilder(
+        listenable: _qty,
+        builder: (_, _) => Text('$text ${_qty.text} ${_qty.text.isEmpty ? '' : uom}'.trim(), overflow: TextOverflow.ellipsis),
+      );
+
+  Widget _todoCard(CountEntry e) {
+    final c = context.stowColors;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final skipped = _skipped.contains(e.key);
+    return ListCard(
+      key: Key('count.todo.${e.key}'),
+      onTap: blocked ? null : () => _selectEntry(e),
+      leading: Icon(e.needsRecount ? Icons.sync_problem : (skipped ? Icons.skip_next : Icons.radio_button_unchecked),
+          color: e.needsRecount ? c.warn : muted),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(e.label(t), style: monoStyle(context, 18)),
+        Text(e.needsRecount ? t('count.recount_short') : (skipped ? t('count.skipped') : e.itemName),
+            style: TextStyle(fontSize: 15, color: e.needsRecount ? c.warn : muted)),
+        if (_deciding && !skipped)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                key: Key('count.not_found.${e.key}'),
+                onPressed: blocked ? null : () => _notFound(e),
+                icon: const Icon(Icons.search_off),
+                label: Text(t('count.not_found')),
+              ),
+              OutlinedButton.icon(
+                key: Key('count.skip.${e.key}'),
+                onPressed: blocked ? null : () => _skip(e),
+                icon: const Icon(Icons.skip_next),
+                label: Text(t('count.skip')),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = context.stowColors;
-    final muted = theme.colorScheme.onSurfaceVariant;
     final entries = _entries ?? const <CountEntry>[];
     final todo = entries.where((e) => e.todo).toList();
-    final done = entries.where((e) => !e.todo).toList();
+    final check = entries.where((e) => !e.todo && _inCheck(e.key)).toList();
+    final done = entries.where((e) => !e.todo && !_inCheck(e.key)).toList();
     final x = _target;
     final before = x == null ? null : _entryOf(x);
-    final again = before != null && before.entered;
-    final recount = before != null && before.needsRecount;
+    final mode = _mode();
     return WorkScaffold(
       title: t('count.sub', {'no': row.countId}),
       docNo: row.locationCode,
@@ -385,30 +556,30 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.articleText)),
               ]),
             ),
-          if (_stage == CountStage.qty && x != null) _entry(x, before, recount),
+          if (_stage == CountStage.qty && x != null) _entry(x, before),
           if (_stage != CountStage.place) ...[
+            if (check.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              FieldLabel(t('count.check_title')),
+              for (final e in check)
+                ListCard(
+                  key: Key('count.check.${e.key}'),
+                  onTap: blocked ? null : () => _selectEntry(e),
+                  leading: Icon(Icons.rule, color: c.warn),
+                  child: Text(e.label(t), style: monoStyle(context, 18)), // blind: the first total is not shown
+                ),
+            ],
             if (todo.isNotEmpty) ...[
               const SizedBox(height: 16),
-              FieldLabel(t('count.todo')),
-              for (final e in todo)
-                ListCard(
-                  key: Key('count.todo.${e.tagCode ?? e.itemId}'),
-                  onTap: blocked ? null : () => _selectEntry(e),
-                  leading: Icon(e.needsRecount ? Icons.sync_problem : Icons.radio_button_unchecked,
-                      color: e.needsRecount ? c.warn : muted),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(e.label(t), style: monoStyle(context, 18)),
-                    Text(e.needsRecount ? t('count.recount_short') : e.itemName,
-                        style: TextStyle(fontSize: 15, color: e.needsRecount ? c.warn : muted)),
-                  ]),
-                ),
+              FieldLabel(t(_deciding ? 'count.missing_title' : (_check ? 'count.todo_check' : 'count.todo'))),
+              for (final e in todo) _todoCard(e),
             ],
             if (done.isNotEmpty) ...[
               const SizedBox(height: 16),
               FieldLabel(t('count.done_list')),
               for (final e in done)
                 ListCard(
-                  key: Key('count.done.${e.tagCode ?? e.itemId}'),
+                  key: Key('count.done.${e.key}'),
                   onTap: blocked ? null : () => _selectEntry(e),
                   leading: Icon(Icons.check_circle, color: c.done),
                   trailing: Text('${e.counted} ${e.uom}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
@@ -422,23 +593,25 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         if (_stage == CountStage.qty && x != null)
           OutlinedButton.icon(
             key: const Key('count.cancel'),
-            onPressed: blocked ? null : () => setState(() {
-              _target = null;
-              _stage = CountStage.item;
-            }),
+            onPressed: blocked ? null : _cancel,
             icon: const Icon(Icons.close),
             label: Text(t('put.cancel')),
           ),
-        if (_stage == CountStage.qty && again && !recount)
+        if (_stage == CountStage.qty && x != null && mode == null) ...[
+          // entered before: add or correct, both on purpose (Enter does nothing)
+          OutlinedButton.icon(
+            key: const Key('count.add'),
+            onPressed: blocked ? null : () => _enter('add'),
+            icon: const Icon(Icons.add),
+            label: _qtyLabel(t('count.add'), x.uom),
+          ),
           OutlinedButton.icon(
             key: const Key('count.set'),
             onPressed: blocked ? null : () => _enter('set'),
             icon: const Icon(Icons.edit),
-            label: ListenableBuilder(
-              listenable: _qty,
-              builder: (_, _) => Text('${t('count.set')} ${_qty.text} ${x!.uom}'.trim(), overflow: TextOverflow.ellipsis),
-            ),
+            label: _qtyLabel(t('count.set'), x.uom),
           ),
+        ],
         if (_stage == CountStage.item)
           OutlinedButton.icon(
             key: const Key('count.finish'),
@@ -447,50 +620,47 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
             label: Text(t('count.finish')),
           ),
       ],
-      primary: _stage == CountStage.qty && x != null
-          ? (recount
-              ? FilledButton.icon(
-                  key: const Key('count.recount_btn'),
-                  onPressed: blocked ? null : () => _enter('recount'),
-                  icon: const Icon(Icons.done_all),
-                  label: Text(t('count.recount_btn'), overflow: TextOverflow.ellipsis),
-                )
-              : FilledButton.icon(
-                  key: Key(again ? 'count.add' : 'count.confirm'),
-                  onPressed: blocked ? null : () => _enter(again ? 'add' : 'set'),
-                  icon: Icon(again ? Icons.add : Icons.check),
-                  label: ListenableBuilder(
-                    listenable: _qty,
-                    builder: (_, _) => Text(
-                        '${(again ? t('count.add') : t('put.confirm')).toUpperCase()} ${_qty.text} ${_qty.text.isEmpty ? '' : x.uom}'
-                            .trim(),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                ))
+      primary: _stage == CountStage.qty && x != null && mode != null
+          ? FilledButton.icon(
+              key: Key(switch (mode) { 'recount' => 'count.recount_btn', 'check' => 'count.check_btn', _ => 'count.confirm' }),
+              onPressed: blocked ? null : () => _enter(mode),
+              icon: Icon(mode == 'recount' ? Icons.done_all : Icons.check),
+              label: switch (mode) {
+                'recount' => Text(t('count.recount_btn'), overflow: TextOverflow.ellipsis),
+                'check' => _qtyLabel(t('count.check_btn').toUpperCase(), x.uom),
+                _ => _qtyLabel(t('put.confirm').toUpperCase(), x.uom),
+              },
+            )
           : null,
     );
   }
 
-  Widget _entry(_Target x, CountEntry? before, bool recount) {
+  Widget _note(String text, {Key? key}) {
     final c = context.stowColors;
-    final again = before != null && before.entered;
+    return Container(
+      key: key,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: c.warnContainer, borderRadius: BorderRadius.circular(StowSizes.radiusButton),
+          border: Border.all(color: c.warn, width: 2)),
+      child: Row(children: [
+        Icon(Icons.warning, color: c.warn),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onWarnContainer))),
+      ]),
+    );
+  }
+
+  Widget _entry(_Target x, CountEntry? before) {
+    final recount = before != null && before.needsRecount;
+    final again = before != null && before.entered && !recount;
     return TaskCard(children: [
-      if (recount)
-        Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-              color: c.warnContainer, borderRadius: BorderRadius.circular(StowSizes.radiusButton),
-              border: Border.all(color: c.warn, width: 2)),
-          child: Row(children: [
-            Icon(Icons.warning, color: c.warn),
-            const SizedBox(width: 8),
-            Expanded(child: Text(t('count.recount', {'sku': x.sku}),
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onWarnContainer))),
-          ]),
-        ),
+      if (recount) _note(t('count.recount', {'sku': x.sku})),
+      if (_checking) _note(t('count.check_card'), key: const Key('count.check_note')),
       Row(children: [
-        Icon(Icons.view_week, size: 30, color: c.articleText),
+        Icon(Icons.view_week, size: 30, color: context.stowColors.articleText),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -500,12 +670,14 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
           ]),
         ),
       ]),
-      if (again && !before.needsRecount)
+      if (again && !_checking)  // the check is blind also to the first total
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Text(t('count.so_far', {'qty': before.counted, 'uom': before.uom}),
               key: const Key('count.so_far'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         ),
+      if (again && !_checking)
+        Text(t('count.add_or_set'), key: const Key('count.add_or_set'), style: const TextStyle(fontSize: 16)),
       const SizedBox(height: 12),
       QtyField(controller: _qty, uom: x.uom, fieldKey: const Key('count.qty')),
     ]);
