@@ -10,6 +10,7 @@ wrote.
 | `count_monkey_test.dart` | counting A-01-02 | enters each thing as it is, finishes the place | the entries are the place as it is; each round finished once |
 | `receive_monkey_test.dart` | receiving PR-7 | receives what came, closes with the difference | the lines have what came; each take back took back the last receipt; closed once |
 | `receive_free_monkey_test.dart` | receipt without a document (no ERP) | removes the careless lines, receives 4 brake pads into one tag and 2 filters by piece on B-05-01 | one receipt per action, a written receipt is told and its lines are gone; the last receipt is the careful one, its new tags shown for printing |
+| `tag_store_monkey_test.dart` | storing tags on a place (taken-over KOD codes, Dielna) | retries, scans B-05-01 and all three tags | every tag the screen lists on its place lies there on the server; at the end all three on B-05-01 |
 
 After every move of counting and receiving: no exception, a refusal of the server says so in red, one action writes
 one step at most, a scan in a modal window is not lost without a sign, and a step the server wrote is told to the

@@ -36,6 +36,7 @@ SIMULATORS = (
     ("inventúra", "test/count_monkey_test.dart"),
     ("príjem", "test/receive_monkey_test.dart"),
     ("príjem bez dokladu", "test/receive_free_monkey_test.dart"),
+    ("uloženie nálepiek", "test/tag_store_monkey_test.dart"),
 )
 
 
