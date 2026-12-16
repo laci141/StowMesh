@@ -99,8 +99,8 @@
                 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.occurred_at|when(tz) }}</td>
                 <td class="px-3 py-2 whitespace-nowrap">{{ kinds.get(r.kind, r.kind) }}</td>
                 {% if show_item %}
-                <td class="px-3 py-2"><a href="/web/item/{{ r.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.sku }}</a>
-                    <span class="text-text">{{ r.item_name }}</span></td>
+                <td class="px-3 py-2">{% if r.item_id %}<a href="/web/item/{{ r.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.sku }}</a>
+                    <span class="text-text">{{ r.item_name }}</span>{% else %}<span class="text-text-faint">—</span>{% endif %}</td>
                 {% endif %}
                 <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ r.qty|num }} <span class="text-xs text-text-mute">{{ r.uom }}</span></td>
                 <td class="px-3 py-2 whitespace-nowrap">{{ place(r.from_code, r.from_parent, r.from_id) }}</td>

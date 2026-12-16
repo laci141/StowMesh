@@ -38,6 +38,7 @@ KINDS = {
     "tag": "Nálepka", "pick": "Vychystanie", "unpick": "Vrátenie z vychystania", "ship": "Expedícia",
     "count": "Inventúra", "hold": "Blokovanie", "release": "Uvoľnenie", "return": "Vrátenie",
     "opening": "Počiatočný stav", "issue": "Výdaj", "lend": "Výpožička", "lend_return": "Vrátenie výpožičky",
+    "tag_move": "Preloženie nálepky",
 }
 GROUP_LABELS = {"project": "Projekt", "category": "Kategória", "reason": "Dôvod", "item": "Artikel"}
 
@@ -233,8 +234,89 @@ def issues_page(request: Request):
 
 # ------------------------------------------------------------------ pohyby
 
+TAG_MOVE = "tag_move"
+
+
 def moves(c, f, tz, limit):
-    """Pohyby od najnovších podľa filtra f; vráti (riadky, before_id ďalšej stránky alebo None)."""
+    """Pohyby zásoby a preloženia nálepok (tag_move) spolu, od najnovších podľa filtra f.
+
+    Preloženie nálepky nie je pohyb zásoby (mení iba rodiča nálepky, Z29), ale je to práca skladníka, ktorú vedúci
+    chce vidieť. Každý zdroj sa číta po id zostupne a obe sa zlúčia podľa času; ďalšia stránka pokračuje v každom
+    zdroji od jeho posledného zobrazeného id (0 = zdroj je vyčerpaný). Množstvo pri preložení je súčasný obsah nálepky.
+    Vráti (riadky, kurzor ďalšej stránky {"before", "before_tag"} alebo None)."""
+    f = {**f, "tz": tz}
+    kind, cur_m, cur_t = f.get("kind"), f.get("before"), f.get("before_tag")
+    mrows = [] if kind == TAG_MOVE or cur_m == 0 else _stock_moves(c, f, limit)
+    trows = [] if (kind and kind != TAG_MOVE) or f.get("project") or f.get("reason") or cur_t == 0 \
+        else _tag_moves(c, f, limit)
+    merged = sorted(mrows + trows, key=lambda r: (r.occurred_at, r.kind == TAG_MOVE, r.id), reverse=True)
+    rows = merged[:limit]
+    if len(merged) <= limit and len(mrows) < limit and len(trows) < limit:
+        return rows, None
+
+    def cursor(src, shown, cur):
+        ids = [r.id for r in shown]
+        if ids:
+            return min(ids) if len(src) == limit or len(ids) < len(src) else 0
+        return cur if src else 0
+    return rows, {"before": cursor(mrows, [r for r in rows if r.kind != TAG_MOVE], cur_m),
+                  "before_tag": cursor(trows, [r for r in rows if r.kind == TAG_MOVE], cur_t)}
+
+
+def _tag_moves(c, f, limit):
+    p, where = {"limit": limit}, []
+    if f.get("item_id") is not None:
+        where.append("tg.tag_item_id = %(i)s")
+        p["i"] = f["item_id"]
+    if f.get("location_id") is not None:
+        inside = f"(SELECT x.id FROM {S}.location x WHERE x.id = %(l)s OR x.parent_id = %(l)s)"
+        where.append(f"(t.tag_id IN {inside} OR t.from_parent_id IN {inside} OR t.to_parent_id IN {inside})")
+        p["l"] = f["location_id"]
+    if f.get("item"):
+        p["c"] = raw_scan(f["item"])
+        where.append(f"tg.tag_item_id IN (SELECT x.id FROM {S}.item x WHERE x.sku = %(c)s UNION "
+                     f"SELECT b.item_id FROM {S}.item_barcode b WHERE b.barcode IN "
+                     f"({in_list('bc', barcode_candidates(f['item']), p)}))")
+    if f.get("location"):
+        p["lc"] = scanned_code(f["location"])
+        inside = (f"(SELECT x.id FROM {S}.location x WHERE x.code = %(lc)s UNION ALL SELECT x.id FROM {S}.location x "
+                  f"JOIN {S}.location px ON px.id = x.parent_id WHERE px.code = %(lc)s)")
+        where.append(f"(t.tag_id IN {inside} OR t.from_parent_id IN {inside} OR t.to_parent_id IN {inside})")
+    for col, name in (("t.warehouse_id", "warehouse"), ("u.login", "user")):
+        if f.get(name):
+            where.append(f"{col} = %({name})s")
+            p[name] = f[name]
+    if f.get("before_tag") is not None:
+        where.append("t.id < %(before)s")
+        p["before"] = f["before_tag"]
+    _period(where, p, f, "t.moved_at")
+    return c.all(f"""
+SELECT {TOP[c.dialect]} t.id, t.moved_at AS occurred_at, t.warehouse_id, '{TAG_MOVE}' AS kind,
+       (SELECT SUM(s.qty) FROM {S}.stock s WHERE s.location_id = t.tag_id) AS qty, NULL AS reason_code,
+       'scan' AS entry_method, NULL AS unit_price, NULL AS currency, i.id AS item_id, i.sku, i.name AS item_name, i.uom,
+       tg.id AS from_id, tg.code AS from_code, pf.code AS from_parent, tg.id AS to_id, tg.code AS to_code,
+       pt.code AS to_parent, u.login, u.display_name, NULL AS project
+  FROM {S}.tag_move t
+  JOIN {S}.location tg ON tg.id = t.tag_id
+  JOIN {S}.location pf ON pf.id = t.from_parent_id
+  JOIN {S}.location pt ON pt.id = t.to_parent_id
+  LEFT JOIN {S}.item i ON i.id = tg.tag_item_id
+  LEFT JOIN {S}.app_user u ON u.id = t.user_id
+ {('WHERE ' + ' AND '.join(where)) if where else ''}
+ ORDER BY t.id DESC {LIMIT[c.dialect]}""", p)
+
+
+def _period(where, p, f, col):
+    tz = f.get("tz")
+    if f.get("since"):
+        where.append(f"{col} >= %(since)s")
+        p["since"] = datetime(f["since"].year, f["since"].month, f["since"].day, tzinfo=tz)
+    if f.get("until"):
+        where.append(f"{col} < %(until)s")
+        p["until"] = datetime(f["until"].year, f["until"].month, f["until"].day, tzinfo=tz) + timedelta(days=1)
+
+
+def _stock_moves(c, f, limit):
     p, where = {"limit": limit}, []
     if f.get("item_id") is not None:
         where.append("m.item_id = %(i)s")
@@ -261,13 +343,8 @@ def moves(c, f, tz, limit):
     if f.get("before") is not None:
         where.append("m.id < %(before)s")
         p["before"] = f["before"]
-    if f.get("since"):
-        where.append("m.occurred_at >= %(since)s")
-        p["since"] = datetime(f["since"].year, f["since"].month, f["since"].day, tzinfo=tz)
-    if f.get("until"):
-        where.append("m.occurred_at < %(until)s")
-        p["until"] = datetime(f["until"].year, f["until"].month, f["until"].day, tzinfo=tz) + timedelta(days=1)
-    rows = c.all(f"""
+    _period(where, p, f, "m.occurred_at")
+    return c.all(f"""
 SELECT {TOP[c.dialect]} m.id, m.occurred_at, m.warehouse_id, m.kind, m.qty, m.reason_code, m.entry_method,
        m.unit_price, m.currency, i.id AS item_id, i.sku, i.name AS item_name, i.uom,
        lf.id AS from_id, lf.code AS from_code, pf.code AS from_parent, lt.id AS to_id, lt.code AS to_code,
@@ -283,7 +360,6 @@ SELECT {TOP[c.dialect]} m.id, m.occurred_at, m.warehouse_id, m.kind, m.qty, m.re
   LEFT JOIN {S}.project p ON p.id = si.project_id
  {('WHERE ' + ' AND '.join(where)) if where else ''}
  ORDER BY m.id DESC {LIMIT[c.dialect]}""", p)
-    return rows, (rows[-1].id if len(rows) == limit else None)
 
 
 def _where(r, side):
@@ -305,8 +381,8 @@ def movements_page(request: Request):
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         tz = zone_of(whs, f["warehouse"])
-        rows, before = moves(c, {**f, "before": None if export else _int(q.get("before"))}, tz,
-                             EXPORT_MAX if export else MOVES_PAGE)
+        page_at = {} if export else {"before": _int(q.get("before")), "before_tag": _int(q.get("before_tag"))}
+        rows, more = moves(c, {**f, **page_at}, tz, EXPORT_MAX if export else MOVES_PAGE)
     params = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in f.items()}
     if export:
         head = ["Čas", "Druh", "Kód", "Názov", "Množstvo", "MJ", "Odkiaľ", "Kam", "Dôvod", "Projekt", "Kto", "Zadanie"]
@@ -315,7 +391,7 @@ def movements_page(request: Request):
              _cell(r.uom), _cell(_where(r, "from")), _cell(_where(r, "to")), _cell(r.reason_code), _cell(r.project),
              _cell(r.display_name), "ručne" if r.entry_method == "manual" else "sken"] for r in rows])
     return page(request, "movements.html", me, rows=rows, where=_where, tz=tz, whs=whs, f=params,
-                older_url=query_url("/web/movements", params, before=before) if before else None,
+                older_url=query_url("/web/movements", params, **more) if more else None,
                 csv_url=query_url("/web/movements", params, format="csv"))
 
 

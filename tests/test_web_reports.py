@@ -108,9 +108,9 @@ def test_movements_filters_and_paging(rw):
     assert [x[1] for x in rows[1:]] == ["Výdaj", "Príjem"] and rows[1][4] == "1150"
     with rw.db.connect() as c:
         total = c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement")
-        first, before = WR.moves(c, {}, WR.ZoneInfo("Europe/Bratislava"), 2)
-    assert len(first) == 2 and before == first[-1].id                          # plná stránka → ďalšia od before
-    r = ok(rw, "/web/movements", before=before)
+        first, more = WR.moves(c, {}, WR.ZoneInfo("Europe/Bratislava"), 2)
+    assert len(first) == 2 and more == {"before": first[-1].id, "before_tag": 0}   # plná stránka; nálepky žiadne
+    r = ok(rw, "/web/movements", **more)
     assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == total - 2 and "Staršie" not in r.text
 
 
@@ -149,3 +149,33 @@ def test_template_classes_exist_in_css():
             attr = re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", attr)
             missing |= {f"{t.name}: {k}" for k in attr.split() if k not in known}
     assert not missing, sorted(missing)
+
+
+def test_movements_show_tag_moves_newest_first(rw):
+    """Preloženie nálepky skladníkom (vedúci chce vidieť, kto čo skenoval a v akom tempe) je v pohyboch s kým
+    a kedy, zlúčené s pohybmi zásoby podľa času; stránkovanie prejde oba zdroje bez vynechania a opakovania."""
+    rw.do("tag_move", tag_code=rw.tag, to_location_id=rw.a3)
+    rw.do("tag_move", tag_code=rw.tag, to_location_id=rw.a1)
+    with rw.db.connect() as c:
+        total = c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement") + 2
+    rows = table(ok(rw, "/web/movements", format="csv"))[1:]
+    assert len(rows) == total
+    assert [x[1] for x in rows[:2]] == ["Preloženie nálepky"] * 2 and rows[0][10] == "Jano"
+    assert (rows[0][6], rows[0][7]) == (f"A-03 › {rw.tag}", f"A-01 › {rw.tag}") and rows[0][2] == "SENZ"
+    assert [x[0] for x in rows] == sorted((x[0] for x in rows), key=lambda s: (s[6:10], s[3:5], s[:2], s[11:]),
+                                          reverse=True)
+    r = ok(rw, "/web/movements", user="jano", kind="tag_move")
+    assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == 2 and "Preloženie nálepky" in r.text
+    cell = '<td class="px-3 py-2 whitespace-nowrap">Preloženie nálepky</td>'
+    assert cell not in ok(rw, "/web/movements", kind="issue").text
+    assert cell in ok(rw, f"/web/location/{rw.a3}").text                       # detail lokácie aj artikla
+    assert cell in ok(rw, f"/web/item/{rw.senzor}").text
+    tz, seen, f = WR.ZoneInfo("Europe/Bratislava"), [], {}
+    with rw.db.connect() as c:
+        while True:
+            page, more = WR.moves(c, f, tz, 3)
+            seen += [(r.kind == WR.TAG_MOVE, r.id) for r in page]
+            if more is None:
+                break
+            f = more
+    assert len(seen) == total and len(set(seen)) == total
