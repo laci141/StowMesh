@@ -15,7 +15,7 @@ const Map<String, String> ro = {
   'update.downloading': 'Se descarcă versiunea nouă… {pct}',
   'update.confirm': 'Confirmați instalarea în fereastra sistemului (Instalați / Actualizați).',
   'update.tap_install': 'Actualizarea este descărcată. Atingeți aici și confirmați instalarea.',
-  'update.permission': 'Mai întâi permiteți instalarea: în setările deschise activați „Permiteți din această sursă” pentru Stowmesh, reveniți aici și atingeți din nou Actualizează.',
+  'update.permission': 'Mai întâi permiteți instalarea: în setările deschise activați „Permiteți din această sursă” pentru Stowmesh și reveniți aici. Actualizarea continuă apoi singură.',
   'update.bad_hash': 'Fișierul descărcat este incomplet. Atingeți din nou Actualizează.',
   'update.failed': 'Actualizarea a eșuat: {error}',
   'scan.src.device': 'scanerul integrat',

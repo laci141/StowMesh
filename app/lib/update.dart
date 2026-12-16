@@ -30,6 +30,17 @@ Future<String> Function(String path, String sha256) installApk = (path, sha256) 
     'failed';
 Future<Directory> Function() updateDir = getTemporaryDirectory;
 
+/// May Stowmesh install apps ("Install unknown apps")? With [ask] a missing permission also opens its system
+/// setting. Asked before the download, so the 70 MB are not fetched only to be refused (pilot 16.12.).
+Future<bool> Function({bool ask}) installAllowed = ({bool ask = false}) async {
+  try {
+    return await const MethodChannel('org.stowmesh.scanner/device').invokeMethod<bool>('installAllowed', {'ask': ask}) ??
+        true;
+  } catch (_) {
+    return true; // no Android side (desktop, tests)
+  }
+};
+
 /// While the update downloads and waits for the install, Android keeps the app alive (MainActivity → UpdateService)
 /// and shows [text] with [pct] in the notification bar, so switching to another app does not cut the download
 /// (pilot 16.12.). [text] null ends it. [pct] 0..100, -1 = size unknown, -2 = downloaded.
@@ -57,6 +68,25 @@ class _UpdateBannerState extends State<UpdateBanner> {
   double? _progress; // downloading: 0..1, or -1 while the size is unknown
   String? _state; // confirm, permission, bad_hash, failed
   String _detail = '';
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(onResume: _resumed);
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle; // created now, so a return from the system settings is heard
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// Back from the "Install unknown apps" setting: once allowed, the update goes on by itself — no second tap.
+  Future<void> _resumed() async {
+    if (_state != 'permission' || _progress != null) return;
+    if (await installAllowed() && mounted && _state == 'permission') _update();
+  }
 
   @override
   void didChangeDependencies() {
@@ -98,16 +128,34 @@ class _UpdateBannerState extends State<UpdateBanner> {
           pct);
     }
 
+    final sha = offer['sha256'] as String;
+    final dir = await updateDir();
+    final file = File('${dir.path}/stowmesh-update.apk');
+    // written only after a whole download: the same offer again (e.g. after allowing installs) skips the 70 MB
+    final done = File('${dir.path}/stowmesh-update.sha256');
+    if (!await installAllowed(ask: true)) {
+      if (mounted) {
+        setState(() {
+          _progress = null;
+          _state = 'permission';
+        });
+      }
+      return;
+    }
     try {
-      notice(-1);
-      final file = File('${(await updateDir()).path}/stowmesh-update.apk');
-      await api.download('/v1/app/apk', token: token, to: file, onProgress: (got, total) {
-        if (mounted) setState(() => _progress = total > 0 ? got / total : -1);
-        notice(total > 0 ? got * 100 ~/ total : -1);
-      });
+      if (!(await done.exists() && await file.exists() && (await done.readAsString()) == sha)) {
+        if (await done.exists()) await done.delete();
+        notice(-1);
+        await api.download('/v1/app/apk', token: token, to: file, onProgress: (got, total) {
+          if (mounted) setState(() => _progress = total > 0 ? got / total : -1);
+          notice(total > 0 ? got * 100 ~/ total : -1);
+        });
+        await done.writeAsString(sha);
+      }
       if (mounted) setState(() => _state = 'confirm');
       notice(-2);
-      answer = await installApk(file.path, offer['sha256'] as String);
+      answer = await installApk(file.path, sha);
+      if (answer == 'bad_hash' && await done.exists()) await done.delete(); // the next tap fetches it anew
     } catch (e) {
       answer = 'failed: ${e is ApiException ? (e.isNetwork ? app.t('err.network') : e.message) : e}';
     } finally {

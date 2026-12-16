@@ -78,6 +78,14 @@ class MainActivity : FlutterActivity() {
                     if (dwVersion == null && dwProfile == null) null
                     else mapOf("version" to dwVersion, "profile" to dwProfile, "codes" to dwCodes)
                 )
+                "installAllowed" -> {
+                    val allowed = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
+                    if (!allowed && call.argument<Boolean>("ask") == true) {
+                        // once per device: "Install unknown apps" for Stowmesh; Flutter goes on when the person returns
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    }
+                    result.success(allowed)
+                }
                 "installApk" -> installApk(call.argument<String>("path")!!, call.argument<String>("sha256")!!, result)
                 "updateNotice" -> {
                     updateNotice(call.argument<String>("text"), call.argument<Int>("pct") ?: -1)
@@ -164,7 +172,7 @@ class MainActivity : FlutterActivity() {
 
     private fun installApk(path: String, sha256: String, result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-            // once per device: the person allows "Install unknown apps" for Stowmesh, then taps Update again
+            // normally asked before the download (installAllowed); kept for a permission taken back meanwhile
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             result.success("permission")
             return

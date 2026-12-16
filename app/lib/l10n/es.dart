@@ -15,7 +15,7 @@ const Map<String, String> es = {
   'update.downloading': 'Descargando la nueva versión… {pct}',
   'update.confirm': 'Confirme la instalación en la ventana del sistema (Instalar / Actualizar).',
   'update.tap_install': 'La actualización está descargada. Toque aquí y confirme la instalación.',
-  'update.permission': 'Primero permita la instalación: en los ajustes que se abrieron, active «Permitir de esta fuente» para Stowmesh, vuelva aquí y toque de nuevo Actualizar.',
+  'update.permission': 'Primero permita la instalación: en los ajustes que se abrieron, active «Permitir de esta fuente» para Stowmesh y vuelva aquí. La actualización continúa sola.',
   'update.bad_hash': 'El archivo descargado está incompleto. Toque de nuevo Actualizar.',
   'update.failed': 'La actualización falló: {error}',
   'scan.src.device': 'el escáner integrado',

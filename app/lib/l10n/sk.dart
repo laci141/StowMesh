@@ -15,7 +15,7 @@ const Map<String, String> sk = {
   'update.downloading': 'Sťahujem novú verziu… {pct}',
   'update.confirm': 'Potvrďte inštaláciu v okne systému (Inštalovať / Aktualizovať).',
   'update.tap_install': 'Aktualizácia je stiahnutá. Ťuknite sem a potvrďte inštaláciu.',
-  'update.permission': 'Najprv povoľte inštaláciu: v nastaveniach, ktoré sa otvorili, zapnite „Povoliť z tohto zdroja“ pre Stowmesh, vráťte sa sem a ťuknite znova na Aktualizovať.',
+  'update.permission': 'Najprv povoľte inštaláciu: v nastaveniach, ktoré sa otvorili, zapnite „Povoliť z tohto zdroja“ pre Stowmesh a vráťte sa sem. Aktualizácia potom pokračuje sama.',
   'update.bad_hash': 'Stiahnutý súbor nie je celý. Ťuknite znova na Aktualizovať.',
   'update.failed': 'Aktualizácia sa nepodarila: {error}',
   'scan.src.device': 'skener zariadenia',

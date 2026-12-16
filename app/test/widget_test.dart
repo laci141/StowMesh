@@ -385,26 +385,53 @@ void main() {
     Future<void> tapUpdate() async {
       final before = asked.length;
       await tester.tap(find.byKey(const Key('update.button')));
-      for (var i = 0; i < 100 && asked.length == before; i++) { // file I/O runs outside the fake clock
+      bool busy() => tester.widget<FilledButton>(find.byKey(const Key('update.button'))).onPressed == null;
+      for (var i = 0; i < 100 && (asked.length == before || busy()); i++) { // file I/O runs outside the fake clock
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
       }
       await tester.pumpAndSettle();
     }
 
-    await tapUpdate();
+    int downloads() => server.calls.where((c) => c == 'GET /v1/app/apk').length;
+    // installing apps not allowed yet: the setting opens BEFORE the download, nothing is fetched for nothing
+    var allowed = false;
+    final settings = <bool>[];
+    installAllowed = ({bool ask = false}) async {
+      if (ask && !allowed) settings.add(true);
+      return allowed;
+    };
+    await tester.tap(find.byKey(const Key('update.button')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(settings, hasLength(1));
+    expect(downloads(), 0);
+    expect(find.textContaining('Allow installing first'), findsOneWidget);
+    // the person allows it and comes back: the update goes on by itself, no second tap
+    allowed = true;
+    notices.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (var i = 0; i < 100 && asked.isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
     expect(asked, ['abc123 PK new app']); // downloaded whole, checked against the server's SHA-256 on the device
-    expect(server.calls, contains('GET /v1/app/apk'));
+    expect(downloads(), 1);
     // the download runs under the guard (switching apps does not cut it), the bar says how far; it ends after
     expect(notices.first, '-1 Downloading the new version… …');
     expect(notices.sublist(notices.length - 3),
         ['-2 The update is downloaded. Tap here and confirm the installation.', 'install', 'end']);
-    expect(find.textContaining('Allow installing first'), findsOneWidget);
+    expect(find.textContaining('Allow installing first'), findsOneWidget); // permission taken back meanwhile
     await tapUpdate();
+    expect(downloads(), 1); // the whole file from before is reused, not fetched again
     expect(find.text('The downloaded file is incomplete. Tap Update again.'), findsOneWidget);
     await tapUpdate(); // the person cancelled the system window: the offer stays
+    expect(downloads(), 2); // a file that failed the check is fetched anew
     expect(find.text('New app version 9.0.0+1'), findsOneWidget);
     expect(asked, hasLength(3));
+    installAllowed = ({bool ask = false}) async => true;
     dir.deleteSync(recursive: true);
     scanner.dispose();
   });
