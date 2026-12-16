@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 import '../scan.dart';
 import '../theme/stow_theme.dart';
+import '../update.dart';
 import '../widgets/language_button.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
@@ -137,6 +138,7 @@ class _LoginScreenState extends State<LoginScreen> with ScanListener {
               ),
             ]),
           ),
+          const UpdateBanner(),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
             child: Column(

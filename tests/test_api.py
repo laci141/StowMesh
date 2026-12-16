@@ -106,6 +106,31 @@ def test_login_records_app_version(api, caplog):
     assert "aplikácia: zariadenie=" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
 
 
+def test_app_update(api, tmp_path, monkeypatch):
+    """Aktualizácia z aplikácie: ponuka iba s nastaveným adresárom a SHA-256, ktorý sedí; stiahnuť smie iba zariadenie."""
+    import hashlib
+    auth = {"Authorization": f"Bearer {api.rf1}"}
+    get = api.client.get
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # STOWMESH_APP_DIR nenastavené
+    assert get("/v1/app/latest").status_code == 401
+    monkeypatch.setenv("STOWMESH_APP_DIR", str(tmp_path))
+    apk = b"PK\x03\x04 nova verzia"
+    (tmp_path / "app.apk").write_bytes(apk)
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # app.json ešte nie je
+    (tmp_path / "app.json").write_text(json.dumps({"version": "0.1.0+10", "sha256": "0" * 64}))
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # nesedí (nahráva sa)
+    assert get("/v1/app/apk", headers=auth).status_code == 404
+    sha = hashlib.sha256(apk).hexdigest()
+    (tmp_path / "app.json").write_text(json.dumps({"version": "0.1.0+10", "sha256": sha.upper()}))
+    assert get("/v1/app/latest", headers=auth).json() == {"version": "0.1.0+10", "sha256": sha, "size": len(apk)}
+    r = get("/v1/app/apk", headers=auth)
+    assert r.status_code == 200 and r.content == apk and r.headers["x-stowmesh-sha256"] == sha
+    assert r.headers["content-type"] == "application/vnd.android.package-archive"
+    assert get("/v1/app/apk").status_code == 401
+    (tmp_path / "app.json").write_text(json.dumps({"version": "posledná", "sha256": sha}))
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}
+
+
 def test_receipt_flow_over_http(api):
     w = api.w
     o = api.cmd("create_inbound_order", api.erp, warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="API-PRI-1",

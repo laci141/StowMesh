@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -70,6 +71,36 @@ class ApiClient {
   Future<Map<String, dynamic>> put(String path, {required String token, Map<String, Object?>? body}) {
     final u = uri(path);
     return _send('PUT', u, body, () => _http.put(u, headers: _headers(token), body: jsonEncode(body ?? const {})));
+  }
+
+  /// A file (the new APK) streamed to [to]; [onProgress] gets bytes received and the total (0 = unknown).
+  Future<void> download(String path,
+      {required String token, required File to, void Function(int got, int total)? onProgress}) async {
+    final req = http.Request('GET', uri(path))
+      ..headers.addAll({'Authorization': 'Bearer $token', 'User-Agent': appUserAgent});
+    final http.StreamedResponse r;
+    try {
+      r = await _http.send(req).timeout(timeout);
+    } catch (e) {
+      throw ApiException(0, 'network', '$e');
+    }
+    if (r.statusCode != 200) {
+      await r.stream.drain<void>();
+      throw ApiException(r.statusCode, 'http_${r.statusCode}', 'HTTP ${r.statusCode}');
+    }
+    final sink = to.openWrite();
+    var got = 0;
+    try {
+      await for (final chunk in r.stream.timeout(const Duration(seconds: 60))) {
+        sink.add(chunk);
+        got += chunk.length;
+        onProgress?.call(got, r.contentLength ?? 0);
+      }
+    } catch (e) {
+      throw ApiException(0, 'network', '$e');
+    } finally {
+      await sink.close();
+    }
   }
 
   Map<String, String> _headers(String token) => {

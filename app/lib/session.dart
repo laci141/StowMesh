@@ -124,6 +124,9 @@ class Session extends ChangeNotifier {
   /// Token of the logged-in person; every work call uses it.
   String get token => _sessionToken!;
 
+  /// The session token, before login the device token (the app update works before the PIN too).
+  String? get anyToken => _sessionToken ?? _deviceToken;
+
   /// Changes the language: for the logged-in person on the server, before logging in on this device.
   Future<void> setLang(String? code) async {
     if (stage == Stage.loggedIn && user != null) {

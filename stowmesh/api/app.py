@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 
 from .. import web
 from ..scheduler import Scheduler
-from . import auth, commands, documents, erp, errors, history, labels, loans, reads, reports, users, waves, work
+from . import app_update, auth, commands, documents, erp, errors, history, labels, loans, reads, reports, users, waves, work
 from . import ui_events as ui_log
 
 log = logging.getLogger("stowmesh.api")
@@ -105,6 +105,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(erp.router)
     app.include_router(ui_log.router)
     app.include_router(users.router)
+    app.include_router(app_update.router)
     web.install(app, web_cookie_secure)
 
     @app.middleware("http")

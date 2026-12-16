@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/strings.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
+import 'package:stowmesh_scanner/update.dart';
+import 'package:stowmesh_scanner/version.dart';
 import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
@@ -339,6 +342,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.stage, Stage.loggedOut);
     expect(find.byKey(const Key('login.button')), findsOneWidget);
+    scanner.dispose();
+  });
+
+  test('a newer app version compares number by number', () {
+    expect(isNewerVersion('0.1.0+10', '0.1.0+9'), isTrue); // not as text: "10" < "9"
+    expect(isNewerVersion('0.2.0+1', '0.1.9+40'), isTrue);
+    expect(isNewerVersion(appVersion, appVersion), isFalse);
+    expect(isNewerVersion('0.1.0+8', '0.1.0+9'), isFalse);
+  });
+
+  testWidgets('update from inside the app: the server offers a newer version, one tap downloads and installs it',
+      (tester) async {
+    final server = FakeServer()
+      ..appOffer = {'version': appVersion, 'sha256': 'x', 'size': 1}
+      ..userLang = null; // texts in the device language (test: en)
+    final session = newSession(server);
+    final scanner = ScanHub();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await session.start();
+    await session.connect('https://10.0.0.5', deviceToken);
+    await tester.pumpAndSettle();
+    expect(server.calls, contains('GET /v1/app/latest'));
+    expect(find.byKey(const Key('update.banner')), findsNothing); // the same version: nothing to offer
+
+    server.appOffer = {'version': '9.0.0+1', 'sha256': 'abc123', 'size': server.apk.length};
+    await session.login('jano', '1234');
+    await tester.pumpAndSettle();
+    expect(find.text('New app version 9.0.0+1'), findsOneWidget); // on the home screen after login
+
+    final dir = Directory.systemTemp.createTempSync('stowmesh_update');
+    final asked = <String>[];
+    final answers = ['permission', 'bad_hash', 'aborted'];
+    updateDir = () async => dir;
+    installApk = (path, sha) async {
+      asked.add('$sha ${File(path).readAsStringSync()}');
+      return answers.removeAt(0);
+    };
+    Future<void> tapUpdate() async {
+      final before = asked.length;
+      await tester.tap(find.byKey(const Key('update.button')));
+      for (var i = 0; i < 100 && asked.length == before; i++) { // file I/O runs outside the fake clock
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    await tapUpdate();
+    expect(asked, ['abc123 PK new app']); // downloaded whole, checked against the server's SHA-256 on the device
+    expect(server.calls, contains('GET /v1/app/apk'));
+    expect(find.textContaining('Allow installing first'), findsOneWidget);
+    await tapUpdate();
+    expect(find.text('The downloaded file is incomplete. Tap Update again.'), findsOneWidget);
+    await tapUpdate(); // the person cancelled the system window: the offer stays
+    expect(find.text('New app version 9.0.0+1'), findsOneWidget);
+    expect(asked, hasLength(3));
+    dir.deleteSync(recursive: true);
     scanner.dispose();
   });
 

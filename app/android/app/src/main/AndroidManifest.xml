@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- update from inside the app (Update button): the system installer still asks the person to confirm -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- http only for hosts named at build time (STOWMESH_HTTP_HOSTS, see build.gradle.kts) -->
     <application
         android:label="Stowmesh"

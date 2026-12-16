@@ -1,0 +1,148 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'api.dart';
+import 'app_scope.dart';
+import 'session.dart';
+import 'theme/stow_theme.dart';
+import 'version.dart';
+
+/// Is [offered] (e.g. 0.1.0+10) newer than [current]? Numbers compared in order: major, minor, patch, build.
+bool isNewerVersion(String offered, String current) {
+  List<int> parts(String v) => [for (final m in RegExp(r'\d+').allMatches(v)) int.parse(m[0]!)];
+  final a = parts(offered), b = parts(current);
+  for (var i = 0; i < a.length || i < b.length; i++) {
+    final x = i < a.length ? a[i] : 0, y = i < b.length ? b[i] : 0;
+    if (x != y) return x > y;
+  }
+  return false;
+}
+
+/// Hands the downloaded APK to the system installer (MainActivity.installApk): "permission" (the person must allow
+/// installing from Stowmesh first), "bad_hash", "aborted", "failed: …"; a finished install restarts the app.
+/// Tests replace both.
+Future<String> Function(String path, String sha256) installApk = (path, sha256) async =>
+    await const MethodChannel('org.stowmesh.scanner/device')
+        .invokeMethod<String>('installApk', {'path': path, 'sha256': sha256}) ??
+    'failed';
+Future<Directory> Function() updateDir = getTemporaryDirectory;
+
+/// Band on the login and home screens when the server offers a newer app: one tap downloads it and opens the
+/// system installer — no browser, no typing an address (pilot 16.12.: a worker typed the APK address into the
+/// Google search box). Shows nothing when the server offers no update or this version is the newest.
+class UpdateBanner extends StatefulWidget {
+  const UpdateBanner({super.key});
+
+  @override
+  State<UpdateBanner> createState() => _UpdateBannerState();
+}
+
+class _UpdateBannerState extends State<UpdateBanner> {
+  Map<String, dynamic>? _offer;
+  bool _checked = false;
+  double? _progress; // downloading: 0..1, or -1 while the size is unknown
+  String? _state; // confirm, permission, bad_hash, failed
+  String _detail = '';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_checked) {
+      _checked = true;
+      _check(App.of(context).session);
+    }
+  }
+
+  Future<void> _check(Session s) async {
+    final api = s.api, token = s.anyToken;
+    if (api == null || token == null) return;
+    try {
+      final r = await api.get('/v1/app/latest', token: token);
+      final v = r['version'];
+      if (mounted && v is String && isNewerVersion(v, appVersion)) setState(() => _offer = r);
+    } catch (_) {
+      // an older server or no network: no offer, nothing to say
+    }
+  }
+
+  Future<void> _update() async {
+    final app = App.of(context);
+    final s = app.session;
+    final api = s.api, token = s.anyToken, offer = _offer;
+    if (api == null || token == null || offer == null) return;
+    setState(() {
+      _progress = -1;
+      _state = null;
+    });
+    String answer;
+    try {
+      final file = File('${(await updateDir()).path}/stowmesh-update.apk');
+      await api.download('/v1/app/apk', token: token, to: file, onProgress: (got, total) {
+        if (mounted) setState(() => _progress = total > 0 ? got / total : -1);
+      });
+      if (mounted) setState(() => _state = 'confirm');
+      answer = await installApk(file.path, offer['sha256'] as String);
+    } catch (e) {
+      answer = 'failed: ${e is ApiException ? (e.isNetwork ? app.t('err.network') : e.message) : e}';
+    }
+    if (!mounted) return;
+    setState(() {
+      _progress = null;
+      _state = answer == 'aborted' || answer == 'installed' ? null : answer.split(':').first;
+      _detail = answer.contains(':') ? answer.substring(answer.indexOf(':') + 1).trim() : '';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final offer = _offer;
+    final s = App.of(context).session;
+    if (offer == null || s.unsent != null) return const SizedBox.shrink(); // a kept step is sent first
+    final t = App.of(context).t;
+    final c = context.stowColors;
+    final cs = Theme.of(context).colorScheme;
+    final busy = _progress != null;
+    final problem = _state == 'permission' || _state == 'bad_hash' || _state == 'failed';
+    final fg = problem ? c.onWarnContainer : cs.onPrimaryContainer;
+    final text = switch (_state) {
+      'confirm' => t('update.confirm'),
+      'permission' => t('update.permission'),
+      'bad_hash' => t('update.bad_hash'),
+      'failed' => t('update.failed', {'error': _detail}),
+      _ when busy => t('update.downloading', {'pct': _progress! < 0 ? '…' : '${(_progress! * 100).round()} %'}),
+      _ => t('update.available', {'version': offer['version'] as String}),
+    };
+    return Material(
+      key: const Key('update.banner'),
+      color: problem ? c.warnContainer : cs.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(problem ? Icons.warning : Icons.system_update, size: 30, color: fg),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(text,
+                  key: const Key('update.text'),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
+            ),
+          ]),
+          if (busy && _state != 'confirm') ...[
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: _progress! < 0 ? null : _progress),
+          ],
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: const Key('update.button'),
+            onPressed: busy ? null : _update,
+            icon: const Icon(Icons.download),
+            label: Text(t('update.button').toUpperCase()),
+          ),
+        ]),
+      ),
+    );
+  }
+}

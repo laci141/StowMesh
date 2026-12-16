@@ -13,6 +13,8 @@ class FakeServer {
   String? session;
   bool loggedOut = false;
   bool deviceRevoked = false; // a new connection code was issued: the old device token no longer works
+  Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
+  List<int> apk = utf8.encode('PK new app');
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   final calls = <String>[];
@@ -471,6 +473,10 @@ class FakeServer {
     final isSession = session != null && token == session;
     if (!isDevice && !isSession) return _json(401, {'error': 'invalid_token', 'message': 'Neplatný token'});
     final path = r.url.path;
+    if (path == '/v1/app/latest') return _json(200, appOffer ?? {'version': null});
+    if (path == '/v1/app/apk') {
+      return appOffer == null ? _json(404, {'error': 'not_found', 'message': ''}) : http.Response.bytes(apk, 200);
+    }
     if (path.startsWith('/v1/commands/')) return _command(path.substring('/v1/commands/'.length), r);
     if (path.startsWith('/v1/work/count/')) {
       final id = int.parse(path.substring('/v1/work/count/'.length));

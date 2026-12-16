@@ -3,9 +3,15 @@ package org.stowmesh.stowmesh_scanner
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.app.PendingIntent
 import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import java.io.File
+import java.security.MessageDigest
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -71,22 +77,99 @@ class MainActivity : FlutterActivity() {
                     if (dwVersion == null && dwProfile == null) null
                     else mapOf("version" to dwVersion, "profile" to dwProfile, "codes" to dwCodes)
                 )
+                "installApk" -> installApk(call.argument<String>("path")!!, call.argument<String>("sha256")!!, result)
                 else -> result.notImplemented()
             }
         }
     }
 
+    // Update from inside the app: the downloaded APK goes to the system installer (PackageInstaller session). Android
+    // still asks the person to confirm; after the install the app restarts as the new version. The Flutter call
+    // waits for the end: "aborted" (person cancelled) or "failed: …"; success replaces the running app.
+    private var installResult: MethodChannel.Result? = null
+
+    private val installReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                    startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                PackageInstaller.STATUS_SUCCESS -> finishInstall("installed")
+                PackageInstaller.STATUS_FAILURE_ABORTED -> finishInstall("aborted")
+                else -> finishInstall(
+                    "failed: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""}".trim())
+            }
+        }
+    }
+
+    private fun finishInstall(answer: String) {
+        installResult?.success(answer)
+        installResult = null
+    }
+
+    private fun installApk(path: String, sha256: String, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            // once per device: the person allows "Install unknown apps" for Stowmesh, then taps Update again
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            result.success("permission")
+            return
+        }
+        Thread {
+            try {
+                val file = File(path)
+                val digest = MessageDigest.getInstance("SHA-256")
+                file.inputStream().use { input ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                    }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(sha256, ignoreCase = true)) {
+                    runOnUiThread { result.success("bad_hash") }
+                    return@Thread
+                }
+                val installer = packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                params.setAppPackageName(packageName)
+                val id = installer.createSession(params)
+                installer.openSession(id).use { session ->
+                    session.openWrite("stowmesh.apk", 0, file.length()).use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                        session.fsync(out)
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                    val pending = PendingIntent.getBroadcast(
+                        this, id, Intent(INSTALL_ACTION).setPackage(packageName), flags)
+                    runOnUiThread {
+                        installResult?.success("aborted")         // an older tap that never finished
+                        installResult = result
+                    }
+                    session.commit(pending.intentSender)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { result.success("failed: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        register(installReceiver, IntentFilter(INSTALL_ACTION), exported = false)
         register(receiver, IntentFilter(SCAN_ACTION).apply { addCategory(Intent.CATEGORY_DEFAULT) })
         register(resultReceiver, IntentFilter("$DW.RESULT_ACTION").apply { addCategory(Intent.CATEGORY_DEFAULT) })
         configureDataWedge()
         sendBroadcast(Intent("$DW.ACTION").putExtra("$DW.GET_VERSION_INFO", ""))
     }
 
-    private fun register(r: BroadcastReceiver, filter: IntentFilter) {
+    private fun register(r: BroadcastReceiver, filter: IntentFilter, exported: Boolean = true) {
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
+            registerReceiver(r, filter, if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(r, filter)
@@ -96,6 +179,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         unregisterReceiver(receiver)
         unregisterReceiver(resultReceiver)
+        unregisterReceiver(installReceiver)
         super.onDestroy()
     }
 
@@ -144,5 +228,6 @@ class MainActivity : FlutterActivity() {
         const val CHANNEL = "org.stowmesh.scanner/scan"
         const val DEVICE_CHANNEL = "org.stowmesh.scanner/device"
         const val SCAN_ACTION = "org.stowmesh.scanner.SCAN"
+        const val INSTALL_ACTION = "org.stowmesh.scanner.INSTALL_RESULT"
     }
 }

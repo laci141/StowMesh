@@ -4,6 +4,7 @@ import '../app_scope.dart';
 import '../session.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
+import '../update.dart';
 import '../widgets/language_button.dart';
 import '../widgets/stow_ui.dart';
 import 'count.dart';
@@ -205,6 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           children: [
             _header(context),
+            const UpdateBanner(),
             if (s.notice != null) _notice(context, s),
             // Two tiles per row, as tall as the longer one needs: a larger font on the device grows the tile
             // instead of cutting its text off (pilot Zebra 11.12.: "Miesto spojenia / nič nečaká").
