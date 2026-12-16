@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'review_helpers.dart';
 
-/// Robert's pilot test #65 (16.12.2026): what he did not understand or what did nothing.
+/// The picker's pilot test #65 (16.12.2026): what he did not understand or what did nothing.
 void main() {
   Future<void> back(WidgetTester tester) async {
     await tester.binding.handlePopRoute();
