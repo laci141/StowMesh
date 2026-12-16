@@ -38,7 +38,7 @@ KINDS = {
     "tag": "Nálepka", "pick": "Vychystanie", "unpick": "Vrátenie z vychystania", "ship": "Expedícia",
     "count": "Inventúra", "hold": "Blokovanie", "release": "Uvoľnenie", "return": "Vrátenie",
     "opening": "Počiatočný stav", "issue": "Výdaj", "lend": "Výpožička", "lend_return": "Vrátenie výpožičky",
-    "tag_move": "Preloženie nálepky",
+    "tag_move": "Presun",
 }
 GROUP_LABELS = {"project": "Projekt", "category": "Kategória", "reason": "Dôvod", "item": "Artikel"}
 
@@ -72,14 +72,14 @@ def amount(totals):
     return " · ".join(f"{num(v, 2)} {cur}" for cur, v in sorted(totals.items())) or "—"
 
 
-def when(v, tz):
+def when(v, tz, seconds=False):
     if v is None:
         return "—"
     if isinstance(v, str):
         v = datetime.fromisoformat(v)
     if v.tzinfo is None:
         v = v.replace(tzinfo=timezone.utc)
-    return v.astimezone(tz).strftime("%d.%m.%Y %H:%M")
+    return v.astimezone(tz).strftime("%d.%m.%Y %H:%M:%S" if seconds else "%d.%m.%Y %H:%M")
 
 
 env.filters.update(num=num, amount=amount, when=when)
@@ -247,7 +247,7 @@ def moves(c, f, tz, limit):
     f = {**f, "tz": tz}
     kind, cur_m, cur_t = f.get("kind"), f.get("before"), f.get("before_tag")
     mrows = [] if kind == TAG_MOVE or cur_m == 0 else _stock_moves(c, f, limit)
-    trows = [] if (kind and kind != TAG_MOVE) or f.get("project") or f.get("reason") or cur_t == 0 \
+    trows = [] if (kind and kind not in ("move", TAG_MOVE)) or f.get("project") or f.get("reason") or cur_t == 0 \
         else _tag_moves(c, f, limit)
     merged = sorted(mrows + trows, key=lambda r: (r.occurred_at, r.kind == TAG_MOVE, r.id), reverse=True)
     rows = merged[:limit]
@@ -387,7 +387,7 @@ def movements_page(request: Request):
     if export:
         head = ["Čas", "Druh", "Kód", "Názov", "Množstvo", "MJ", "Odkiaľ", "Kam", "Dôvod", "Projekt", "Kto", "Zadanie"]
         return csv_response("pohyby", head, [
-            [when(r.occurred_at, tz), KINDS.get(r.kind, r.kind), _cell(r.sku), _cell(r.item_name), _csvnum(r.qty),
+            [when(r.occurred_at, tz, True), KINDS.get(r.kind, r.kind), _cell(r.sku), _cell(r.item_name), _csvnum(r.qty),
              _cell(r.uom), _cell(_where(r, "from")), _cell(_where(r, "to")), _cell(r.reason_code), _cell(r.project),
              _cell(r.display_name), "ručne" if r.entry_method == "manual" else "sken"] for r in rows])
     return page(request, "movements.html", me, rows=rows, where=_where, tz=tz, whs=whs, f=params,

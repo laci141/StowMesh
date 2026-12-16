@@ -160,13 +160,14 @@ def test_movements_show_tag_moves_newest_first(rw):
         total = c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement") + 2
     rows = table(ok(rw, "/web/movements", format="csv"))[1:]
     assert len(rows) == total
-    assert [x[1] for x in rows[:2]] == ["Preloženie nálepky"] * 2 and rows[0][10] == "Jano"
+    assert [x[1] for x in rows[:2]] == ["Presun"] * 2 and rows[0][10] == "Jano"
+    assert len(rows[0][0]) == 19                                                   # čas so sekundami
     assert (rows[0][6], rows[0][7]) == (f"A-03 › {rw.tag}", f"A-01 › {rw.tag}") and rows[0][2] == "SENZ"
     assert [x[0] for x in rows] == sorted((x[0] for x in rows), key=lambda s: (s[6:10], s[3:5], s[:2], s[11:]),
                                           reverse=True)
-    r = ok(rw, "/web/movements", user="jano", kind="tag_move")
-    assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == 2 and "Preloženie nálepky" in r.text
-    cell = '<td class="px-3 py-2 whitespace-nowrap">Preloženie nálepky</td>'
+    r = ok(rw, "/web/movements", user="jano", kind="move")                     # filter Presun zahŕňa aj nálepky
+    assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == 2 and '<option value="tag_move"' not in r.text
+    cell = '<td class="px-3 py-2 whitespace-nowrap">Presun</td>'
     assert cell not in ok(rw, "/web/movements", kind="issue").text
     assert cell in ok(rw, f"/web/location/{rw.a3}").text                       # detail lokácie aj artikla
     assert cell in ok(rw, f"/web/item/{rw.senzor}").text
