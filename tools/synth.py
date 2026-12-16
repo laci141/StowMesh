@@ -1237,6 +1237,7 @@ class DomainRun:
 
     # ---------- kmeňové dáta
     def master(self):
+        from stowmesh.core import TODAY
         from stowmesh.domain import _insert
         w = self.w
         with self.db.begin() as c:
@@ -1276,8 +1277,7 @@ class DomainRun:
             # doména posudzuje expiráciu podľa hodín databázy (dnešok sa počas prehrávania nemení): dátum spotreby
             # sa zapíše posunutý o (dnešok − deň scenára) a s každým ďalším dňom scenára sa všetky dávky o deň
             # „zostarnú“ (pass_days) — zostatková trvanlivosť je v každej chvíli ako v scenári
-            self.db_today = c.scalar("SELECT CURRENT_DATE" if c.dialect == "postgresql"
-                                     else "SELECT CAST(SYSDATETIME() AS DATE)")
+            self.db_today = c.scalar(f"SELECT {TODAY[c.dialect]}")
             self.day = self.sc.horizon.date() - timedelta(days=self.w.params["days"] - 1)
         self.boss = next(wk.login for wk in w.workers if "supervisor" in wk.roles)
         configure(self.db, self.sc)
@@ -1697,7 +1697,8 @@ class DomainRun:
         self.day = day
         with self.db.begin() as c:
             c.execute("UPDATE stowmesh.lot SET best_before = " +
-                      ("best_before - %(n)s" if c.dialect == "postgresql" else "DATEADD(day, -%(n)s, best_before)") +
+                      {"postgresql": "best_before - %(n)s", "mariadb": "best_before - INTERVAL %(n)s DAY"}.get(
+                          c.dialect, "DATEADD(day, -%(n)s, best_before)") +
                       " WHERE best_before IS NOT NULL", {"n": n})
 
     def run(self):
@@ -1795,7 +1796,7 @@ def summary(sc):
 
 
 def main():
-    from stowmesh.db import MS, PG
+    from stowmesh.db import MS, MY, PG
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, hlp in (("show", "iba vygeneruje scenár a vypíše súhrn"),
@@ -1809,7 +1810,7 @@ def main():
                        help="zmena parametra veľkosti, napr. days=30 (opakovateľné)")
         if name != "show":
             p.add_argument("--db", help="meno databázy (predvolene stowmesh_synth / stowmesh_synth_domain)")
-            p.add_argument("--only", choices=("pg", "mssql"), help="iba jedna databáza")
+            p.add_argument("--only", choices=("pg", "mssql", "mariadb"), help="iba jedna databáza")
     a = ap.parse_args()
     sys.stdout.reconfigure(errors="replace")             # konzola Windows (cp1250) nepozná všetky písmená mien
     t0 = time.time()
@@ -1818,7 +1819,7 @@ def main():
     print(f"scenár za {time.time() - t0:.1f} s; odtlačok {sc.digest}", flush=True)
     if a.cmd == "show":
         return
-    dialects = {"pg": (PG,), "mssql": (MS,)}.get(a.only)
+    dialects = {"pg": (PG,), "mssql": (MS,), "mariadb": (MY,)}.get(a.only)
     if a.cmd == "bulk":
         res = bulk(sc, a.db or "stowmesh_synth", dialects)
         ok = all(v[0] for k, v in res.items() if k != "stats")

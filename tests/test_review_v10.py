@@ -16,6 +16,7 @@ from decimal import Decimal
 from stowmesh.core import Replan, add_replan
 from stowmesh.domain import _allowed
 from stowmesh.invariants import check
+from tests.dbs import immutable
 from tests.test_review_v6 import _clean, _item, _loc, _open_allocs, _order, _q, _status, _task, api  # noqa: F401
 from tests.test_review_v7 import _age_stock
 
@@ -34,17 +35,13 @@ def _replan(w, location_id, item_id, alloc_id, reason, **kw):
 
 def _short_since(w, order_id, minutes):
     """História stavov výdajky staršia o minutes (história je nemenná — trigger sa na chvíľu vypne)."""
-    pg = w.dialect == "postgresql"
-    trig = (("ALTER TABLE {S}.status_history DISABLE TRIGGER status_history_immutable",
-             "ALTER TABLE {S}.status_history ENABLE TRIGGER status_history_immutable") if pg else
-            ("DISABLE TRIGGER {S}.status_history_immutable ON {S}.status_history",
-             "ENABLE TRIGGER {S}.status_history_immutable ON {S}.status_history"))
-    shift = "changed_at - make_interval(mins => %(m)s)" if pg else "DATEADD(minute, -%(m)s, changed_at)"
+    shift = {"postgresql": "changed_at - make_interval(mins => %(m)s)",
+             "mariadb": "changed_at - INTERVAL %(m)s MINUTE"}.get(w.dialect, "DATEADD(minute, -%(m)s, changed_at)")
     with w.db.begin() as c:
-        c.execute(trig[0].format(S=S))
+        immutable(c, "status_history", False)
         c.execute(f"UPDATE {S}.status_history SET changed_at = {shift} "
                   "WHERE entity = 'outbound_order' AND entity_id = %(o)s", {"m": minutes, "o": order_id})
-        c.execute(trig[1].format(S=S))
+        immutable(c, "status_history", True)
 
 
 # ------------------------------------------------------------------ S1: iba súperiace požiadavky, bez ohľadu na vek

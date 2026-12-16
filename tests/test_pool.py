@@ -6,7 +6,7 @@ import time
 import pymssql
 import pytest
 
-from stowmesh.db import MS, PG, Conn, Database, DatabaseError, Overloaded, is_retryable
+from stowmesh.db import MS, MY, PG, Conn, Database, DatabaseError, Overloaded, is_retryable
 from tests.dbs import SERVERS
 
 S = "stowmesh"
@@ -30,6 +30,8 @@ def ident(c):
     """Identita spojenia (číslo relácie sa po zatvorení môže prideliť znova, preto aj čas / GUID spojenia)."""
     if c.dialect == PG:
         r = c.one("SELECT pid, backend_start AS uid FROM pg_stat_activity WHERE pid = pg_backend_pid()")
+    elif c.dialect == MY:                   # MariaDB číslo spojenia znova nepridelí (rastie)
+        r = c.one("SELECT CONNECTION_ID() AS pid, CONNECTION_ID() AS uid")
     else:
         r = c.one("SELECT session_id AS pid, connection_id AS uid FROM sys.dm_exec_connections "
                   "WHERE session_id = @@SPID")

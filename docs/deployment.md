@@ -1,13 +1,13 @@
 # Deployment
 
-A Stowmesh installation is one database (PostgreSQL or SQL Server), the API server (Python) behind an HTTPS reverse
+A Stowmesh installation is one database (PostgreSQL, SQL Server or MariaDB), the API server (Python) behind an HTTPS reverse
 proxy, and the scanner app on the devices. Linux is the main platform; nothing is tied to Windows.
 
 ## 1. Requirements
 
-- Python 3.12 and `pip install -r requirements.txt` (psycopg2, pymssql, FastAPI, uvicorn).
-- **PostgreSQL 15+** (tested on 17), or **SQL Server 2017+** (tested on 2017 and 2022). The schema uses nothing newer
-  than SQL Server 2017.
+- Python 3.12 and `pip install -r requirements.txt` (psycopg2, pymssql, PyMySQL, FastAPI, uvicorn).
+- **PostgreSQL 15+** (tested on 17), **SQL Server 2017+** (tested on 2017 and 2022) or **MariaDB 10.11+** (tested on
+  10.11). The schema uses nothing newer than SQL Server 2017.
 - **A reverse proxy with TLS (nginx, Caddy …) in front of the API — required.** The API itself speaks plain HTTP and
   must listen only on localhost or a closed network behind the proxy. Device tokens, session tokens and PINs travel
   with every request; over plain HTTP anyone on the Wi-Fi can read them. The released app refuses `http://` unless
@@ -33,6 +33,12 @@ ALTER DATABASE stowmesh SET ALLOW_SNAPSHOT_ISOLATION ON;
 Both settings are required: without `READ_COMMITTED_SNAPSHOT` reading blocks writing (a common cause of deadlocks),
 without snapshot isolation consistent multi-query reads do not work. The installer refuses a database without them.
 
+### MariaDB
+
+Any empty database with InnoDB — on shared hosting the one the provider gives you (its name is the connection's
+`dbname`; the schema `stowmesh` of the other databases becomes that database). The connection sets UTC, strict
+SQL mode and READ COMMITTED by itself; tables use `utf8mb4_bin` whatever the database default is.
+
 ### Installing the schema
 
 Run as the database owner, into an empty database:
@@ -41,7 +47,7 @@ Run as the database owner, into an empty database:
 from stowmesh.db import Database
 from stowmesh import ddl
 
-db = Database("postgresql", host="…", port=5432, user="owner", password="…", dbname="stowmesh")   # or "mssql"
+db = Database("postgresql", host="…", port=5432, user="owner", password="…", dbname="stowmesh")   # or "mssql", "mariadb"
 ddl.install(db)
 db.close()
 ```
@@ -59,7 +65,8 @@ ALTER ROLE stowmesh_app ADD MEMBER stowmesh_api;
 On managed PostgreSQL hosting the database owner often may not create roles (no `CREATEROLE`). Install with
 `ddl.install(db, roles=False)` there: the schema is created without `stowmesh_app`/`stowmesh_read` and the API
 logs in as the owner. Movements and status history stay immutable through their triggers, but the owner could drop
-them — use a dedicated server where you can.
+them — use a dedicated server where you can. The MariaDB schema creates no roles at all (hosting gives one account);
+the same immutability triggers apply.
 
 Schema changes are applied by hand-written scripts for both databases; there is no migration framework.
 

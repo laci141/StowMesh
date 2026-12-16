@@ -19,7 +19,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..core import LOCAL_DOCS, NOW, S, Ctx, insert
-from ..db import PG, DatabaseError, is_unique_violation
+from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 
 log = logging.getLogger("stowmesh.api")
@@ -29,7 +29,8 @@ PIN_MIN_LEN = 6
 PIN_MAX_FAILURES = 5        # chybných PIN po sebe na jeden login …
 PIN_DEVICE_FAILURES = 10    # … alebo na jedno zariadenie (hádanie naprieč loginmi) …
 PIN_LOCK_MINUTES = 15       # … a prihlásenie je toľko minút zablokované
-EXPIRES = {PG: "now() + make_interval(mins => %(m)s)", "mssql": "DATEADD(minute, %(m)s, SYSDATETIMEOFFSET())"}
+EXPIRES = {PG: "now() + make_interval(mins => %(m)s)", "mssql": "DATEADD(minute, %(m)s, SYSDATETIMEOFFSET())",
+           MY: "NOW(6) + INTERVAL %(m)s MINUTE"}
 
 
 # ------------------------------------------------------------------ odtlačky
@@ -174,8 +175,11 @@ IDLE_EXTEND = {   # M15: token relácie platí idle minút od poslednej požiada
     PG: "CASE WHEN created_at + make_interval(mins => %(h)s) < now() + make_interval(mins => %(i)s) "
         "THEN created_at + make_interval(mins => %(h)s) ELSE now() + make_interval(mins => %(i)s) END",
     "mssql": "CASE WHEN DATEADD(minute, %(h)s, created_at) < DATEADD(minute, %(i)s, SYSDATETIMEOFFSET()) "
-             "THEN DATEADD(minute, %(h)s, created_at) ELSE DATEADD(minute, %(i)s, SYSDATETIMEOFFSET()) END"}
-SOON = {PG: "now() + make_interval(mins => %(s)s)", "mssql": "DATEADD(minute, %(s)s, SYSDATETIMEOFFSET())"}
+             "THEN DATEADD(minute, %(h)s, created_at) ELSE DATEADD(minute, %(i)s, SYSDATETIMEOFFSET()) END",
+    MY: "CASE WHEN created_at + INTERVAL %(h)s MINUTE < NOW(6) + INTERVAL %(i)s MINUTE "
+        "THEN created_at + INTERVAL %(h)s MINUTE ELSE NOW(6) + INTERVAL %(i)s MINUTE END"}
+SOON = {PG: "now() + make_interval(mins => %(s)s)", "mssql": "DATEADD(minute, %(s)s, SYSDATETIMEOFFSET())",
+        MY: "NOW(6) + INTERVAL %(s)s MINUTE"}
 
 
 def _touch_session(db, token_id, idle_minutes, session_hours):

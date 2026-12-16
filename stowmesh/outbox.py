@@ -18,13 +18,14 @@ import json
 import uuid
 
 from .core import NOW, S, DomainError, in_list
-from .db import PG
+from .db import MS, MY, PG
 
 SCHEMA_VERSION = 1          # verzia obálky a obsahu správ (zvýši sa pri nezlučiteľnej zmene)
 LEASE = 120                 # s — kým sa nepotvrdená správa vydá znova
 MAX_ATTEMPTS = 10
 BACKOFF_MAX = 3600          # s
-LATER = {PG: "now() + make_interval(secs => %(sec)s)", "mssql": "DATEADD(second, %(sec)s, SYSDATETIMEOFFSET())"}
+LATER = {PG: "now() + make_interval(secs => %(sec)s)", "mssql": "DATEADD(second, %(sec)s, SYSDATETIMEOFFSET())",
+         MY: "NOW(6) + INTERVAL %(sec)s SECOND"}
 OPEN = "('pending', 'sent', 'dead', 'rejected')"          # blokujú ďalšie správy dokladu (O2, K5)
 
 
@@ -44,6 +45,15 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
         if c.dialect == PG:
             due = c.all(f"SELECT m.id, m.attempts FROM {S}.outbox_message m WHERE {where} ORDER BY m.id "
                         "LIMIT %(limit)s FOR UPDATE OF m SKIP LOCKED", p)
+        elif c.dialect == MY:
+            # MariaDB nemá FOR UPDATE OF: zamykajúce čítanie by zamklo (a so SKIP LOCKED preskočilo) aj riadky
+            # poddotazu — staršia správa zamknutá druhým adaptérom by prestala brániť novšej. Výber teda bez zámku
+            # (ako poddotaz na PG), potom zámok iba na vybrané riadky s overením stavu.
+            ids = c.column(f"SELECT m.id FROM {S}.outbox_message m WHERE {where} ORDER BY m.id LIMIT %(limit)s", p)
+            q = {}
+            due = c.all(f"SELECT id, attempts FROM {S}.outbox_message WHERE id IN ({in_list('c', ids, q)}) "
+                        f"AND status IN ('pending', 'sent') AND next_attempt_at <= {now} ORDER BY id "
+                        "FOR UPDATE SKIP LOCKED", q) if ids else []
         else:
             due = c.all(f"SELECT TOP (%(limit)s) m.id, m.attempts FROM {S}.outbox_message m "
                         f"WITH (UPDLOCK, ROWLOCK, READPAST) WHERE {where} ORDER BY m.id", p)
@@ -51,7 +61,7 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
         give = [r.id for r in due if r.attempts < MAX_ATTEMPTS]
         # SQL Server: UPDATE môže prechádzať aj riadky druhého adaptéra a čakať na ich zámok — dva súbežné fetch
         # potom skončia deadlockom 1205; READPAST ich preskočí (vlastné zamknuté riadky nepreskočí)
-        mine = "" if c.dialect == PG else " WITH (ROWLOCK, READPAST)"
+        mine = " WITH (ROWLOCK, READPAST)" if c.dialect == MS else ""
         if dead:
             q = {}
             c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'dead', last_error = %(err)s "
@@ -104,10 +114,10 @@ def ack(db, erp_system_id, leases):
 
 def _row(c, erp_system_id, message_id):
     """Zamknutá správa; erp_system_id=None = ľubovoľný systém (kancelária)."""
-    lock_hint = " WITH (UPDLOCK, ROWLOCK)" if c.dialect != PG else ""
+    lock_hint = " WITH (UPDLOCK, ROWLOCK)" if c.dialect == MS else ""
     mine = "" if erp_system_id is None else " AND erp_system_id = %(e)s"
     r = c.one(f"SELECT id, message_type, status, attempts, lease_token FROM {S}.outbox_message{lock_hint} WHERE id = %(id)s"
-              f"{mine}{' FOR UPDATE' if c.dialect == PG else ''}", {"id": int(message_id), "e": erp_system_id})
+              f"{mine}{'' if c.dialect == MS else ' FOR UPDATE'}", {"id": int(message_id), "e": erp_system_id})
     if r is None:
         raise DomainError("not_found", f"Správa {message_id} pre tento systém ERP neexistuje")
     return r

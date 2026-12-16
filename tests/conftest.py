@@ -6,13 +6,13 @@ from decimal import Decimal
 
 import pytest
 
-from stowmesh.db import MS, PG
+from stowmesh.db import MS, MY, PG
 from stowmesh.ddl import install
 from stowmesh.domain import Ctx, _insert, run
 from stowmesh.invariants import check
 from tests.dbs import fresh_db
 
-DIALECTS = (PG, MS)
+DIALECTS = (PG, MS, MY)
 S = "stowmesh"
 
 

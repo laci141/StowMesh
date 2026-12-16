@@ -697,8 +697,8 @@ def _pick_count(c, ctx, wh, loc_id):
     if c.scalar(f"SELECT COUNT(*) FROM {S}.count_location WHERE location_id = %(l)s AND parent_id IS NULL "
                 "AND status IN ('pending', 'counting')", {"l": loc_id}):
         return None
-    since = ("now() - make_interval(days => %(d)s)" if c.dialect == "postgresql"
-             else "DATEADD(day, -%(d)s, SYSDATETIMEOFFSET())")
+    since = {"postgresql": "now() - make_interval(days => %(d)s)",
+             "mariadb": "NOW(6) - INTERVAL %(d)s DAY"}.get(c.dialect, "DATEADD(day, -%(d)s, SYSDATETIMEOFFSET())")
     if c.scalar(f"SELECT COUNT(*) FROM {S}.location_last_count WHERE location_id = %(l)s "
                 f"AND last_counted_at >= {since}",
                 {"l": loc_id, "d": int(setting(c, wh, "pick_count_cooldown_days"))}):
@@ -846,8 +846,9 @@ def pick_later(c, ctx, *, task_id, location_id=None):
                                 session_id=ctx.session_id,
                                 payload=json.dumps({"location_id": eff, "item_id": a.item_id, "allocation_id": a.id})),
            returning=False)
-    since = c.scalar("SELECT now() - interval '24 hours'" if c.dialect == "postgresql"
-                     else "SELECT DATEADD(hour, -24, SYSDATETIMEOFFSET())")
+    since = c.scalar({"postgresql": "SELECT now() - interval '24 hours'",
+                      "mariadb": "SELECT NOW(6) - INTERVAL 24 HOUR"}.get(
+        c.dialect, "SELECT DATEADD(hour, -24, SYSDATETIMEOFFSET())"))
     users = len({r.user_id for r in c.all(f"SELECT user_id, payload FROM {S}.event_log WHERE event_type = 'pick_later' "
                                           "AND occurred_at >= %(since)s", {"since": since})
                  if _payload(r.payload).get("location_id") == eff

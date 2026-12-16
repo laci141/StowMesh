@@ -2,7 +2,9 @@
 a ALLOW_SNAPSHOT_ISOLATION a MariaDB 10.11 (schéma = databáza)."""
 import os
 
+from stowmesh.core import NOW
 from stowmesh.db import MS, MY, PG, Database
+from stowmesh.ddl import FILES
 
 DB = "stowmesh_test"
 SERVERS = {
@@ -16,6 +18,39 @@ SERVERS = {
                  port=os.environ.get("STOWMESH_MARIADB_PORT", 53306), user="root",
                  password=os.environ.get("STOWMESH_MARIADB_PASSWORD", "stowmesh"), dbname="mysql"),
 }
+
+
+_UNIT = {"second": ("secs", "SECOND"), "minute": ("mins", "MINUTE"), "hour": ("hours", "HOUR"), "day": ("days", "DAY")}
+
+
+def shifted(dialect, base, n, unit):
+    """SQL výraz: base (stĺpec alebo 'now') posunutý o n jednotiek; n môže byť aj parameter ('-%(m)s')."""
+    base = NOW[dialect] if base == "now" else base
+    if dialect == PG:
+        return f"{base} + make_interval({_UNIT[unit][0]} => {n})"
+    if dialect == MY:
+        return f"{base} + INTERVAL {n} {_UNIT[unit][1]}"
+    return f"DATEADD({unit}, {n}, {base})"
+
+
+_TRIGGER_TOGGLE = {PG: "ALTER TABLE stowmesh.{t} {op} TRIGGER {t}_immutable",
+                   MS: "{op} TRIGGER stowmesh.{t}_immutable ON stowmesh.{t}"}
+
+
+def immutable(c, table, enabled):
+    """Nemennosť tabuľky (stock_movement, status_history) na testovacej databáze vypne alebo zapne — test posúva čas
+    v histórii. MariaDB nemá DISABLE TRIGGER: triggery sa zmažú a založia znova presne podľa schémy (DDL v MariaDB
+    zároveň potvrdí rozpracovanú transakciu)."""
+    if c.dialect != MY:
+        c.execute(_TRIGGER_TOGGLE[c.dialect].format(t=table, op="ENABLE" if enabled else "DISABLE"))
+        return
+    if not enabled:
+        for suffix in ("", "_delete"):
+            c.execute(f"DROP TRIGGER IF EXISTS stowmesh.{table}_immutable{suffix}")
+        return
+    for line in FILES[MY].read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"CREATE TRIGGER {table}_immutable"):
+            c.execute(line.rstrip().rstrip(";"))
 
 
 def fresh_db(dialect, db=DB):

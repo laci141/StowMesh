@@ -38,7 +38,7 @@ from datetime import time as dtime
 from decimal import Decimal
 
 from stowmesh.core import normalize_code
-from stowmesh.db import MS, PG
+from stowmesh.db import MS, MY, PG, _my_param
 from stowmesh.ddl import install
 from stowmesh.invariants import CHECKS
 from tests.dbs import SERVERS, fresh_db
@@ -752,6 +752,9 @@ def load_into(db, rows_dir, quiet=False):
                     buf.write("\n")
                 buf.seek(0)
                 cur.copy_expert(f"COPY stowmesh.{table} ({', '.join(cols)}) FROM STDIN", buf)
+            elif dialect == MY:                           # PyMySQL zloží executemany do viacriadkových INSERT
+                cur.executemany(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+                                [[_my_param(v) for v in r] for r in chunk])
             else:
                 raw.bulk_copy(f"stowmesh.{table}", ([_ms_value(v) for v in r] for r in chunk),
                               column_ids=[ordinals[(table, c)] for c in cols], batch_size=10000, tablock=True,
@@ -770,7 +773,7 @@ def load_into(db, rows_dir, quiet=False):
         raw.commit()
         raw.autocommit = True
         cur.execute("VACUUM ANALYZE")
-    else:
+    elif dialect == MS:                                   # MariaDB: AUTO_INCREMENT sa za vložené id posunie sám
         cur.execute("SELECT OBJECT_NAME(object_id) FROM sys.identity_columns "
                     "WHERE OBJECT_SCHEMA_NAME(object_id) = 'stowmesh'")
         for (t,) in cur.fetchall():
@@ -812,9 +815,11 @@ def verify(dialect, db, target, label="cieľ"):
             slow.append((time.time() - t1, name))
         rows = c.all("SELECT s.location_id, s.item_id, SUM(s.qty) AS q FROM stowmesh.stock s "
                      "WHERE s.location_id IS NOT NULL GROUP BY s.location_id, s.item_id HAVING SUM(s.qty) > 0")
-        size = c.scalar("SELECT pg_size_pretty(pg_database_size(current_database()))" if dialect == PG else
-                        "SELECT CAST(SUM(FILEPROPERTY(name, 'SpaceUsed')) * 8 / 1024 AS VARCHAR(20)) + ' MB' "
-                        "FROM sys.database_files WHERE type = 0")
+        size = c.scalar({PG: "SELECT pg_size_pretty(pg_database_size(current_database()))",
+                         MY: "SELECT CONCAT(ROUND(SUM(data_length + index_length) / 1048576), ' MB') "
+                             "FROM information_schema.tables WHERE table_schema = DATABASE()"}.get(
+            dialect, "SELECT CAST(SUM(FILEPROPERTY(name, 'SpaceUsed')) * 8 / 1024 AS VARCHAR(20)) + ' MB' "
+                     "FROM sys.database_files WHERE type = 0"))
     have = {(r.location_id, r.item_id): Decimal(r.q) for r in rows}
     want = {k: v for k, v in target.items() if v > 0}
     diff = {k for k in set(have) | set(want) if have.get(k, 0) != want.get(k, 0)}

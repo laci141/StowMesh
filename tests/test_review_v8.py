@@ -19,6 +19,7 @@ from stowmesh.core import DomainError
 from stowmesh.dispatch import tracking_numbers
 from stowmesh.domain import _insert
 from stowmesh.invariants import check
+from tests.dbs import shifted
 from tests.test_review_v6 import (_clean, _device, _item, _loc, _order, _q, _status, _task, _x,
                                   api)  # noqa: F401 — fixture
 from tests.test_review_v7 import _age_stock, _boom_for
@@ -313,8 +314,8 @@ def test_Y10_session_lasts_full_idle_after_request(world, api):
     two = TestClient(create_app(w.db, idle_minutes=2))
     tok = two.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
                    headers={"Authorization": f"Bearer {_device(w, 'RF-V8IDLE')}"}).json()["token"]
-    left = {"postgresql": "now() + interval '80 seconds'", "mssql": "DATEADD(second, 80, SYSDATETIMEOFFSET())"}
-    _x(w, f"UPDATE {S}.api_token SET expires_at = {left[w.dialect]} WHERE token_hash = %(h)s", h=token_hash(tok))
+    left = shifted(w.dialect, "now", 80, "second")
+    _x(w, f"UPDATE {S}.api_token SET expires_at = {left} WHERE token_hash = %(h)s", h=token_hash(tok))
     assert two.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
     assert _expires_in_min(w, tok) >= 1.99
 

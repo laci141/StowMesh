@@ -3,7 +3,7 @@ denný zoznam na prepočet. Signál nikdy nemení zásobu; skóre sa neukladá (
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from .core import (S, DBNOW, SIGNAL_WEIGHT, DomainError, effective, insert, new_status, require_role, setting,
+from .core import (NOW, S, DBNOW, SIGNAL_WEIGHT, DomainError, effective, insert, new_status, require_role, setting,
                    one, quantity, signal)
 from .counting import COUNT_ROLES, _new_count_location, ensure_recount
 
@@ -42,7 +42,7 @@ def found_here(c, ctx, *, location_id, item_id, qty=None):
 
 
 def _now_utc(c):
-    v = c.scalar("SELECT now()" if c.dialect == "postgresql" else "SELECT SYSDATETIMEOFFSET()")
+    v = c.scalar(f"SELECT {NOW[c.dialect]}")
     return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
 
 
@@ -69,8 +69,9 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
     half = float(setting(c, warehouse_id, "signal_half_life_days"))
     now = as_of or _now_utc(c)
     p = {"w": warehouse_id, "since": now - timedelta(days=half * 6), "now": now, "l": location_id}
-    win = ("s.occurred_at - interval '30 minutes'", "s.occurred_at + interval '30 minutes'") \
-        if c.dialect == "postgresql" else ("DATEADD(minute, -30, s.occurred_at)", "DATEADD(minute, 30, s.occurred_at)")
+    win = {"postgresql": ("s.occurred_at - interval '30 minutes'", "s.occurred_at + interval '30 minutes'"),
+           "mariadb": ("s.occurred_at - INTERVAL 30 MINUTE", "s.occurred_at + INTERVAL 30 MINUTE")}.get(
+        c.dialect, ("DATEADD(minute, -30, s.occurred_at)", "DATEADD(minute, 30, s.occurred_at)"))
     # horná hranica iba pri as_of: hodiny SQL Servera na Linuxe nemusia byť medzi reláciami monotónne, takže
     # „teraz“ prečítané po zápise signálu môže byť o kúsok skôr než jeho occurred_at
     in_window = "s.warehouse_id = %(w)s AND s.occurred_at >= %(since)s" + (

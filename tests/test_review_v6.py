@@ -21,12 +21,12 @@ import pytest
 import stowmesh.domain as dom
 import stowmesh.waves as waves_mod
 from stowmesh import inbox, outbox
-from stowmesh.core import Ctx, DomainError, Retry
+from stowmesh.core import NOW, Ctx, DomainError, Retry
 from stowmesh.ddl import install
 from stowmesh.domain import _insert
 from stowmesh.invariants import check
 from tests.conftest import World
-from tests.dbs import fresh_db
+from tests.dbs import fresh_db, shifted
 
 S = "stowmesh"
 
@@ -106,9 +106,7 @@ def _stock_id(w, location_id, item_id):
 
 
 def _backdate(w, table, row_id, minutes):
-    sql = (f"UPDATE {S}.{table} SET created_at = created_at - make_interval(mins => %(m)s) WHERE id = %(i)s"
-           if w.dialect == "postgresql" else
-           f"UPDATE {S}.{table} SET created_at = DATEADD(minute, -%(m)s, created_at) WHERE id = %(i)s")
+    sql = f"UPDATE {S}.{table} SET created_at = {shifted(w.dialect, 'created_at', '-%(m)s', 'minute')} WHERE id = %(i)s"
     _x(w, sql, m=minutes, i=row_id)
 
 
@@ -500,7 +498,7 @@ def test_M9_dropped_cart_run_stays_out_of_pool(world):
     w.do("assign_run", ctx=w.boss_ctx, run_id=rid, user_id=w.worker)
     _x(w, f"UPDATE {S}.pick_run SET cart_dropped_at = last_seen_at WHERE id = %(r)s", r=rid)
     with w.db.connect() as c:
-        now = c.scalar("SELECT now()" if w.dialect == "postgresql" else "SELECT SYSDATETIMEOFFSET()")
+        now = c.scalar(f"SELECT {NOW[w.dialect]}")
     r = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh, now=now + timedelta(hours=3))
     assert rid not in r["abandoned"] and _status(w, "pick_run", rid) == "assigned"
     for cmd, kw, ctx in (("leave_run", {}, w.ctx), ("assign_run", {"user_id": w.boss}, w.boss_ctx)):
@@ -801,7 +799,8 @@ def _device(w, code):
 def _expires_in_min(w, token):
     from stowmesh.api.auth import token_hash
     left = {"postgresql": "EXTRACT(EPOCH FROM expires_at - now())",
-            "mssql": "DATEDIFF(second, SYSDATETIMEOFFSET(), expires_at)"}[w.dialect]
+            "mssql": "DATEDIFF(second, SYSDATETIMEOFFSET(), expires_at)",
+            "mariadb": "TIMESTAMPDIFF(MICROSECOND, NOW(6), expires_at) / 1000000"}[w.dialect]
     (r,) = _q(w, f"SELECT {left} AS s FROM {S}.api_token WHERE token_hash = %(h)s", h=token_hash(token))
     return float(r.s) / 60
 
@@ -813,17 +812,17 @@ def test_M15_session_expires_when_idle(world, api):
     tok = api.login(_device(w, "RF-V6IDLE"), "jano", "123456")
     assert 28 < _expires_in_min(w, tok) <= 30                       # nie 24 h
     h = token_hash(tok)
-    shift = {"postgresql": "now() + interval '5 minutes'", "mssql": "DATEADD(minute, 5, SYSDATETIMEOFFSET())"}
-    _x(w, f"UPDATE {S}.api_token SET expires_at = {shift[w.dialect]} WHERE token_hash = %(h)s", h=h)
+    shift = shifted(w.dialect, "now", 5, "minute")
+    _x(w, f"UPDATE {S}.api_token SET expires_at = {shift} WHERE token_hash = %(h)s", h=h)
     assert api.client.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
     assert 29.9 < _expires_in_min(w, tok) <= 31                     # požiadavka platnosť posunula (Y10: idle + 1 min)
-    old = {"postgresql": "now() - interval '1439 minutes'", "mssql": "DATEADD(minute, -1439, SYSDATETIMEOFFSET())"}
-    _x(w, f"UPDATE {S}.api_token SET created_at = {old[w.dialect]}, expires_at = {shift[w.dialect]} "
+    old = shifted(w.dialect, "now", -1439, "minute")
+    _x(w, f"UPDATE {S}.api_token SET created_at = {old}, expires_at = {shift} "
           "WHERE token_hash = %(h)s", h=h)
     assert api.client.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
     assert _expires_in_min(w, tok) <= 1.1                            # najviac 24 h od prihlásenia
-    past = {"postgresql": "now() - interval '1 minute'", "mssql": "DATEADD(minute, -1, SYSDATETIMEOFFSET())"}
-    _x(w, f"UPDATE {S}.api_token SET expires_at = {past[w.dialect]} WHERE token_hash = %(h)s", h=h)
+    past = shifted(w.dialect, "now", -1, "minute")
+    _x(w, f"UPDATE {S}.api_token SET expires_at = {past} WHERE token_hash = %(h)s", h=h)
     r = api.client.get("/v1/auth/me", headers=_bearer(tok))
     assert (r.status_code, r.json()["error"]) == (401, "invalid_token")
 

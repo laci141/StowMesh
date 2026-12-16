@@ -10,5 +10,6 @@
 | [decisions.md](decisions.md) | Key to the codes cited in comments and tests (`Z31`, `B10`, `K14` …) |
 | [../app/README.md](../app/README.md) | Scanner app: scanning, screens, installation on rugged scanners, signing |
 
-The schema files [`design/schema.pg.sql`](../design/schema.pg.sql) and
-[`design/schema.mssql.sql`](../design/schema.mssql.sql) are the source of truth for the data model.
+The schema files [`design/schema.pg.sql`](../design/schema.pg.sql),
+[`design/schema.mssql.sql`](../design/schema.mssql.sql) and
+[`design/schema.mariadb.sql`](../design/schema.mariadb.sql) are the source of truth for the data model.

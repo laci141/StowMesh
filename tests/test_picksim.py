@@ -8,7 +8,8 @@ import pytest
 
 from stowmesh import calibrate, picksim, space
 from stowmesh.core import DomainError, setting
-from stowmesh.db import MS, PG
+from stowmesh.db import MS, MY, PG
+from tests.dbs import immutable
 from tools import pick_sim, synth
 
 
@@ -59,9 +60,7 @@ def slow_down(c, hits, delay_s=DELAY_S):
     """Každý prechod z hits o delay_s pomalší: posunie sa jeho cieľový pick a všetky neskoršie pohyby skladníka
     (ostatné prechody ostanú rovnako dlhé). Od najneskoršieho, aby sa posuny sčítali. Pohyby sú nemenné —
     ochrana sa na testovacej databáze na chvíľu vypne."""
-    trig = ({PG: "ALTER TABLE stowmesh.stock_movement {} TRIGGER stock_movement_immutable",
-             MS: "{} TRIGGER stowmesh.stock_movement_immutable ON stowmesh.stock_movement"}[c.dialect])
-    c.execute(trig.format("DISABLE"))
+    immutable(c, "stock_movement", False)
     at = {p["to_movement"]: c.scalar("SELECT occurred_at FROM stowmesh.stock_movement WHERE id = %(i)s",
                                      {"i": p["to_movement"]}) for p in hits}
     for p in sorted(hits, key=lambda p: (at[p["to_movement"]], p["to_movement"]), reverse=True):
@@ -69,7 +68,7 @@ def slow_down(c, hits, delay_s=DELAY_S):
                        "WHERE user_id = %(u)s AND occurred_at >= %(t)s", {"u": p["user_id"], "t": at[p["to_movement"]]}):
             c.execute("UPDATE stowmesh.stock_movement SET occurred_at = %(n)s WHERE id = %(i)s AND occurred_at = %(t)s",
                       {"n": r.occurred_at + timedelta(seconds=delay_s), "i": r.id, "t": r.occurred_at})
-    c.execute(trig.format("ENABLE"))
+    immutable(c, "stock_movement", True)
     c.commit()
 
 
@@ -112,7 +111,7 @@ VARIANTS = {"current": {}, "one by one": {"rules": [{"name": "One", "pick": "dis
 def _campus(db, tmp):
     """Dve budovy (profil campus): CLI run/compare/calibrate, potom prechody autom pomalšie a kalibrácia znova."""
     name = db.params["dbname"]
-    dialect = "pg" if db.dialect == PG else "mssql"
+    dialect = {PG: "pg", MS: "mssql", MY: "mariadb"}[db.dialect]
     vf = tmp / f"variants_{dialect}.json"
     vf.write_text(json.dumps(VARIANTS), encoding="utf-8")
     base_args = ["--dialect", dialect, "--db", name, "--json"]

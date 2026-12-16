@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from stowmesh.db import MS, _ms_parameterized
+from stowmesh.db import MS, MY, _ms_parameterized
 
 
 def test_text_and_declarations():
@@ -38,7 +38,8 @@ def test_datetime_keeps_microseconds(world, tz):
     parameter bol o zlomok milisekundy skôr než udalosť pred ním a dotaz „occurred_at <= now“ ju nenašiel."""
     v = datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=tz)
     with world.db.connect() as c:
-        got = c.scalar("SELECT %(v)s", {"v": v})
+        # MariaDB: parameter je bez typu text — čas z neho urobí až stĺpec alebo CAST
+        got = c.scalar("SELECT CAST(%(v)s AS DATETIME(6))" if world.dialect == MY else "SELECT %(v)s", {"v": v})
     assert (got if tz else got.replace(tzinfo=None)) == v
 
 

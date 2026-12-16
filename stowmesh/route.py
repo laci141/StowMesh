@@ -21,7 +21,7 @@ import uuid
 from collections import OrderedDict
 
 from .core import S, in_list, setting
-from .db import PG
+from .db import MY, PG
 from .route_cells import Cells
 
 INF = float("inf")
@@ -189,7 +189,7 @@ class Model:
 def model(c, wh):
     """Model skladu alebo None, ak sklad celky nemá."""
     version = setting(c, wh, "route_version")
-    db = c.scalar("SELECT current_database()" if c.dialect == PG else "SELECT DB_NAME()")
+    db = c.scalar({PG: "SELECT current_database()", MY: "SELECT DATABASE()"}.get(c.dialect, "SELECT DB_NAME()"))
     ov = getattr(c, "setting_overrides", None)
     key = (c.dialect, db, wh, version, tuple(sorted((k, v) for (w, k), v in ov.items() if w == wh)) if ov else ())
     m = _MODELS.get(key)

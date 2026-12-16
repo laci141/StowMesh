@@ -1,11 +1,12 @@
 # Data model
 
-The schema is two hand-written files, [`design/schema.pg.sql`](../design/schema.pg.sql) (PostgreSQL 17) and
-[`design/schema.mssql.sql`](../design/schema.mssql.sql) (SQL Server 2017 and newer). They are installed exactly as
-written (`stowmesh/ddl.py`); `tests/test_schema_parity.py` installs both and compares their catalogs — tables,
-columns, keys, constraints, indexes and collations.
+The schema is three hand-written files, [`design/schema.pg.sql`](../design/schema.pg.sql) (PostgreSQL 17),
+[`design/schema.mssql.sql`](../design/schema.mssql.sql) (SQL Server 2017 and newer) and
+[`design/schema.mariadb.sql`](../design/schema.mariadb.sql) (MariaDB 10.11 and newer). They are installed exactly as
+written (`stowmesh/ddl.py`); `tests/test_schema_parity.py` installs them and compares the PostgreSQL catalog with the
+other two — tables, columns, keys, constraints, indexes and collations.
 
-All tables live in the schema `stowmesh` (62 tables). Names are English, `snake_case`, singular.
+All tables live in the schema `stowmesh` (62 tables; on MariaDB the schema is the database the connection uses). Names are English, `snake_case`, singular.
 
 **Where the rules live.** The database holds what can be written portably: primary, foreign and unique keys, CHECK
 constraints, immutability of movements and status history, and permissions. Everything else — allocated quantities,

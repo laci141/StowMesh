@@ -211,7 +211,7 @@ def test_C1_engines_differ_domain_normalizes(world):
     w = world
     with w.db.connect() as c:
         same = c.scalar("SELECT CASE WHEN 'abc' = 'ABC ' THEN 1 ELSE 0 END")
-    assert same == (1 if w.dialect == "mssql" else 0)
+    assert same == (0 if w.dialect == "postgresql" else 1)   # MariaDB: literál má kolaciu spojenia (_ci)
     from stowmesh.core import normalize_code
     assert normalize_code(" y200 ") == "Y200" and normalize_code("čap") == "čAP"
     with pytest.raises(DatabaseError):

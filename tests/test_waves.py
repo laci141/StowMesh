@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from stowmesh.core import NOW
 from stowmesh.domain import Ctx, DomainError, _insert
 
 S = "stowmesh"
@@ -325,7 +326,7 @@ def test_tick_abandons_and_releases_scheduled_and_count(ww):
                {"name": "Počet", "when": {"channel": "shop"}, "pick": "cluster", "slots": 3, "wave": "CNT"},
                {"name": "Zvyšok", "pick": "discrete"}])
     with w.db.connect() as c:
-        now = c.scalar("SELECT now()" if w.dialect == "postgresql" else "SELECT SYSDATETIMEOFFSET()")
+        now = c.scalar(f"SELECT {NOW[w.dialect]}")
     w.do("wave_tick", office, warehouse_id=w.wh, now=now)                       # dnešné 06:00 (ak už bolo) je preč
     shop = [_order(w, [("1", "W2", 1)], channel="shop") for _ in range(2)]
     post = [_order(w, [("1", "W1", 1)], channel="post") for _ in range(2)]

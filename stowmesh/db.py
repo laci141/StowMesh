@@ -31,6 +31,7 @@ import psycopg2.extensions
 import psycopg2.extras
 import pymssql
 import pymysql
+import pymysql.constants
 import pymysql.err
 from pymssql import _mssql
 
@@ -197,6 +198,31 @@ def _my_value(v):
     return v.replace(tzinfo=_UTC) if type(v) is datetime.datetime else v
 
 
+def _my_bool(v):
+    return v if v is None else bool(v)
+
+
+def _my_uuid(v):
+    return v if v is None else uuid.UUID(v)
+
+
+_MY_TINY, _MY_CHAR = pymysql.constants.FIELD_TYPE.TINY, pymysql.constants.FIELD_TYPE.STRING
+_MY_DECIMAL = pymysql.constants.FIELD_TYPE.NEWDECIMAL
+_MY_UUID_LEN = 36 * 4          # typ UUID príde ako pevný text 36 znakov utf8mb4 (CHAR(36) v schéme nie je)
+
+
+def _my_int(v):
+    return v if v is None else int(v)
+
+
+def _my_converters(description):
+    """MariaDB: BOOLEAN je TINYINT(1) a UUID prichádza ako text — prevod na bool a uuid.UUID ako na PG a SQL Serveri.
+    Vypočítaný stĺpec (CASE … THEN 1) je iný číselný typ a ostane číslom ako na PG. SUM celých čísel vráti DECIMAL
+    bez desatinných miest (PG a SQL Server celé číslo) — schéma taký stĺpec nemá, preto ide na int."""
+    return [_my_bool if d[1] == _MY_TINY and d[3] == 1 else _my_uuid if d[1] == _MY_CHAR and d[3] == _MY_UUID_LEN
+            else _my_int if d[1] == _MY_DECIMAL and d[5] == 0 else _my_value for d in description]
+
+
 def _my_text(sql, schema):
     return sql if schema == "stowmesh" else _MY_SCHEMA.sub(f"`{schema}`.", sql)
 
@@ -281,7 +307,8 @@ class Conn:
     def _rows(self, cur):
         rows = cur.fetchall()
         if self.dialect == MY:
-            rows = [tuple(_my_value(v) for v in r) for r in rows]
+            conv = _my_converters(cur.description)
+            rows = [tuple(f(v) for f, v in zip(conv, r)) for r in rows]
         return rows
 
     def execute(self, sql, params=None):

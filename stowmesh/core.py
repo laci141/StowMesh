@@ -12,15 +12,16 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
-from .db import MS, PG
+from .db import MS, MY, PG
 
 S = "stowmesh"
 PICKABLE = ("storage", "pick")
 
-NOW = {PG: "now()", MS: "SYSDATETIMEOFFSET()"}
-TODAY = {PG: "CURRENT_DATE", MS: "CAST(SYSDATETIME() AS DATE)"}
-LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)"}
-LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: ""}   # K17, Z16: nebije sa s KEY SHARE kontroly FK pri INSERT
+# MariaDB: relácia má time_zone +00:00 (db.MY_SESSION) — NOW(6) a CURRENT_DATE sú v UTC ako uložené časy
+NOW = {PG: "now()", MS: "SYSDATETIMEOFFSET()", MY: "NOW(6)"}
+TODAY = {PG: "CURRENT_DATE", MS: "CAST(SYSDATETIME() AS DATE)", MY: "CURRENT_DATE"}
+LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
+LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: nebije sa s KEY SHARE kontroly FK pri INSERT
 
 DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník neurčil
     "pick_count_pct": "0",          # Z30: percento vychystaní s priebežnou inventúrou na lokácii, kde skladník stojí
@@ -123,7 +124,7 @@ def _value(c, name, v, params):
 
 
 def insert(c, table, values, *, returning=True):
-    """INSERT; returning=True vráti nové id (PG RETURNING, SQL Server OUTPUT).
+    """INSERT; returning=True vráti nové id (PG a MariaDB RETURNING, SQL Server OUTPUT).
     Tabuľky s triggerom (stock_movement, status_history) iba returning=False."""
     params = {}
     cols = ", ".join(values)
@@ -131,7 +132,7 @@ def insert(c, table, values, *, returning=True):
     if not returning:
         c.execute(f"INSERT INTO {S}.{table} ({cols}) VALUES ({vals})", params)
         return None
-    if c.dialect == PG:
+    if c.dialect in (PG, MY):
         return c.scalar(f"INSERT INTO {S}.{table} ({cols}) VALUES ({vals}) RETURNING id", params)
     return c.scalar(f"INSERT INTO {S}.{table} ({cols}) OUTPUT INSERTED.id VALUES ({vals})", params)
 
@@ -658,6 +659,8 @@ def fresh_from(c, life_days=0):
     """SQL výraz pre P1 (FEFO): najskorší dátum spotreby dávky, ktorá ešte smie ísť von = dnes + life_days
     podľa hodín databázy. Dávka s best_before menším je prošlá (pri life_days 0) alebo príliš krátka."""
     d = int(life_days)
+    if c.dialect == MY:
+        return f"{TODAY[c.dialect]} + INTERVAL {d} DAY"
     return f"{TODAY[c.dialect]} + {d}" if c.dialect == PG else f"DATEADD(day, {d}, {TODAY[c.dialect]})"
 
 

@@ -150,7 +150,9 @@ SELECT i.id FROM {S}.stock_issue i LEFT JOIN {S}.erp_system e ON e.id = i.erp_sy
         "postgresql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
                       "AND r.created_at < now() - interval '30 minutes'",
         "mssql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
-                 "AND r.created_at < DATEADD(minute, -30, SYSDATETIMEOFFSET())"},
+                 "AND r.created_at < DATEADD(minute, -30, SYSDATETIMEOFFSET())",
+        "mariadb": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
+                   "AND r.created_at < NOW(6) - INTERVAL 30 MINUTE"},
     # U1: neuvoľnená výdajka short, hoci jej artikel leží voľný a rezervovateľný dlhšie ako 30 min — dorezervovanie
     # po kroku sa stratilo a plánovač (wave_tick) ho nedorobil. Dávky s dátumom spotreby sa nekontrolujú
     # (minimálna trvanlivosť je nastavenie skladu), ani miesta s otvoreným odpisom alebo „Nenašiel som“.
@@ -178,7 +180,8 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
             AND EXISTS (SELECT 1 FROM {S}.status_history h WHERE h.entity = 'outbound_order' AND h.entity_id = o.id
                           AND h.to_status = 'short' AND h.changed_at >= {limit}))"""
         for d, limit in (("postgresql", "now() - interval '30 minutes'"),
-                         ("mssql", "DATEADD(minute, -30, SYSDATETIMEOFFSET())"))},
+                         ("mssql", "DATEADD(minute, -30, SYSDATETIMEOFFSET())"),
+                         ("mariadb", "NOW(6) - INTERVAL 30 MINUTE"))},
     # Z39: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu
     "13_open_allocation_task": f"""
 SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id
@@ -289,6 +292,11 @@ SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
         AND l.code NOT LIKE 'TG[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' COLLATE Latin1_General_BIN2)
     OR (l.kind <> 'tag' AND t.code IS NOT NULL)
 UNION ALL
+SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode""",
+        "mariadb": f"""
+SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
+ WHERE (l.kind = 'tag' AND l.code NOT REGEXP '^TG[0-9]{{10}}$' AND t.code IS NULL) OR (l.kind <> 'tag' AND t.code IS NOT NULL)
+UNION ALL
 SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode"""},
     # Z75: naučený čiarový kód nemá žiadny iný artikel a artikel patrí systému s dokladmi v Stowmeshi
     "22_learned_barcode": f"""
@@ -313,15 +321,13 @@ SELECT b.id FROM {S}.difference_batch b
  WHERE b.status = 'cancelled' OR d.warehouse_id <> b.warehouse_id OR e.id IS NULL""",
     # Z64: zásoba na lokáciách výpožičiek = nevrátené z otvorených výpožičiek (za sklad a artikel)
     "18_loan_stock": f"""
-SELECT COALESCE(s.item_id, l.item_id) FROM
-  (SELECT st.warehouse_id, st.item_id, SUM(st.qty) AS q FROM {S}.stock st
+SELECT d.item_id FROM
+  (SELECT st.warehouse_id, st.item_id, st.qty AS q FROM {S}.stock st
      JOIN {S}.location x ON x.id = st.location_id
-    WHERE x.kind = 'loan' GROUP BY st.warehouse_id, st.item_id) s
-  FULL OUTER JOIN
-  (SELECT warehouse_id, item_id, SUM(qty - returned_qty - lost_qty) AS q FROM {S}.loan
-    WHERE status = 'open' GROUP BY warehouse_id, item_id) l
-    ON l.warehouse_id = s.warehouse_id AND l.item_id = s.item_id
- WHERE COALESCE(s.q, 0) <> COALESCE(l.q, 0)""",
+    WHERE x.kind = 'loan'
+   UNION ALL
+   SELECT warehouse_id, item_id, returned_qty + lost_qty - qty FROM {S}.loan WHERE status = 'open') d
+ GROUP BY d.warehouse_id, d.item_id HAVING SUM(d.q) <> 0""",
     # Z64: na lokáciu výpožičiek a z nej iba požičanie, vrátenie a strata (výdaj s výpožičkou)
     "18_loan_location_moves": f"""
 SELECT m.id FROM {S}.stock_movement m JOIN {S}.location x ON x.id = m.to_location_id

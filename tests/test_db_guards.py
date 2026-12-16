@@ -60,6 +60,10 @@ def classify(dialect, err):
         if o.pgcode == "42501":
             return "immutable" if "nemenná" in str(o) else "denied"
         return {"23514": "check", "23503": "fk", "23505": "unique"}.get(o.pgcode, o.pgcode)
+    if dialect == "mariadb":     # 1644 = SIGNAL triggera nemennosti
+        num = o.args[0]
+        return {4025: "check", 1451: "fk", 1452: "fk", 1062: "unique", 1644: "immutable",
+                1142: "denied", 1143: "denied"}.get(num, f"{num}: {o.args[1][:200]}")
     num, msg = o.args[0], (o.args[1].decode(errors="replace") if len(o.args) > 1 else "")
     if num == 547:
         return "fk" if ("FOREIGN KEY" in msg or "REFERENCE" in msg) else "check"
@@ -188,18 +192,23 @@ A = [  # (názov, očakávané, SQL, ako aplikácia)
 @pytest.mark.parametrize("case", A, ids=[c[0] for c in A])
 def test_database_rejects(world, st, case):
     name, kind, sql, as_app = (*case, False)[:4]
+    if as_app and world.dialect == "mariadb":
+        pytest.skip("MariaDB: databázové roly schéma nezakladá (hosting dá jeden účet) — práva drží iba aplikácia")
     with world.db.connect() as conn:
         if as_app:
             conn.discard()                    # EXECUTE AS ostáva v relácii — spojenie sa nevráti do zásobníka
             conn.execute("SET LOCAL ROLE stowmesh_app" if world.dialect == "postgresql"
                          else "EXECUTE AS USER = 'app_test'")
         with pytest.raises(DatabaseError) as err:
-            conn.execute(sql.format(S=S), st)
+            for stmt in sql.split("; ") if world.dialect == "mariadb" else [sql]:   # MariaDB: jeden príkaz naraz
+                conn.execute(stmt.format(S=S), st)
     assert classify(world.dialect, err.value) == kind, str(err.value.orig)[:300]
 
 
 def _as_reader(world, sql):
     """Príkaz pod účtom stowmesh_read (každý na vlastnom spojení — PG po chybe zruší celú transakciu)."""
+    if world.dialect == "mariadb":
+        pytest.skip("MariaDB: rolu stowmesh_read schéma nezakladá")
     if world.dialect == "mssql":
         with world.db.begin() as c:
             c.execute("IF USER_ID('read_test') IS NULL CREATE USER read_test WITHOUT LOGIN")

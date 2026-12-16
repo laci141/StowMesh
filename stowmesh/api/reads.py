@@ -10,13 +10,13 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Query, Request
 
 from ..core import S, barcode_candidates, in_list, raw_scan, scanned_code
-from ..db import PG
+from ..db import MY, PG
 from .auth import Principal, staff, user
 from .errors import ApiError
 
 MAX_LIMIT = 1000
-TOP = {PG: "", "mssql": "TOP (%(limit)s)"}
-LIMIT = {PG: "LIMIT %(limit)s", "mssql": ""}
+TOP = {PG: "", "mssql": "TOP (%(limit)s)", MY: ""}
+LIMIT = {PG: "LIMIT %(limit)s", "mssql": "", MY: "LIMIT %(limit)s"}
 
 
 def out(value):

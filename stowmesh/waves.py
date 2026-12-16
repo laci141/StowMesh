@@ -843,8 +843,8 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     with db.connect() as c:
         templates = c.column(f"SELECT id FROM {S}.wave_template WHERE warehouse_id = %(w)s AND is_active = %(a)s "
                              "AND release_mode IN ('scheduled', 'count', 'carrier') ORDER BY id", {"w": wh, "a": True})
-        since = ("now() - make_interval(mins => %(m)s)" if c.dialect == "postgresql"
-                 else "DATEADD(minute, -%(m)s, SYSDATETIMEOFFSET())")
+        since = {"postgresql": "now() - make_interval(mins => %(m)s)",
+                 "mariadb": "NOW(6) - INTERVAL %(m)s MINUTE"}.get(c.dialect, "DATEADD(minute, -%(m)s, SYSDATETIMEOFFSET())")
         replans = c.column(f"SELECT id FROM {S}.replan_request WHERE warehouse_id = %(w)s AND status = 'open' "
                            f"AND created_at < {since} ORDER BY id", {"w": wh, "m": REPLAN_SWEEP_MIN})
     # Y4: najprv preplánovanie — uvoľnená výdajka, ktorej chýba rezervácia, má prednosť pred dorezervovaním

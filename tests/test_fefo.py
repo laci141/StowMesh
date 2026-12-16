@@ -10,7 +10,7 @@ _n = [0]
 
 def _today(w):
     with w.db.connect() as c:
-        return c.scalar("SELECT CURRENT_DATE" if w.dialect == "postgresql" else "SELECT CAST(SYSDATETIME() AS DATE)")
+        return c.scalar("SELECT CAST(SYSDATETIME() AS DATE)" if w.dialect == "mssql" else "SELECT CURRENT_DATE")
 
 
 def _item(w):

@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from stowmesh.db import MS, PG  # noqa: E402
+from stowmesh.db import MS, MY, PG  # noqa: E402
 from stowmesh.domain import Ctx, _insert, run  # noqa: E402
 
 DB_NAME = "stowmesh_demo"
@@ -377,7 +377,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("setup")
-    s.add_argument("--dialect", choices=(PG, MS), default=PG)
+    s.add_argument("--dialect", choices=(PG, MS, MY), default=PG)
     s.add_argument("--server", help="adresa servera pre QR pripojenia (predvolene IP tohto PC v miestnej sieti)")
     s.add_argument("--port", type=int, default=8080)
     v = sub.add_parser("serve")

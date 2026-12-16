@@ -11,6 +11,7 @@ import pytest
 from stowmesh.core import S, Ctx, DomainError
 from stowmesh.domain import _insert
 from stowmesh.signals import _now_utc, scores
+from tests.dbs import shifted
 
 S = "stowmesh"
 
@@ -172,7 +173,7 @@ def test_later_older_than_a_day_does_not_count(world):
     loc = _loc(w, "SG-K2")
     w.received_stock(code, 6, to=loc)
     _, aid = _ready(w, code, 2)
-    old = "now() - interval '25 hours'" if w.dialect == "postgresql" else "DATEADD(hour, -25, SYSDATETIMEOFFSET())"
+    old = shifted(w.dialect, "now", -25, "hour")
     with w.db.begin() as c:
         for u in (_user(w, "sg_k4", "picker"), _user(w, "sg_k5", "picker")):
             c.execute(f"INSERT INTO {S}.event_log (occurred_at, event_type, user_id, payload) "
@@ -235,7 +236,7 @@ def test_score_counts_signal_stamped_just_after_now(world):
     item, _ = _item(w, "SG-D2")
     loc = _loc(w, "SG-D2")
     w.do("report_signal", w.boss_ctx, location_id=loc, kind="found_here", item_id=item)
-    later = "now() + interval '2 seconds'" if w.dialect == "postgresql" else "DATEADD(second, 2, SYSDATETIMEOFFSET())"
+    later = shifted(w.dialect, "now", 2, "second")
     with w.db.begin() as c:
         c.execute(f"UPDATE {S}.stock_signal SET occurred_at = {later} WHERE location_id = %(l)s", {"l": loc})
     assert _scores(w)[(loc, item)] == pytest.approx(3.0, abs=1e-9)

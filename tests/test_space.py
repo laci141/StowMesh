@@ -532,7 +532,7 @@ def test_allocation_by_distance_within_days(sw, created):
         assert where_b("distance", 1) == L["S1A"]
         # P1: dátum spotreby má prednosť pred metrami — vzdialenejšia S2A expiruje skôr, tolerancia dní nepomôže
         with w.db.begin() as c:
-            today = c.scalar("SELECT CURRENT_DATE" if w.dialect == "postgresql" else "SELECT CAST(SYSDATETIME() AS DATE)")
+            today = c.scalar("SELECT CAST(SYSDATETIME() AS DATE)" if w.dialect == "mssql" else "SELECT CURRENT_DATE")
             for loc, days in (("S2A", 10), ("S1A", 20)):
                 c.execute(f"UPDATE {S}.lot SET best_before = %(d)s WHERE id IN (SELECT lot_id FROM {S}.stock "
                           "WHERE location_id = %(l)s AND item_id = %(i)s)",

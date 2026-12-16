@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from stowmesh import calibrate, picksim  # noqa: E402
-from stowmesh.db import MS, PG  # noqa: E402
+from stowmesh.db import MS, MY, PG  # noqa: E402
 from tests.dbs import SERVERS  # noqa: E402
 
 
@@ -93,7 +93,7 @@ def main(argv=None, out=None):
     out = out or sys.stdout
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("run", "compare", "calibrate"))
-    ap.add_argument("--dialect", choices=("pg", "mssql"), default="pg")
+    ap.add_argument("--dialect", choices=("pg", "mssql", "mariadb"), default="pg")
     ap.add_argument("--db", required=True)
     ap.add_argument("--warehouse", help="kód skladu (bez zadania prvý)")
     ap.add_argument("--days", help="dni: 2026-03-02,2026-03-03 alebo 2026-03-02..2026-03-06 (bez zadania všetky)")
@@ -110,7 +110,7 @@ def main(argv=None, out=None):
     ap.add_argument("--limit", type=int, default=15, help="calibrate: riadkov celkov a hrán vo výpise")
     ap.add_argument("--json", action="store_true", help="výsledok ako JSON")
     a = ap.parse_args(argv)
-    db = SERVERS[PG if a.dialect == "pg" else MS].with_db(a.db)
+    db = SERVERS[{"pg": PG, "mssql": MS, "mariadb": MY}[a.dialect]].with_db(a.db)
     with db.connect() as c:
         sql = "SELECT MIN(id) FROM stowmesh.warehouse" + (" WHERE code = %(c)s" if a.warehouse else "")
         wh = c.scalar(sql, {"c": a.warehouse} if a.warehouse else None)

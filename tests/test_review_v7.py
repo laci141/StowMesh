@@ -18,9 +18,10 @@ from decimal import Decimal
 import pytest
 
 import stowmesh.domain as dom
-from stowmesh.core import DomainError
+from stowmesh.core import NOW, DomainError
 from stowmesh.domain import _insert
 from stowmesh.invariants import check
+from tests.dbs import shifted
 from tests.test_review_v6 import (_bearer, _clean, _erp, _item, _loc, _order, _q, _sscc, _status, _stock_id, _task, _x,
                                   api)  # noqa: F401 — fixture
 
@@ -32,16 +33,10 @@ S = "stowmesh"
 def _age_stock(w, location_id, item_id, minutes):
     """Zásoba a potvrdenie jej dávky ERP staršie o minutes (kontrolór hlási až po 30 min)."""
     p = dict(l=location_id, i=item_id, m=minutes)
-    if w.dialect == "postgresql":
-        _x(w, f"UPDATE {S}.stock SET updated_at = updated_at - make_interval(mins => %(m)s) "
-              "WHERE location_id = %(l)s AND item_id = %(i)s", **p)
-        _x(w, f"UPDATE {S}.lot SET erp_confirmed_at = erp_confirmed_at - make_interval(mins => %(m)s) "
-              f"WHERE id IN (SELECT lot_id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s)", **p)
-    else:
-        _x(w, f"UPDATE {S}.stock SET updated_at = DATEADD(minute, -%(m)s, updated_at) "
-              "WHERE location_id = %(l)s AND item_id = %(i)s", **p)
-        _x(w, f"UPDATE {S}.lot SET erp_confirmed_at = DATEADD(minute, -%(m)s, erp_confirmed_at) "
-              f"WHERE id IN (SELECT lot_id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s)", **p)
+    _x(w, f"UPDATE {S}.stock SET updated_at = {shifted(w.dialect, 'updated_at', '-%(m)s', 'minute')} "
+          "WHERE location_id = %(l)s AND item_id = %(i)s", **p)
+    _x(w, f"UPDATE {S}.lot SET erp_confirmed_at = {shifted(w.dialect, 'erp_confirmed_at', '-%(m)s', 'minute')} "
+          f"WHERE id IN (SELECT lot_id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s)", **p)
 
 
 def _boom_for(monkeypatch, order_ids):
@@ -421,10 +416,9 @@ def test_U12_abandon_rechecks_after_lock(world, monkeypatch):
     oid, _, _ = _order(w, [("1", "V7U12", 1)], release=False)
     (rid,) = w.do("release", order_id=oid)["runs"]
     w.do("assign_run", ctx=w.boss_ctx, run_id=rid, user_id=w.worker)
-    old = {"postgresql": "now() - interval '3 hours'", "mssql": "DATEADD(hour, -3, SYSDATETIMEOFFSET())"}
-    _x(w, f"UPDATE {S}.pick_run SET last_seen_at = {old[w.dialect]} WHERE id = %(r)s", r=rid)
+    _x(w, f"UPDATE {S}.pick_run SET last_seen_at = {shifted(w.dialect, 'now', -3, 'hour')} WHERE id = %(r)s", r=rid)
     real = waves.lock
-    now = {"postgresql": "now()", "mssql": "SYSDATETIMEOFFSET()"}[w.dialect]
+    now = NOW[w.dialect]
 
     def lock(c, table, row_id, what):
         if table == "pick_run" and row_id == rid:         # krok skladníka tesne pred zámkom
@@ -467,9 +461,9 @@ def test_U17_api_details(world, api):
     short = TestClient(create_app(w.db, idle_minutes=1))
     tok = short.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
                      headers=_bearer(_device(w, "RF-V7IDLE"))).json()["token"]
-    soon = {"postgresql": "now() + interval '20 seconds'", "mssql": "DATEADD(second, 20, SYSDATETIMEOFFSET())"}
+    soon = shifted(w.dialect, "now", 20, "second")
     from stowmesh.api.auth import token_hash
-    _x(w, f"UPDATE {S}.api_token SET expires_at = {soon[w.dialect]} WHERE token_hash = %(h)s", h=token_hash(tok))
+    _x(w, f"UPDATE {S}.api_token SET expires_at = {soon} WHERE token_hash = %(h)s", h=token_hash(tok))
     assert short.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
     assert _expires_in_min(w, tok) > 0.8                  # predtým sa pri limite 1 min neposunula nikdy
 

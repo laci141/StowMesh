@@ -28,7 +28,7 @@ def db():
         c.execute("INSERT INTO stowmesh.item (owner_id, sku, name) VALUES (1, 'A1', 'Artikel')")
         c.execute("INSERT INTO stowmesh.location (warehouse_id, zone_id, code, kind) VALUES (1, 1, 'L1', 'storage')")
         c.execute("INSERT INTO stowmesh.lot (item_id) VALUES (1)")
-        c.execute("INSERT INTO stowmesh.app_user (login, display_name) VALUES ('peter', 'Peter')")
+        c.execute("INSERT INTO stowmesh.app_user (login, display_name) VALUES ('jana', 'Jana')")
         c.execute("INSERT INTO stowmesh.device (code, kind) VALUES ('D1', 'scanner')")
     yield d
     d.close()
@@ -47,7 +47,7 @@ def test_regexp_check_is_case_sensitive_in_ci_database(db):
 
 
 def test_unique_text_is_case_sensitive_like_postgresql(db):
-    run(db, "INSERT INTO stowmesh.app_user (login, display_name) VALUES ('Peter', 'Iný Peter')")
+    run(db, "INSERT INTO stowmesh.app_user (login, display_name) VALUES ('Jana', 'Iná Jana')")
 
 
 @pytest.mark.parametrize("value", ["[1]", "{", "5"])
