@@ -30,6 +30,17 @@ Future<String> Function(String path, String sha256) installApk = (path, sha256) 
     'failed';
 Future<Directory> Function() updateDir = getTemporaryDirectory;
 
+/// While the update downloads and waits for the install, Android keeps the app alive (MainActivity → UpdateService)
+/// and shows [text] with [pct] in the notification bar, so switching to another app does not cut the download
+/// (pilot 16.12.). [text] null ends it. [pct] 0..100, -1 = size unknown, -2 = downloaded.
+Future<void> Function(String? text, int pct) updateNotice = (text, pct) async {
+  try {
+    await const MethodChannel('org.stowmesh.scanner/device').invokeMethod('updateNotice', {'text': text, 'pct': pct});
+  } catch (_) {
+    // no Android side (desktop, tests): the download runs the same, only without the guard
+  }
+};
+
 /// Band on the login and home screens when the server offers a newer app: one tap downloads it and opens the
 /// system installer — no browser, no typing an address (pilot 16.12.: a worker typed the APK address into the
 /// Google search box). Shows nothing when the server offers no update or this version is the newest.
@@ -78,15 +89,29 @@ class _UpdateBannerState extends State<UpdateBanner> {
       _state = null;
     });
     String answer;
+    var shown = -3;
+    void notice(int pct) {
+      if (pct == shown) return; // the bar moves by whole percent, not on every received block
+      shown = pct;
+      updateNotice(
+          pct == -2 ? app.t('update.tap_install') : app.t('update.downloading', {'pct': pct < 0 ? '…' : '$pct %'}),
+          pct);
+    }
+
     try {
+      notice(-1);
       final file = File('${(await updateDir()).path}/stowmesh-update.apk');
       await api.download('/v1/app/apk', token: token, to: file, onProgress: (got, total) {
         if (mounted) setState(() => _progress = total > 0 ? got / total : -1);
+        notice(total > 0 ? got * 100 ~/ total : -1);
       });
       if (mounted) setState(() => _state = 'confirm');
+      notice(-2);
       answer = await installApk(file.path, offer['sha256'] as String);
     } catch (e) {
       answer = 'failed: ${e is ApiException ? (e.isNetwork ? app.t('err.network') : e.message) : e}';
+    } finally {
+      updateNotice(null, 0);
     }
     if (!mounted) return;
     setState(() {

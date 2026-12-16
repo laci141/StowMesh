@@ -14,6 +14,7 @@ const Map<String, String> it = {
   'update.button': 'Aggiorna',
   'update.downloading': 'Scarico la nuova versione… {pct}',
   'update.confirm': "Confermate l'installazione nella finestra di sistema (Installa / Aggiorna).",
+  'update.tap_install': "L'aggiornamento è scaricato. Toccate qui e confermate l'installazione.",
   'update.permission': "Prima consentite l'installazione: nelle impostazioni aperte attivate «Consenti da questa fonte» per Stowmesh, tornate qui e toccate di nuovo Aggiorna.",
   'update.bad_hash': 'Il file scaricato è incompleto. Toccate di nuovo Aggiorna.',
   'update.failed': "L'aggiornamento non è riuscito: {error}",

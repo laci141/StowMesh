@@ -6,6 +6,7 @@ import android.content.Intent
 import android.app.PendingIntent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -78,6 +79,10 @@ class MainActivity : FlutterActivity() {
                     else mapOf("version" to dwVersion, "profile" to dwProfile, "codes" to dwCodes)
                 )
                 "installApk" -> installApk(call.argument<String>("path")!!, call.argument<String>("sha256")!!, result)
+                "updateNotice" -> {
+                    updateNotice(call.argument<String>("text"), call.argument<Int>("pct") ?: -1)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -94,7 +99,9 @@ class MainActivity : FlutterActivity() {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     @Suppress("DEPRECATION")
                     val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                    startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Android does not let an app in the background open the window: it opens on return (onResume)
+                    if (resumed) startActivity(confirm) else pendingConfirm = confirm
                 }
                 PackageInstaller.STATUS_SUCCESS -> finishInstall("installed")
                 PackageInstaller.STATUS_FAILURE_ABORTED -> finishInstall("aborted")
@@ -105,8 +112,54 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun finishInstall(answer: String) {
+        pendingConfirm = null
         installResult?.success(answer)
         installResult = null
+    }
+
+    private var resumed = false
+    private var pendingConfirm: Intent? = null
+    private var noticeOn = false
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        pendingConfirm?.let {
+            pendingConfirm = null
+            startActivity(it)
+        }
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    // The update download in Flutter runs under UpdateService (text null = done). The service starts on the tap, while
+    // the app is in front; later progress only rewrites its notification, which Android allows from the background.
+    private fun updateNotice(text: String?, pct: Int) {
+        if (text == null) {
+            if (noticeOn) stopService(Intent(this, UpdateService::class.java))
+            noticeOn = false
+            return
+        }
+        if (noticeOn) {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager)
+                .notify(UpdateService.ID, UpdateService.notification(this, text, pct))
+            return
+        }
+        try {
+            val start = Intent(this, UpdateService::class.java)
+                .putExtra(UpdateService.EXTRA_TEXT, text).putExtra(UpdateService.EXTRA_PCT, pct)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(start) else startService(start)
+            noticeOn = true
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1) // progress in the bar
+            }
+        } catch (e: Exception) {
+            // not allowed to start (rare): the download still runs, only without the guard
+        }
     }
 
     private fun installApk(path: String, sha256: String, result: MethodChannel.Result) {
@@ -180,6 +233,7 @@ class MainActivity : FlutterActivity() {
         unregisterReceiver(receiver)
         unregisterReceiver(resultReceiver)
         unregisterReceiver(installReceiver)
+        updateNotice(null, 0)
         super.onDestroy()
     }
 

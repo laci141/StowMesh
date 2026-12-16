@@ -14,6 +14,7 @@ const Map<String, String> cs = {
   'update.button': 'Aktualizovat',
   'update.downloading': 'Stahuji novou verzi… {pct}',
   'update.confirm': 'Potvrďte instalaci v okně systému (Instalovat / Aktualizovat).',
+  'update.tap_install': 'Aktualizace je stažená. Klepněte sem a potvrďte instalaci.',
   'update.permission': 'Nejdřív povolte instalaci: v nastavení, které se otevřelo, zapněte „Povolit z tohoto zdroje“ pro Stowmesh, vraťte se sem a klepněte znovu na Aktualizovat.',
   'update.bad_hash': 'Stažený soubor není celý. Klepněte znovu na Aktualizovat.',
   'update.failed': 'Aktualizace se nezdařila: {error}',

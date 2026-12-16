@@ -14,6 +14,7 @@ const Map<String, String> hu = {
   'update.button': 'Frissítés',
   'update.downloading': 'Az új verzió letöltése… {pct}',
   'update.confirm': 'Erősítse meg a telepítést a rendszerablakban (Telepítés / Frissítés).',
+  'update.tap_install': 'A frissítés letöltődött. Koppintson ide, és erősítse meg a telepítést.',
   'update.permission': 'Először engedélyezze a telepítést: a megnyílt beállításokban kapcsolja be az „Engedélyezés ebből a forrásból” opciót a Stowmesh számára, térjen vissza, és koppintson újra a Frissítés gombra.',
   'update.bad_hash': 'A letöltött fájl hiányos. Koppintson újra a Frissítés gombra.',
   'update.failed': 'A frissítés nem sikerült: {error}',

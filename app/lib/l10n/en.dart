@@ -15,6 +15,7 @@ const Map<String, String> en = {
   'update.button': 'Update',
   'update.downloading': 'Downloading the new version… {pct}',
   'update.confirm': 'Confirm the installation in the system window (Install / Update).',
+  'update.tap_install': 'The update is downloaded. Tap here and confirm the installation.',
   'update.permission': 'Allow installing first: in the settings that opened, turn on “Allow from this source” for Stowmesh, come back and tap Update again.',
   'update.bad_hash': 'The downloaded file is incomplete. Tap Update again.',
   'update.failed': 'The update failed: {error}',

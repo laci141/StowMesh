@@ -374,8 +374,11 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('stowmesh_update');
     final asked = <String>[];
     final answers = ['permission', 'bad_hash', 'aborted'];
+    final notices = <String>[];
     updateDir = () async => dir;
+    updateNotice = (text, pct) async => notices.add(text == null ? 'end' : '$pct $text');
     installApk = (path, sha) async {
+      notices.add('install');
       asked.add('$sha ${File(path).readAsStringSync()}');
       return answers.removeAt(0);
     };
@@ -392,6 +395,10 @@ void main() {
     await tapUpdate();
     expect(asked, ['abc123 PK new app']); // downloaded whole, checked against the server's SHA-256 on the device
     expect(server.calls, contains('GET /v1/app/apk'));
+    // the download runs under the guard (switching apps does not cut it), the bar says how far; it ends after
+    expect(notices.first, '-1 Downloading the new version… …');
+    expect(notices.sublist(notices.length - 3),
+        ['-2 The update is downloaded. Tap here and confirm the installation.', 'install', 'end']);
     expect(find.textContaining('Allow installing first'), findsOneWidget);
     await tapUpdate();
     expect(find.text('The downloaded file is incomplete. Tap Update again.'), findsOneWidget);

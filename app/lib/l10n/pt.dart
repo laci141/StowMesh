@@ -14,6 +14,7 @@ const Map<String, String> pt = {
   'update.button': 'Atualizar',
   'update.downloading': 'A transferir a nova versão… {pct}',
   'update.confirm': 'Confirme a instalação na janela do sistema (Instalar / Atualizar).',
+  'update.tap_install': 'A atualização está transferida. Toque aqui e confirme a instalação.',
   'update.permission': 'Primeiro permita a instalação: nas definições que abriram, ative «Permitir desta fonte» para o Stowmesh, volte aqui e toque novamente em Atualizar.',
   'update.bad_hash': 'O ficheiro transferido está incompleto. Toque novamente em Atualizar.',
   'update.failed': 'A atualização falhou: {error}',

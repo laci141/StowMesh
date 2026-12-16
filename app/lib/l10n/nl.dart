@@ -14,6 +14,7 @@ const Map<String, String> nl = {
   'update.button': 'Bijwerken',
   'update.downloading': 'Nieuwe versie downloaden… {pct}',
   'update.confirm': 'Bevestig de installatie in het systeemvenster (Installeren / Bijwerken).',
+  'update.tap_install': 'De update is gedownload. Tik hier en bevestig de installatie.',
   'update.permission': 'Sta eerst installeren toe: zet in de geopende instellingen „Toestaan van deze bron” aan voor Stowmesh, kom terug en tik opnieuw op Bijwerken.',
   'update.bad_hash': 'Het gedownloade bestand is onvolledig. Tik opnieuw op Bijwerken.',
   'update.failed': 'Bijwerken is mislukt: {error}',
