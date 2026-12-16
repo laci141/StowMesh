@@ -179,6 +179,15 @@ the whole warehouse with filters (`/web/movements`), issue costs by project, cat
 pages. Every list has a CSV download that Excel opens directly (semicolon, decimal comma, UTF-8 with BOM). Times are
 shown in the warehouse's `time_zone`.
 
+Outbound orders and waves (`/web/orders`, `/web/waves`): orders from the ERP are read-only; in a warehouse without an
+ERP the office creates orders by hand (`/web/orders-new`, item code and quantity per line, also pasted from Excel).
+Selected allocated orders of one warehouse make a wave, which can be released to the scanners at once; the wave page
+follows its pick runs. Master data (`/web/items`, `/web/locations`, `/web/labels`): items of a warehouse without an
+ERP are created and edited here (items from an ERP are read-only), locations are created from a rack layout or a list
+of codes with a preview first, and labels for tags, items and locations are printed as PDF for A4 label sheets or a
+roll label printer. Every form uses the same commands and roles as the API, and sending the same form twice does not
+create anything twice.
+
 ## 5. Scanner app
 
 The Android app is in [`app/`](../app/README.md): build, signing key, installation on rugged scanners (the app sets up

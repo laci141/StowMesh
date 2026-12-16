@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Artikle · {{ app_name }}{% endblock %}
+{% block crumb %}Artikle{% endblock %}
+{% block content %}
+<header class="mb-6 flex items-end justify-between gap-4 flex-wrap">
+    <div>
+        <h1 class="text-2xl font-semibold text-text">Artikle</h1>
+        <p class="text-sm text-text-mute mt-1">Artikle skladu bez ERP zakladá a mení kancelária tu. Artikle z ERP sú iba na čítanie — mení ich ERP.</p>
+    </div>
+    {% if can_create %}
+    <a href="/web/items-new" class="btn btn-md btn-primary">{{ icon('package', 'w-4 h-4') }}Nový artikel</a>
+    {% endif %}
+</header>
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field('SKU, názov alebo čiarový kód') %}<input name="q" value="{{ f.q or '' }}" class="input">{% endcall %}
+    {% if cats %}
+    {% call ui.field('Kategória') %}
+    <select name="category" class="input">
+        <option value="">Všetky</option>
+        {% for c in cats %}<option value="{{ c }}" {% if f.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% endif %}
+    {% if systems|length > 1 %}
+    {% call ui.field('Kmeň') %}
+    <select name="erp" class="input">
+        <option value="">Všetky</option>
+        {% for s in systems %}<option value="{{ s.id }}" {% if f.erp == s.id %}selected{% endif %}>{{ s.code }}{% if s.adapter == 'none' %} (bez ERP){% endif %}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% endif %}
+    <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="all" value="1" {% if f.all %}checked{% endif %}> aj vyradené</label>
+    {{ ui.filter_submit() }}
+</form>
+
+{% if not rows %}
+    {{ ui.empty('Žiadne artikle pre tento výber.') }}
+{% else %}
+{% if cut %}{{ ui.notice('Zobrazených je prvých ' ~ rows|length ~ ' artiklov — zúžte výber.') }}{% endif %}
+<form method="post" action="/web/labels" target="_blank">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="items">
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>
+                    <th class="px-3 py-2"></th>
+                    {{ ui.th('SKU') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}{{ ui.th('Čiarový kód') }}{{ ui.th('Minimum', True) }}
+                    {{ ui.th('Nákupná cena', True) }}{{ ui.th('Kmeň') }}<th class="px-3 py-2"></th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for i in rows %}
+                <tr class="hover:bg-surface align-top {% if not i.is_active %}text-text-mute{% endif %}">
+                    <td class="px-3 py-2"><input type="checkbox" name="item_id" value="{{ i.id }}" aria-label="Vybrať {{ i.sku }}"></td>
+                    <td class="px-3 py-2 whitespace-nowrap"><a href="/web/item/{{ i.id }}" class="font-mono text-xs text-primary hover:underline">{{ i.sku }}</a></td>
+                    <td class="px-3 py-2">{{ i.name }}{% if not i.is_active %} <span class="badge">vyradený</span>{% endif %}</td>
+                    <td class="px-3 py-2 text-xs">{{ i.category or '—' }}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ i.barcode or '—' }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{% if i.min_qty is not none %}{{ i.min_qty|num }} <span class="text-xs text-text-mute">{{ i.uom }}</span>{% else %}—{% endif %}</td>
+                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{% if i.purchase_price is not none %}{{ i.purchase_price|num(2) }} {{ i.currency }}{% else %}—{% endif %}</td>
+                    <td class="px-3 py-2 text-xs text-text-mute">{{ i.erp_code or '—' }}</td>
+                    <td class="px-3 py-2 text-right">{% if i.own and can_create %}<a href="/web/item/{{ i.id }}/edit" class="text-sm text-primary hover:underline">Upraviť</a>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="card mt-4 flex flex-wrap items-center gap-3">
+        <span class="text-sm text-text-mute">Vybrané artikle:</span>
+        <select name="sheet" class="input" style="width:auto" aria-label="Hárok štítkov">
+            {% for k, s in sheets.items() %}<option value="{{ k }}">{{ s[0] }}</option>{% endfor %}
+        </select>
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1"> rámik (skúšobná tlač)</label>
+        <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}Tlačiť štítky</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

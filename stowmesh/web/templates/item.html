@@ -4,6 +4,17 @@
 {% block crumb %}Artikel {{ item.sku }}{% endblock %}
 {% block content %}
 {{ ui.header(item.sku ~ ' — ' ~ item.name, None, None, ('/web/search', 'Hľadať')) }}
+{{ ui.done(done) }}
+<div class="mb-4 flex flex-wrap items-center gap-3">
+    {% if editable %}<a href="/web/item/{{ item.item_id }}/edit" class="btn btn-md btn-primary">Upraviť artikel</a>{% endif %}
+    <form method="post" action="/web/labels" target="_blank" class="contents">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="items">
+        <input type="hidden" name="item_id" value="{{ item.item_id }}">
+        <input type="hidden" name="sheet" value="roll_62x40">
+        <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}Štítok artikla</button>
+    </form>
+</div>
 
 <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
     {% for label, value in [('Kategória', extra.category or '—'), ('Minimum', extra.min_qty|num ~ ' ' ~ item.uom if extra.min_qty is not none else '—'),

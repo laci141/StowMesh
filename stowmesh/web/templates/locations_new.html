@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Nové lokácie · {{ app_name }}{% endblock %}
+{% block crumb %}Nové lokácie{% endblock %}
+{% block content %}
+{{ ui.header('Nové lokácie', 'Rozloženie regálov (regál × sekcia × polica) alebo zoznam kódov. Založí sa všetko, alebo nič.', None, ('/web/locations', 'Lokácie')) }}
+
+{% if not allowed %}
+    {{ ui.empty('Lokácie zakladá človek s rolou správca lokácií alebo admin.') }}
+{% elif created %}
+    {{ ui.done('Založených ' ~ created.codes|length ~ ' lokácií v zóne ' ~ created.zone_code ~ '.') }}
+    <form method="post" action="/web/labels" target="_blank" class="card mb-4 flex flex-wrap items-center gap-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="kind" value="locations">
+        <input type="hidden" name="warehouse" value="{{ created.warehouse_id }}">
+        <input type="hidden" name="codes" value="{{ created.codes|join(' ') }}">
+        <span class="text-sm text-text-mute">QR štítky nových lokácií:</span>
+        <select name="sheet" class="input" style="width:auto" aria-label="Hárok štítkov">
+            {% for k, s in sheets.items() %}<option value="{{ k }}">{{ s[0] }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('printer', 'w-4 h-4') }}Tlačiť štítky</button>
+        <a href="/web/locations?warehouse={{ created.warehouse_id }}&amp;zone={{ created.zone_code|urlencode }}" class="btn btn-md btn-secondary">Zoznam lokácií</a>
+        <a href="/web/locations-new" class="btn btn-md btn-secondary">Založiť ďalšie</a>
+    </form>
+    <div class="card font-mono text-xs">{{ created.codes|join(', ') }}</div>
+{% else %}
+{{ ui.errors(errors) }}
+<form method="post" class="card flex flex-col gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    <div class="flex flex-wrap items-end gap-3">
+        {% if whs|length > 1 %}
+        {% call ui.field('Sklad') %}
+        <select name="warehouse" class="input" required>
+            {% for w in whs %}<option value="{{ w.id }}" {% if form.warehouse == w.id|string %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% endif %}
+        {% call ui.field('Zóna (kód, nová sa založí)') %}
+        <input name="zone" value="{{ form.zone or '' }}" maxlength="10" required list="zones" class="input font-mono">
+        <datalist id="zones">{% for z in zones %}<option value="{{ z.code }}">{{ z.name }}</option>{% endfor %}</datalist>
+        {% endcall %}
+        {% call ui.field('Druh') %}
+        <select name="kind" class="input">
+            {% for k, label in kinds.items() %}<option value="{{ k }}" {% if form.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+    </div>
+
+    <label class="flex items-center gap-2 text-sm font-semibold text-text"><input type="radio" name="mode" value="template" {% if form.mode != 'codes' %}checked{% endif %}> Rozloženie regálov</label>
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field('Regály (oddelené medzerou)') %}<input name="racks" value="{{ form.racks or '' }}" placeholder="A B C" class="input font-mono">{% endcall %}
+        {% call ui.field('Sekcie v regáli (0 = bez sekcií)') %}<input name="sections" value="{{ form.sections or '' }}" inputmode="numeric" class="input">{% endcall %}
+        {% call ui.field('Police v sekcii') %}<input name="shelves" value="{{ form.shelves or '' }}" inputmode="numeric" class="input">{% endcall %}
+        {% call ui.field('Vzor kódu (nepovinný)') %}<input name="pattern" value="{{ form.pattern or '' }}" placeholder="{rack}-{section:02d}-{shelf}" class="input font-mono">{% endcall %}
+    </div>
+
+    <label class="flex items-center gap-2 text-sm font-semibold text-text"><input type="radio" name="mode" value="codes" {% if form.mode == 'codes' %}checked{% endif %}> Zoznam kódov</label>
+    <textarea name="codes" rows="5" class="input font-mono" style="height:auto;padding-top:.5rem" placeholder="PRIJEM-1&#10;EXPED-1">{{ form.codes or '' }}</textarea>
+    <span class="text-xs text-text-mute">Kód lokácie má 1–20 znakov A–Z, 0–9 a pomlčku. Naraz najviac {{ max_bulk }} lokácií.</span>
+
+    <div class="flex flex-wrap items-center gap-3">
+        <div class="flex-1"></div>
+        <button type="submit" name="action" value="preview" class="btn btn-md btn-secondary">Náhľad</button>
+        <button type="submit" name="action" value="create" class="btn btn-md btn-primary">Založiť lokácie</button>
+    </div>
+</form>
+
+{% if preview %}
+<section class="card mt-4">
+    <div class="eyebrow">Náhľad — {{ preview.codes|length }} lokácií v zóne {{ preview.zone_code }}{% if preview.conflicts_total %}, {{ preview.conflicts_total }} sa založiť nedá{% endif %}</div>
+    {% if preview.conflicts %}
+    <div class="mt-2">{{ ui.errors(preview.conflicts|map(attribute='message')|list) }}</div>
+    {% endif %}
+    <div class="mt-2 font-mono text-xs">{{ preview.codes[:200]|join(', ') }}{% if preview.codes|length > 200 %} …{% endif %}</div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

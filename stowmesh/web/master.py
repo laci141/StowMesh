@@ -1,0 +1,426 @@
+"""Kmeň na webe (W6): artikle, lokácie a tlač štítkov.
+
+Artikle skladu bez ERP (adaptér none, core.own_master) zakladá a mení kancelária príkazom save_item; artikle z ERP
+sú iba na čítanie (prichádzajú správami item). Lokácie sa zakladajú príkazom create_locations — zoznamom kódov alebo
+rozložením regálov, s náhľadom pred založením (všetko alebo nič). Štítky (nálepky, artikle, lokácie) sú PDF z tých
+istých funkcií ako /v1/labels; nové čísla nálepiek prideľuje príkaz print_tags — opätovné odoslanie toho istého
+formulára vytlačí tie isté čísla znova a nové nevezme.
+"""
+import uuid
+from decimal import Decimal, InvalidOperation
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+from .. import labels as LB
+from ..admin import KINDS as LOC_KINDS
+from ..admin import MAX_BULK
+from ..api.reads import LIMIT, TOP
+from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
+from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
+from . import csrf_ok, current_user, render, router, to_login
+from .orders import EXPIRED, can, do, posted
+from .reports import _int, _like, _text, warehouses
+
+LIST_MAX = 500
+LOC_MAX = 1000
+
+LOC_KIND = {"storage": "Skladová", "pick": "Vychystávacia", "receiving": "Príjem", "shipping": "Expedícia",
+            "quarantine": "Karanténa", "cart": "Vozík", "loan": "Výpožičky"}
+LABEL_KINDS = {"tags": "Nálepky — znova vytlačiť známe kódy", "new_tags": "Nálepky — nové čísla",
+               "items": "Artikle", "locations": "Lokácie"}
+SHEETS = {   # kľúč: (text, hárok mm, stĺpce, riadky, okraj mm)
+    "a4_3x8": ("A4, 3 × 8 (70 × 37 mm)", A4, 3, 8, (0.0, 0.5)),
+    "a4_2x7": ("A4, 2 × 7 (105 × 42 mm)", A4, 2, 7, (0.0, 1.5)),
+    "a4_4x10": ("A4, 4 × 10 (52 × 29 mm)", A4, 4, 10, (1.0, 3.5)),
+    "roll_62x40": ("Rolka 62 × 40 mm", (62.0, 40.0), 1, 1, (1.0, 1.0)),
+    "roll_100x50": ("Rolka 100 × 50 mm", (100.0, 50.0), 1, 1, (2.0, 2.0)),
+}
+UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")
+
+
+def _codes_text(text, limit=MAX_LABELS):
+    """Kódy z textu (riadky, čiarky, bodkočiarky, medzery), bez opakovania, v zadanom poradí."""
+    out = []
+    for part in (text or "").replace(",", "\n").replace(";", "\n").split():
+        code = scanned_code(part)
+        if code and code not in out:
+            out.append(code)
+    return out[:limit + 1]
+
+
+def own_systems(c):
+    return c.all(f"SELECT e.id, e.code FROM {S}.erp_system e WHERE e.adapter = %(n)s ORDER BY e.id", {"n": NO_ERP})
+
+
+# ------------------------------------------------------------------ artikle
+
+def _items(c, f):
+    p, where = {"limit": LIST_MAX, "n": NO_ERP}, []
+    if f.get("q"):
+        p["p"] = _like(f["q"])
+        where.append(f"(LOWER(i.sku) LIKE %(p)s ESCAPE '!' OR LOWER(i.name) LIKE %(p)s ESCAPE '!' "
+                     f"OR i.id IN (SELECT b.item_id FROM {S}.item_barcode b "
+                     f"WHERE b.barcode IN ({in_list('bc', barcode_candidates(raw_scan(f['q'])), p)})))")
+    if f.get("category"):
+        where.append("i.category = %(cat)s")
+        p["cat"] = f["category"]
+    if f.get("erp"):
+        where.append(f"i.id IN (SELECT r.item_id FROM {S}.erp_item_ref r WHERE r.erp_system_id = %(e)s)")
+        p["e"] = f["erp"]
+    if not f.get("all"):
+        where.append("i.is_active = %(t)s")
+        p["t"] = True
+    return c.all(f"""
+SELECT {TOP[c.dialect]} i.id, i.sku, i.name, i.category, i.uom, i.is_active, i.min_qty, i.purchase_price, i.currency,
+       (SELECT MIN(b.barcode) FROM {S}.item_barcode b WHERE b.item_id = i.id) AS barcode,
+       (SELECT MIN(e.code) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
+         WHERE r.item_id = i.id) AS erp_code,
+       CASE WHEN EXISTS (SELECT 1 FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
+                          WHERE r.item_id = i.id AND e.adapter = %(n)s) THEN 1 ELSE 0 END AS own
+  FROM {S}.item i {('WHERE ' + ' AND '.join(where)) if where else ''}
+ ORDER BY i.sku {LIMIT[c.dialect]}""", p)
+
+
+@router.get("/items")
+def items_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    q = request.query_params
+    f = dict(q=_text(q.get("q"), 100), category=_text(q.get("category"), 40), erp=_int(q.get("erp")),
+             all="1" if q.get("all") == "1" else None)
+    with request.app.state.db.connect() as c:
+        rows = _items(c, f)
+        systems = c.all(f"SELECT e.id, e.code, e.adapter FROM {S}.erp_system e ORDER BY e.id")
+        cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
+    return render(request, "items.html", me=me, rows=rows, f=f, systems=systems, cats=cats, cut=len(rows) == LIST_MAX,
+                  can_create=can(me, "save_item") and any(s.adapter == NO_ERP for s in systems),
+                  sheets=SHEETS)
+
+
+def _item_values(c, item_id):
+    """Artikel na úpravu: (hodnoty formulára, systém vlastného kmeňa) alebo (None, None), keď ho mení ERP."""
+    it = c.one(f"""
+SELECT i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.purchase_price, i.currency, i.weight_kg, i.volume_l,
+       i.tag_tracked, i.fragile, i.is_active, r.erp_system_id
+  FROM {S}.item i JOIN {S}.erp_item_ref r ON r.item_id = i.id JOIN {S}.erp_system e ON e.id = r.erp_system_id
+ WHERE i.id = %(i)s AND e.adapter = %(n)s""", {"i": item_id, "n": NO_ERP})
+    if it is None:
+        return None
+    bc = c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode", {"i": item_id})
+    num = lambda v: "" if v is None else format(Decimal(str(v)).normalize(), "f")   # noqa: E731
+    return {"item_id": str(it.id), "erp": str(it.erp_system_id), "sku": it.sku, "name": it.name, "uom": it.uom,
+            "category": it.category or "", "min_qty": num(it.min_qty), "purchase_price": num(it.purchase_price),
+            "currency": it.currency or "", "weight_kg": num(it.weight_kg), "volume_l": num(it.volume_l),
+            "barcodes": "\n".join(bc), "tag_tracked": "1" if it.tag_tracked else "",
+            "fragile": "1" if it.fragile else "", "is_active": "1" if it.is_active else ""}
+
+
+def _item_form(request, me, item_id=None, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        systems = own_systems(c)
+        if form is None:
+            form = {"uom": "ks", "currency": "EUR", "is_active": "1"}
+            if item_id is not None:
+                form = _item_values(c, item_id)
+                if form is None:
+                    return render(request, "notfound.html", 404, me=me,
+                                  what=f"Artikel {item_id} neexistuje alebo ho mení ERP (na webe je iba na čítanie).")
+        cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
+    return render(request, "item_form.html", status, me=me, item_id=item_id, form=form, systems=systems, cats=cats,
+                  uoms=UOMS, errors=errors or [], step=form.get("step") or str(uuid.uuid4()),
+                  allowed=can(me, "save_item"))
+
+
+def _number(v, what, errors):
+    v = (v or "").strip().replace(",", ".").replace("\u00a0", "").replace(" ", "")
+    if not v:
+        return None
+    try:
+        d = Decimal(v)
+        if d.is_finite():
+            return d
+    except InvalidOperation:
+        pass
+    errors.append(f"{what}: „{v}“ nie je číslo")
+    return None
+
+
+def _save(request, me, form, item_id):
+    errors = []
+    with request.app.state.db.connect() as c:
+        systems = {s.id: s for s in own_systems(c)}
+        if item_id is not None:
+            old = _item_values(c, item_id)
+            if old is None:
+                return None, ["Artikel mení ERP — na webe je iba na čítanie."]
+            erp = int(old["erp"])
+        else:
+            erp = _int(form.get("erp")) or (next(iter(systems)) if len(systems) == 1 else None)
+    if erp not in systems:
+        errors.append("Vyberte kmeň skladu bez ERP — artikle z ERP sa tu nezakladajú.")
+    min_qty = _number(form.get("min_qty"), "Minimum", errors)
+    price = _number(form.get("purchase_price"), "Nákupná cena", errors)
+    weight = _number(form.get("weight_kg"), "Hmotnosť", errors)
+    volume = _number(form.get("volume_l"), "Objem", errors)
+    currency = (form.get("currency") or "").strip().upper() or None
+    if errors:
+        return None, errors
+    barcodes = [b.strip() for b in (form.get("barcodes") or "").replace(",", "\n").splitlines() if b.strip()]
+    kw = dict(erp_system_id=erp, sku=(form.get("sku") or "").strip(), name=(form.get("name") or "").strip()[:200],
+              item_id=item_id, uom=(form.get("uom") or "ks").strip()[:10] or "ks", weight_kg=weight, volume_l=volume,
+              tag_tracked=form.get("tag_tracked") == "1", fragile=form.get("fragile") == "1",
+              is_active=item_id is None or form.get("is_active") == "1", barcodes=barcodes,
+              category=(form.get("category") or "").strip() or None, min_qty=min_qty,
+              purchase_price=price, currency=currency if price is not None else None)
+    result, err = do(request, me, "save_item", form.get("step"), **kw)
+    if err:
+        return None, [err]
+    skipped = result.get("skipped_barcodes")
+    return result["item_id"], ([f"Čiarové kódy sa neuložili (zlý tvar alebo patria inému kódu): {', '.join(skipped)}"]
+                               if skipped else [])
+
+
+@router.get("/items-new")
+def item_new_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _item_form(request, me)
+
+
+@router.get("/item/{item_id}/edit")
+def item_edit_page(request: Request, item_id: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _item_form(request, me, item_id)
+
+
+async def _item_submit(request, item_id):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_item_form, request, me, item_id, 400, [EXPIRED], form)
+    oid, errors = await run_in_threadpool(_save, request, me, form, item_id)
+    if oid is None:
+        return await run_in_threadpool(_item_form, request, me, item_id, 400, errors, form)
+    if errors:                     # uložené, ale niektoré čiarové kódy nie — ukáže sa, čo ostalo
+        return await run_in_threadpool(_item_form, request, me, oid, 200, errors)
+    return RedirectResponse(f"/web/item/{oid}?done={'item_saved' if item_id else 'item_created'}", status_code=303)
+
+
+@router.post("/items-new")
+async def item_new_submit(request: Request):
+    return await _item_submit(request, None)
+
+
+@router.post("/item/{item_id}/edit")
+async def item_edit_submit(request: Request, item_id: int):
+    return await _item_submit(request, item_id)
+
+
+# ------------------------------------------------------------------ lokácie
+
+def _locations(c, f):
+    p = {"w": f["warehouse"], "limit": LOC_MAX}
+    where = ["l.warehouse_id = %(w)s", "l.kind <> 'tag'"]
+    if f.get("zone"):
+        where.append("z.code = %(z)s")
+        p["z"] = f["zone"]
+    if f.get("q"):
+        where.append("l.code LIKE %(q)s ESCAPE '!'")             # začiatok kódu
+        p["q"] = scanned_code(f["q"]).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+    if not f.get("all"):
+        where.append("l.is_active = %(t)s")
+        p["t"] = True
+    return c.all(f"""
+SELECT {TOP[c.dialect]} l.id, l.code, l.kind, l.is_active, z.code AS zone_code, z.name AS zone_name,
+       (SELECT COUNT(*) FROM {S}.stock s WHERE s.qty > 0 AND (s.location_id = l.id OR s.location_id IN
+          (SELECT t.id FROM {S}.location t WHERE t.parent_id = l.id AND t.kind = 'tag'))) AS stock_rows
+  FROM {S}.location l LEFT JOIN {S}.zone z ON z.id = l.zone_id
+ WHERE {' AND '.join(where)}
+ ORDER BY l.code {LIMIT[c.dialect]}""", p)
+
+
+@router.get("/locations")
+def locations_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    q = request.query_params
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+        wh = _int(q.get("warehouse"))
+        wh = wh if any(w.id == wh for w in whs) else (whs[0].id if whs else None)
+        f = dict(warehouse=wh, zone=_text(q.get("zone"), 10), q=_text(q.get("q"), 20),
+                 all="1" if q.get("all") == "1" else None)
+        rows = _locations(c, f) if wh is not None else []
+        zones = c.all(f"SELECT code, name FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code", {"w": wh})
+    return render(request, "locations.html", me=me, rows=rows, f=f, whs=whs, zones=zones, cut=len(rows) == LOC_MAX,
+                  loc_kind=LOC_KIND, sheets=SHEETS, can_create=can(me, "create_locations"),
+                  done=request.query_params.get("done") == "created" and "Lokácie sú založené.")
+
+
+def _loc_form(request, me, status=200, errors=None, form=None, preview=None, created=None):
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+        zones = c.all(f"SELECT warehouse_id, code, name FROM {S}.zone ORDER BY warehouse_id, code")
+    form = form or {"mode": "template", "kind": "storage", "sections": "0", "shelves": "4"}
+    return render(request, "locations_new.html", status, me=me, whs=whs, zones=zones, form=form, errors=errors or [],
+                  kinds={k: LOC_KIND[k] for k in LOC_KINDS}, step=form.get("step") or str(uuid.uuid4()),
+                  allowed=can(me, "create_locations"), preview=preview, created=created, max_bulk=MAX_BULK,
+                  sheets=SHEETS)
+
+
+def _loc_args(form, whs):
+    errors = []
+    wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
+    if not any(w.id == wh for w in whs):
+        errors.append("Vyberte sklad.")
+    kw = dict(warehouse_id=wh, zone_code=(form.get("zone") or "").strip(), kind=form.get("kind") or "storage")
+    if form.get("mode") == "codes":
+        codes = _codes_text(form.get("codes"), MAX_BULK)
+        if not codes:
+            errors.append("Zadajte kódy lokácií, jeden na riadok.")
+        kw["codes"] = codes
+    else:
+        racks = [x for x in (form.get("racks") or "").replace(",", " ").replace(";", " ").split() if x]
+        if not racks:
+            errors.append("Zadajte označenia regálov (napr. A B C alebo 01 02 03).")
+        t = {"racks": racks[:101]}
+        for key, label in (("sections", "Sekcie"), ("shelves", "Police")):
+            v = _int((form.get(key) or "").strip())
+            if v is None:
+                errors.append(f"{label}: zadajte celé číslo.")
+            t[key] = v
+        if (form.get("pattern") or "").strip():
+            t["pattern"] = form["pattern"].strip()
+        kw["template"] = t
+    return kw, errors
+
+
+def _locations_submit(request, me, form):
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+    kw, errors = _loc_args(form, whs)
+    if errors:
+        return _loc_form(request, me, 400, errors, form)
+    if form.get("action") == "preview":     # vlastné ID kroku: náhľad nesmie zabrať ID kroku založenia
+        result, err = do(request, me, "create_locations", str(uuid.uuid4()), preview=True, **kw)
+        if err:
+            return _loc_form(request, me, 400, [err], form)
+        return _loc_form(request, me, 200, None, form, preview=result)
+    result, err = do(request, me, "create_locations", form.get("step"), **kw)
+    if err:
+        return _loc_form(request, me, 409, [err], form)
+    return _loc_form(request, me, 200, None, form, created=result)
+
+
+@router.get("/locations-new")
+def locations_new_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _loc_form(request, me)
+
+
+@router.post("/locations-new")
+async def locations_new_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_loc_form, request, me, 400, [EXPIRED], form)
+    return await run_in_threadpool(_locations_submit, request, me, form)
+
+
+# ------------------------------------------------------------------ štítky
+
+def _labels_form(request, me, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+    form = form or {"kind": request.query_params.get("kind") or "tags", "sheet": "a4_3x8", "count": "24"}
+    return render(request, "labels.html", status, me=me, whs=whs, form=form, errors=errors or [], kinds=LABEL_KINDS,
+                  sheets=SHEETS, step=form.get("step") or str(uuid.uuid4()), max_labels=MAX_LABELS,
+                  can_new=can(me, "print_tags"))
+
+
+@router.get("/labels")
+def labels_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _labels_form(request, me)
+
+
+def _labels_pdf(request, me, form):
+    """(PDF, None) alebo (None, chyby)."""
+    kind = form.get("kind")
+    sheet = SHEETS.get(form.get("sheet")) or SHEETS["a4_3x8"]
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+        wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
+        try:
+            if kind == "new_tags":
+                n = _int((form.get("count") or "").strip())
+                if n is None or not 1 <= n <= MAX_LABELS:
+                    return None, [f"Počet nových nálepiek je 1 až {MAX_LABELS}."]
+                if not any(w.id == wh for w in whs):
+                    return None, ["Vyberte sklad."]
+                result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
+                if err:
+                    return None, [err]
+                items = LB.tag_labels(c, result["codes"])
+            elif kind == "locations":
+                if not any(w.id == wh for w in whs):
+                    return None, ["Vyberte sklad."]
+                codes = _codes_text(form.get("codes"))
+                prefix = _text(form.get("prefix"), 20)
+                items = LB.location_labels(c, wh, codes or None, prefix)
+            elif kind in ("tags", "items"):
+                codes = _codes_text(form.get("codes"))
+                if len(codes) > MAX_LABELS:
+                    return None, [f"Najviac {MAX_LABELS} štítkov naraz."]
+                if kind == "tags":
+                    items = LB.tag_labels(c, codes)
+                else:
+                    ids = [i for i in (_int(x) for x in form.get("item_id", [])) if i is not None]
+                    if codes:
+                        p = {}
+                        found = {r.sku.upper(): r.id for r in c.all(
+                            f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)})", p)}
+                        missing = [x for x in codes if x not in found]
+                        if missing:
+                            return None, [f"Artikle s týmto SKU neexistujú: {', '.join(missing[:20])}"]
+                        ids += [found[x] for x in codes]
+                    items = LB.item_labels(c, ids)
+            else:
+                return None, ["Vyberte, čo tlačiť."]
+        except DomainError as e:
+            return None, [str(e)]
+    try:
+        pdf = render_pdf(items, cols=sheet[2], rows=sheet[3], page=sheet[1], margin=sheet[4],
+                         border=form.get("border") == "1")
+    except ValueError as e:
+        return None, [str(e)]
+    return pdf, None
+
+
+@router.post("/labels")
+async def labels_submit(request: Request):
+    me, form = await posted(request, multi=("item_id", "codes"))
+    if me is None:
+        return to_login(request)
+    form["codes"] = "\n".join(form.get("codes", []))     # zaškrtnuté lokácie aj pole s kódmi
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_labels_form, request, me, 400, [EXPIRED], form)
+    pdf, errors = await run_in_threadpool(_labels_pdf, request, me, form)
+    if errors:
+        return await run_in_threadpool(_labels_form, request, me, 400, errors, form)
+    kind = form.get("kind") if form.get("kind") in LABEL_KINDS else "labels"
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="stitky-{kind}.pdf"', "Cache-Control": "no-store"})

@@ -22,9 +22,10 @@ from pydantic.fields import FieldInfo
 
 from ..api import reads as RD
 from ..api import reports as RP
+from ..api.commands import ROLES
 from ..api.errors import ApiError
 from ..api.reads import LIMIT, TOP
-from ..core import S, barcode_candidates, in_list, raw_scan, scanned_code
+from ..core import NO_ERP, S, barcode_candidates, in_list, raw_scan, scanned_code
 from . import current_user, env, render, router, to_login
 
 PAGE = 1000            # riadkov na obrazovke
@@ -365,11 +366,16 @@ def item_page(request: Request, item_id: int):
     with request.app.state.db.connect() as c:
         it = c.one(f"SELECT category, min_qty, purchase_price, currency FROM {S}.item WHERE id = %(i)s",
                    {"i": item_id})
+        own = c.scalar(f"SELECT COUNT(*) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
+                       "WHERE r.item_id = %(i)s AND e.adapter = %(n)s", {"i": item_id, "n": NO_ERP})
         whs = warehouses(c)
         tz = zone_of(whs, None)
         recent, more = moves(c, {"item_id": item_id}, tz, 50)
     return page(request, "item.html", me, item=summary, extra=it, stock=_stock_rows(request, item_id=item_id),
-                whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz)
+                whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz,
+                editable=bool(own) and bool(request.state.who.roles & set(ROLES["save_item"])),
+                done={"item_created": "Artikel je založený.", "item_saved": "Artikel je uložený."}.get(
+                    request.query_params.get("done")))
 
 
 @router.get("/location/{location_id}")

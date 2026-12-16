@@ -1,0 +1,188 @@
+"""Kmeň na webe (W6): artikle skladu bez ERP (založenie, úprava, vyradenie), artikle z ERP iba na čítanie, lokácie
+(náhľad, rozloženie regálov, zoznam kódov, všetko alebo nič), tlač štítkov do PDF a oprávnenia."""
+import re
+
+import pytest
+
+from stowmesh.api.auth import set_pin
+from stowmesh.domain import _insert
+from tests.test_web import Web
+
+S = "stowmesh"
+
+
+@pytest.fixture(scope="module")
+def wm(world):
+    w = world
+    with w.db.begin() as c:
+        own = _insert(c, "owner", dict(code="DIELNA", name="Dielňa"))
+        w.local = _insert(c, "erp_system", dict(code="VLASTNY", adapter="none", owner_id=own))
+        w.lok = _insert(c, "app_user", dict(login="web_lok", display_name="Lokácie Web"))
+        w.vedko = _insert(c, "app_user", dict(login="web_vedko", display_name="Vedúci Web"))
+        for user, role in ((w.lok, "office"), (w.lok, "locations"), (w.vedko, "supervisor")):
+            _insert(c, "user_role", dict(user_id=user, role=role), returning=False)
+    set_pin(w.db, "web_lok", "112244")
+    set_pin(w.db, "web_vedko", "112233")
+    w.web = Web(w)
+    w.c = w.web.client()
+    assert w.web.login(w.c, "web_kancel", "246810").status_code == 303
+    return w
+
+
+def csrf(c):
+    return c.cookies.get("sm_csrf")
+
+
+def step_of(html):
+    return re.search(r'name="step" value="([0-9a-f-]{36})"', html).group(1)
+
+
+def logged(w, login, pin):
+    c = w.web.client()
+    assert w.web.login(c, login, pin).status_code == 303
+    return c
+
+
+def item_row(w, sku):
+    with w.db.connect() as c:
+        return c.one(f"SELECT id, sku, name, category, min_qty, purchase_price, currency, is_active FROM {S}.item "
+                     "WHERE sku = %(s)s", {"s": sku})
+
+
+def test_create_item_once(wm):
+    assert "Nový artikel" in wm.c.get("/web/items").text
+    page = wm.c.get("/web/items-new")
+    form = {"csrf": csrf(wm.c), "step": step_of(page.text), "sku": "LANO-12", "name": "Lano 12 mm", "uom": "m",
+            "category": "Spojovací", "min_qty": "50", "purchase_price": "1,25", "currency": "eur",
+            "barcodes": "8590000000017"}
+    r = wm.c.post("/web/items-new", data=form)
+    it = item_row(wm, "LANO-12")
+    assert r.status_code == 303 and r.headers["location"] == f"/web/item/{it.id}?done=item_created"
+    assert (it.category, float(it.min_qty), float(it.purchase_price), it.currency) == ("Spojovací", 50, 1.25, "EUR")
+    r = wm.c.post("/web/items-new", data=form)                        # druhé odoslanie: nič nové
+    assert r.headers["location"].startswith(f"/web/item/{it.id}")
+    form["step"] = step_of(wm.c.get("/web/items-new").text)          # nový formulár s tým istým SKU
+    r = wm.c.post("/web/items-new", data=form)
+    assert r.status_code == 400 and "už existuje" in r.text
+    detail = wm.c.get(f"/web/item/{it.id}?done=item_created").text
+    assert "Artikel je založený." in detail and f"/web/item/{it.id}/edit" in detail
+    page = wm.c.get("/web/items?q=8590000000017")                     # hľadanie aj podľa čiarového kódu
+    assert "LANO-12" in page.text and "X-100" not in page.text
+    wm.lano = it.id
+
+
+def test_edit_and_retire_item(wm):
+    page = wm.c.get(f"/web/item/{wm.lano}/edit")
+    assert 'value="LANO-12"' in page.text and "8590000000017" in page.text
+    form = {"csrf": csrf(wm.c), "step": step_of(page.text), "sku": "LANO-12", "name": "Lano 12 mm modré", "uom": "m",
+            "min_qty": "x", "barcodes": "8590000000017", "is_active": "1"}
+    r = wm.c.post(f"/web/item/{wm.lano}/edit", data=form)
+    assert r.status_code == 400 and "nie je číslo" in r.text
+    form |= {"min_qty": "", "purchase_price": "", "is_active": ""}
+    r = wm.c.post(f"/web/item/{wm.lano}/edit", data=form)
+    assert r.headers["location"] == f"/web/item/{wm.lano}?done=item_saved"
+    it = item_row(wm, "LANO-12")
+    assert (it.name, it.min_qty, it.purchase_price, it.is_active) == ("Lano 12 mm modré", None, None, False)
+    assert "LANO-12" not in wm.c.get("/web/items").text                  # vyradený len s „aj vyradené“
+    assert "LANO-12" in wm.c.get("/web/items?all=1").text
+
+
+def test_erp_item_read_only(wm):
+    page = wm.c.get("/web/items")
+    assert "X-100" in page.text and f"/web/item/{wm.x}/edit" not in page.text
+    assert f"/web/item/{wm.x}/edit" not in wm.c.get(f"/web/item/{wm.x}").text
+    assert wm.c.get(f"/web/item/{wm.x}/edit").status_code == 404
+    r = wm.c.post(f"/web/item/{wm.x}/edit", data={"csrf": csrf(wm.c), "step": step_of(wm.c.get("/web/items-new").text),
+                                                  "sku": "X-100", "name": "Zmena"})
+    assert r.status_code == 400 and "mení ERP" in r.text and item_row(wm, "X-100").name == "Filter X"
+
+
+def test_supervisor_cannot_save_item(wm):
+    c = logged(wm, "web_vedko", "112233")
+    assert "Nový artikel" not in c.get("/web/items").text
+    assert "Artikle zakladá a mení kancelária" in c.get("/web/items-new").text
+
+
+def test_locations_preview_then_create(wm):
+    c = logged(wm, "web_lok", "112244")
+    page = c.get("/web/locations-new")
+    form = {"csrf": csrf(c), "step": step_of(page.text), "zone": "B", "kind": "storage", "mode": "template",
+            "racks": "B C", "sections": "2", "shelves": "3", "action": "preview"}
+    r = c.post("/web/locations-new", data=form)
+    assert r.status_code == 200 and "12 lokácií v zóne B" in r.text and "B-01-1" in r.text and "C-02-3" in r.text
+
+    def count():
+        with wm.db.connect() as conn:
+            return conn.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE code LIKE 'B-%' OR code LIKE 'C-%'")
+    assert count() == 0                                               # náhľad nič nezaložil
+    r = c.post("/web/locations-new", data=form | {"action": "create"})
+    assert r.status_code == 200 and "Založených 12 lokácií" in r.text and count() == 12
+    r = c.post("/web/locations-new", data=form | {"action": "create"})   # druhé odoslanie: ten istý výsledok
+    assert r.status_code == 200 and count() == 12
+    page = c.get("/web/locations?zone=B")
+    assert "B-02-3" in page.text and "A-01" not in page.text
+    assert "B-01-1" in c.get("/web/locations?q=b-01").text
+
+
+def test_locations_all_or_nothing(wm):
+    c = logged(wm, "web_lok", "112244")
+    form = {"csrf": csrf(c), "step": step_of(c.get("/web/locations-new").text), "zone": "A", "mode": "codes",
+            "codes": "NOVA-1\nA-01", "action": "create"}
+    r = c.post("/web/locations-new", data=form)
+    assert r.status_code == 409 and "už existuje" in r.text
+    with wm.db.connect() as conn:
+        assert not conn.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE code = 'NOVA-1'")
+
+
+def test_office_cannot_create_locations(wm):
+    assert "Nové lokácie" not in wm.c.get("/web/locations").text
+    assert "Lokácie zakladá" in wm.c.get("/web/locations-new").text
+    r = wm.c.post("/web/locations-new", data={"csrf": csrf(wm.c), "step": step_of(wm.c.get("/web/items-new").text),
+                                              "zone": "Z", "mode": "codes", "codes": "Z-1", "action": "create"})
+    assert r.status_code == 409 and "Lokácie zakladá" in r.text
+    with wm.db.connect() as conn:
+        assert not conn.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE code = 'Z-1'")
+
+
+def is_pdf(r):
+    return r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:5] == b"%PDF-"
+
+
+def test_labels(wm):
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh),
+                                       "codes": ["A-01", "A-02"], "sheet": "a4_3x8"})
+    assert is_pdf(r)
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)], "codes": "lano-12",
+                                       "sheet": "roll_62x40", "border": "1"})
+    assert is_pdf(r)
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})
+    assert r.status_code == 400 and "NIC-TAKE" in r.text
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh), "codes": "ZZ-9"})
+    assert r.status_code == 400 and "ZZ-9" in r.text
+    r = wm.c.post("/web/labels", data={"kind": "locations", "warehouse": str(wm.wh), "codes": "A-01"})
+    assert r.status_code == 400 and "Formulár vypršal" in r.text
+
+
+def test_new_tags_once_per_form(wm):
+    assert "Nálepky — nové čísla" not in wm.c.get("/web/labels").text            # kancelária nálepky nepridelí
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "step": step_of(wm.c.get("/web/labels").text),
+                                       "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)})
+    assert r.status_code == 400 and "oprávnenie" in r.text
+    c = logged(wm, "web_vedko", "112233")
+    page = c.get("/web/labels")
+    assert "Nálepky — nové čísla" in page.text
+    form = {"csrf": csrf(c), "step": step_of(page.text), "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)}
+
+    def printed():
+        with wm.db.connect() as conn:
+            return conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
+    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3
+    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3    # to isté odoslanie = tie isté čísla
+
+
+def test_pages_need_login(wm):
+    c = wm.web.client()
+    for path in ("/web/items", "/web/items-new", f"/web/item/{wm.x}/edit", "/web/locations", "/web/locations-new",
+                 "/web/labels"):
+        assert c.get(path).status_code == 303, path
+    assert c.post("/web/labels", data={}).status_code == 303

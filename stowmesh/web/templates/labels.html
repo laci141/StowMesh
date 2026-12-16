@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Štítky · {{ app_name }}{% endblock %}
+{% block crumb %}Štítky{% endblock %}
+{% block content %}
+{{ ui.header('Tlač štítkov', 'PDF na tlačiareň: hárok samolepiek A4 alebo tlačiareň štítkov s rolkou.') }}
+{{ ui.errors(errors) }}
+
+<form method="post" target="_blank" class="card flex flex-col gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field('Čo tlačiť') %}
+        <select name="kind" class="input">
+            {% for k, label in kinds.items() %}
+            {% if k != 'new_tags' or can_new %}<option value="{{ k }}" {% if form.kind == k %}selected{% endif %}>{{ label }}</option>{% endif %}
+            {% endfor %}
+        </select>
+        {% endcall %}
+        {% if whs|length > 1 %}
+        {% call ui.field('Sklad (nové nálepky, lokácie)') %}
+        <select name="warehouse" class="input">
+            {% for w in whs %}<option value="{{ w.id }}" {% if form.warehouse == w.id|string %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% endif %}
+        {% call ui.field('Hárok') %}
+        <select name="sheet" class="input">
+            {% for k, s in sheets.items() %}<option value="{{ k }}" {% if form.sheet == k %}selected{% endif %}>{{ s[0] }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1" {% if form.border == '1' %}checked{% endif %}> rámik (skúšobná tlač)</label>
+    </div>
+    {% if can_new %}
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field('Nové nálepky — počet') %}<input name="count" value="{{ form.count or '' }}" inputmode="numeric" class="input">{% endcall %}
+        <span class="text-sm text-text-mute">Systém pridelí nové čísla TG… Opätovné odoslanie tohto formulára vytlačí tie isté čísla — ďalšie nové čísla až po obnovení stránky.</span>
+    </div>
+    {% endif %}
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field('Lokácie — kód začína (bez kódov = všetky)') %}<input name="prefix" value="{{ form.prefix or '' }}" maxlength="20" class="input font-mono">{% endcall %}
+    </div>
+    <label class="flex flex-col gap-1">
+        <span class="eyebrow">Kódy — nálepky (TG…), SKU artiklov alebo kódy lokácií, jeden na riadok</span>
+        <textarea name="codes" rows="6" class="input font-mono" style="height:auto;padding-top:.5rem">{{ form.codes or '' }}</textarea>
+        <span class="text-xs text-text-mute">Naraz najviac {{ max_labels }} štítkov.</span>
+    </label>
+    <div class="flex flex-wrap items-center gap-3">
+        <div class="flex-1"></div>
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('printer', 'w-4 h-4') }}Vytvoriť PDF</button>
+    </div>
+</form>
+{% endblock %}

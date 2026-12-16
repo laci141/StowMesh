@@ -1,0 +1,59 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% set title = ('Artikel ' ~ form.sku) if item_id else 'Nový artikel' %}
+{% block title %}{{ title }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ title }}{% endblock %}
+{% block content %}
+{{ ui.header(title, 'Artikel skladu bez ERP — kód artikla je SKU.', None, ('/web/item/' ~ item_id, 'Detail') if item_id else ('/web/items', 'Artikle')) }}
+
+{% if not allowed %}
+    {{ ui.empty('Artikle zakladá a mení kancelária.') }}
+{% elif not systems %}
+    {{ ui.empty('Artikle prichádzajú z ERP — na webe sú iba na čítanie.') }}
+{% else %}
+{{ ui.errors(errors) }}
+<form method="post" class="card flex flex-col gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    <div class="flex flex-wrap items-end gap-3">
+        {% if systems|length > 1 and not item_id %}
+        {% call ui.field('Kmeň') %}
+        <select name="erp" class="input" required>
+            {% for s in systems %}<option value="{{ s.id }}" {% if form.erp == s.id|string %}selected{% endif %}>{{ s.code }}</option>{% endfor %}
+        </select>
+        {% endcall %}
+        {% endif %}
+        {% call ui.field('SKU (kód artikla)') %}<input name="sku" value="{{ form.sku or '' }}" maxlength="40" required class="input font-mono">{% endcall %}
+        {% call ui.field('Názov') %}<input name="name" value="{{ form.name or '' }}" maxlength="200" required class="input">{% endcall %}
+        {% call ui.field('Jednotka') %}
+        <input name="uom" value="{{ form.uom or 'ks' }}" maxlength="10" list="uoms" class="input">
+        <datalist id="uoms">{% for u in uoms %}<option value="{{ u }}">{% endfor %}</datalist>
+        {% endcall %}
+        {% call ui.field('Kategória') %}
+        <input name="category" value="{{ form.category or '' }}" maxlength="40" list="cats" class="input">
+        <datalist id="cats">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist>
+        {% endcall %}
+    </div>
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field('Minimum na sklade') %}<input name="min_qty" value="{{ form.min_qty or '' }}" inputmode="decimal" class="input">{% endcall %}
+        {% call ui.field('Nákupná cena') %}<input name="purchase_price" value="{{ form.purchase_price or '' }}" inputmode="decimal" class="input">{% endcall %}
+        {% call ui.field('Mena') %}<input name="currency" value="{{ form.currency or '' }}" maxlength="3" class="input">{% endcall %}
+        {% call ui.field('Hmotnosť (kg)') %}<input name="weight_kg" value="{{ form.weight_kg or '' }}" inputmode="decimal" class="input">{% endcall %}
+        {% call ui.field('Objem (l)') %}<input name="volume_l" value="{{ form.volume_l or '' }}" inputmode="decimal" class="input">{% endcall %}
+    </div>
+    <label class="flex flex-col gap-1">
+        <span class="eyebrow">Čiarové kódy — jeden na riadok</span>
+        <textarea name="barcodes" rows="3" class="input font-mono" style="height:auto;padding-top:.5rem">{{ form.barcodes or '' }}</textarea>
+        <span class="text-xs text-text-mute">Uložený zoznam nahradí všetky kódy artikla, aj kódy naučené čítačkou.</span>
+    </label>
+    <div class="flex flex-wrap items-center gap-4">
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="tag_tracked" value="1" {% if form.tag_tracked == '1' %}checked{% endif %}> sleduje sa po kusoch (nálepky)</label>
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="fragile" value="1" {% if form.fragile == '1' %}checked{% endif %}> krehký</label>
+        {% if item_id %}
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if form.is_active == '1' %}checked{% endif %}> aktívny (nevyradený)</label>
+        {% endif %}
+        <div class="flex-1"></div>
+        <button type="submit" class="btn btn-md btn-primary">{{ 'Uložiť' if item_id else 'Založiť artikel' }}</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
