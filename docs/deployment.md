@@ -185,6 +185,13 @@ The Android app is in [`app/`](../app/README.md): build, signing key, installati
 the built-in scanner by itself), connecting with the QR code, login with name and PIN. APKs are installed directly or
 through device management; no app store is needed.
 
+**Updates from inside the app.** Set `STOWMESH_APP_DIR` to a directory with `app.apk` and `app.json`
+(`{"version": "0.1.0+10", "sha256": "<sha256 of app.apk>"}`). A connected app with an older version then shows an
+*Update* band on the login and home screens; one tap downloads the APK from the server (`GET /v1/app/apk`, device
+token is enough), checks its SHA-256 and opens the Android installer, which asks the person to confirm. The first
+time, Android asks to allow installing apps from Stowmesh. To release: upload `app.apk` first, then write `app.json`;
+until the SHA-256 matches, the server offers nothing. The new APK must be signed with the same key.
+
 ## 6. Demo
 
 `tools/demo.py setup` creates a small demo warehouse in a local database (12 locations, 12 items, orders, receipts,
