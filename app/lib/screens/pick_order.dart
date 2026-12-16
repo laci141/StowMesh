@@ -872,17 +872,60 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ]);
     }
     final itemNow = _stage == PickStage.item;
+    final qtyText = Text.rich(TextSpan(children: [
+      TextSpan(text: row.qty, style: context.stowText.countHero),
+      TextSpan(text: ' ${row.uom}', style: context.stowText.countUnit),
+    ]), key: const Key('pick.qty_to_pick'));
+    if (itemNow) {
+      // The item is what gets scanned now: its code and its whole name are the big things,
+      // across the full width; the quantity (the next step) sits small below.
+      return TaskCard(children: [
+        placeLine,
+        SizedBox(height: small ? 4 : 10),
+        ScanFocus(
+          active: true,
+          color: c.article,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            FieldLabel(t('pick.l.item'), color: c.articleText),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(row.sku,
+                  key: const Key('pick.sku'),
+                  style: monoStyle(context, small ? 30 : 38, c.articleText).copyWith(fontWeight: FontWeight.w800)),
+            ),
+            SizedBox(height: small ? 2 : 6),
+            Text(row.itemName,
+                key: const Key('pick.item_name'),
+                maxLines: small ? 4 : 6,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900)),
+            SizedBox(height: small ? 4 : 10),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              FieldLabel(t('pick.l.qty')),
+              const SizedBox(width: 10),
+              Text.rich(TextSpan(children: [
+                TextSpan(text: row.qty, style: TextStyle(fontSize: small ? 24 : 30, fontWeight: FontWeight.w900)),
+                TextSpan(text: ' ${row.uom}', style: TextStyle(fontSize: small ? 16 : 19, fontWeight: FontWeight.w700)),
+              ]), key: const Key('pick.qty_to_pick')),
+            ]),
+          ]),
+        ),
+        if (!small) ...[
+          const SizedBox(height: 14),
+          steps,
+        ],
+        ...left,
+      ]);
+    }
     final itemText = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(row.itemName,
           key: const Key('pick.item_name'),
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: (itemNow ? 30 : 21) * (small ? 0.8 : 1),
-              height: 1.15,
-              fontWeight: itemNow ? FontWeight.w900 : FontWeight.w700)),
+          style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700)),
       const SizedBox(height: 2),
-      Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, (itemNow ? 20 : 17) * (small ? 0.85 : 1), c.articleText)),
+      Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, 17 * (small ? 0.85 : 1), c.articleText)),
     ]);
     return TaskCard(children: [
       if (placeDone)
@@ -898,19 +941,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         ),
       SizedBox(height: small ? 4 : 10),
       ScanFocus(
-        active: itemNow,
+        active: false,
         color: c.article,
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FieldLabel(t('pick.l.item'), color: itemNow ? c.articleText : null),
+            FieldLabel(t('pick.l.item')),
             itemText,
           ])),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             FieldLabel(t('pick.l.qty')),
-            Text.rich(TextSpan(children: [
-              TextSpan(text: row.qty, style: context.stowText.countHero),
-              TextSpan(text: ' ${row.uom}', style: context.stowText.countUnit),
-            ]), key: const Key('pick.qty_to_pick')),
+            qtyText,
           ]),
         ]),
       ),
