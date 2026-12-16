@@ -58,6 +58,15 @@ def test_long_name_wraps_and_shortens():
     assert t[2].endswith("\\%03o" % (128 + glyphs.index("ellipsis")))    # zvyšok skrátený výpustkou
 
 
+def test_roll_label_one_per_page():
+    """Tlačiareň s rolkou (Brother QL, 62 mm): strana = jeden štítok, tlačiareň za každou stranou reže."""
+    pdf = render([Label("C4", [Line("C4", 20, True)]), Label("SPOJ1", [Line("SPOJ1", 20, True)])],
+                 cols=1, rows=1, page=(62, 40), margin=(2, 1.5))
+    streams, _ = parse(pdf)
+    assert len(streams) == 2 and texts(streams[1]) == ["SPOJ1"]
+    assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (b"175.75", b"113.39")
+
+
 def test_layout_limits():
     for kw in ({"cols": 0}, {"rows": 41}, {"cols": 20, "margin": (100, 5)}):
         with pytest.raises(ValueError):
@@ -114,6 +123,11 @@ def test_item_and_location_labels(lab):
     assert post(w, kind="locations", warehouse_id=w.wh, codes=["A-03", "Z-99"]).status_code == 404
     assert post(w, kind="locations").json()["error"] == "warehouse_required"
     assert post(w, kind="locations", warehouse_id=w.wh, margin_mm=[100, 5], cols=20).status_code == 422
+    r = post(w, kind="locations", warehouse_id=w.wh, prefix="a-0", page_mm=[62, 40], cols=1, rows=1,
+             margin_mm=[2, 1.5])
+    assert r.status_code == 200, r.text
+    assert len(parse(r.content)[0]) == 3 and b"/MediaBox [0 0 175.75 113.39]" in r.content
+    assert post(w, kind="locations", warehouse_id=w.wh, page_mm=[5, 40]).status_code == 422
 
 
 def test_labels_need_login(lab):
