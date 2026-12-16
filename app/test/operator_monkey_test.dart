@@ -38,6 +38,7 @@ const _regressionSeeds = <int>[
   63432, // 12.12.2026 (Zebra): a "later" written after the app gave up (16 s) was blamed on the next Enter
   896103, // 12.12.2026: "+" right after a refused pick hid the red refusal
   209409, // 16.12.2026: "Later" right after a refused pick hid the red refusal
+  32876, // 16.12.2026: the simulator took the second tap of a double tap, sent after the answer, as a press while busy
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -271,11 +272,14 @@ class _Run {
     await tester.pump(const Duration(milliseconds: 600)); // the person only waits
     if (busy && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(4); i > 0; i--) {
-      final wasBusy = busy;
+      final wasBusy = busy, sent = server.calls.length;
       await press(rnd.nextInt(5));
       await tester.pump();
       await tester.pump();
-      if (wasBusy && busy && !has('work.wait')) violation = 'pressed while busy, no sign of waiting';
+      // the answer may come between the two taps of a double tap: the second one is a new step, not a press while
+      // busy (seed 32876), as in sim_operator
+      final fresh = server.calls.length > sent;
+      if (wasBusy && busy && !fresh && !has('work.wait')) violation = 'pressed while busy, no sign of waiting';
       await tester.pump(Duration(milliseconds: 100 + rnd.nextInt(400)));
     }
     await settle();
