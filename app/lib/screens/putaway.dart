@@ -160,7 +160,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       return ok();
     }
     final loc = await _location(upper);
-    if (loc == null || loc['kind'] == 'tag') return fail(t('put.unknown_code', {'code': code}));
+    if (loc == null) return fail(t('put.unknown_code', {'code': code}));
+    if (loc['kind'] == 'tag') return _scanTag(upper, manual); // a code taken over from another system (Z72)
     final rows = await _stock({'location_code': upper});
     if (rows.isEmpty) return fail(t('put.place_empty', {'place': upper}));
     _clearRow();
@@ -175,6 +176,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
     final ids = await _itemIds(code);
     final row = _placeRows.where((r) => ids.contains(r.itemId)).firstOrNull;
+    if (row == null && ids.isEmpty && (await _location(upper))?['kind'] == 'tag') return _scanTag(upper, manual);
     if (row == null) return fail(t('put.not_here', {'code': code, 'place': _place}));
     _select(row, manual: manual);
     ok();

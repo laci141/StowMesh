@@ -1,0 +1,157 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+
+import 'fake_server.dart';
+import 'putaway_test.dart' show message, prompt, scan;
+
+/// Logged-in app on the screen storing tags on a place.
+Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester) async {
+  final server = FakeServer();
+  server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
+  server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
+  final session = newSession(server);
+  final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
+  await session.start();
+  await session.connect('http://10.0.0.5:8080', deviceToken);
+  await session.login('jano', '1234');
+  await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('menu.tag_store')));
+  await tester.pumpAndSettle();
+  return (server, scanner);
+}
+
+void main() {
+  testWidgets('place once, then a series of taken-over tags; each scan moves the whole tag', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    expect(prompt(tester), 'Naskenuj miesto, kam nálepky ukladáš');
+
+    await scan(tester, hub, '1127D1LD');                                  // a tag before the place
+    expect(message(tester), 'Nálepka 1127D1LD: najprv naskenuj miesto');
+    expect(server.sent('tag_move'), isEmpty);
+
+    await scan(tester, hub, 'b-05-01');
+    expect(find.byKey(const Key('ts.place')), findsOneWidget);
+    expect(prompt(tester), 'Naskenuj nálepky na mieste B-05-01 (iné miesto = naskenuj ho)');
+
+    await scan(tester, hub, '1127d1ld');                                  // the reader may send lower case
+    await scan(tester, hub, '1127D1LE');
+    final steps = server.sent('tag_move').toList();
+    expect(steps, hasLength(2));
+    expect(steps[0], containsPair('tag_code', '1127D1LD'));
+    expect(steps[0], containsPair('to_location_id', 102));
+    expect(steps[1], containsPair('tag_code', '1127D1LE'));
+    expect(steps.map((s) => s['step_id']).toSet(), hasLength(2));
+    expect(message(tester), '1127D1LE (FIL-200) uložená na B-05-01');
+    expect(find.text('Uložené na B-05-01: 2'), findsOneWidget);
+    expect(find.byKey(const Key('ts.tag.1127D1LD')), findsOneWidget);
+    expect(server.stock.where((s) => s['place_code'] == 'B-05-01'), hasLength(3));
+
+    await scan(tester, hub, '1127D1LD');                                  // scanned again: already here, no step
+    expect(message(tester), '1127D1LD (BRZ-100) už leží na B-05-01');
+    expect(server.sent('tag_move'), hasLength(2));
+    expect(find.text('Uložené na B-05-01: 2'), findsOneWidget);
+
+    await scan(tester, hub, 'A-01-02');                                   // another place: the series goes on there
+    expect(find.text('Uložené na A-01-02: 0'), findsOneWidget);
+    await scan(tester, hub, '1127D1LD');                                  // put on the wrong shelf before: moved again
+    expect(server.sent('tag_move').last, containsPair('to_location_id', 101));
+    expect(message(tester), '1127D1LD (BRZ-100) uložená na A-01-02');
+
+    await scan(tester, hub, 'XYZ-1');
+    expect(message(tester), 'XYZ-1 nie je miesto ani nálepka');
+  });
+
+  testWidgets('lost answer: retry sends the same step, the tag is listed once', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    await scan(tester, hub, 'B-05-01');
+    server.loseNextAnswer = true;
+    await scan(tester, hub, '1127D1LD');
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    await scan(tester, hub, '1127D1LE');                                  // scans wait for the answer
+    expect(server.sent('tag_move'), hasLength(1));
+
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    final steps = server.sent('tag_move').toList();
+    expect(steps, hasLength(2));
+    expect(steps[0]['step_id'], steps[1]['step_id']);
+    expect(find.text('Uložené na B-05-01: 1'), findsOneWidget);
+    expect(message(tester), '1127D1LD (BRZ-100) uložená na B-05-01');
+  });
+
+  for (final seed in [1, 16122026, 883029]) {
+    testWidgets('monkey $seed: places, tags, junk and lost answers in any order; every tag ends where scanned last',
+        (tester) async {
+      final (server, hub) = await openTagStore(tester);
+      final rnd = Random(seed);
+      const places = ['A-01-02', 'B-05-01', 'NEZARADENE'];
+      const tags = ['1127D1LD', '1127D1LE', 'TG0000000034'];
+      String? place;
+      final where = <String, String>{}; // tag -> place it was last stored on (the model)
+      for (var i = 0; i < 120; i++) {
+        final roll = rnd.nextInt(10);
+        if (roll < 3) {
+          place = places[rnd.nextInt(places.length)];
+          await scan(tester, hub, rnd.nextBool() ? place : place.toLowerCase());
+        } else if (roll < 8) {
+          final tag = tags[rnd.nextInt(tags.length)];
+          final lose = rnd.nextInt(5) == 0;
+          if (lose) server.loseNextAnswer = true;
+          await scan(tester, hub, tag);
+          server.loseNextAnswer = false;                                  // no step went (no place, already there)
+          if (find.byKey(const Key('work.retry')).evaluate().isNotEmpty) {
+            await scan(tester, hub, tags[rnd.nextInt(tags.length)]);    // impatient: ignored while waiting
+            await tester.tap(find.byKey(const Key('work.retry')));
+            await tester.pumpAndSettle();
+          }
+          if (place != null) where[tag] = place;
+        } else {
+          await scan(tester, hub, rnd.nextBool() ? 'XYZ-${rnd.nextInt(99)}' : 'https://example.com/x');
+        }
+        expect(find.byKey(const Key('work.retry')), findsNothing, reason: 'step $i');
+        for (final e in where.entries) {
+          final at = server.tagParents[e.key] ?? FakeServer.locations[e.key]!['parent_id'];
+          expect(FakeServer.locations.entries.firstWhere((l) => l.value['location_id'] == at).key,
+              e.value, reason: 'step $i: ${e.key}');
+        }
+        if (place != null) {
+          final n = where.values.where((p) => p == place).length;
+          expect(find.text('Uložené na $place: $n'), findsOneWidget, reason: 'step $i');
+        }
+      }
+    });
+  }
+
+  testWidgets('put away: a taken-over code is a tag (Z72), not an unknown code', (tester) async {
+    final server = FakeServer();
+    server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
+    final session = newSession(server);
+    final hub = ScanHub();
+    hub.startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await tester.pumpAndSettle();
+
+    await scan(tester, hub, '1127D1LD');
+    expect(find.text('Z miesta 1127D1LD'), findsOneWidget);
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('put.whole_tag')));
+    await tester.pumpAndSettle();
+    expect(server.sent('tag_move').single, containsPair('tag_code', '1127D1LD'));
+
+    await scan(tester, hub, 'NEZARADENE');                               // nothing left there now
+    expect(message(tester), 'Na mieste NEZARADENE nič nie je');
+  });
+}

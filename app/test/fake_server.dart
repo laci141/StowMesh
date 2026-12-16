@@ -129,7 +129,14 @@ class FakeServer {
     'KARANTENA': {'location_id': 106, 'kind': 'quarantine'},
     'EXPED': {'location_id': 107, 'kind': 'staging'},
     'A-01-03': {'location_id': 108, 'kind': 'storage'},   // the shelf next to A-01-02, nothing of the order there
+    'NEZARADENE': {'location_id': 109, 'kind': 'storage'},
+    // codes taken over from another system (Z72): tags, but not of the TG… form
+    '1127D1LD': {'location_id': 110, 'kind': 'tag', 'tag_item_id': 40, 'parent_id': 109, 'parent_code': 'NEZARADENE',
+                 'tag_sku': 'BRZ-100', 'tag_item_name': 'Brzdové platničky', 'tag_uom': 'ks'},
+    '1127D1LE': {'location_id': 111, 'kind': 'tag', 'tag_item_id': 41, 'parent_id': 109, 'parent_code': 'NEZARADENE',
+                 'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks'},
   };
+  final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
 
   /// Customer returns: DV-5 announced by the ERP (2 brake pads); new ones get numbers VR70, VR71, …
   List<Map<String, Object?>> returnOrders = [
@@ -418,6 +425,9 @@ class FakeServer {
     return null;
   }
 
+  static String _codeOf(int locationId) =>
+      locations.entries.firstWhere((e) => e.value['location_id'] == locationId).key;
+
   List<Map<String, Object?>> _stockAt(Map<String, String> q) => [
         for (final s in stock)
           if ((num.parse('${s['qty']}') > 0) &&
@@ -567,9 +577,14 @@ class FakeServer {
           'rows': [if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'}],
         });
       case '/v1/locations':
-        final loc = locations[r.url.queryParameters['code']];
+        final code = r.url.queryParameters['code'];
+        final loc = locations[code];
+        final moved = tagParents[code];
         return _json(200, {
-          'rows': [if (loc != null) {...loc, 'code': r.url.queryParameters['code']}],
+          'rows': [
+            if (loc != null)
+              {...loc, 'code': code, if (moved != null) ...{'parent_id': moved, 'parent_code': _codeOf(moved)}},
+          ],
         });
       case '/v1/work/putaway':
         return _json(200, {'rows': [for (final s in _stockAt({})) if (s['place_code'] == 'RAMPA') s]});
@@ -840,10 +855,13 @@ class FakeServer {
         if (todo > 0) _recountRound(round);
         result = {'count_id': b['count_id'], 'status': todo > 0 ? 'incomplete' : 'done', 'changes': []};
       case 'tag_move':
+        final to = b['to_location_id'] as int;
+        final was = tagParents[b['tag_code']] ?? locations[b['tag_code']]?['parent_id'];
+        tagParents[b['tag_code'] as String] = to;
         for (final s in stock.where((x) => x['location_code'] == b['tag_code'])) {
-          s['place_code'] = 'A-01-02';
+          s['place_code'] = _codeOf(to);
         }
-        result = {'moved': true, 'to': b['to_location_id']};
+        result = {'moved': was != to, 'to': to};
       case 'create_location':
         final code = '${b['code']}'.toUpperCase();
         if (locations.containsKey(code) || createdLocations.contains(code)) {
