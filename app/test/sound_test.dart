@@ -12,12 +12,18 @@ import 'fake_server.dart';
 
 void main() {
   final played = <String>[];
+  final buzzed = <List<int>>[];
   setUp(() {
     played.clear();
+    buzzed.clear();
     Sounds.player = (id) async => played.add(id);
+    Sounds.vibrator = (pattern) async => buzzed.add(pattern);
     Sounds.prefs = SoundPrefs.defaults;
   });
-  tearDown(() => Sounds.player = null);
+  tearDown(() {
+    Sounds.player = null;
+    Sounds.vibrator = null;
+  });
 
   test('prefs from the server: unknown sounds fall back, the error sound is never off', () {
     expect(SoundPrefs.fromJson(null), SoundPrefs.defaults);
@@ -66,16 +72,17 @@ void main() {
     await tester.tap(find.text(sk('sound.error')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('sound.error.off')), findsNothing);       // the error sound cannot be off
-    await tester.tap(find.byKey(const Key('sound.error.chyba_4')));
+    await tester.tap(find.byKey(const Key('sound.error.chyba_3')));        // the default is chyba_4 (the cow)
     await tester.pumpAndSettle();
-    expect(played, ['chyba_4']);                                            // heard at once
-    expect(server.prefs['sound']['error'], 'chyba_4');
-    expect(Sounds.prefs.error, 'chyba_4');
+    expect(played, ['chyba_3']);                                            // heard at once
+    expect(buzzed, [Sounds.patterns[Cue.error]]);                           // and felt: vibration is on
+    expect(server.prefs['sound']['error'], 'chyba_3');
+    expect(Sounds.prefs.error, 'chyba_3');
 
     await tester.tap(find.byKey(const Key('sound.play.chyba_2')));          // ▶ only plays
     await tester.pumpAndSettle();
     expect(played.last, 'chyba_2');
-    expect(server.prefs['sound']['error'], 'chyba_4');
+    expect(server.prefs['sound']['error'], 'chyba_3');
 
     await tester.tap(find.text(sk('sound.error')));                 // close it, open the scan sound
     await tester.pumpAndSettle();
@@ -87,7 +94,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('sound.vibrate')));
     await tester.pumpAndSettle();
-    expect(server.prefs['sound'], {'error': 'chyba_4', 'ok': 'ok_6', 'done': SoundPrefs.defaults.done,
+    expect(server.prefs['sound'], {'error': 'chyba_3', 'ok': 'ok_6', 'done': SoundPrefs.defaults.done,
                                    'attention': SoundPrefs.defaults.attention, 'vibrate': false});
 
     await session.logout();
@@ -95,7 +102,7 @@ void main() {
     expect(Sounds.prefs, SoundPrefs.defaults);                              // the next person on this device
     await session.login('jano', '1234');                                    // same person, any device
     await tester.pumpAndSettle();
-    expect((Sounds.prefs.error, Sounds.prefs.ok, Sounds.prefs.vibrate), ('chyba_4', 'ok_6', false));
+    expect((Sounds.prefs.error, Sounds.prefs.ok, Sounds.prefs.vibrate), ('chyba_3', 'ok_6', false));
   });
 
   testWidgets('the server did not save it: the choice still plays here and the screen says so', (tester) async {

@@ -29,7 +29,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   }
 
   void _choose(Cue cue, String? id) {
-    if (id != null) Sounds.play(id);
+    if (id != null) Sounds.preview(cue, id, vibrate: _prefs.vibrate);
     if (id != _prefs.of(cue)) _set(_prefs.withSound(cue, id));
   }
 
@@ -58,7 +58,10 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
           key: const Key('sound.vibrate'),
           title: Text(t('sound.vibrate'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           value: _prefs.vibrate,
-          onChanged: (on) => _set(_prefs.withVibrate(on)),
+          onChanged: (on) {
+            if (on) Sounds.vibrateNow(Cue.error);
+            _set(_prefs.withVibrate(on));
+          },
         ),
       ]),
     );
@@ -97,7 +100,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
               key: Key('sound.play.$id'),
               tooltip: t('sound.play'),
               icon: const Icon(Icons.play_circle_outline, size: 32),
-              onPressed: () => Sounds.play(id),
+              onPressed: () => Sounds.preview(cue, id, vibrate: _prefs.vibrate),
             ),
       onTap: () => _choose(cue, id),
     );

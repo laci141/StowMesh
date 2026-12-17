@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import java.io.File
 import java.security.MessageDigest
@@ -87,12 +90,35 @@ class MainActivity : FlutterActivity() {
                     result.success(allowed)
                 }
                 "installApk" -> installApk(call.argument<String>("path")!!, call.argument<String>("sha256")!!, result)
+                "vibrate" -> {
+                    vibrate(call.argument<List<Int>>("pattern") ?: listOf(150))
+                    result.success(null)
+                }
                 "updateNotice" -> {
                     updateNotice(call.argument<String>("text"), call.argument<Int>("pct") ?: -1)
                     result.success(null)
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    // The vibrator itself, not view haptics: those follow the system "vibrate on touch" switch, often off on readers.
+    // pattern = ms on, off, on, …
+    private fun vibrate(pattern: List<Int>) {
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator == null || !vibrator.hasVibrator()) return
+        val timings = LongArray(pattern.size + 1) { if (it == 0) 0L else pattern[it - 1].toLong() }
+        if (Build.VERSION.SDK_INT >= 26) {
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(timings, -1)
         }
     }
 

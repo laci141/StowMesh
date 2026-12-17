@@ -19,7 +19,9 @@ const soundChoices = <Cue, List<String>>{
 /// The person's own sound settings; they are kept on the server and follow the person to every device (V-Z5).
 /// A sound null = off; the error sound cannot be off (V-Z1).
 class SoundPrefs {
-  const SoundPrefs({this.error = 'chyba_1', this.ok, this.done = 'hotovo_1', this.attention, this.vibrate = true});
+  /// Defaults chosen by Peter 17.12.2026: error 4 (the cow), done 5, question 2, accepted scan off.
+  const SoundPrefs(
+      {this.error = 'chyba_4', this.ok, this.done = 'hotovo_5', this.attention = 'pozor_2', this.vibrate = true});
 
   /// Before the person chose anything (and after logout).
   static const defaults = SoundPrefs();
@@ -86,6 +88,17 @@ class Sounds {
   /// Plays one sound by its id; null = silent.
   static Future<void> Function(String id)? player;
 
+  /// Vibrates by a pattern (ms: on, off, on, …); null = no vibration (widget tests).
+  static Future<void> Function(List<int> pattern)? vibrator;
+
+  /// Error = two long buzzes, accepted scan = a tick, done and question = one clear buzz.
+  static const patterns = <Cue, List<int>>{
+    Cue.error: [250, 120, 250],
+    Cue.ok: [40],
+    Cue.done: [180],
+    Cue.attention: [180],
+  };
+
   static final _players = <Cue, AudioPlayer>{};
 
   /// Real playback on the device: low latency (Android SoundPool), mixed with other sound, never taking the audio
@@ -93,7 +106,21 @@ class Sounds {
   static void useDevice() {
     AudioPlayer.global.setAudioContext(AudioContextConfig(focus: AudioContextConfigFocus.mixWithOthers).build());
     player = _playOnDevice;
+    vibrator = _vibrateOnDevice;
   }
+
+  /// The Android vibrator itself: HapticFeedback follows the system "vibrate on touch" switch, which is off on many
+  /// readers, so the person would feel nothing although vibration is on in the app.
+  static Future<void> _vibrateOnDevice(List<int> pattern) async {
+    try {
+      await const MethodChannel('org.stowmesh.scanner/device').invokeMethod('vibrate', {'pattern': pattern});
+    } catch (e) {
+      uiLog.add('msg', {'level': 'vibrate_failed', 'error': '$e'});
+      HapticFeedback.heavyImpact();
+    }
+  }
+
+  static void _vibrate(List<int> pattern) => vibrator?.call(pattern);
 
   static Future<void> _playOnDevice(String id) async {
     final cue = Cue.values.firstWhere((c) => soundChoices[c]!.contains(id));
@@ -111,21 +138,21 @@ class Sounds {
   static void cue(Cue cue) {
     final id = prefs.of(cue);
     if (id != null) play(id);
-    if (prefs.vibrate) {
-      switch (cue) {
-        case Cue.error:
-          HapticFeedback.heavyImpact();
-        case Cue.ok:
-          HapticFeedback.lightImpact();
-        case Cue.done || Cue.attention:
-          HapticFeedback.mediumImpact();
-      }
-    }
+    if (prefs.vibrate) _vibrate(patterns[cue]!);
   }
+
+  /// The settings screen: one sound of [cue] as it will sound at work, with the buzz if vibration is on.
+  static void preview(Cue cue, String id, {required bool vibrate}) {
+    play(id);
+    if (vibrate) _vibrate(patterns[cue]!);
+  }
+
+  /// One buzz of [cue] (the settings screen when vibration is switched on).
+  static void vibrateNow(Cue cue) => _vibrate(patterns[cue]!);
 
   /// A buzz without a sound (busy input, an orange warning) — only if vibration is on.
   static void buzz() {
-    if (prefs.vibrate) HapticFeedback.mediumImpact();
+    if (prefs.vibrate) _vibrate(patterns[Cue.done]!);
   }
 
   /// One sound now (the settings screen plays the one just chosen). A sound that does not play is no reason to

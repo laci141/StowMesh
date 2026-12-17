@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- vibration on a bad scan / finished document (Settings → Sounds and vibration) -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- http only for hosts named at build time (STOWMESH_HTTP_HOSTS, see build.gradle.kts) -->
     <application
         android:label="Stowmesh"
