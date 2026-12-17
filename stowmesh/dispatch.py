@@ -93,6 +93,13 @@ def reopen_parcel(c, ctx, *, parcel_id, close_open=None):
     p = lock(c, "parcel", parcel_id, "Balík")
     if p.status != "closed":
         raise DomainError("bad_state", f"Balík {p.sscc} je {p.status}")
+    if p.order_part_id is not None:                     # V-D3: skladník s vlastnou časťou neotvorí cudziu
+        part = c.one(f"SELECT pick_area, picker_id FROM {S}.order_part WHERE id = %(p)s", {"p": p.order_part_id})
+        if part.picker_id != ctx.user_id and c.scalar(
+                f"SELECT COUNT(*) FROM {S}.order_part WHERE outbound_order_id = %(o)s AND picker_id = %(u)s",
+                {"o": p.outbound_order_id, "u": ctx.user_id}):
+            raise DomainError("parcel_other_part", f"Balík {p.sscc} patrí inej časti výdajky "
+                              f"(celok {part.pick_area or 'hlavný'})", data={"pick_area": part.pick_area})
     if p.outbound_order_id is not None:
         _one_open(c, ctx, orders[0], close_open, keep=p.id, part=p.order_part_id)
     set_status(c, ctx, "parcel", p.id, "closed", "open", extra={"closed_at": None})

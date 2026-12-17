@@ -212,7 +212,7 @@ section 3.
 | V-P3 | Pack size and the critical flag are set by the supervisor on the web (also for ERP items). |
 | V-D1 | A zone can belong to a picking area (`zone.pick_area`, e.g. another building); zones without one form the main area. A warehouse without areas works as before. |
 | V-D2 | An order with places in more areas is picked in parts at the same time: one list row per part, each part taken by its own picker (`order_part`); a part locks only its places, the order gets no single picker. |
-| V-D3 | Each part has its own parcels (`parcel.order_part_id`); one open parcel applies within the part; goods of another part are refused for the parcel. |
+| V-D3 | Each part has its own parcels (`parcel.order_part_id`); one open parcel applies within the part; goods of another part are refused for the parcel. The label of another part is refused already on the scan (`GET /v1/parcels/{sscc}` gives `order_part_id`, `pick_area`, `part_picker_id`), and a picker with his own part cannot reopen a closed parcel of another part. |
 | V-D4 | The order is picked only when all parts are done; the reader shows what is left per area and who picks it; packing needs the parcels of all parts closed. |
 | V-D5 | A started order with at least `pick_help_places` open places (default 15, 0 = off) is offered to another picker as help; both get a part in the same area, the helper walks from the end of the route with his own parcels. |
 | V-Z1 | A refused scan sounds an error and vibrates; the error sound cannot be switched off. |

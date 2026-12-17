@@ -256,10 +256,11 @@ def parcel(ref: str, request: Request, who: Principal = Depends(staff)):
         head = c.one(f"""
 SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, o.erp_doc_no, p.shipment_id, p.warehouse_id,
        p.parcel_type_code, p.status, p.cancel_reason, p.tracking_no, p.created_at, p.closed_at, p.shipped_at,
-       p.cancelled_at, ps.units, ps.weight_kg
+       p.cancelled_at, ps.units, ps.weight_kg, p.order_part_id, op.pick_area, op.picker_id AS part_picker_id
   FROM {S}.parcel p
   JOIN {S}.parcel_summary ps ON ps.parcel_id = p.id
   LEFT JOIN {S}.outbound_order o ON o.id = p.outbound_order_id
+  LEFT JOIN {S}.order_part op ON op.id = p.order_part_id
  WHERE {col} = %(v)s""", {"v": val})
         if head is None:
             raise _not_found("Balík", ref)

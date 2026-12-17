@@ -556,6 +556,26 @@ void main() {
     expect(server.sent('open_parcel'), [containsPair('pick_area', 'B')]);
   });
 
+  testWidgets('V-D3 a label of another part of the same order is refused on the scan, also my own part in another area',
+      (tester) async {
+    final server = partsAndHelp();
+    Map<String, Object?> parcel(String sscc, String? area, int picker) => {
+          'parcel_id': 70, 'sscc': sscc, 'outbound_order_id': 3, 'erp_doc_no': 'VY-003', 'status': 'open',
+          'order_part_id': 8, 'pick_area': area, 'part_picker_id': picker,
+        };
+    server.parcels['000000000000000701'] = parcel('000000000000000701', null, 5); // mine, main area
+    server.parcels['000000000000000702'] = parcel('000000000000000702', 'B', 6); // Fero's, area B
+    final (_, hub) = await openTile(tester, server, 'menu.pick');
+    await tester.tap(find.byKey(const Key('pick.order.3.B')));
+    await tester.pumpAndSettle();
+    for (final code in ['000000000000000701', '000000000000000702']) {
+      await scan(tester, hub, code);
+      expect(message(tester), 'Tento balík patrí inej časti výdajky — použi štítok svojej časti');
+    }
+    expect(server.sent('open_parcel'), isEmpty);
+    expect(server.sent('reopen_parcel'), isEmpty);
+  });
+
   testWidgets('V-D5 another picker\'s big order says "help" and who picks it; the helper works in the main area',
       (tester) async {
     final (server, hub) = await openTile(tester, partsAndHelp(), 'menu.pick');

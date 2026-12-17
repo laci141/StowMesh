@@ -276,11 +276,20 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       fail(order == null
           ? t('pick.parcel_other')
           : t('pick.parcel_of', {'sscc': _end(code), 'order': '$order'}));
+    } else if (_otherPart(found)) {
+      fail(t('err.parcel_other_part')); // V-D3: refused on the label, not only at the first item
     } else if (status == 'open') {
       _take(found['parcel_id'] as int, code);
     } else {
       await _reopen(found['parcel_id'] as int, code);
     }
+  }
+
+  /// The parcel belongs to another part of this order (V-D3): another picker's part, or my part in another area.
+  bool _otherPart(Map<String, dynamic> parcel) {
+    if (parcel['order_part_id'] == null) return false;
+    final me = App.of(context).session.user?.id;
+    return parcel['part_picker_id'] != me || (parcel['pick_area'] ?? '') != (widget.pickArea ?? '');
   }
 
   /// A new label: with the document's parcel still open, the picker says whether that one is full (V-B3).

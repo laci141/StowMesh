@@ -732,7 +732,10 @@ class FakeServer {
             // like the server: the newest open parcel of the document goes on after a return to it
             'parcel': [
               for (final p in parcels.values)
-                if ('${p['outbound_order_id']}' == r.url.queryParameters['order_id'] && p['status'] == 'open')
+                if ('${p['outbound_order_id']}' == r.url.queryParameters['order_id'] && p['status'] == 'open' &&
+                    (p['order_part_id'] == null || // V-D3: only the parcel of my part
+                        (p['part_picker_id'] == userId &&
+                            (p['pick_area'] ?? '') == (r.url.queryParameters['pick_area'] ?? ''))))
                   {'parcel_id': p['parcel_id'], 'sscc': p['sscc']},
             ].lastOrNull,
           },

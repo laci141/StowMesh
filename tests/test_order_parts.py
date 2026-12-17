@@ -135,6 +135,31 @@ def test_v_d1_to_d4_parts_in_parallel(two):
     w.do("set_pick_area", ctx=w.boss_ctx, zone_code="B", pick_area="")      # späť: celok zrušený
 
 
+def test_v_d3_parcel_of_other_part_known_on_scan(two):
+    """V-D3 pri skene štítku: balík hovorí, ktorej časti patrí (celok a skladník), aby ho čítačka odmietla hneď,
+    nie až pri prvom kuse; uzavretý balík inej časti skladník s vlastnou časťou znova neotvorí."""
+    w = two
+    w.do("set_pick_area", ctx=w.boss_ctx, zone_code="B", pick_area="B")
+    jano, hj = _login(w, "jano", "RF-01")
+    oid = _order(w)
+    sj, sf = _sscc(), _sscc()
+    pj = w.do("open_parcel", order_id=oid, sscc=sj, close_open=False, pick_area="")["parcel_id"]
+    pf = w.do("open_parcel", ctx=w.fero_ctx, order_id=oid, sscc=sf, close_open=False, pick_area="B")["parcel_id"]
+    got = jano.get(f"/v1/parcels/{sf}", headers=hj).json()
+    assert (got["parcel_id"], got["pick_area"], got["part_picker_id"]) == (pf, "B", w.fero)
+    got = jano.get(f"/v1/parcels/{sj}", headers=hj).json()
+    assert (got["pick_area"], got["part_picker_id"]) == (None, w.worker) and got["order_part_id"] is not None
+    w.do("pick", ctx=w.fero_ctx, task_id=w.task(_alloc_at(w, oid, w.b1)), qty=1, parcel_id=pf)
+    w.do("close_parcel", ctx=w.fero_ctx, parcel_id=pf)
+    with pytest.raises(DomainError) as e:                                      # Jano má vlastnú časť
+        w.do("reopen_parcel", parcel_id=pf, close_open=False)
+    assert (e.value.code, e.value.data) == ("parcel_other_part", {"pick_area": "B"})
+    assert w.do("reopen_parcel", ctx=w.fero_ctx, parcel_id=pf, close_open=False)["status"] == "open"
+    with w.db.connect() as c:                                                  # Janov balík ostal otvorený
+        assert c.scalar(f"SELECT status FROM {S}.parcel WHERE id = %(p)s", {"p": pj}) == "open"
+    w.do("set_pick_area", ctx=w.boss_ctx, zone_code="B", pick_area="")
+
+
 def test_v_d5_help_with_big_order(two):
     """V-D5: rozrobenú výdajku s aspoň N otvorenými miestami (pick_help_places) vidí iný skladník ako „pomôcť";
     pomocník ide od konca trasy a má vlastný balík; pôvodný skladník pokračuje vo svojom. 0 = vypnuté."""
