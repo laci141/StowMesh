@@ -27,6 +27,7 @@ class FakeServer {
   final _steps = <String, Map<String, dynamic>>{};
   Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
+  final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
   bool replanFirstPick = false; // first pick waits for a replan (202)
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
@@ -47,7 +48,7 @@ class FakeServer {
   int refused = 0; // commands the server refused (4xx)
   final pickedQty = <int, num>{}; // task id -> quantity picked
   int placesDone = 0; // pick rows picked whole or "not found" (the server's places.done)
-  List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'tag_return', 'open_parcel', 'close_parcel'];
+  List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'tag_return', 'open_parcel', 'close_parcel', 'reopen_parcel'];
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
   Map<String, String> lastPickQuery = {};
@@ -416,6 +417,24 @@ class FakeServer {
     return _json(409, {'error': code, 'message': message, 'data': ?data});
   }
 
+  /// design/17 V-B3 like outbound._one_open: null = the rule does not apply / the other parcels were closed,
+  /// else the refusal parcel_still_open.
+  http.Response? _oneOpen(Object? orderId, bool? closeOpen, Object? keep) {
+    if (closeOpen == null) return null;
+    final still = [
+      for (final p in parcels.values)
+        if (p['outbound_order_id'] == orderId && p['status'] == 'open' && p['parcel_id'] != keep) p
+    ];
+    if (still.isNotEmpty && !closeOpen) {
+      return _refuse('parcel_still_open', 'Balík ${still.first['sscc']} je ešte otvorený',
+          {'parcel_id': still.first['parcel_id'], 'sscc': still.first['sscc']});
+    }
+    for (final p in still) {
+      p['status'] = ((p['units'] as num?) ?? 0) == 0 ? 'cancelled' : 'closed';
+    }
+    return null;
+  }
+
   /// Receipts closed on this server (they still answer GET, like the real one).
   final closedInbound = <Map<String, Object?>>[];
 
@@ -632,6 +651,14 @@ class FakeServer {
               });
           o['places'] = (o['places'] as int) + 1;
           if (x['later_at'] != null) o['later'] = (o['later'] as int) + 1;
+          // like the server (design/17 V-L3): a document with my open parcel is mine, started, with the parcel
+          final open = parcels.values
+              .where((p) => p['outbound_order_id'] == x['order_id'] && p['status'] == 'open')
+              .lastOrNull;
+          if (open != null) {
+            o['mine'] = true;
+            o['open_parcel'] = open['sscc'];
+          }
           final units = o['units'] as List<Map<String, Object?>>;
           final u = units.where((u) => u['uom'] == x['uom']).firstOrNull;
           final q = num.parse('${x['qty_to_pick']}');
@@ -758,11 +785,38 @@ class FakeServer {
         runTaken = false;
         result = {'run_id': b['run_id'], 'status': 'open'};
       case 'open_parcel':
-        final id = 50 + parcels.length;
-        parcels[b['sscc'] as String] = {
-          'parcel_id': id, 'sscc': b['sscc'], 'outbound_order_id': b['order_id'], 'status': 'open',
-        };
-        result = {'parcel_id': id};
+        // like the server (design/17): V-B5 the label of a cancelled parcel is used again; V-B3 one open parcel of
+        // the document when the reader asks for it (close_open false = refuse, true = close the open one first)
+        final old = parcels[b['sscc']];
+        if (old != null && old['status'] != 'cancelled') {
+          refused++;
+          return _json(409, {'error': 'duplicate_sscc', 'message': 'Balík s kódom ${b['sscc']} už existuje'});
+        }
+        final still = _oneOpen(b['order_id'], b['close_open'] as bool?, null);
+        if (still != null) return still;
+        if (old != null) {
+          old['outbound_order_id'] = b['order_id'];
+          old['status'] = 'open';
+          old['units'] = 0;
+          result = {'parcel_id': old['parcel_id'], 'reused': true};
+        } else {
+          final id = 50 + parcels.length;
+          parcels[b['sscc'] as String] = {
+            'parcel_id': id, 'sscc': b['sscc'], 'outbound_order_id': b['order_id'], 'status': 'open',
+            'customer': customers[b['order_id']],
+          };
+          result = {'parcel_id': id};
+        }
+      case 'reopen_parcel':
+        final p = parcels.values.where((x) => x['parcel_id'] == b['parcel_id']).firstOrNull;
+        if (p == null || p['status'] != 'closed') {
+          refused++;
+          return _json(409, {'error': 'bad_state', 'message': 'Balík je ${p?['status']}'});
+        }
+        final still = _oneOpen(p['outbound_order_id'], b['close_open'] as bool?, p['parcel_id']);
+        if (still != null) return still;
+        p['status'] = 'open';
+        result = {'parcel_id': p['parcel_id'], 'status': 'open'};
       case 'pick':
         final task = pickRows.where((x) => x['task_id'] == b['task_id']).firstOrNull;
         if (task == null) {

@@ -1964,6 +1964,7 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   (N'parcel', N'*', N'open'),
   (N'parcel', N'open', N'closed'),
   (N'parcel', N'closed', N'open'),
+  (N'parcel', N'cancelled', N'open'),
   (N'parcel', N'closed', N'shipped'),
   (N'parcel', N'open', N'cancelled'),
   (N'parcel', N'closed', N'cancelled'),

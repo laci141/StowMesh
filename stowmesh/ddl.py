@@ -201,6 +201,24 @@ def upgrade_prefs(db):
     return done
 
 
+TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zrušeného balíka znova
+
+
+def upgrade_pick17(db):
+    """Existujúca databáza: vychystávanie podľa design/17 (štítok zrušeného balíka znova, V-B5).
+    Opakovanie nič nemení. Vráti zoznam zmien."""
+    done = []
+    with db.begin() as c:
+        for e, f, t in TRANSITIONS_PICK17:
+            p = {"e": e, "f": f, "t": t}
+            if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "
+                            "WHERE entity = %(e)s AND from_status = %(f)s AND to_status = %(t)s", p):
+                c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
+                          "VALUES (%(e)s, %(f)s, %(t)s)", p)
+                done.append(f"{e}: {f} -> {t}")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

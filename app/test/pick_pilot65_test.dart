@@ -49,7 +49,7 @@ void main() {
     expect(message(tester), 'To je štítok balíka. Balík už máš otvorený — teraz naskenuj artikel BRZ-100');
   });
 
-  testWidgets('+ stops at what the place has for the task, − at 1; quantities without ",000"', (tester) async {
+  testWidgets('+ stops at what the place has for the task, − at 0 (design/17 V-M2); quantities without ",000"', (tester) async {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');
     await scan(tester, hub, 'A-01-02');
@@ -62,9 +62,11 @@ void main() {
       await tester.tap(find.widgetWithIcon(IconButton, Icons.remove).last);
       await tester.pumpAndSettle();
     }
-    expect(field(tester, 'pick.qty'), '1');
+    expect(field(tester, 'pick.qty'), '0');
+    expect(find.byKey(const Key('pick.nothing_here')), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('pick.qty')), '5'); // typed over the task
+    await tester.pump(); // "Nič tu nie je" turns back into Potvrdiť
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
     expect(message(tester), 'Z tohto miesta treba vziať najviac 2 ks');
@@ -72,14 +74,18 @@ void main() {
     expect(find.byKey(const Key('pick.qty')), findsOneWidget); // still at the quantity, nothing to scan again
   });
 
-  testWidgets('back on the order its open parcel goes on: no second label', (tester) async {
-    final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+  // design/17 V-B2 replaces the silent take-over: back on the order, its open parcel is asked for by its label
+  testWidgets('back on the order its open parcel is scanned again, no second label', (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
     await back(tester);
     await tester.tap(find.byKey(const Key('pick.order.3')));
     await tester.pumpAndSettle();
+    expect(prompt(tester), 'Pokračuj do balíka …0123 — naskenuj jeho štítok');
+    await scan(tester, hub, '000000000000000123');
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
-    expect(find.text('Balík …00000123', findRichText: true), findsWidgets);
+    expect(find.text('Balík …0123', findRichText: true), findsWidgets);
+    expect(server.sent('open_parcel'), hasLength(1));
   });
 }

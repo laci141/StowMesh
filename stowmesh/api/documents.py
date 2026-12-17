@@ -11,6 +11,7 @@ from ..core import S, scanned_code
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
+from .work import _customers
 
 router = APIRouter(prefix="/v1", tags=["čítanie"])
 
@@ -255,4 +256,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, o.erp_doc_no, p.shipment_
 SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, s.lot_id, s.qty, s.outbound_order_id
   FROM {S}.stock s JOIN {S}.item i ON i.id = s.item_id
  WHERE s.parcel_id = %(p)s AND s.qty > 0 ORDER BY s.id""", {"p": head.parcel_id})
-    return {**row_out(head), "content": [row_out(r) for r in content]}
+        # komu balík patrí, ako to skladník pozná (design/17 V-B7: „Balík …0100 patrí výdajke Moto Baláž“)
+        customer = _customers(c, [head.outbound_order_id]).get(head.outbound_order_id) \
+            if head.outbound_order_id is not None else None
+    return {**row_out(head), "customer": customer, "content": [row_out(r) for r in content]}

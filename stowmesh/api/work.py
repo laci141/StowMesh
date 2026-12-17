@@ -125,8 +125,19 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
         o["later"] += r.later_at is not None
         o["units"][r.uom] = o["units"].get(r.uom, 0) + r.qty_to_pick
     res = list(orders.values())[:limit]
+    # rozrobená výdajka ukáže svoj otvorený balík (design/17 V-L3: „rozrobená · balík …0100“)
+    mine = sorted(o["order_id"] for o in res if o["mine"])
+    open_parcels = {}
+    if mine:
+        with request.app.state.db.connect() as c:
+            for k in range(0, len(mine), 500):
+                p = {}
+                for r in c.all(f"SELECT outbound_order_id, sscc FROM {S}.parcel WHERE status = 'open' "
+                               f"AND outbound_order_id IN ({in_list('o', mine[k:k + 500], p)}) ORDER BY id", p):
+                    open_parcels[r.outbound_order_id] = r.sscc
     for o in res:
         o["units"] = [{"uom": u, "qty": out(q)} for u, q in o["units"].items()]
+        o["open_parcel"] = open_parcels.get(o["order_id"])
     return {"rows": res}
 
 

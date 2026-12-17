@@ -38,6 +38,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   PickStage _stage = PickStage.parcel;
   int? _parcelId;
   String? _sscc;
+  // the document's open parcel from before (design/17 V-B2): it goes on only after its label is scanned again
+  int? _openId;
+  String? _openSscc;
+  String? _reopening; // the label of the closed parcel being opened again (V-B6)
   int? _locationId; // scanned place
   String? _tagCode; // scanned tag (instead of a place)
   bool _manual = false; // item confirmed by typing, not scanning
@@ -84,13 +88,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _total = places['total'] as int;
           _hidden = (_total - (places['done'] as int) - _rows!.length).clamp(0, _total);
         }
-        // back on the document: its open parcel goes on, no new label (pilot 16.12.: two empty parcels per document).
-        // Only when the document opens — "+" later leaves the old parcel open on purpose. Not in a run: there the
-        // parcel sits in its slot of the cart and the run screen leads.
+        // back on the document: its open parcel goes on, no new label (pilot 16.12.: two empty parcels per document)
+        // — but only after its label is scanned, which proves the goods go into the right box (design/17 V-B2).
+        // Not in a run: there the parcel sits in its slot of the cart and the run screen leads.
         final parcel = r['parcel'];
         if (first && widget.runId == null && _parcelId == null && parcel is Map<String, dynamic>) {
-          _parcelId = parcel['parcel_id'] as int;
-          _sscc = '${parcel['sscc']}'.trim();
+          _openId = parcel['parcel_id'] as int;
+          _openSscc = '${parcel['sscc']}'.trim();
         }
         _resetPlace();
       });
@@ -192,36 +196,102 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         _sscc = null;
         _resetPlace();
       });
+    } else if (e.code == 'parcel_still_open' && data is Map && mounted) {
+      // another open parcel of the document the reader did not know: it goes on, or the next new label asks (V-B3)
+      setState(() {
+        _openId = data['parcel_id'] as int?;
+        _openSscc = '${data['sscc']}';
+      });
     }
   }
 
+  /// The end of a parcel label as on the sticker: "…0100" (design/17 V-B).
+  static String _end(String sscc) => sscc.length > 4 ? '…${sscc.substring(sscc.length - 4)}' : sscc;
+
+  /// The parcel goes on: picks go into it.
+  void _take(int parcelId, String sscc) {
+    setState(() {
+      _parcelId = parcelId;
+      _sscc = sscc;
+      _openId = null;
+      _openSscc = null;
+      _resetPlace();
+    });
+    ok();
+  }
+
+  /// A parcel label (design/17 V-B2…V-B7): the open parcel of the document goes on; a new label opens a new parcel
+  /// (with an open one the picker is asked whether to close it); a closed parcel of this document can be opened
+  /// again; a parcel of another document or a shipped one is said exactly.
   Future<void> _scanParcel(String label) async {
     final code = ssccOf(label);
     if (code == null) {
       fail(t('pick.not_sscc', {'code': label}));
       return;
     }
+    if (code == _openSscc && _openId != null) {
+      _take(_openId!, code);
+      return;
+    }
+    Map<String, dynamic>? p;
+    var looked = false;
     await guard(() async {
-      int parcelId;
       try {
-        final p = await withSession(context, (s) => s.api!.get('/v1/parcels/$code', token: s.token));
-        if (p['outbound_order_id'] != widget.orderId || p['status'] != 'open') {
-          fail(t('pick.parcel_other'));
-          return;
-        }
-        parcelId = p['parcel_id'] as int;
+        p = await withSession(context, (s) => s.api!.get('/v1/parcels/$code', token: s.token));
       } on ApiException catch (e) {
         if (e.status != 404) rethrow;
-        final r = await run(WorkStep('open_parcel', {'order_id': widget.orderId, 'sscc': code}));
-        if (r == null) return;
-        parcelId = r['parcel_id'] as int;
       }
-      if (!mounted) return;
-      _parcelId = parcelId;
-      _sscc = code;
-      _resetPlace();
-      ok();
+      looked = true;
     });
+    if (!looked || !mounted) return;
+    final found = p;
+    if (found == null || found['status'] == 'cancelled') {
+      await _openNew(code); // a cancelled (empty) parcel leaves its label free (V-B5)
+      return;
+    }
+    final status = found['status'];
+    if (status == 'shipped') {
+      fail(t('pick.parcel_shipped', {'sscc': _end(code)}));
+    } else if (found['outbound_order_id'] != widget.orderId) {
+      final order = found['customer'] ?? found['erp_doc_no'];
+      fail(order == null
+          ? t('pick.parcel_other')
+          : t('pick.parcel_of', {'sscc': _end(code), 'order': '$order'}));
+    } else if (status == 'open') {
+      _take(found['parcel_id'] as int, code);
+    } else {
+      await _reopen(found['parcel_id'] as int, code);
+    }
+  }
+
+  /// A new label: with the document's parcel still open, the picker says whether that one is full (V-B3).
+  Future<void> _openNew(String code) async {
+    final open = _openSscc;
+    if (open != null) {
+      final yes = await askYesNo(t('pick.still_open_q', {'sscc': _end(open)}),
+          icon: Icons.inventory, careful: true, detail: t('pick.still_open_detail', {'sscc': _end(open)}),
+          yes: t('pick.still_open_yes'), no: t('pick.still_open_no', {'sscc': _end(open)}));
+      if (yes != true || !mounted) return;
+    }
+    await _send(WorkStep('open_parcel', {
+      'order_id': widget.orderId,
+      'sscc': code,
+      // one open parcel per document (V-B3); a run's slot is led by the run screen as before
+      if (widget.runId == null) 'close_open': open != null,
+    }));
+  }
+
+  /// A closed parcel of this document, closed by mistake: open it again and go on into it (V-B6).
+  Future<void> _reopen(int parcelId, String code) async {
+    final open = _openSscc ?? (_parcelId != null ? _sscc : null);
+    final yes = await askYesNo(t('pick.reopen_q', {'sscc': _end(code)}),
+        icon: Icons.inventory,
+        detail: open == null ? null : t('pick.reopen_detail', {'sscc': _end(open)}),
+        yes: t('pick.reopen_yes'),
+        no: t('pick.reopen_no'));
+    if (yes != true || !mounted) return;
+    _reopening = code;
+    await _send(WorkStep('reopen_parcel', {'parcel_id': parcelId, 'close_open': true}));
   }
 
   Future<void> _scanPlace(String code) async {
@@ -396,8 +466,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(step);
   }
 
+  /// "−" went down to 0: the box or tag at the place is empty (design/17 V-M2).
+  bool get _zero => num.tryParse(_qty.text.replaceAll(',', '.')) == 0;
+
   Future<void> _confirm() async {
     final row = _current!;
+    if (_zero) {
+      // the same as "Not found" (V-M3): nothing is written off, the place gets a recount; the 0 is the answer
+      await _send(WorkStep('pick_short', {'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found'}));
+      return;
+    }
     final q = parseQty(_qty.text);
     if (q == null) {
       fail(t('pick.bad_qty'));
@@ -456,14 +534,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// What happens after a successful step: questions from the server, then the next place.
   Future<void> _after(WorkStep step, Map<String, dynamic> r) async {
-    if (step.command == 'open_parcel') {
-      // only after Retry of a lost answer ([_scanParcel] sends it itself): the parcel is open, take it
-      setState(() {
-        _parcelId = r['parcel_id'] as int;
-        _sscc = step.args['sscc'] as String;
-        _resetPlace();
-      });
-      ok();
+    if (step.command == 'open_parcel' || step.command == 'reopen_parcel') {
+      // the parcel is open (also after Retry of a lost answer): picks go into it; another open one was closed (V-B3)
+      _take(r['parcel_id'] as int, (step.args['sscc'] as String?) ?? _reopening ?? '');
+      _reopening = null;
       return;
     }
     if (step.command == 'close_parcel') {
@@ -553,11 +627,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// In the middle of the document it asks first: on a reader the button sits beside "+" and a glove closed the
   /// open parcel by mistake (review v16 A4).
   Future<void> _closeParcel({bool ask = false}) async {
-    final id = _parcelId;
+    final id = _parcelId ?? _openId; // at the end of the document also the open parcel from before (V-B8)
     if (id == null) return;
+    // design/17 V-B4: closing in the middle means "the parcel is full"; breaking off is "Finish later"
     if (ask &&
-        await askYesNo(t('pick.close_parcel_q', {'sscc': _sscc ?? ''}),
-                icon: Icons.inventory, careful: true, yes: t('pick.close_parcel_yes'), no: t('pick.close_parcel_no')) !=
+        await askYesNo(t('pick.close_parcel_q', {'sscc': _end(_sscc ?? '')}),
+                icon: Icons.inventory,
+                careful: true,
+                detail: t('pick.close_parcel_detail'),
+                yes: t('pick.close_parcel_yes'),
+                no: t('pick.close_parcel_no')) !=
             true) {
       return;
     }
@@ -570,12 +649,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   void _newParcel() => setState(() {
         _parcelId = null;
         _sscc = null;
+        _openId = null;
+        _openSscc = null;
         _stage = _current == null ? PickStage.done : PickStage.parcel;
       });
 
   String _prompt() {
     final row = _current;
     return switch (_stage) {
+      PickStage.parcel when _openSscc != null => t('pick.parcel_back', {'sscc': _end(_openSscc!)}),
       PickStage.parcel => t('pick.scan_parcel'),
       PickStage.place => t('pick.scan_place', {'place': row?.placeCode ?? ''}),
       PickStage.item => t('pick.scan_item'),
@@ -628,34 +710,44 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         ],
       ),
       secondary: [
-        // on a reader's small screen the quantity step keeps the room for the task; ESC / a scan goes back
-        if (working && _stage != PickStage.parcel && !(isCompact(context) && _stage == PickStage.qty)) ...[
+        // also in the quantity step on a reader (design/17 V-M5: test #67 had no way to say "not here" there)
+        if (working && _stage != PickStage.parcel) ...[
           OutlinedButton.icon(
             key: const Key('pick.short'),
+            style: _slim,
             onPressed: blocked ? null : _short,
             icon: const Icon(Icons.search_off),
-            label: Text(t('pick.short')),
+            label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.short'), maxLines: 1)),
           ),
           OutlinedButton.icon(
             key: const Key('pick.later'),
+            style: _slim,
             onPressed: blocked ? null : _later,
             icon: const Icon(Icons.schedule),
-            label: Text(t('pick.later_btn')),
+            label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.later_btn'), maxLines: 1)),
           ),
         ],
       ],
       primary: switch (_stage) {
-        PickStage.qty when row != null => FilledButton.icon(
-            key: const Key('pick.confirm'),
-            onPressed: blocked ? null : _confirm,
-            icon: const Icon(Icons.check),
-            label: ListenableBuilder(
-              listenable: _qty,
-              builder: (_, _) => Text(t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),
-                  overflow: TextOverflow.ellipsis),
-            ),
+        PickStage.qty when row != null => ListenableBuilder(
+            listenable: _qty,
+            builder: (_, _) => _zero
+                ? FilledButton.icon(
+                    key: const Key('pick.nothing_here'),
+                    style: FilledButton.styleFrom(backgroundColor: context.stowColors.warn),
+                    onPressed: blocked ? null : _confirm,
+                    icon: const Icon(Icons.search_off),
+                    label: Text(t('pick.nothing_here').toUpperCase(), overflow: TextOverflow.ellipsis),
+                  )
+                : FilledButton.icon(
+                    key: const Key('pick.confirm'),
+                    onPressed: blocked ? null : _confirm,
+                    icon: const Icon(Icons.check),
+                    label: Text(t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),
+                        overflow: TextOverflow.ellipsis),
+                  ),
           ),
-        PickStage.done when rows != null => _parcelId != null
+        PickStage.done when rows != null => _parcelId != null || _openId != null
             ? FilledButton.icon(
                 key: const Key('pick.close_parcel'),
                 onPressed: busy ? null : _closeParcel,
@@ -673,7 +765,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     );
   }
 
-  /// Current parcel, or none yet; New / Close.
+  /// Nenašiel / Neskôr on a reader: lower, so that the quantity step still fits a Zebra with a large font.
+  ButtonStyle? get _slim => isCompact(context) && _stage == PickStage.qty
+      ? OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 38),
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap)
+      : null;
+
+  /// Current parcel, or none yet; Finish later / Close.
   Widget _parcelStrip() {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final c = context.stowColors;
@@ -702,23 +802,33 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         child: Row(children: [
           Icon(Icons.inventory_2, size: 20, color: c.package),
           const SizedBox(width: 8),
+          // the end of the label is always whole (Zebra ×1.15 squeezed it to "…0…"); the buttons give way
+          Text.rich(
+              TextSpan(children: [
+                if (!small) TextSpan(text: '${t('pick.l.parcel')} ', style: TextStyle(fontSize: 14, color: muted)),
+                TextSpan(text: _end(_sscc!), style: monoStyle(context, 15)),
+              ]),
+              key: const Key('pick.parcel'),
+              maxLines: 1,
+              softWrap: false),
+          const SizedBox(width: 8),
+          // design/17 V-B1: interrupting is not closing (test #67: "Close" was used to break off) — the parcel stays
+          // open, the document stays mine, back to the list; the label is scanned again on the return (V-B2).
+          // A long language shrinks the words instead of running off the narrow strip.
           Expanded(
-            child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: '${t('pick.l.parcel')} ', style: TextStyle(fontSize: 14, color: muted)),
-                  TextSpan(
-                      text: _sscc!.length > 8 ? '…${_sscc!.substring(_sscc!.length - 8)}' : _sscc!,
-                      style: monoStyle(context, 15)),
+            child: OutlinedButton(
+              key: const Key('pick.finish_later'),
+              style: button,
+              onPressed: blocked ? null : () => Navigator.pop(context),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.pause, size: 18),
+                  const SizedBox(width: 4),
+                  Text(t('pick.finish_later')),
                 ]),
-                key: const Key('pick.parcel'),
-                overflow: TextOverflow.ellipsis),
-          ),
-          OutlinedButton.icon(
-            key: const Key('pick.new_parcel'),
-            style: button,
-            onPressed: blocked ? null : _newParcel,
-            icon: const Icon(Icons.add, size: 18),
-            label: Text(t('pick.new_btn')),
+              ),
+            ),
           ),
           SizedBox(width: small ? 20 : 16),
           OutlinedButton(
@@ -798,19 +908,21 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(row.itemName,
                   key: const Key('pick.item_name'),
-                  maxLines: small ? 2 : 3,
+                  // one line on a reader: the item is already scanned, and Nenašiel/Neskôr (V-M5) need the room
+                  maxLines: small ? 1 : 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800)),
               Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, small ? 14 : 16, c.articleText)),
             ]),
           ),
         ]),
-        Divider(height: small ? 14 : 28),
+        Divider(height: small ? 8 : 28),
         if (!small) ...[
           FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
           const SizedBox(height: 8),
         ],
-        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 1, max: _most(row)),
+        // "−" goes down to 0 = nothing there (design/17 V-M2)
+        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 0, max: _most(row)),
         if (!small) ...[
           const SizedBox(height: 16),
           steps,
@@ -838,7 +950,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             Icon(Icons.inventory_2, size: small ? 40 : 56, color: c.package),
             SizedBox(width: small ? 10 : 14),
             Expanded(
-              child: Text(t('pick.parcel_now'),
+              child: Text(_openSscc == null ? t('pick.parcel_now') : t('pick.parcel_back', {'sscc': _end(_openSscc!)}),
                   key: const Key('pick.parcel_now'),
                   style: TextStyle(fontSize: small ? 19 : 24, height: 1.2, fontWeight: FontWeight.w800)),
             ),

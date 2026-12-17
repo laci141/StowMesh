@@ -375,26 +375,58 @@ def release(c, ctx, *, order_id):
     return {"order_id": order.id, "status": "released", "wave_id": res["wave_id"], "runs": res["runs"]}
 
 
-def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None):
+def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None, close_open=None):
     """Kód balíka sa overí vopred: súbežné založenie toho istého kódu skončí porušením unikátnosti, run() krok
     zopakuje a druhý pokus vráti zrozumiteľnú chybu (nie surovú chybu databázy po 6 pokusoch).
-    shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (docs/behaviour.md 3.5)."""
+    shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (docs/behaviour.md 3.5).
+
+    design/17 V-B3 (čítačka pri vychystávaní): výdajka má najviac jeden otvorený balík — s close_open=False sa
+    nový štítok pri otvorenom balíku odmietne (parcel_still_open), s close_open=True sa otvorený balík najprv
+    uzavrie (prázdny zruší). Bez close_open (None) pravidlo neplatí: baliareň smie mať otvorených viac. V-B5: štítok
+    zrušeného (prázdneho) balíka sa dá použiť znova — balík sa otvorí pre túto výdajku."""
     sscc = str(sscc).strip()
     if len(sscc) != 18 or not sscc.isascii() or not sscc.isdigit():
         raise DomainError("bad_sscc", f"{sscc} nie je kód balíka (18 číslic)")
     if (order_id is None) == (shipment_id is None):
         raise DomainError("invalid_request", "Balík patrí výdajke alebo zásielke (práve jedno z order_id, shipment_id)")
-    if c.scalar(f"SELECT COUNT(*) FROM {S}.parcel WHERE sscc = %(s)s", {"s": sscc}):
+    old = c.one(f"SELECT id, status, warehouse_id FROM {S}.parcel WHERE sscc = %(s)s", {"s": sscc})
+    if old is not None and (old.status != "cancelled" or shipment_id is not None):
         raise DomainError("duplicate_sscc", f"Balík s kódom {sscc} už existuje")
     if shipment_id is not None:
         return shipments.open_parcel(c, ctx, shipment_id, sscc, parcel_type_code)
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", f"Balík sa zakladá k výdajke vo vychystávaní (je {order.status})")
+    _one_open(c, ctx, order, close_open)
+    if old is not None:
+        if old.warehouse_id != order.warehouse_id:
+            raise DomainError("duplicate_sscc", f"Balík s kódom {sscc} je v inom sklade")
+        p = lock(c, "parcel", old.id, "Balík")
+        if p.status != "cancelled":
+            raise DomainError("duplicate_sscc", f"Balík s kódom {sscc} už existuje")
+        set_status(c, ctx, "parcel", p.id, "cancelled", "open", "štítok znova použitý", extra={
+            "outbound_order_id": order.id, "parcel_type_code": parcel_type_code, "cancelled_at": None,
+            "cancel_reason": None})
+        return {"parcel_id": p.id, "reused": True}
     pid = insert(c, "parcel", dict(warehouse_id=order.warehouse_id, sscc=sscc, outbound_order_id=order.id,
                                    parcel_type_code=parcel_type_code))
     new_status(c, ctx, "parcel", pid, "open")
     return {"parcel_id": pid}
+
+
+def _one_open(c, ctx, order, close_open, keep=None):
+    """Otvorené balíky výdajky okrem keep: close_open=False odmietnutie, True ich uzavrie (prázdny zruší),
+    None nič (pravidlo jedného otvoreného balíka si vyžiada čítačka)."""
+    from .dispatch import close_parcel
+    if close_open is None:
+        return
+    still = [p for p in c.all(f"SELECT id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s AND status = 'open' "
+                              "ORDER BY id", {"o": order.id}) if p.id != keep]
+    if still and not close_open:
+        raise DomainError("parcel_still_open", f"Balík {still[0].sscc} výdajky {order.erp_doc_no} je ešte otvorený",
+                          data={"parcel_id": still[0].id, "sscc": still[0].sscc})
+    for p in still:
+        close_parcel(c, ctx, parcel_id=p.id)
 
 
 # ------------------------------------------------------------------ vychystanie

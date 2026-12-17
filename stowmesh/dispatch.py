@@ -85,12 +85,16 @@ def close_parcel(c, ctx, *, parcel_id):
     return {"parcel_id": p.id, "status": "closed", "units": s.units, "weight_kg": s.weight_kg}
 
 
-def reopen_parcel(c, ctx, *, parcel_id):
-    """Omylom uzavretý balík, kým výdajka nie je zabalená."""
-    _parcel_orders(c, parcel_id, PARCEL_WORK, "balík sa už nemení")
+def reopen_parcel(c, ctx, *, parcel_id, close_open=None):
+    """Omylom uzavretý balík, kým výdajka nie je zabalená (design/17 V-B6 — smie aj skladník). close_open ako
+    pri open_parcel (V-B3): False odmietne, keď je otvorený iný balík výdajky, True ho uzavrie, None nič."""
+    from .outbound import _one_open
+    orders = _parcel_orders(c, parcel_id, PARCEL_WORK, "balík sa už nemení")
     p = lock(c, "parcel", parcel_id, "Balík")
     if p.status != "closed":
         raise DomainError("bad_state", f"Balík {p.sscc} je {p.status}")
+    if p.outbound_order_id is not None:
+        _one_open(c, ctx, orders[0], close_open, keep=p.id)
     set_status(c, ctx, "parcel", p.id, "closed", "open", extra={"closed_at": None})
     return {"parcel_id": p.id, "status": "open"}
 

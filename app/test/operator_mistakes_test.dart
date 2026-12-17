@@ -182,7 +182,7 @@ void main() {
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.enter);
     await scan(tester, hub, '8580000000099');
-    await tester.tap(find.byKey(const Key('pick.new_parcel')), warnIfMissed: false);
+    await tester.tap(find.byKey(const Key('pick.finish_later')), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('work.retry')), findsOneWidget);
 

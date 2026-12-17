@@ -115,7 +115,8 @@ class _Run {
     if (!onOrder) return 'list';
     final p = prompt;
     final stage = p.startsWith('Naskenuj miesto ') ? 'place' : p == 'Naskenuj artikel' ? 'item'
-        : p == 'Skontroluj počet a potvrď' ? 'qty' : p == 'Naskenuj štítok balíka' ? 'parcel' : p.isEmpty ? 'done' : p;
+        : p == 'Skontroluj počet a potvrď' ? 'qty' : p == 'Naskenuj štítok balíka' ? 'parcel'
+        : p.startsWith('Pokračuj do balíka ') ? 'parcel again' : p.isEmpty ? 'done' : p;
     return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry'].join('+');
   }
 
@@ -223,6 +224,10 @@ class _Run {
 
   String nextSscc() => (_sscc++).toString().padLeft(18, '0');
 
+  /// The label of the document's open parcel (design/17 V-B2: asked for again after a return to the document).
+  String? get openLabel =>
+      server.parcels.values.where((x) => x['status'] == 'open').map((x) => x['sscc'] as String).lastOrNull;
+
   bool get busy {
     final f = find.byType(WorkScaffold);
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.first).busy;
@@ -310,7 +315,7 @@ class _Run {
     final second = <(String, Future<void> Function())>[
       ('scan $item', () async => hub.add(Scan(item, ScanSource.device))),
       ('tap pick.later', () => tapIf('pick.later')),
-      ('tap pick.new_parcel', () => tapIf('pick.new_parcel')),
+      ('tap pick.finish_later', () => tapIf('pick.finish_later')),
       ('tap pick.close_parcel_now', () => tapIf('pick.close_parcel_now')),
       ('tap pick.confirm', () => tapIf('pick.confirm')),
     ];
@@ -341,12 +346,13 @@ class _Run {
     final place = askedPlace ?? 'A-01-02';
     return [
       if (p == 'Naskenuj štítok balíka') (6, () => scan(nextSscc())),
+      if (p.startsWith('Pokračuj do balíka ') && openLabel != null) (6, () => scan(openLabel!)),
       if (askedPlace != null) (3, () => scan(place)),
       if (p == 'Naskenuj artikel') (3, () => scan(_barcode[sku] ?? '8580000000001')),
-      for (final k in ['pick.confirm', 'pick.later', 'pick.short', 'pick.new_parcel', 'pick.close_parcel_now',
+      for (final k in ['pick.confirm', 'pick.later', 'pick.short', 'pick.finish_later', 'pick.close_parcel_now',
                        'pick.close_parcel', 'work.retry', 'ask.yes', 'ask.no'])
         if (enabled(k)) (3, () => tap(k)),
-      if (has('pick.new_parcel')) (2, () => tapNear('pick.new_parcel', 15)),
+      if (has('pick.finish_later')) (2, () => tapNear('pick.finish_later', 15)),
       if (has('ask.yes')) (2, scanWhileAsked),
       (1, () => scan(place)),
       (1, () => scan('A-01-03')),                                   // the shelf next to it
@@ -365,7 +371,7 @@ class _Run {
       (1, () => enter(hold: false)),
       (1, () => enter(hold: true)),
       (1, () => enter(hold: rnd.nextBool(),
-          focus: ['pick.later', 'pick.short', 'pick.new_parcel', 'pick.close_parcel_now'][rnd.nextInt(4)])),
+          focus: ['pick.later', 'pick.short', 'pick.finish_later', 'pick.close_parcel_now'][rnd.nextInt(4)])),
       (1, () => key(LogicalKeyboardKey.escape)),
       (1, () => key(LogicalKeyboardKey.backspace)),
       (1, back),
@@ -467,6 +473,8 @@ class _Run {
         return true;
       } else if (p == 'Naskenuj štítok balíka') {
         await scan(nextSscc());
+      } else if (p.startsWith('Pokračuj do balíka ') && openLabel != null) {
+        await scan(openLabel!); // design/17 V-B2: back on the document, its open parcel's label
       } else if (askedPlace != null) {
         await scan(askedPlace!);
       } else if (p == 'Naskenuj artikel' || p == 'Skontroluj počet a potvrď') {

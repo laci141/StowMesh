@@ -379,10 +379,10 @@ void main() {
     });
 
     // A4
-    testWidgets('P3 Zebra: "+" and "close parcel" are far apart and closing asks first', (tester) async {
+    testWidgets('P3 Zebra: "finish later" and "close parcel" are far apart and closing asks first', (tester) async {
       final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true);
       await scan(tester, hub, '000000000000000123');
-      final plus = tester.getRect(find.byKey(const Key('pick.new_parcel')));
+      final plus = tester.getRect(find.byKey(const Key('pick.finish_later')));
       final close = tester.getRect(find.byKey(const Key('pick.close_parcel_now')));
       expect(close.left - plus.right, greaterThanOrEqualTo(16), reason: '+ $plus, close $close');
       await tester.tapAt(plus.centerRight + const Offset(10, 0)); // a glove beside the aim

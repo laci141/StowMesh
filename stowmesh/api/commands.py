@@ -91,7 +91,7 @@ ROLES = {
     "process_replan": ("picker", "counter", "supervisor"),
     "unpick": ("picker", "packer", "supervisor"),
     "close_parcel": ("picker", "packer", "supervisor"),
-    "reopen_parcel": ("packer", "supervisor"),
+    "reopen_parcel": ("picker", "packer", "supervisor"),       # design/17 V-B6: omylom uzavretý balík
     "cancel_parcel": ("packer", "supervisor"),
     "pack_order": ("packer", "supervisor"),
     "ship_order": ("packer", "supervisor"),
@@ -202,6 +202,7 @@ PARAMS = {
     "purchase_price": Annotated[Decimal, Field(allow_inf_nan=False, max_digits=14, decimal_places=4)],
     "currency": str, "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
+    "close_open": bool,
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,

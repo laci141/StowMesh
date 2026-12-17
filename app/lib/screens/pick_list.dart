@@ -67,7 +67,10 @@ class PickOrderRow {
     required this.mine,
     required this.units,
     this.customer,
+    this.openParcel,
   });
+
+  final String? openParcel; // label of my open parcel of a started order (design/17 V-L3)
 
   final int orderId;
   final String docNo;
@@ -86,6 +89,7 @@ class PickOrderRow {
         places: j['places'] as int,
         later: j['later'] as int? ?? 0,
         mine: j['mine'] == true,
+        openParcel: (j['open_parcel'] as String?)?.length == 18 ? j['open_parcel'] as String : null,
         units: [
           for (final u in (j['units'] as List? ?? const []))
             (formatQty('${(u as Map<String, dynamic>)['qty']}'), '${u['uom'] ?? ''}'),
@@ -207,7 +211,14 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
           Text(r.customer ?? r.docNo,
               key: Key('pick.order_title.${r.orderId}'),
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-          if (r.mine) _mark(Icons.play_circle, t('pick.started'), c.done),
+          // design/17 V-L3: which box the started order goes on in — "started · parcel …0100"
+          if (r.mine)
+            _mark(
+                Icons.play_circle,
+                r.openParcel == null
+                    ? t('pick.started')
+                    : t('pick.started_parcel', {'sscc': '…${r.openParcel!.substring(r.openParcel!.length - 4)}'}),
+                c.done),
           if (r.later > 0) _mark(Icons.schedule, t('pick.later'), c.warn),
         ]),
         if (r.customer != null) Text(r.docNo, style: monoStyle(context, 14, muted)),
@@ -225,6 +236,6 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
 
   Widget _mark(IconData icon, String text, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 18, color: color),
-        Text(' $text', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+        Flexible(child: Text(' $text', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color))),
       ]);
 }
