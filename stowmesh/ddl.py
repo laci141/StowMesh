@@ -205,10 +205,27 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 
 def upgrade_pick17(db):
-    """Existujúca databáza: vychystávanie podľa design/17 (štítok zrušeného balíka znova, V-B5).
-    Opakovanie nič nemení. Vráti zoznam zmien."""
+    """Existujúca databáza: vychystávanie podľa design/17 (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2). Opakovanie nič nemení. Vráti zoznam zmien."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
+        for table in ("item_text", "item_image"):
+            if not c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+                done.append(table)
+                if db.dialect == PG:
+                    if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                        c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                    if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                        c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "item", "c": "pack_qty"}):    # V-P1, V-P2
+            c.execute("ALTER TABLE stowmesh.item ADD pack_qty NUMERIC(12, 3)")
+            body = re.search(r"CONSTRAINT item_pack_qty_check ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.item ADD CONSTRAINT item_pack_qty_check {body}")
+            c.execute("ALTER TABLE stowmesh.item ADD critical " +
+                      ("BIT NOT NULL DEFAULT 0" if db.dialect == MS else "BOOLEAN DEFAULT false NOT NULL"))
+            done.append("item.pack_qty, item.critical")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

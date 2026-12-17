@@ -1,4 +1,7 @@
 """Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
+import base64
+import binascii
+import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -7,7 +10,12 @@ from .core import (DBNOW, LOCAL_DOCS, MEASURE_MAX, NOW, S, DomainError, barcode_
 
 from .orders import remap_error_lines
 
-COMMANDS = ("upsert_item", "add_item_barcodes", "save_item", "learn_barcode")
+COMMANDS = ("upsert_item", "add_item_barcodes", "save_item", "learn_barcode", "set_item_image", "set_item_handling")
+
+IMAGE_TYPES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n", "image/webp": b"RIFF"}
+IMAGE_MAX = 5_000_000          # item_image_ck3
+IMAGE_SEQ_MAX = 20             # item_image_ck1
+_LANG = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,4})?")
 
 
 def _measure(v, what):
@@ -39,12 +47,14 @@ def _price(price, currency):
 
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
-                purchase_price=None, currency=None):
+                purchase_price=None, currency=None, names=None, pack_qty=None, critical=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
+    names = názvy v iných jazykoch {"en": "Brake pads"} — celý zoznam (None = nemeniť; design/17 V-K6).
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
     fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
     category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť).
-    purchase_price + currency = nákupná cena, ktorú si zapíše výdaj (Z74; obe None = nemeniť)."""
+    purchase_price + currency = nákupná cena, ktorú si zapíše výdaj (Z74; obe None = nemeniť).
+    pack_qty, critical = kusy v balení a kritická položka (design/17 V-P1/V-P2; None = nemeniť, inak set_item_handling)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
@@ -61,6 +71,10 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         vals["min_qty"] = quantity(min_qty, zero=True, what="Minimálne množstvo")
     if purchase_price is not None or currency is not None:
         vals["purchase_price"], vals["currency"] = _price(purchase_price, currency)
+    if pack_qty is not None:
+        vals["pack_qty"] = quantity(pack_qty, what="Počet kusov v balení")
+    if critical is not None:
+        vals["critical"] = bool(critical)
     ref_sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s"
     ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if not ref:
@@ -89,6 +103,8 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
                returning=False)
     remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: vždy — je idempotentné
     skipped = set_barcodes(c, item_id, barcodes) if barcodes is not None else []
+    if names is not None:
+        set_names(c, item_id, names)
     return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {}),
             **({"skipped_barcodes": skipped} if skipped else {})}
 
@@ -112,6 +128,82 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
         insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
     skipped = [b for b in given if b not in wanted]
     return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
+
+
+def set_names(c, item_id, names):
+    """Názvy artikla v iných jazykoch (design/17 V-K6: anglický názov v detaile tovaru na čítačke) — celý zoznam:
+    chýbajúci jazyk sa zmaže, prázdny názov = bez názvu v tom jazyku."""
+    if not isinstance(names, dict):
+        raise DomainError("bad_payload", "Názvy artikla sú {jazyk: názov}")
+    want = {}
+    for lang, name in names.items():
+        lang, name = str(lang).strip(), "" if name is None else str(name).strip()
+        if not _LANG.fullmatch(lang):
+            raise DomainError("bad_payload", f"Jazyk {lang!r} nie je kód jazyka (en, de, pt-BR …)")
+        if len(name) > 200:
+            raise DomainError("bad_payload", f"Názov artikla v jazyku {lang} má najviac 200 znakov")
+        if name:
+            want[lang] = name
+    have = {r.lang: r.name for r in c.all(f"SELECT lang, name FROM {S}.item_text WHERE item_id = %(i)s",
+                                         {"i": item_id})}
+    for lang in have:
+        if lang not in want:
+            c.execute(f"DELETE FROM {S}.item_text WHERE item_id = %(i)s AND lang = %(l)s", {"i": item_id, "l": lang})
+    for lang, name in want.items():
+        if lang not in have:
+            insert(c, "item_text", dict(item_id=item_id, lang=lang, name=name), returning=False)
+        elif have[lang] != name:
+            c.execute(f"UPDATE {S}.item_text SET name = %(n)s WHERE item_id = %(i)s AND lang = %(l)s",
+                      {"n": name, "i": item_id, "l": lang})
+
+
+def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content_type=None, seq=1):
+    """Fotka artikla (design/17 V-K6: fotky v detaile tovaru na čítačke) podľa kódu v ERP; seq = poradie fotky
+    (1 = hlavná). data_base64 None = fotku zmaž. Tá istá fotka znova nič nemení (adaptér môže posielať všetko)."""
+    code = normalize_code(erp_code)
+    item_id = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
+                       {"e": erp_system_id, "c": code})
+    if item_id is None:
+        raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
+    if not 1 <= seq <= IMAGE_SEQ_MAX:
+        raise DomainError("bad_payload", f"Poradie fotky je 1 až {IMAGE_SEQ_MAX}")
+    lock(c, "item", item_id, "Artikel")
+    p = {"i": item_id, "q": seq}
+    old = c.scalar(f"SELECT sha256 FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s", p)
+    if data_base64 is None:
+        if old is not None:
+            c.execute(f"DELETE FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s", p)
+        return {"item_id": item_id, "seq": seq, "changed": old is not None}
+    try:
+        data = base64.b64decode(data_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise DomainError("bad_payload", "Fotka nie je v base64") from None
+    magic = IMAGE_TYPES.get(content_type)
+    if magic is None:
+        raise DomainError("bad_payload", f"Fotka je {', '.join(IMAGE_TYPES)}")
+    if not data.startswith(magic) or (content_type == "image/webp" and data[8:12] != b"WEBP"):
+        raise DomainError("bad_payload", f"Obsah fotky nie je {content_type}")
+    if len(data) > IMAGE_MAX:
+        raise DomainError("bad_payload", f"Fotka má najviac {IMAGE_MAX // 1_000_000} MB")
+    sha = hashlib.sha256(data).hexdigest()
+    if old == sha:
+        return {"item_id": item_id, "seq": seq, "changed": False}
+    if old is not None:
+        c.execute(f"DELETE FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s", p)
+    insert(c, "item_image", dict(item_id=item_id, seq=seq, content_type=content_type, data=data,
+                                 size_bytes=len(data), sha256=sha), returning=False)
+    return {"item_id": item_id, "seq": seq, "changed": True, "sha256": sha}
+
+
+def set_item_handling(c, ctx, *, item_id, pack_qty=None, critical=False):
+    """design/17 V-P1/V-P2/V-P3: kusy v balení (None = tovar sa nebalí po viac kusoch) a kritická položka (pred
+    potvrdením počtu druhá otázka „kusy, nie balenia?“). ERP ich často nemá — nastavuje ich vedúci alebo kancelária pri
+    akomkoľvek artikli, aj z ERP; ERP ich prepíše, iba keď ich samo pošle."""
+    one(c, f"SELECT id FROM {S}.item WHERE id = %(i)s", {"i": item_id}, f"Artikel {item_id}")
+    pack = None if pack_qty is None else quantity(pack_qty, what="Počet kusov v balení")
+    lock(c, "item", item_id, "Artikel")
+    update(c, "item", item_id, {"pack_qty": pack, "critical": bool(critical), "updated_at": DBNOW})
+    return {"item_id": item_id, "pack_qty": pack, "critical": bool(critical)}
 
 
 def learn_barcode(c, ctx, *, item_id, barcode):

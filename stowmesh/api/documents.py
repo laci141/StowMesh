@@ -139,7 +139,7 @@ def outbound_order(order_id: int, request: Request, who: Principal = Depends(use
         _visible(who, head, "Výdajka", order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name,
-       l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason
+       i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason
   FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", p)
         allocs = c.all(f"""
@@ -150,7 +150,9 @@ SELECT a.id AS allocation_id, a.outbound_line_id AS line_id, a.stock_id, a.item_
   LEFT JOIN {S}.location loc ON loc.id = s.location_id
  WHERE a.order_id = %(o)s AND a.status = 'open' ORDER BY a.id""", p)
         parcels = c.all(f"""
-SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_code, pc.tracking_no, ps.shipment_id
+SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_code, pc.tracking_no, ps.shipment_id,
+       (SELECT COUNT(DISTINCT s2.item_id) FROM {S}.stock s2
+         WHERE s2.parcel_id = ps.parcel_id AND s2.qty > 0) AS item_count
   FROM {S}.parcel_summary ps JOIN {S}.parcel pc ON pc.id = ps.parcel_id
  WHERE ps.outbound_order_id = %(o)s
     OR ps.parcel_id IN (SELECT parcel_id FROM {S}.stock WHERE outbound_order_id = %(o)s)
@@ -253,7 +255,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, o.erp_doc_no, p.shipment_
         if head is None:
             raise _not_found("Balík", ref)
         content = c.all(f"""
-SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, s.lot_id, s.qty, s.outbound_order_id
+SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id, s.qty, s.outbound_order_id
   FROM {S}.stock s JOIN {S}.item i ON i.id = s.item_id
  WHERE s.parcel_id = %(p)s AND s.qty > 0 ORDER BY s.id""", {"p": head.parcel_id})
         # komu balík patrí, ako to skladník pozná (design/17 V-B7: „Balík …0100 patrí výdajke Moto Baláž“)

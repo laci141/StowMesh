@@ -27,6 +27,15 @@
     {% endfor %}
 </div>
 
+<h2 class="mb-2 text-lg font-semibold text-text">Vychystávanie</h2>
+{{ ui.errors(errors) }}
+<form method="post" action="/web/item/{{ item.item_id }}/handling" id="handling" class="card mb-6 flex flex-wrap items-end gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    {% call ui.field('Kusov v balení') %}<input name="pack_qty" value="{{ form.pack_qty }}" inputmode="decimal" class="input w-32" placeholder="nebalí sa">{% endcall %}
+    <label class="flex items-center gap-2 pb-2 text-sm text-text"><input type="checkbox" name="critical" value="1" {% if form.critical == '1' %}checked{% endif %}> kritická — čítačka sa pred potvrdením počtu spýta „kusy, nie balenia?“</label>
+    <button type="submit" class="btn btn-md btn-primary">Uložiť</button>
+</form>
+
 <h2 class="mb-2 text-lg font-semibold text-text">Zásoba</h2>
 {% if not item.warehouses %}
     {{ ui.empty('Artikel nemá zásobu.') }}

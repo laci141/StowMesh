@@ -9,7 +9,10 @@ import '../widgets/scan_bar.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
+import '../theme/activity.dart';
 import 'pick_list.dart';
+import 'item_detail.dart';
+import 'pick_overview.dart';
 
 enum PickStage { parcel, place, item, qty, done }
 
@@ -281,6 +284,19 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }));
   }
 
+  /// The order at a glance (design/17 2.7): progress, what is missing where, its parcels; a closed parcel can be
+  /// opened again from there (V-O2 → V-B6, with the same question as on its scan).
+  Future<void> _overview() async {
+    if (blocked) return;
+    final r = await Navigator.push<Reopen>(
+        context,
+        stowRoute(context,
+            (_) => PickOverviewScreen(orderId: widget.orderId, title: widget.customer ?? widget.docNo)));
+    if (r == null || !mounted) return;
+    if (r.sscc == _sscc && _parcelId != null) return; // already the one picked into
+    await _reopen(r.parcelId, r.sscc);
+  }
+
   /// A closed parcel of this document, closed by mistake: open it again and go on into it (V-B6).
   Future<void> _reopen(int parcelId, String code) async {
     final open = _openSscc ?? (_parcelId != null ? _sscc : null);
@@ -487,6 +503,18 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       fail(t('pick.too_many', {'qty': formatQty('$most'), 'uom': row.uom}));
       return;
     }
+    if (row.critical) {
+      // design/17 V-P2: 8 packs instead of 8 pieces is the costly mistake; another question than the usual ones,
+      // and Enter does not answer it (careful) — the count was just typed with that very key
+      final qty = formatQty(q.toString());
+      final pieces = await askYesNo(t('pick.critical_q', {'qty': qty, 'uom': row.uom}),
+          icon: Icons.inventory_2,
+          careful: true,
+          detail: _packText(row, q),
+          yes: t('pick.critical_yes', {'qty': qty, 'uom': row.uom}),
+          no: t('pick.critical_fix'));
+      if (pieces != true || !mounted) return;
+    }
     final step = WorkStep('pick', {
       'task_id': row.taskId,
       'qty': formatQty(q.toString()),
@@ -495,6 +523,20 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       'entry_method': _manual ? 'manual' : 'scan',
     });
     await _send(step);
+  }
+
+  /// design/17 V-P1: what the count is in packs ("8 ks = 1 balenie po 8 ks"); null when the item has no pack size.
+  String? _packText(PickRow row, num? q) {
+    final pack = row.packQty;
+    if (pack == null || pack <= 1 || q == null || q <= 0) return null;
+    final whole = (q / pack + 1e-9).floor();
+    final rest = q - whole * pack;
+    final args = {
+      'qty': formatQty(q.toString()), 'uom': row.uom, 'pack': formatQty(pack.toString()), 'packs': '$whole',
+      'rest': formatQty(rest.toStringAsFixed(3)),
+    };
+    if (whole == 0) return t('pick.pack_less', args);
+    return t(rest.abs() < 0.0005 ? 'pick.pack_eq' : 'pick.pack_eq_rest', args);
   }
 
   /// The most the task takes at the place scanned: its rows at that very place (two lots there = two rows, one
@@ -603,6 +645,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         later: row.later,
         itemId: row.itemId,
         locationId: row.locationId,
+        packQty: row.packQty,
+        critical: row.critical,
       );
     } else {
       _rows!.removeAt(i);
@@ -693,6 +737,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // the customer is what the picker knows the order by; the number stays for the office (paper test 16.12.)
       title: widget.customer == null ? t('pick.title') : '${t('pick.title')} · ${widget.docNo}',
       docNo: widget.customer ?? widget.docNo,
+      onDocTap: _overview,
       busy: busy,
       error: error,
       progress: HeaderProgress(done: _total - left, total: _total, label: t('pick.places_done')),
@@ -842,6 +887,17 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     );
   }
 
+  /// design/17 V-K6: a tap on the item's name shows its photos, English name, code and EANs — nothing is added to
+  /// the main screen for it.
+  Widget _itemTap(PickRow row, Widget name) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: row.itemId == 0 || blocked
+            ? null
+            : () => Navigator.push(
+                context, stowRoute(context, (_) => ItemDetailScreen(itemId: row.itemId, name: row.itemName))),
+        child: name,
+      );
+
   Widget _task(PickRow row) {
     final c = context.stowColors;
     final placeDone = _stage == PickStage.item || _stage == PickStage.qty;
@@ -906,12 +962,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           const SizedBox(width: 8),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(row.itemName,
+              _itemTap(row, Text(row.itemName,
                   key: const Key('pick.item_name'),
                   // one line on a reader: the item is already scanned, and Nenašiel/Neskôr (V-M5) need the room
                   maxLines: small ? 1 : 3,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800)),
+                  style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800))),
               Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, small ? 14 : 16, c.articleText)),
             ]),
           ),
@@ -923,6 +979,25 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         ],
         // "−" goes down to 0 = nothing there (design/17 V-M2)
         QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 0, max: _most(row)),
+        if ((row.packQty ?? 0) > 1)
+          ListenableBuilder(
+            listenable: _qty,
+            builder: (_, _) {
+              final text = _packText(row, parseQty(_qty.text));
+              return text == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: EdgeInsets.only(top: small ? 2 : 8),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(text,
+                            key: const Key('pick.pack'),
+                            maxLines: 1,
+                            style: TextStyle(fontSize: small ? 15 : 18, fontWeight: FontWeight.w700, color: c.warn)),
+                      ),
+                    );
+            },
+          ),
         if (!small) ...[
           const SizedBox(height: 16),
           steps,
@@ -987,11 +1062,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                   style: monoStyle(context, small ? 30 : 38, c.articleText).copyWith(fontWeight: FontWeight.w800)),
             ),
             SizedBox(height: small ? 2 : 6),
-            Text(row.itemName,
+            _itemTap(row, Text(row.itemName,
                 key: const Key('pick.item_name'),
                 maxLines: small ? 4 : 6,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900)),
+                style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900))),
             SizedBox(height: small ? 4 : 10),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               FieldLabel(t('pick.l.qty')),
@@ -1011,11 +1086,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ]);
     }
     final itemText = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(row.itemName,
+      _itemTap(row, Text(row.itemName,
           key: const Key('pick.item_name'),
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700)),
+          style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700))),
       const SizedBox(height: 2),
       Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, 17 * (small ? 0.85 : 1), c.articleText)),
     ]);

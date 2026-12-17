@@ -199,6 +199,8 @@ CREATE TABLE stowmesh.item (
     min_qty NUMERIC(12, 3) CONSTRAINT item_min_qty_check CHECK (min_qty >= 0 AND min_qty <= 1000000),
     purchase_price NUMERIC(14, 4) CONSTRAINT item_purchase_price_check CHECK (purchase_price >= 0),
     currency CHAR(3),
+    pack_qty NUMERIC(12, 3) CONSTRAINT item_pack_qty_check CHECK (pack_qty > 0 AND pack_qty <= 1000000),
+    critical BOOLEAN DEFAULT false NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT item_pkey PRIMARY KEY (id),
     CONSTRAINT item_owner_id_sku_key UNIQUE (owner_id, sku),
@@ -495,6 +497,31 @@ CREATE TABLE stowmesh.item_barcode (
 );
 
 CREATE INDEX item_barcode_barcode ON stowmesh.item_barcode (barcode);
+
+CREATE TABLE stowmesh.item_text (
+    item_id BIGINT NOT NULL,
+    lang VARCHAR(8) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    CONSTRAINT item_text_pkey PRIMARY KEY (item_id, lang),
+    CONSTRAINT item_text_ck1 CHECK (length(lang) BETWEEN 2 AND 8),
+    CONSTRAINT item_text_ck2 CHECK (length(name) >= 1),
+    CONSTRAINT item_text_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
+);
+
+CREATE TABLE stowmesh.item_image (
+    item_id BIGINT NOT NULL,
+    seq SMALLINT NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    data BYTEA NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    CONSTRAINT item_image_pkey PRIMARY KEY (item_id, seq),
+    CONSTRAINT item_image_ck1 CHECK (seq BETWEEN 1 AND 20),
+    CONSTRAINT item_image_ck2 CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    CONSTRAINT item_image_ck3 CHECK (size_bytes BETWEEN 1 AND 5000000),
+    CONSTRAINT item_image_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
+);
 
 CREATE TABLE stowmesh.putaway_rule (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),

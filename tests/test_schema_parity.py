@@ -20,7 +20,8 @@ def _type(dialect, r):
     same = {"smallint": "int16", "integer": "int32", "int": "int32", "bigint": "int64", "date": "date",
             "boolean": "bool", "bit": "bool", "tinyint": "bool", "uuid": "uuid", "uniqueidentifier": "uuid",
             "timestamp with time zone": "timestamptz", "datetimeoffset": "timestamptz", "datetime": "timestamptz",
-            "jsonb": "text_or_json", "longtext": "text_or_json"}
+            "jsonb": "text_or_json", "longtext": "text_or_json",
+            "bytea": "binary", "varbinary": "binary", "longblob": "binary"}
     if t in same:
         return same[t]
     if t in ("numeric", "decimal"):

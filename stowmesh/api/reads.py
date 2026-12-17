@@ -7,7 +7,7 @@ Množstvá idú ako text ("5.000"), aby sa nestratila presnosť; časy v ISO 860
 from datetime import date, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..core import S, barcode_candidates, in_list, raw_scan, scanned_code
 from ..db import MY, PG
@@ -185,6 +185,40 @@ SELECT z.id AS zone_id, z.warehouse_id, w.code AS warehouse_code, z.code, z.name
   FROM {S}.zone z JOIN {S}.warehouse w ON w.id = z.warehouse_id {wh}
  ORDER BY z.warehouse_id, z.code""", p)
     return {"rows": [row_out(r) for r in rows]}
+
+
+@router.get("/items/{item_id}", summary="Detail artikla: kódy, čiarové kódy, názvy v iných jazykoch, zoznam fotiek")
+def item_detail(item_id: int, request: Request, who: Principal = Depends(user)):
+    """design/17 V-K6: ťuk na názov tovaru na čítačke — fotky (posúvať), anglický názov, EAN, kód."""
+    p = {"i": item_id}
+    with request.app.state.db.connect() as c:
+        it = c.one(f"SELECT id AS item_id, owner_id, sku, name, uom, is_active, pack_qty, critical FROM {S}.item "
+                   "WHERE id = %(i)s", p)
+        if it is None:
+            raise ApiError(404, "not_found", f"Artikel {item_id} neexistuje")
+        barcodes = c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode", p)
+        erp_codes = c.column(f"SELECT DISTINCT erp_code FROM {S}.erp_item_ref WHERE item_id = %(i)s ORDER BY erp_code", p)
+        names = {r.lang: r.name for r in c.all(f"SELECT lang, name FROM {S}.item_text WHERE item_id = %(i)s "
+                                                "ORDER BY lang", p)}
+        images = c.all(f"SELECT seq, content_type, size_bytes, sha256 FROM {S}.item_image WHERE item_id = %(i)s "
+                       "ORDER BY seq", p)
+    return {**row_out(it), "barcodes": barcodes, "erp_codes": erp_codes, "names": names,
+            "images": [row_out(r) for r in images]}
+
+
+@router.get("/items/{item_id}/images/{seq}", summary="Fotka artikla (obrázok; ETag = sha256)",
+            response_class=Response)
+def item_image(item_id: int, seq: int, request: Request, who: Principal = Depends(user)):
+    with request.app.state.db.connect() as c:
+        r = c.one(f"SELECT content_type, data, sha256 FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s",
+                  {"i": item_id, "q": seq})
+    if r is None:
+        raise ApiError(404, "not_found", f"Artikel {item_id} nemá fotku {seq}")
+    etag = f'"{r.sha256.strip()}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(content=bytes(r.data), media_type=r.content_type,
+                    headers={"ETag": etag, "Cache-Control": "private, max-age=86400"})
 
 
 @router.get("/items/{item_id}/stock", summary="Súhrn zásoby artikla po skladoch (na sklade, voľné, blokované …)")

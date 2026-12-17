@@ -116,6 +116,59 @@ class FakeServer {
         'stops': [for (final (i, r) in pickRows.indexed) {...r, 'stop_seq': i + 1, 'slot_no': 1}],
       };
 
+  /// GET /v1/items/{id} (design/17 V-K6): the brake pads have an English name, two EANs and two photos.
+  final itemDetails = <int, Map<String, Object?>>{
+    40: {
+      'item_id': 40, 'sku': 'BRZ-100', 'name': 'Brzdové platničky', 'uom': 'ks', 'is_active': true,
+      'barcodes': ['8580000000001', '4006633000017'], 'erp_codes': ['BRZ-100'], 'names': {'en': 'Brake pads'},
+      'images': [
+        {'seq': 1, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'a' * 64},
+        {'seq': 2, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'b' * 64},
+      ],
+    },
+    41: {
+      'item_id': 41, 'sku': 'FIL-200', 'name': 'Olejový filter', 'uom': 'ks', 'is_active': true,
+      'barcodes': <String>[], 'erp_codes': ['FIL-200'], 'names': <String, String>{}, 'images': <Object>[],
+    },
+  };
+  static final onePixelPng = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+
+  /// Lines of the orders as first offered (task id -> row); with [pickedQty] and [shortTasks] they make the order
+  /// detail GET /v1/outbound-orders/{id} (design/17 V-O1…V-O3).
+  final orderLines = <int, Map<String, Object?>>{};
+  final shortTasks = <int>{};
+
+  Map<String, Object?> _orderJson(int id) {
+    final lines = [for (final x in orderLines.values) if (x['order_id'] == id) x];
+    return {
+      'order_id': id, 'erp_doc_no': lines.firstOrNull?['erp_doc_no'], 'status': 'picking',
+      'lines': [
+        for (final x in lines)
+          () {
+            final ordered = num.parse('${x['qty_to_pick']}');
+            final picked = pickedQty[x['task_id']] ?? 0;
+            return {
+              'line_id': x['task_id'], 'line_no': x['task_id'], 'item_id': x['item_id'], 'sku': x['sku'],
+              'item_name': x['item_name'], 'uom': x['uom'], 'status': 'allocated', 'qty_ordered': '$ordered',
+              'qty_picked': '$picked', 'qty_short': shortTasks.contains(x['task_id']) ? '${ordered - picked}' : '0',
+            };
+          }(),
+      ],
+      'allocations': [
+        for (final x in pickRows)
+          if (x['order_id'] == id)
+            {'line_id': x['task_id'], 'location_code': x['location_code'], 'qty': x['qty_to_pick'],
+             'picked_qty': '0', 'short_qty': '0'},
+      ],
+      'parcels': [
+        for (final p in parcels.values)
+          if (p['outbound_order_id'] == id)
+            {...p, 'units': '${p['units'] ?? 0}', 'item_count': (p['content'] as List?)?.length ?? 0},
+      ],
+    };
+  }
+
   List<Map<String, Object?>> pickRows = [
     {
       'task_id': 7, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 40, 'sku': 'BRZ-100',
@@ -581,6 +634,17 @@ class FakeServer {
       return _json(200, {'rows': [for (final b in borrowers) if (ident == null || b['ident'] == ident) b]});
     }
     if (path == '/v1/loans') return _json(200, {'rows': loans, 'next_after_id': null});
+    for (final x in pickRows) {
+      orderLines.putIfAbsent(x['task_id'] as int, () => {...x}); // the lines as first offered (V-O3)
+    }
+    if (path.startsWith('/v1/outbound-orders/')) return _json(200, _orderJson(int.parse(path.split('/').last)));
+    final itemPath = RegExp(r'^/v1/items/(\d+)(?:/images/(\d+))?$').firstMatch(path);
+    if (itemPath != null) {
+      final it = itemDetails[int.parse(itemPath[1]!)];
+      if (it == null) return _json(404, {'error': 'not_found', 'message': 'Artikel neexistuje'});
+      if (itemPath[2] == null) return _json(200, it);
+      return http.Response.bytes(onePixelPng, 200, headers: {'content-type': 'image/png'});
+    }
     if (path.startsWith('/v1/parcels/')) {
       final p = parcels[path.substring('/v1/parcels/'.length)];
       return p == null ? _json(404, {'error': 'not_found', 'message': 'Balík neexistuje'}) : _json(200, p);
@@ -648,6 +712,7 @@ class FakeServer {
           final o = orders.putIfAbsent(x['order_id'], () => {
                 'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
                 'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
+                'urgent': ((x['priority'] as int?) ?? 50) > 50, // like the server (design/17 V-L4)
               });
           o['places'] = (o['places'] as int) + 1;
           if (x['later_at'] != null) o['later'] = (o['later'] as int) + 1;
@@ -869,6 +934,14 @@ class FakeServer {
         if (parcelId != null) {
           final p = parcels.values.firstWhere((x) => x['parcel_id'] == parcelId);
           p['units'] = ((p['units'] as num?) ?? 0) + q;
+          final content = (p['content'] as List<Map<String, Object?>>?) ?? (p['content'] = <Map<String, Object?>>[]);
+          final c = content.where((s) => s['item_id'] == task['item_id']).firstOrNull;
+          if (c == null) {
+            content.add({'stock_id': 900 + content.length, 'item_id': task['item_id'], 'sku': task['sku'],
+                         'item_name': task['item_name'], 'uom': task['uom'], 'qty': '$q'});
+          } else {
+            c['qty'] = '${num.parse('${c['qty']}') + q}';
+          }
         }
         if (itemPlaces != null && q < rest) {
           task['qty_to_pick'] = '${rest - q}';                   // a part: the rest stays to pick
@@ -881,6 +954,7 @@ class FakeServer {
         refused++;
         return _json(409, {'error': 'task_closed', 'message': 'Úloha je už uzavretá'});
       case 'pick_short':
+        shortTasks.add(b['task_id'] as int);
         pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
         placesDone++;
         result = {'task_id': b['task_id'], 'short': '2.000'};

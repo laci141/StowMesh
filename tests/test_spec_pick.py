@@ -2,6 +2,8 @@
 
 Každý test nesie ID správania zo špecifikácie; appku k tým istým ID skúša app/test/spec_pick_test.dart.
 Oba dialekty, kontrolór invariantov po module (conftest)."""
+import base64
+import hashlib
 import uuid
 
 import pytest
@@ -19,11 +21,24 @@ def _sscc():
     return f"88{uuid.uuid4().int % 10**16:016d}"
 
 
-def _order(w, qty=4, customer=None):
+def _picker(w):
+    """HTTP klient prihláseného skladníka (jano) na čítačke."""
+    set_pin(w.db, "jano", "123456")
+    client = TestClient(create_app(w.db))
+    device = issue_token(w.db, "RF-01")
+    r = client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
+                    headers={"Authorization": f"Bearer {device}"})
+    assert r.status_code == 200, r.text
+    return client, {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def _order(w, qty=4, customer=None, **extra):
     doc = w.next_doc("SP")
-    extra = {"ship_to": {"name": customer}} if customer else {}
+    if customer:
+        extra["ship_to"] = {"name": customer}
+    extra.setdefault("lines", [("1", "X100", qty)])
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
-               lines=[("1", "X100", qty)], **extra)["order_id"]
+               **extra)["order_id"]
     w.do("allocate", order_id=oid)
     w.do("release", order_id=oid)
     return oid
@@ -115,13 +130,7 @@ def test_v_b1_v_l3_unfinished_order_api(stocked):
     """V-B1 + V-L3 + V-B7 cez HTTP: rozrobená výdajka (balík ostal otvorený, nič sa neuzatvára) je v zozname
     hore s koncom otvoreného balíka; balík povie stav a komu patrí; skladník smie balík otvoriť znova (V-B6)."""
     w = stocked
-    set_pin(w.db, "jano", "123456")
-    client = TestClient(create_app(w.db))
-    device = issue_token(w.db, "RF-01")
-    r = client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
-                    headers={"Authorization": f"Bearer {device}"})
-    assert r.status_code == 200, r.text
-    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    client, h = _picker(w)
     oid = _order(w, 3, customer="Auto Novák")
     s1 = _sscc()
     p1 = w.do("open_parcel", order_id=oid, sscc=s1, close_open=False)["parcel_id"]
@@ -150,12 +159,151 @@ def test_v_b1_v_l3_unfinished_order_api(stocked):
     assert (r.status_code, r.json()["error"], r.json()["data"]["sscc"]) == (409, "parcel_still_open", s1)
 
 
+def test_v_l4_urgent_order(stocked):
+    """V-L4: prioritná výdajka (priorita nad bežnou 50) má v zozname príznak urgent a je hore pred bežnými."""
+    w = stocked
+    client, h = _picker(w)
+    normal, urgent = _order(w, 1), _order(w, 1, priority=90)
+    rows = client.get("/v1/work/pick/orders", headers=h).json()["rows"]
+    flags = {x["order_id"]: x["urgent"] for x in rows}
+    assert flags[normal] is False and flags[urgent] is True
+    ids = [x["order_id"] for x in rows if not x["mine"]]
+    assert ids.index(urgent) < ids.index(normal)
+
+
+def test_v_o1_v_o3_order_overview(stocked):
+    """V-O1 + V-O3: detail výdajky pre čítačku — balíky s počtom kusov a položiek (zrušené zvlášť podľa stavu),
+    riadky s mernou jednotkou a otvorené rezervácie s miestom (čo ešte chýba a kde)."""
+    w = stocked
+    client, h = _picker(w)
+    oid = _order(w, lines=[("1", "X100", 2), ("2", "X100", 3)])
+    p1 = w.do("open_parcel", order_id=oid, sscc=_sscc(), close_open=False)["parcel_id"]
+    with w.db.connect() as c:
+        first = c.scalar(f"SELECT MIN(a.id) FROM {S}.allocation a JOIN {S}.outbound_line l ON l.id = a.outbound_line_id "
+                         f"WHERE a.order_id = %(o)s AND l.line_no = '1'", {"o": oid})
+    w.do("pick", task_id=w.task(first), qty=2, parcel_id=p1)
+    w.do("close_parcel", parcel_id=p1)
+    empty = w.do("open_parcel", order_id=oid, sscc=_sscc(), close_open=False)["parcel_id"]
+    w.do("close_parcel", parcel_id=empty)                                 # prázdny → zrušený
+
+    d = client.get(f"/v1/outbound-orders/{oid}", headers=h).json()
+    parcels = {p["parcel_id"]: p for p in d["parcels"]}
+    assert (parcels[p1]["status"], float(parcels[p1]["units"]), parcels[p1]["item_count"]) == ("closed", 2, 1)
+    assert parcels[empty]["status"] == "cancelled" and parcels[empty]["item_count"] == 0
+    lines = {str(ln["line_no"]): ln for ln in d["lines"]}
+    assert lines["1"]["uom"] == "ks" and float(lines["1"]["qty_picked"]) == 2
+    assert float(lines["2"]["qty_picked"]) == 0
+    left = [a for a in d["allocations"] if a["line_id"] == lines["2"]["line_id"]]
+    assert left and all(a["location_code"] for a in left)
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"spec17" * 20
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+
+
+def test_v_k6_item_detail_names_images(stocked):
+    """V-K6: detail tovaru pre čítačku — kód, EAN, názov v inom jazyku (z ERP pri artikli), fotky (z ERP
+    samostatným príkazom; tá istá fotka znova nič nemení, zlý obsah sa odmietne, None zmaže)."""
+    w = stocked
+    client, h = _picker(w)
+    with w.db.connect() as c:
+        item = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = 'X100'",
+                        {"e": w.erp})
+        name = c.scalar(f"SELECT name FROM {S}.item WHERE id = %(i)s", {"i": item})
+    up = dict(erp_system_id=w.erp, erp_code="X100", sku="X100", name=name)
+    w.do("upsert_item", **up, names={"en": "Brake pads", "hu": "Fékbetét"})
+    w.do("upsert_item", **up, names={"en": " Brake pads front ", "de": ""})       # celý zoznam: hu a de preč
+    w.do("upsert_item", **up)                                                       # bez names: nemení
+    with pytest.raises(DomainError) as e:
+        w.do("upsert_item", **up, names={"english": "x"})
+    assert e.value.code == "bad_payload"
+
+    b64 = base64.b64encode
+    r = w.do("set_item_image", erp_system_id=w.erp, erp_code="X100", content_type="image/jpeg",
+             data_base64=b64(JPEG).decode())
+    assert r["changed"] and r["sha256"] == hashlib.sha256(JPEG).hexdigest()
+    assert w.do("set_item_image", erp_system_id=w.erp, erp_code="X100", content_type="image/jpeg",
+                data_base64=b64(JPEG).decode())["changed"] is False
+    w.do("set_item_image", erp_system_id=w.erp, erp_code="X100", seq=2, content_type="image/png",
+         data_base64=b64(PNG).decode())
+    for bad in (dict(content_type="image/png", data_base64=b64(JPEG).decode()),     # obsah nie je PNG
+                dict(content_type="image/gif", data_base64=b64(JPEG).decode()),
+                dict(content_type="image/jpeg", data_base64="nie base64!"),
+                dict(content_type="image/jpeg", data_base64=b64(JPEG).decode(), seq=21)):
+        with pytest.raises(DomainError) as e:
+            w.do("set_item_image", erp_system_id=w.erp, erp_code="X100", **bad)
+        assert e.value.code == "bad_payload", bad
+
+    d = client.get(f"/v1/items/{item}", headers=h).json()
+    assert d["sku"] == "X100" and "X100" in d["erp_codes"]
+    assert d["names"] == {"en": "Brake pads front"}
+    assert [(i["seq"], i["content_type"], i["size_bytes"]) for i in d["images"]] == [
+        (1, "image/jpeg", len(JPEG)), (2, "image/png", len(PNG))]
+    r = client.get(f"/v1/items/{item}/images/1", headers=h)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, JPEG, "image/jpeg")
+    etag = r.headers["etag"]
+    assert client.get(f"/v1/items/{item}/images/1", headers={**h, "If-None-Match": etag}).status_code == 304
+    assert client.get(f"/v1/items/{item}/images/3", headers=h).status_code == 404
+
+    w.do("set_item_image", erp_system_id=w.erp, erp_code="X100", seq=2)          # bez obsahu = zmaž
+    assert [i["seq"] for i in client.get(f"/v1/items/{item}", headers=h).json()["images"]] == [1]
+    # skladník fotky nemení (iba adaptér ERP a kancelária)
+    r = client.post("/v1/commands/set_item_image", headers=h, json={
+        "step_id": str(uuid.uuid4()), "erp_system_id": w.erp, "erp_code": "X100", "seq": 1})
+    assert r.status_code == 403, r.text
+
+
+def test_v_p1_v_p2_pack_qty_critical(stocked):
+    """V-P1, V-P2, V-P3: kusy v balení a príznak kritická nastaví vedúci (ERP ich často nemá); ERP ich nemení, keď ich
+    nepošle; skladník ich vidí pri riadku vychystávania aj v detaile tovaru, ale nastaviť ich nesmie."""
+    w = stocked
+    client, h = _picker(w)
+    with w.db.connect() as c:
+        item = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = 'X100'",
+                        {"e": w.erp})
+        name = c.scalar(f"SELECT name FROM {S}.item WHERE id = %(i)s", {"i": item})
+    r = w.do("set_item_handling", item_id=item, pack_qty=8, critical=True)
+    assert (float(r["pack_qty"]), r["critical"]) == (8, True)
+    w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name)   # z ERP bez nich: ostanú
+    oid = _order(w, qty=8)
+    rows = client.get("/v1/work/pick", headers=h, params={"order_id": oid}).json()["rows"]
+    assert rows and all((float(x["pack_qty"]), x["critical"]) == (8, True) for x in rows)
+    d = client.get(f"/v1/items/{item}", headers=h).json()
+    assert (float(d["pack_qty"]), d["critical"]) == (8, True)
+
+    for bad in (0, -1, "osem", 10 ** 7):
+        with pytest.raises(DomainError) as e:
+            w.do("set_item_handling", item_id=item, pack_qty=bad, critical=True)
+        assert e.value.code == "bad_qty", bad
+    with pytest.raises(DomainError) as e:
+        w.do("set_item_handling", item_id=10 ** 9, pack_qty=None, critical=False)
+    assert e.value.code == "not_found"
+    r = client.post("/v1/commands/set_item_handling", headers=h, json={
+        "step_id": str(uuid.uuid4()), "item_id": item, "pack_qty": None, "critical": False})
+    assert r.status_code == 403, r.text
+
+    r = w.do("set_item_handling", item_id=item, pack_qty=None, critical=False)        # None = bez balenia
+    assert (r["pack_qty"], r["critical"]) == (None, False)
+    rows = client.get("/v1/work/pick", headers=h, params={"order_id": oid}).json()["rows"]
+    assert all((x["pack_qty"], x["critical"]) == (None, False) for x in rows)
+
+
 def test_upgrade_pick17(stocked):
     """Existujúca databáza dostane prechod parcel cancelled → open príkazom upgrade-pick17; opakovanie nič nemení."""
     w = stocked
     with w.db.begin() as c:
         c.execute(f"DELETE FROM {S}.status_transition WHERE entity = 'parcel' AND from_status = 'cancelled'")
-    assert upgrade_pick17(w.db) == ["parcel: cancelled -> open"]
+        c.execute(f"DELETE FROM {S}.item_image")
+        c.execute(f"DROP TABLE {S}.item_image")
+        c.execute(f"ALTER TABLE {S}.item DROP CONSTRAINT item_pack_qty_check")
+        if w.db.dialect == "mssql":                      # stĺpec s predvolenou hodnotou má na nej obmedzenie
+            dflt = c.scalar("SELECT d.name FROM sys.default_constraints d JOIN sys.columns k ON k.object_id = "
+                            "d.parent_object_id AND k.column_id = d.parent_column_id WHERE d.parent_object_id = "
+                            "OBJECT_ID('stowmesh.item') AND k.name = 'critical'")
+            c.execute(f"ALTER TABLE {S}.item DROP CONSTRAINT {dflt}")
+        c.execute(f"ALTER TABLE {S}.item DROP COLUMN pack_qty")
+        c.execute(f"ALTER TABLE {S}.item DROP COLUMN critical")
+    assert upgrade_pick17(w.db) == ["item_image", "item.pack_qty, item.critical", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

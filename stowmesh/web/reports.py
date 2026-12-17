@@ -10,6 +10,7 @@ ukazuje vždy. Čas sa zobrazuje v časovom pásme vybraného skladu, bez výber
 import csv
 import inspect
 import io
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -435,23 +436,33 @@ def item_page(request: Request, item_id: int):
     me = current_user(request)
     if me is None:
         return to_login(request)
+    return item_view(request, me, item_id)
+
+
+def item_view(request, me, item_id, status=200, errors=None, form=None):
+    """Karta artikla; errors + form = neuložené kusy v balení / kritická (design/17 V-P3) s chybou."""
     try:
         summary = api(RD.item_stock, request, item_id=item_id)
     except ApiError:
         return page(request, "notfound.html", me, status=404, what=f"Artikel {item_id} neexistuje.")
     with request.app.state.db.connect() as c:
-        it = c.one(f"SELECT category, min_qty, purchase_price, currency FROM {S}.item WHERE id = %(i)s",
-                   {"i": item_id})
+        it = c.one(f"SELECT category, min_qty, purchase_price, currency, pack_qty, critical FROM {S}.item "
+                   "WHERE id = %(i)s", {"i": item_id})
         own = c.scalar(f"SELECT COUNT(*) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
                        "WHERE r.item_id = %(i)s AND e.adapter = %(n)s", {"i": item_id, "n": NO_ERP})
         whs = warehouses(c)
         tz = zone_of(whs, None)
         recent, more = moves(c, {"item_id": item_id}, tz, 50)
-    return page(request, "item.html", me, item=summary, extra=it, stock=_stock_rows(request, item_id=item_id),
+    if form is None:
+        form = {"pack_qty": "" if it.pack_qty is None else format(Decimal(str(it.pack_qty)).normalize(), "f"),
+                "critical": "1" if it.critical else ""}
+    return page(request, "item.html", me, status=status, item=summary, extra=it,
+                stock=_stock_rows(request, item_id=item_id),
                 whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz,
                 editable=bool(own) and bool(request.state.who.roles & set(ROLES["save_item"])),
-                done={"item_created": "Artikel je založený.", "item_saved": "Artikel je uložený."}.get(
-                    request.query_params.get("done")))
+                errors=errors or [], form=form, step=str(uuid.uuid4()),
+                done={"item_created": "Artikel je založený.", "item_saved": "Artikel je uložený.",
+                      "handling_saved": "Vychystávanie artikla je uložené."}.get(request.query_params.get("done")))
 
 
 @router.get("/location/{location_id}")

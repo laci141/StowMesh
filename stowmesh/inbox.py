@@ -268,7 +268,7 @@ def _item(db, ctx, m, p):
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
             barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None),
             category=p.get("category"), min_qty=p.get("min_qty"), purchase_price=p.get("purchase_price"),
-            currency=p.get("currency"))
+            currency=p.get("currency"), names=p.get("names"))
     return "applied", r, None
 
 

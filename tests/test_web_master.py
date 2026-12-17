@@ -97,6 +97,31 @@ def test_erp_item_read_only(wm):
     assert r.status_code == 400 and "mení ERP" in r.text and item_row(wm, "X-100").name == "Filter X"
 
 
+def test_v_p3_item_handling_by_supervisor(wm):
+    """design/17 V-P3: kusy v balení a kritickú položku nastaví vedúci na webe pri artikli z ERP (ERP ich často nemá);
+    zlé číslo sa ukáže pri formulári. Smie každý, kto smie na web (skladník z čítačky nie — test_spec_pick)."""
+    c = logged(wm, "web_vedko", "112233")
+    page = c.get(f"/web/item/{wm.x}")
+    assert 'action="/web/item/%d/handling"' % wm.x in page.text
+    form = {"csrf": csrf(c), "step": step_of(page.text), "pack_qty": "8", "critical": "1"}
+    r = c.post(f"/web/item/{wm.x}/handling", data=form)
+    assert r.status_code == 303 and r.headers["location"] == f"/web/item/{wm.x}?done=handling_saved", r.text
+    with wm.db.connect() as k:
+        it = k.one(f"SELECT pack_qty, critical FROM {S}.item WHERE id = %(i)s", {"i": wm.x})
+    assert (float(it.pack_qty), bool(it.critical)) == (8, True)
+    page = c.get(f"/web/item/{wm.x}?done=handling_saved").text
+    assert "Vychystávanie artikla je uložené." in page and 'name="pack_qty" value="8"' in page
+
+    for bad, words in (("0", "viac ako 0"), ("osem", "nie je číslo")):
+        r = c.post(f"/web/item/{wm.x}/handling", data={**form, "step": step_of(page), "pack_qty": bad})
+        assert r.status_code == 400 and words in r.text, bad
+    r = c.post(f"/web/item/{wm.x}/handling", data={"csrf": csrf(c), "step": step_of(page), "pack_qty": ""})
+    assert r.status_code == 303                                          # prázdne = nebalí sa, bez kritickej
+    with wm.db.connect() as k:
+        it = k.one(f"SELECT pack_qty, critical FROM {S}.item WHERE id = %(i)s", {"i": wm.x})
+    assert (it.pack_qty, bool(it.critical)) == (None, False)
+
+
 def test_supervisor_cannot_save_item(wm):
     c = logged(wm, "web_vedko", "112233")
     assert "Nový artikel" not in c.get("/web/items").text

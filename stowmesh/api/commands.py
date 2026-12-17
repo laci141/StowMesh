@@ -33,7 +33,9 @@ ROLES = {
     # doklady z ERP a kancelária
     "upsert_item": ("integration", "office"),
     "add_item_barcodes": ("integration", "office"),
+    "set_item_image": ("integration", "office"),              # design/17 V-K6: fotky artikla z ERP
     "save_item": ("office", "admin"),
+    "set_item_handling": ("office", "supervisor", "admin"),   # design/17 V-P3: kusy v balení, kritická (web)
     "learn_barcode": ("receiver", "office", "supervisor"),
     "create_inbound_order": ("integration", "office"),
     "create_outbound_order": ("integration", "office"),
@@ -203,6 +205,10 @@ PARAMS = {
     "currency": str, "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "close_open": bool,
+    # názvy v iných jazykoch a fotky artikla (design/17 V-K6)
+    "names": Annotated[dict[str, str | None], Field(max_length=50)],
+    "seq": INT, "content_type": str, "data_base64": str,
+    "pack_qty": QTY, "critical": bool,                        # design/17 V-P1/V-P2
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,

@@ -29,10 +29,12 @@ class WorkScaffold extends StatefulWidget {
     this.secondary = const [],
     this.primary,
     this.error,
+    this.onDocTap,
   });
 
   final String title;
   final String? docNo; // shown big under the process name
+  final VoidCallback? onDocTap; // a tap on the document opens its overview (design/17 V-O1)
   final Widget? progress; // right side of the header
   final List<Widget> actions;
   final bool busy;
@@ -164,13 +166,22 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
       appBar: AppBar(
         title: w.docNo == null
             ? Text(w.title)
-            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(w.title,
-                    style: TextStyle(
-                        fontSize: small ? 11 : 13, fontWeight: FontWeight.w600, color: bar.withValues(alpha: 0.8))),
-                Text(w.docNo!,
-                    style: TextStyle(fontFamily: kStowMono, fontSize: small ? 17 : 21, fontWeight: FontWeight.w700)),
-              ]),
+            : InkWell(
+                key: const Key('work.doc'),
+                onTap: w.onDocTap,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(w.title,
+                      style: TextStyle(
+                          fontSize: small ? 11 : 13, fontWeight: FontWeight.w600, color: bar.withValues(alpha: 0.8))),
+                  Row(children: [
+                    Flexible(
+                      child: Text(w.docNo!,
+                          style: TextStyle(fontFamily: kStowMono, fontSize: small ? 17 : 21, fontWeight: FontWeight.w700)),
+                    ),
+                    if (w.onDocTap != null) Icon(Icons.expand_more, size: small ? 20 : 24, color: bar),
+                  ]),
+                ]),
+              ),
         actions: [
           ...w.actions,
           if (w.progress != null) Padding(padding: const EdgeInsets.only(right: 12), child: w.progress),
@@ -545,13 +556,15 @@ class SegmentBar extends StatelessWidget {
 
 /// One row of a list (document, place, task): white card, tap opens it.
 class ListCard extends StatelessWidget {
-  const ListCard({super.key, required this.child, this.leading, this.trailing, this.onTap, this.muted = false});
+  const ListCard(
+      {super.key, required this.child, this.leading, this.trailing, this.onTap, this.muted = false, this.accent});
 
   final Widget child;
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool muted;
+  final Color? accent; // the left edge in another colour (e.g. a priority order)
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -563,8 +576,9 @@ class ListCard extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(
                   left: BorderSide(
-                      color: muted ? Theme.of(context).colorScheme.outlineVariant : Theme.of(context).colorScheme.primary,
-                      width: 6),
+                      color: accent ??
+                          (muted ? Theme.of(context).colorScheme.outlineVariant : Theme.of(context).colorScheme.primary),
+                      width: accent == null ? 6 : 10),
                 ),
               ),
               padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),

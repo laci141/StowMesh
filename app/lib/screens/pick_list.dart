@@ -25,6 +25,8 @@ class PickRow {
     required this.later,
     this.itemId = 0,
     this.locationId = 0,
+    this.packQty,
+    this.critical = false,
   });
 
   final int taskId;
@@ -40,6 +42,12 @@ class PickRow {
   final String qty;
   final bool later;
 
+  /// Pieces in one pack (design/17 V-P1); null = the item is not packed by more pieces.
+  final num? packQty;
+
+  /// A critical item asks once more before the count is confirmed: pieces, not packs? (V-P2)
+  final bool critical;
+
   static PickRow fromJson(Map<String, dynamic> j) => PickRow(
         taskId: j['task_id'] as int,
         orderId: j['order_id'] as int,
@@ -53,6 +61,8 @@ class PickRow {
         later: j['later_at'] != null,
         itemId: j['item_id'] as int? ?? 0,
         locationId: j['location_id'] as int? ?? 0,
+        packQty: num.tryParse('${j['pack_qty']}'),
+        critical: j['critical'] == true,
       );
 }
 
@@ -68,9 +78,11 @@ class PickOrderRow {
     required this.units,
     this.customer,
     this.openParcel,
+    this.urgent = false,
   });
 
   final String? openParcel; // label of my open parcel of a started order (design/17 V-L3)
+  final bool urgent; // a priority order (design/17 V-L4)
 
   final int orderId;
   final String docNo;
@@ -90,6 +102,7 @@ class PickOrderRow {
         later: j['later'] as int? ?? 0,
         mine: j['mine'] == true,
         openParcel: (j['open_parcel'] as String?)?.length == 18 ? j['open_parcel'] as String : null,
+        urgent: j['urgent'] == true,
         units: [
           for (final u in (j['units'] as List? ?? const []))
             (formatQty('${(u as Map<String, dynamic>)['qty']}'), '${u['uom'] ?? ''}'),
@@ -194,8 +207,10 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final c = context.stowColors;
     final one = r.units.length == 1 ? r.units.first : null;
+    final danger = Theme.of(context).colorScheme.error;
     return ListCard(
       key: Key('pick.order.${r.orderId}'),
+      accent: r.urgent ? danger : null,
       onTap: () async {
         await Navigator.push(
             context,
@@ -205,6 +220,21 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
       },
       trailing: one == null ? null : QtyHero(one.$1, one.$2, size: 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // design/17 V-L4: the word and the icon say it also without colour (a grey screen, a colour-blind picker)
+        if (r.urgent)
+          Container(
+            key: Key('pick.urgent.${r.orderId}'),
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: danger, borderRadius: BorderRadius.circular(4)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.priority_high, size: 18, color: Theme.of(context).colorScheme.onError),
+              Text(t('pick.urgent').toUpperCase(),
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1,
+                      color: Theme.of(context).colorScheme.onError)),
+            ]),
+          ),
         // Wrap, not Row: the marks go to the next line in a long language (pl, uk) instead of off the card
         Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           // paper test 16.12.: the number says nothing to the picker — the customer is big, the number small under it

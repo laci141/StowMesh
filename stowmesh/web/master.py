@@ -21,7 +21,7 @@ from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, can, do, posted
-from .reports import _int, _like, _text, warehouses
+from .reports import _int, _like, _text, item_view, warehouses
 
 LIST_MAX = 500
 LOC_MAX = 1000
@@ -221,6 +221,32 @@ async def item_new_submit(request: Request):
 @router.post("/item/{item_id}/edit")
 async def item_edit_submit(request: Request, item_id: int):
     return await _item_submit(request, item_id)
+
+
+def _handling(request, me, form, item_id):
+    """design/17 V-P3: kusy v balení a kritická položka — pri každom artikli, aj z ERP (ERP ich často nemá)."""
+    errors = []
+    pack = _number(form.get("pack_qty"), "Kusov v balení", errors)
+    if pack is not None and pack <= 0:
+        errors.append("Kusov v balení: musí byť viac ako 0 (prázdne = tovar sa nebalí po viac kusoch)")
+    if not errors:
+        _, err = do(request, me, "set_item_handling", form.get("step"), item_id=item_id, pack_qty=pack,
+                    critical=form.get("critical") == "1")
+        if err is None:
+            return RedirectResponse(f"/web/item/{item_id}?done=handling_saved", status_code=303)
+        errors.append(err)
+    return item_view(request, me, item_id, 400, errors,
+                     {"pack_qty": form.get("pack_qty") or "", "critical": form.get("critical") or ""})
+
+
+@router.post("/item/{item_id}/handling")
+async def item_handling_submit(request: Request, item_id: int):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(item_view, request, me, item_id, 400, [EXPIRED], form)
+    return await run_in_threadpool(_handling, request, me, form, item_id)
 
 
 # ------------------------------------------------------------------ lokácie

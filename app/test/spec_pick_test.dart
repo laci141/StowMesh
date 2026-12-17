@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
+import 'fake_server.dart';
 import 'review_helpers.dart';
 import 'zebra_screen.dart';
 
@@ -175,6 +176,86 @@ void main() {
     expect(prompt(tester), 'Naskenuj miesto B-05-01');
   });
 
+  testWidgets('V-L4 a priority order says PRIORITA in words and with an icon, not only in colour', (tester) async {
+    final server = twoRows()
+      ..pickRows.add({
+        'task_id': 9, 'order_id': 4, 'erp_doc_no': 'VY-002', 'item_id': 41, 'sku': 'FIL-200', 'priority': 90,
+        'item_name': 'Olejový filter', 'uom': 'ks', 'location_id': 102, 'place_code': 'B-05-01',
+        'location_code': 'B-05-01', 'qty_to_pick': '1.000', 'later_at': null,
+      });
+    await openTile(tester, server, 'menu.pick');
+    expect(find.byKey(const Key('pick.urgent.4')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('pick.urgent.4')), matching: find.text('PRIORITA')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('pick.urgent.4')), matching: find.byIcon(Icons.priority_high)),
+        findsOneWidget);
+    expect(find.byKey(const Key('pick.urgent.3')), findsNothing);
+  });
+
+  testWidgets('V-O1 V-O2 V-O3 a tap on the order: lines done of all, what is missing where, parcels with content',
+      (tester) async {
+    final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await firstRowPicked(tester, hub);
+    await tester.tap(find.byKey(const Key('work.doc')));
+    await tester.pumpAndSettle();
+    expect(find.text('Hotové: 1 z 2 riadkov'), findsOneWidget);
+    expect(find.text('Ešte chýba'), findsOneWidget);
+    final missing = find.byKey(const Key('ov.line.8'));
+    expect(find.descendant(of: missing, matching: find.text('Olejový filter')), findsOneWidget);
+    expect(find.descendant(of: missing, matching: find.text('B-05-01')), findsOneWidget);
+    expect(find.descendant(of: missing, matching: find.text('1 ks')), findsOneWidget);
+    expect(find.byKey(const Key('ov.line.7')), findsNothing, reason: 'a picked line is not missing');
+    final parcel = find.byKey(const Key('ov.parcel.$label'));
+    expect(find.descendant(of: parcel, matching: find.text('otvorený — sem kladieš')), findsOneWidget);
+    expect(find.descendant(of: parcel, matching: find.text('Kusy: 2 · položky: 1')), findsOneWidget);
+
+    await tester.tap(parcel); // V-O2
+    await tester.pumpAndSettle();
+    expect(find.text('Brzdové platničky'), findsOneWidget);
+    expect(find.text('2 ks'), findsOneWidget);
+    expect(find.byKey(const Key('ov.reopen')), findsNothing, reason: 'an open parcel is not opened again');
+    await tester.binding.handlePopRoute(); // the hardware Back
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute(); // the hardware Back
+    await tester.pumpAndSettle();
+    expect(prompt(tester), 'Naskenuj miesto B-05-01', reason: 'the overview changes nothing');
+  });
+
+  testWidgets('V-O1 V-L4 on a Zebra with the largest font: the overview and the header fit', (tester) async {
+    final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true, fontScale: 1.3);
+    await firstRowPicked(tester, hub);
+    await tester.tap(find.byKey(const Key('work.doc')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Hotové: 1 z 2 riadkov'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ov.parcel.$label')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('V-O2 V-B6 a closed parcel opens again from the overview, with the same question as on its scan',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await firstRowPicked(tester, hub);
+    await tester.tap(find.byKey(const Key('pick.close_parcel_now')));
+    await tester.pumpAndSettle();
+    await answer(tester, 'yes');
+    expect(server.parcels[label]!['status'], 'closed');
+
+    await tester.tap(find.byKey(const Key('work.doc')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('ov.parcel.$label')), matching: find.text('uzavretý')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('ov.parcel.$label')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ov.reopen')));
+    await tester.pumpAndSettle();
+    expect(find.text('Balík …0123 je uzavretý. Otvoriť ho znova a pokračovať doň?'), findsOneWidget);
+    await answer(tester, 'yes');
+    expect(server.sent('reopen_parcel'), hasLength(1));
+    expect(server.parcels[label]!['status'], 'open');
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');
+  });
+
   testWidgets('V-M5 Zebra: "Not found" and "Later" are there also in the quantity step', (tester) async {
     final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true);
     await scan(tester, hub, label);
@@ -184,5 +265,110 @@ void main() {
     expect(find.byKey(const Key('pick.short')), findsOneWidget);
     expect(find.byKey(const Key('pick.later')), findsOneWidget);
     expect(find.byKey(const Key('pick.confirm')), findsOneWidget);
+  });
+
+  /// The brake pads come in packs of 2; [critical] = they also ask "pieces, not packs?" (V-P2).
+  FakeServer packed({bool critical = false}) {
+    final server = twoRows()..askAfterPick = null;
+    server.pickRows[0] = {...server.pickRows[0], 'pack_qty': '2.000', 'critical': critical};
+    return server;
+  }
+
+  Future<void> toQty(WidgetTester tester, dynamic hub) async {
+    await scan(tester, hub, label);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    expect(prompt(tester), contains('Skontroluj počet'));
+  }
+
+  testWidgets('V-P1 the count step shows what the pieces are in packs, and follows "−"', (tester) async {
+    final (server, hub, _, _) = await openPick(tester, packed());
+    await toQty(tester, hub);
+    expect(find.text('2 ks = 1 × balenie po 2 ks'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.remove));
+    await tester.pumpAndSettle();
+    expect(find.text('1 ks je menej ako 1 balenie (2 ks)'), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(find.byKey(const Key('ask.yes')), findsNothing, reason: 'not critical: no second question');
+    expect(server.sent('pick'), [containsPair('qty', '1')]);
+  });
+
+  testWidgets('V-P1 an item without a pack size shows no conversion', (tester) async {
+    final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await toQty(tester, hub);
+    expect(find.byKey(const Key('pick.pack')), findsNothing);
+  });
+
+  testWidgets('V-P2 a critical item asks "pieces, not packs?"; Enter does not answer it, "Correct" sends nothing',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, packed(critical: true));
+    await toQty(tester, hub);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(find.text('Vyskladnil si 2 ks po kusoch, NIE 2 balení?'), findsOneWidget);
+    expect(find.text('Áno, 2 ks'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, '2 ks = 1 × balenie po 2 ks');
+    await tester.pump(PadAnswer.armAfter);
+    await key(tester, LogicalKeyboardKey.enter); // the same key that confirmed the count does not answer
+    expect(find.text('Vyskladnil si 2 ks po kusoch, NIE 2 balení?'), findsOneWidget);
+    expect(server.sent('pick'), isEmpty);
+    await tester.tap(find.byKey(const Key('ask.no')));
+    await tester.pumpAndSettle();
+    expect(server.sent('pick'), isEmpty);
+    expect(prompt(tester), contains('Skontroluj počet'), reason: '"Correct" goes back to the count');
+
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    await answer(tester, 'yes');
+    expect(server.sent('pick'), [containsPair('qty', '2')]);
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');
+  });
+
+  testWidgets('V-P1 V-P2 Zebra with the largest font: the conversion and the question fit', (tester) async {
+    final (_, hub, _, _) = await openPick(tester, packed(critical: true), zebra: true, fontScale: 1.3);
+    await toQty(tester, hub);
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('pick.pack')), findsOneWidget);
+    expect(find.byKey(const Key('pick.confirm')).hitTestable(), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('ask.yes')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const Key('ask.no')).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('V-K6 a tap on the item name: photos to swipe, English name, code, EANs; Back changes nothing',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await scan(tester, hub, label);
+    final before = prompt(tester);
+    await tester.tap(find.byKey(const Key('pick.item_name')).first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('item.photos')), findsOneWidget);
+    expect(find.byKey(const Key('item.photo.1')), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.drag(find.byKey(const Key('item.photos')), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('item.name.en')), matching: find.textContaining('Brake pads')),
+        findsOneWidget);
+    expect(find.text('BRZ-100'), findsOneWidget);
+    expect(find.byKey(const Key('item.ean.8580000000001')), findsOneWidget);
+    expect(find.byKey(const Key('item.ean.4006633000017')), findsOneWidget);
+    await tester.binding.handlePopRoute(); // the hardware Back
+    await tester.pumpAndSettle();
+    expect(prompt(tester), before, reason: 'looking at the item changes nothing');
+    expect(server.sent('pick_confirm'), isEmpty);
+  });
+
+  testWidgets('V-K6 an item without photos and without an English name says so, no empty frame', (tester) async {
+    final (_, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true, fontScale: 1.3);
+    await firstRowPicked(tester, hub); // the oil filter is next
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');
+    await tester.tap(find.byKey(const Key('pick.item_name')).first);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('item.no_photo')), findsOneWidget);
+    expect(find.byKey(const Key('item.photos')), findsNothing);
+    expect(find.byKey(const Key('item.name.en')), findsNothing);
+    expect(find.text('FIL-200'), findsOneWidget);
   });
 }

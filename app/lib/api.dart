@@ -73,6 +73,19 @@ class ApiClient {
     return _send('PUT', u, body, () => _http.put(u, headers: _headers(token), body: jsonEncode(body ?? const {})));
   }
 
+  /// Raw bytes of a small file (an item photo, design/17 V-K6).
+  Future<List<int>> bytes(String path, {required String token}) async {
+    final u = uri(path);
+    final http.Response r;
+    try {
+      r = await _http.get(u, headers: {'Authorization': 'Bearer $token', 'User-Agent': appUserAgent}).timeout(timeout);
+    } catch (e) {
+      throw ApiException(0, 'network', '$e');
+    }
+    if (r.statusCode != 200) throw ApiException(r.statusCode, 'http_${r.statusCode}', 'HTTP ${r.statusCode}');
+    return r.bodyBytes;
+  }
+
   /// A file (the new APK) streamed to [to]; [onProgress] gets bytes received and the total (0 = unknown).
   Future<void> download(String path,
       {required String token, required File to, void Function(int got, int total)? onProgress}) async {

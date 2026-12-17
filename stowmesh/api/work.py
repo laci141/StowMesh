@@ -18,6 +18,7 @@ from .reads import LIMIT, TOP, out, row_out
 router = APIRouter(prefix="/v1/work", tags=["práca skladníka"], dependencies=[Depends(staff)])
 MAX = 500
 COUNT_ROLES = frozenset(("counter", "supervisor"))   # ako príkazy count_scan, finish_location, recount_list
+NORMAL_PRIORITY = 50   # predvolená priorita výdajky (schéma); vyššia = prioritná, na čítačke PRIORITA (design/17 V-L4)
 
 
 def counter(who: Principal = Depends(user)) -> Principal:
@@ -48,7 +49,7 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
        t.pick_run_id AS run_id, t.stop_seq, t.slot_no,
        a.order_id, o.erp_doc_no, o.status AS order_status, o.priority, o.due_at,
        o.picker_id, a.outbound_line_id AS line_id, a.item_id, i.sku, i.name AS item_name, i.uom,
-       s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
+       i.pack_qty, i.critical, s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
        COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick
   FROM {S}.allocation a
   JOIN {S}.task t ON t.id = a.task_id
@@ -118,7 +119,7 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
         if o is None:
             o = orders[r.order_id] = {
                 "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "customer": customers.get(r.order_id),
-                "priority": r.priority, "due_at": out(r.due_at),
+                "priority": r.priority, "urgent": r.priority > NORMAL_PRIORITY, "due_at": out(r.due_at),
                 "mine": r.picker_id == who.user_id, "first_place": r.place_code, "places": 0, "later": 0,
                 "units": {}}
         o["places"] += 1
