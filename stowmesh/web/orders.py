@@ -13,7 +13,7 @@ wms, core.LOCAL_DOCS). Číslo dostane V<rrmmdd>-<poradie>, kód riadku je kód 
 import json
 import re
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -26,10 +26,11 @@ from ..api.commands import ROLES
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
 from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
+from ..db import Row
 from ..domain import run
 from ..orders import PRIORITY_OPEN
 from . import csrf_ok, current_user, env, read_form, render, router, to_login
-from .reports import _int, _text, api, query_url, warehouses, zone_of
+from .reports import _int, _text, api, num, query_url, warehouses, zone_of
 
 LIST_MAX = 500
 LINES_MAX = 200
@@ -183,12 +184,102 @@ SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END 
     if head is None:
         return None, []
     lines = c.all(f"""
-SELECT l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom, l.qty_ordered, l.qty_allocated,
+SELECT l.id AS line_id, l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom, l.qty_ordered, l.qty_allocated,
        l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason, l.note, r.name AS short_reason_name
   FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
   LEFT JOIN {S}.short_reason r ON r.code = l.short_reason
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", {"o": order_id})
     return head, lines
+
+
+PARCEL_STATUS = {"open": "otvorený", "closed": "uzavretý", "shipped": "odoslaný", "cancelled": "zrušený"}
+SIGNALS = {"not_found": "Nenašiel som", "pick_short": "Menej na mieste", "later_repeated": "Opakovane Neskôr"}
+TIMELINE_MAX = 1000
+
+
+def _trail(c, order_id, lines):
+    """K-5: odkiaľ sa bralo (pri riadkoch), balíky s obsahom a časová os výdajky — stavy výdajky, riadkov a balíkov,
+    vychystania a vrátenia, „Nenašiel som“ na miestach jej rezervácií. Obsah balíka = vychystané doň mínus vrátené
+    z neho, takže ostane viditeľný aj po odoslaní."""
+    p = {"o": order_id}
+    moves = c.all(f"""
+SELECT m.id, m.occurred_at, m.kind, m.outbound_line_id, m.qty, i.sku, i.uom, lf.id AS from_id, lf.code AS from_code,
+       lt.code AS to_code, m.to_parcel_id, m.from_parcel_id, u.display_name, m.entry_method
+  FROM {S}.stock_movement m JOIN {S}.outbound_line l ON l.id = m.outbound_line_id
+  JOIN {S}.item i ON i.id = m.item_id
+  LEFT JOIN {S}.location lf ON lf.id = m.from_location_id LEFT JOIN {S}.location lt ON lt.id = m.to_location_id
+  LEFT JOIN {S}.app_user u ON u.id = m.user_id
+ WHERE l.order_id = %(o)s AND m.kind IN ('pick', 'unpick')
+ ORDER BY m.occurred_at, m.id""", p)
+    parcels = c.all(f"""
+SELECT p.id, p.sscc, p.status, p.created_at, p.closed_at, p.shipped_at, p.cancel_reason FROM {S}.parcel p
+ WHERE p.outbound_order_id = %(o)s OR p.id IN (SELECT m.to_parcel_id FROM {S}.stock_movement m
+       JOIN {S}.outbound_line l ON l.id = m.outbound_line_id WHERE l.order_id = %(o)s AND m.kind = 'pick')
+ ORDER BY p.id""", p)
+    history = c.all(f"""
+SELECT h.id, h.changed_at, h.entity, h.entity_id, h.from_status, h.to_status, h.reason, u.display_name
+  FROM {S}.status_history h LEFT JOIN {S}.app_user u ON u.id = h.user_id
+ WHERE (h.entity = 'outbound_order' AND h.entity_id = %(o)s)
+    OR (h.entity = 'outbound_line' AND h.entity_id IN (SELECT id FROM {S}.outbound_line WHERE order_id = %(o)s))
+    OR (h.entity = 'parcel' AND h.entity_id IN (SELECT id FROM {S}.parcel WHERE outbound_order_id = %(o)s))
+ ORDER BY h.changed_at, h.id""", p)
+    signals = c.all(f"""
+SELECT s.id, s.occurred_at, s.kind, s.location_id, loc.code AS location_code, i.sku, s.note, u.display_name
+  FROM {S}.stock_signal s JOIN {S}.location loc ON loc.id = s.location_id JOIN {S}.item i ON i.id = s.item_id
+  LEFT JOIN {S}.app_user u ON u.id = s.user_id
+ WHERE s.kind IN ('not_found', 'pick_short', 'later_repeated')
+   AND s.occurred_at >= (SELECT o.created_at FROM {S}.outbound_order o WHERE o.id = %(o)s)
+   AND EXISTS (SELECT 1 FROM {S}.allocation a JOIN {S}.stock st ON st.id = a.stock_id
+                WHERE a.order_id = %(o)s AND a.item_id = s.item_id AND st.location_id = s.location_id)
+ ORDER BY s.occurred_at, s.id""", p)
+
+    sscc = {x.id: x.sscc for x in parcels}
+    line_no = {x.line_id: x.line_no for x in lines}
+    taken, content = {}, {}
+    for m in moves:
+        sign = 1 if m.kind == "pick" else -1
+        if m.kind == "pick" and m.from_code:
+            taken.setdefault(m.outbound_line_id, []).append(m)
+        box = m.to_parcel_id if m.kind == "pick" else m.from_parcel_id
+        if box is not None:
+            k = (m.sku, m.uom)
+            content.setdefault(box, {})[k] = content.get(box, {}).get(k, 0) + sign * m.qty
+    out_parcels = [Row(x, content=[(sku, uom, q) for (sku, uom), q in content.get(x.id, {}).items() if q > 0])
+                   for x in parcels]
+
+    def box(pid):
+        return f"balík …{sscc[pid][-4:]}" if pid in sscc else "balík"
+
+    events = []
+    for h in history:
+        if h.entity == "outbound_order":
+            what = (f"Výdajka: {ORDER_STATUS.get(h.from_status, h.from_status)} → " if h.from_status else
+                    "Výdajka založená: ") + ORDER_STATUS.get(h.to_status, h.to_status)
+        elif h.entity == "outbound_line":
+            what = (f"Riadok {line_no.get(h.entity_id, '?')}: "
+                    f"{LINE_STATUS.get(h.from_status, h.from_status) + ' → ' if h.from_status else ''}"
+                    f"{LINE_STATUS.get(h.to_status, h.to_status)}")
+        else:
+            what = f"{box(h.entity_id).capitalize()}: {PARCEL_STATUS.get(h.to_status, h.to_status)}"
+        events.append(Row(at=h.changed_at, who=h.display_name, what=what, note=h.reason, bad=h.to_status == "short"))
+    for m in moves:
+        if m.kind == "pick":
+            what = f"Vychystané {m.sku} {num(m.qty)} {m.uom or ''} z {m.from_code or m.from_id or '—'}" + \
+                   (f" do {box(m.to_parcel_id)}" if m.to_parcel_id else (f" na {m.to_code}" if m.to_code else ""))
+        else:
+            what = f"Vrátené {m.sku} {num(m.qty)} {m.uom or ''}" + \
+                   (f" z {box(m.from_parcel_id)}" if m.from_parcel_id else "") + (f" na {m.to_code}" if m.to_code else "")
+        events.append(Row(at=m.occurred_at, who=m.display_name, what=what,
+                          note="zadané ručne" if m.entry_method == "manual" else None, bad=False))
+    for s in signals:
+        events.append(Row(at=s.occurred_at, who=s.display_name, what=f"{SIGNALS[s.kind]}: {s.sku} na {s.location_code}",
+                          note=s.note, bad=True))
+    events.sort(key=lambda e: _utc(e.at))
+    return taken, out_parcels, events[-TIMELINE_MAX:]
+
+
+def _utc(v):
+    return v if v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
 
 
 def _order_page(request, me, order_id, status=200, error=None, step=None):
@@ -197,7 +288,9 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
         if head is None:
             return render(request, "notfound.html", 404, me=me, what=f"Výdajka {order_id} neexistuje.")
         tz = zone_of(warehouses(c), head.warehouse_id)
+        taken, parcels, events = _trail(c, order_id, lines)
     return render(request, "order.html", status, me=me, o=head, lines=lines, tz=tz, error=error,
+                  taken=taken, parcels=parcels, events=events, parcel_status=PARCEL_STATUS,
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
                   can_allocate=can(me, "allocate") and head.status in ("new", "short", "allocated"),
                   can_cancel=(can(me, "cancel_order") and bool(head.local_doc)

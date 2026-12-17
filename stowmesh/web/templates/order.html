@@ -28,7 +28,8 @@
                 <td class="px-3 py-2">{% if l.item_id %}<a href="/web/item/{{ l.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ l.sku }}</a> {{ l.item_name }}{% else %}<span class="font-mono text-xs">{{ l.erp_item_code }}</span>{% endif %}
                     {% if l.error_text %}<div class="text-xs text-danger">{{ l.error_text }}</div>{% endif %}
                     {% if l.note %}<div class="text-xs text-text-mute whitespace-pre-line">{{ l.note }}</div>{% endif %}
-                    {% if l.short_reason_name %}<div class="text-xs text-danger">Dôvod manka: {{ l.short_reason_name }}</div>{% endif %}</td>
+                    {% if l.short_reason_name %}<div class="text-xs text-danger">Dôvod manka: {{ l.short_reason_name }}</div>{% endif %}
+                    {% for m in taken.get(l.line_id, []) %}<div class="text-xs text-text-mute">z {{ ui.place(m.from_code, None, m.from_id) }} {{ m.qty|num }} — {{ m.display_name or '—' }}, {{ m.occurred_at|when(tz) }}</div>{% endfor %}</td>
                 <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ l.qty_ordered|num }} <span class="text-xs text-text-mute">{{ l.uom or '' }}</span></td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_allocated|num }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_picked|num }}</td>
@@ -38,6 +39,35 @@
             {% endfor %}
         </tbody>
     </table>
+</div>
+
+<div class="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
+    <section id="parcels" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">Balíky ({{ parcels|length }})</h2>
+        {% for p in parcels %}
+        <div id="parcel-{{ p.id }}" class="mb-2 rounded-md border border-border p-2 text-sm">
+            <div class="flex justify-between gap-2"><span class="font-mono text-xs">{{ p.sscc }}</span><span class="badge {{ 'badge-primary' if p.status == 'open' else ('bg-rose-50 text-rose-700' if p.status == 'cancelled' else 'badge-success') }}">{{ parcel_status.get(p.status, p.status) }}</span></div>
+            {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">prázdny</div>{% endfor %}
+            <div class="text-xs text-text-mute">otvorený {{ p.created_at|when(tz) }}{% if p.closed_at %} · uzavretý {{ p.closed_at|when(tz) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
+        </div>
+        {% else %}<p class="text-xs text-text-mute">Výdajka zatiaľ nemá balík.</p>{% endfor %}
+    </section>
+    <section id="timeline" class="card xl:col-span-2">
+        <h2 class="mb-2 text-sm font-semibold text-text">Časová os</h2>
+        {% if not events %}<p class="text-xs text-text-mute">Zatiaľ nič.</p>{% else %}
+        <table class="min-w-full text-sm">
+            <tbody class="divide-y divide-border">
+                {% for e in events %}
+                <tr class="align-top {{ 'text-danger' if e.bad else '' }}">
+                    <td class="px-2 py-1 text-xs text-text-mute whitespace-nowrap">{{ e.at|when(tz, True) }}</td>
+                    <td class="px-2 py-1">{{ e.what }}{% if e.note %} <span class="text-xs text-text-mute">({{ e.note }})</span>{% endif %}</td>
+                    <td class="px-2 py-1 text-xs whitespace-nowrap">{{ e.who or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </section>
 </div>
 
 {% if can_allocate or can_cancel or can_priority %}

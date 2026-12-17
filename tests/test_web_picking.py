@@ -89,6 +89,7 @@ def test_k1_k3_board_and_problems(tb):
     assert f'id="stale-{pick}"' not in w.c.get("/web/picking", params={"hours": 8}).text
 
     w.do("release", order_id=wait)
+    w.short_order = wait
     w.do("pick_short", task_id=w.task(_alloc(w, wait)), reason="not_found")
     problems = _section(w.c.get("/web/picking").text, "problems")
     assert "Manko" in problems and "chýba 2 z 2" in problems and "Nenašiel som" in problems
@@ -106,6 +107,7 @@ def test_k2_k4_pickers_and_day(tb):
     late, late_no = _order(w, 3, due_at=now - timedelta(hours=1))
     _, later_no = _order(w, 2, due_at=now + timedelta(days=3))
     w.do("release", order_id=late)
+    w.late_order = late
     parcel = w.do("open_parcel", order_id=late, sscc=f"88{uuid.uuid4().int % 10**16:016d}",
                   close_open=False)["parcel_id"]
     w.do("pick", task_id=w.task(_alloc(w, late)), qty=2, parcel_id=parcel)
@@ -128,6 +130,29 @@ def test_k2_k4_pickers_and_day(tb):
     old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text
     assert "V tento deň nikto nevychystával" not in _section(old, "pickers")          # rozrobená výdajka ostáva
     assert "Žiadne vychystanie" in _section(old, "hours")
+
+
+def test_k5_order_detail_parcels_and_timeline(tb):
+    """K-5: detail výdajky — pri riadku odkiaľ sa bralo, kto a kedy; balíky s obsahom; časová os stavov, vychystaní
+    a „Nenašiel som“ na miestach jej rezervácií (červeno)."""
+    w = tb
+    with w.db.connect() as c:
+        sku = c.scalar(f"SELECT sku FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        a1, a3 = (c.scalar(f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": x}) for x in (w.a1, w.a3))
+        sscc = c.scalar(f"SELECT sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s", {"o": w.late_order})
+    html = w.c.get(f"/web/orders/{w.late_order}").text
+    assert re.search(rf"z\s*<a href=\"/web/location/{w.a3}\"[^>]*>{a3}</a>\s*2 — ", html)
+    parcels = _section(html, "parcels")
+    assert sscc in parcels and f"{sku} — 2" in parcels and "otvorený" in parcels
+    tl = _section(html, "timeline")
+    assert f"Vychystané {sku} 2" in tl and f"do balík …{sscc[-4:]}" in tl and f"Balík …{sscc[-4:]}: otvorený" in tl
+    assert "Výdajka: Uvoľnená → Vychystáva sa" in tl
+    assert tl.index("Výdajka založená") < tl.index("Vychystané")                     # po poradí času
+
+    tl = _section(w.c.get(f"/web/orders/{w.short_order}").text, "timeline")
+    assert re.search(rf'<tr class="align-top text-danger">\s*<td[^>]*>[^<]*</td>\s*<td[^>]*>Nenašiel som: {sku} na {a1}',
+                     tl)
+    assert "Výdajka zatiaľ nemá balík" in w.c.get(f"/web/orders/{w.short_order}").text
 
 
 def test_board_needs_login(tb):
