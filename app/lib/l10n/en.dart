@@ -43,6 +43,8 @@ const Map<String, String> en = {
   'login.disconnect_q': 'Disconnect this device from the server? A new connection code will be needed.',
   'home.hello': 'Hello, {name}',
   'home.logout': 'Log out',
+  'home.menu': 'More',
+  'home.settings': 'Settings',
   'menu.pick': 'Picking',
   'menu.putaway': 'Put away',
   'menu.count': 'Counting',

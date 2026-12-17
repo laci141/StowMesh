@@ -42,6 +42,8 @@ const Map<String, String> de = {
   'login.disconnect_q': 'Gerät vom Server trennen? Danach ist ein neuer Verbindungscode nötig.',
   'home.hello': 'Hallo, {name}',
   'home.logout': 'Abmelden',
+  'home.menu': 'Weitere Optionen',
+  'home.settings': 'Einstellungen',
   'menu.pick': 'Kommissionieren',
   'menu.putaway': 'Einlagern',
   'menu.count': 'Inventur',

@@ -42,6 +42,8 @@ const Map<String, String> hu = {
   'login.disconnect_q': 'Leválasztod az eszközt a szerverről? Új csatlakozási kód kell majd.',
   'home.hello': 'Szia, {name}',
   'home.logout': 'Kijelentkezés',
+  'home.menu': 'További lehetőségek',
+  'home.settings': 'Beállítások',
   'menu.pick': 'Komissiózás',
   'menu.putaway': 'Betárolás',
   'menu.count': 'Leltár',

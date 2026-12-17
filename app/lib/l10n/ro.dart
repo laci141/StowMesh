@@ -42,6 +42,8 @@ const Map<String, String> ro = {
   'login.disconnect_q': 'Deconectezi dispozitivul de la server? Va fi nevoie de un nou cod de conectare.',
   'home.hello': 'Salut, {name}',
   'home.logout': 'Ieșire',
+  'home.menu': 'Mai multe opțiuni',
+  'home.settings': 'Setări',
   'menu.pick': 'Culegere',
   'menu.putaway': 'Depozitare',
   'menu.count': 'Inventar',

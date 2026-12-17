@@ -42,6 +42,8 @@ const Map<String, String> uk = {
   'login.disconnect_q': 'Відключити цей пристрій від сервера? Знадобиться новий код підключення.',
   'home.hello': 'Привіт, {name}',
   'home.logout': 'Вийти',
+  'home.menu': 'Більше',
+  'home.settings': 'Налаштування',
   'menu.pick': 'Комплектація',
   'menu.putaway': 'Розміщення',
   'menu.count': 'Інвентаризація',

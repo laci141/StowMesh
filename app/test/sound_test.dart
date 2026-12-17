@@ -56,8 +56,11 @@ void main() {
     await tester.pumpAndSettle();
     final sk = T('sk');
 
-    await tester.tap(find.byKey(const Key('home.sounds')));
+    await tester.tap(find.byKey(const Key('home.menu')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home.settings')));
+    await tester.pumpAndSettle();
+    expect(find.text(sk('home.settings')), findsOneWidget);
     expect(find.text(sk('sound.title')), findsOneWidget);
 
     await tester.tap(find.text(sk('sound.error')));
@@ -103,7 +106,9 @@ void main() {
     await session.login('jano', '1234');
     await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('home.sounds')));
+    await tester.tap(find.byKey(const Key('home.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home.settings')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('sound.done')));
     await tester.pumpAndSettle();

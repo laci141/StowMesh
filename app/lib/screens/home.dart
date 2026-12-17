@@ -306,30 +306,38 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 ),
               ),
             ),
-            IconButton(
-              key: const Key('home.sounds'),
-              tooltip: t('sound.title'),
-              icon: const Icon(Icons.volume_up),
-              onPressed: () => Navigator.push(
-                  context, MaterialPageRoute<void>(builder: (_) => const SoundSettingsScreen())),
-            ),
             const LanguageButton(),
-            const SizedBox(width: 4),
-            IconButton(
-              key: const Key('home.logout'),
-              tooltip: t('home.logout'),
-              style: IconButton.styleFrom(
-                foregroundColor: white,
-                side: BorderSide(color: white.withValues(alpha: 0.5), width: 2),
-              ),
-              icon: const Icon(Icons.logout),
-              onPressed: s.logout,
+            PopupMenuButton<String>(
+              key: const Key('home.menu'),
+              tooltip: t('home.menu'),
+              icon: const Icon(Icons.more_vert, size: 30),
+              iconColor: white,
+              onSelected: (v) => switch (v) {
+                'settings' => Navigator.push(
+                    context, MaterialPageRoute<void>(builder: (_) => const SoundSettingsScreen())),
+                _ => s.logout(),
+              },
+              itemBuilder: (_) => [
+                _menuItem('settings', 'home.settings', Icons.settings, t('home.settings')),
+                _menuItem('logout', 'home.logout', Icons.logout, t('home.logout')),
+              ],
             ),
           ]),
         ),
       ),
     );
   }
+
+  static PopupMenuItem<String> _menuItem(String value, String key, IconData icon, String label) => PopupMenuItem(
+        key: Key(key),
+        value: value,
+        height: 56,
+        child: Row(children: [
+          Icon(icon, size: 28),
+          const SizedBox(width: 16),
+          Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        ]),
+      );
 
   /// Who is logged in and which build runs — after a tap on the line.
   Future<void> _who(BuildContext context) {

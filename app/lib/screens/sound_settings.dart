@@ -37,8 +37,13 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   Widget build(BuildContext context) {
     final t = App.of(context).t;
     return Scaffold(
-      appBar: AppBar(title: Text(t('sound.title'))),
+      appBar: AppBar(title: Text(t('home.settings'))),
       body: ListView(key: const Key('sound.list'), children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Text(t('sound.title'),
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Theme.of(context).colorScheme.primary)),
+        ),
         if (_error != null)
           Material(
             color: Theme.of(context).colorScheme.errorContainer,

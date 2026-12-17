@@ -42,6 +42,8 @@ const Map<String, String> it = {
   'login.disconnect_q': 'Scollegare questo dispositivo dal server? Servirà un nuovo codice di collegamento.',
   'home.hello': 'Ciao, {name}',
   'home.logout': 'Esci',
+  'home.menu': 'Altre opzioni',
+  'home.settings': 'Impostazioni',
   'menu.pick': 'Prelievo',
   'menu.putaway': 'Stoccaggio',
   'menu.count': 'Inventario',

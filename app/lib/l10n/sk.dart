@@ -42,6 +42,8 @@ const Map<String, String> sk = {
   'login.disconnect_q': 'Odpojiť zariadenie od servera? Potom bude treba nový kód pripojenia.',
   'home.hello': 'Dobrý deň, {name}',
   'home.logout': 'Odhlásiť',
+  'home.menu': 'Ďalšie možnosti',
+  'home.settings': 'Nastavenia',
   'menu.pick': 'Vychystávanie',
   'menu.putaway': 'Zaskladnenie z rampy',
   'menu.count': 'Inventúra',

@@ -574,20 +574,22 @@ void main() {
 
     await session.login('jano', '1234');                                    // no language of their own yet
     await tester.pumpAndSettle();
-    expect(find.byTooltip(sk('home.logout')), findsOneWidget);
+    expect(find.byTooltip(sk('home.menu')), findsOneWidget);
     await choose('en');
     expect(server.userLang, 'en');                                          // the person's language, on the server
-    expect(find.byTooltip(en('home.logout')), findsOneWidget);
+    expect(find.byTooltip(en('home.menu')), findsOneWidget);
 
+    await tester.tap(find.byKey(const Key('home.menu')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('home.logout')));
     await tester.pumpAndSettle();
     expect(find.text(sk('login.title')), findsWidgets);                   // the device keeps its own
     await session.login('jano', '1234');
     await tester.pumpAndSettle();
-    expect(find.byTooltip(en('home.logout')), findsOneWidget);           // follows the person
+    expect(find.byTooltip(en('home.menu')), findsOneWidget);           // follows the person
 
     await choose('device');                                                 // back to the language of the device
     expect(server.userLang, isNull);
-    expect(find.byTooltip(sk('home.logout')), findsOneWidget);
+    expect(find.byTooltip(sk('home.menu')), findsOneWidget);
   });
 }

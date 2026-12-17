@@ -42,6 +42,8 @@ const Map<String, String> nl = {
   'login.disconnect_q': 'Dit apparaat van de server ontkoppelen? Er is dan een nieuwe koppelcode nodig.',
   'home.hello': 'Hallo, {name}',
   'home.logout': 'Uitloggen',
+  'home.menu': 'Meer opties',
+  'home.settings': 'Instellingen',
   'menu.pick': 'Orderpicken',
   'menu.putaway': 'Wegzetten',
   'menu.count': 'Telling',

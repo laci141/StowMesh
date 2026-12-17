@@ -42,6 +42,8 @@ const Map<String, String> pt = {
   'login.disconnect_q': 'Desligar este dispositivo do servidor? Será preciso um novo código de ligação.',
   'home.hello': 'Olá, {name}',
   'home.logout': 'Sair',
+  'home.menu': 'Mais opções',
+  'home.settings': 'Definições',
   'menu.pick': 'Separação',
   'menu.putaway': 'Arrumação',
   'menu.count': 'Inventário',

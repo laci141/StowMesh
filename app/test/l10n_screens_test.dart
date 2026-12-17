@@ -46,7 +46,7 @@ void main() {
       await session.login('jano', '1234');
       await tester.pumpAndSettle();
       check('home');
-      expect(find.byTooltip(T(lang.code)('home.logout')), findsOneWidget);
+      expect(find.byTooltip(T(lang.code)('home.menu')), findsOneWidget);
 
       for (final tile in _tiles) {
         final f = find.byKey(Key(tile));
