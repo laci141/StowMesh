@@ -4,6 +4,7 @@ Každý test nesie ID správania zo špecifikácie; appku k tým istým ID skú�
 Oba dialekty, kontrolór invariantov po module (conftest)."""
 import base64
 import hashlib
+import json
 import uuid
 
 import pytest
@@ -445,7 +446,8 @@ def test_p9_1_manual_priority(stocked):
 
     oid, other = _order(w, 1), _order(w, 1)
     assert prio(oid).priority_set_by is None and urgent(oid) is False
-    assert w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=80) == {"order_id": oid, "priority": 80}
+    assert w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid,
+                priority=80) == {"order_id": oid, "priority": 80, "manual": True}
     o = prio(oid)
     assert (o.priority, o.priority_set_by) == (80, w.boss) and o.priority_set_at is not None
     assert urgent(oid) is True
@@ -455,8 +457,25 @@ def test_p9_1_manual_priority(stocked):
     w.do("change_outbound_order", order_id=other, erp_version=2, lines=[("1", "X100", 1)], priority=70)
     assert (prio(other).priority, prio(other).priority_set_by) == (70, None)  # bez ručnej zmeny platí ERP
 
-    w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=50)
-    assert (prio(oid).priority, urgent(oid)) == (50, False)
+    w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=50)     # ručne bežná: stále ručná
+    assert (prio(oid).priority, urgent(oid)) == (50, False) and prio(oid).priority_set_by == w.boss
+    # zrušenie ručnej priority: platí znova ERP — posledná verzia poslala 20, ďalšia verzia ju zas mení
+    assert w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid) == {"order_id": oid, "priority": 20,
+                                                                         "manual": False}
+    o = prio(oid)
+    assert (o.priority, o.priority_set_by, o.priority_set_at) == (20, None, None)
+    w.do("change_outbound_order", order_id=oid, erp_version=3, lines=[("1", "X100", 1)], priority=80)
+    assert (prio(oid).priority, urgent(oid)) == (80, True)
+    with w.db.connect() as c:                                                 # kto a kedy aj pri zrušení
+        log = [json.loads(p) if isinstance(p, str) else p for p in c.column(
+            f"SELECT payload FROM {S}.event_log WHERE event_type = 'order_priority' AND user_id = %(u)s "
+            "ORDER BY occurred_at, id", {"u": w.boss})]
+    assert [(x["order_id"], x["priority"], x["manual"]) for x in log] == [(oid, 80, True), (oid, 50, True),
+                                                                         (oid, 20, False)]
+    third = _order(w, 1, priority=80)
+    w.do("set_order_priority", ctx=w.boss_ctx, order_id=third, priority=20)
+    w.do("set_order_priority", ctx=w.boss_ctx, order_id=third)
+    assert (prio(third).priority, urgent(third)) == (80, True)                # späť na prioritu z ERP
 
     for bad in (-1, 101):
         with pytest.raises(DomainError) as e:
@@ -494,6 +513,8 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.outbound_order DROP CONSTRAINT outbound_order_priority_set_by_fkey")
         c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_by")
         c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_at")
+        c.execute(f"ALTER TABLE {S}.outbound_order DROP CONSTRAINT outbound_order_erp_priority_check")
+        c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN erp_priority")
         c.execute(f"ALTER TABLE {S}.parcel DROP CONSTRAINT parcel_order_part_id_fkey")      # V-D1–V-D3
         c.execute(f"ALTER TABLE {S}.parcel DROP COLUMN order_part_id")
         c.execute(f"DROP TABLE {S}.order_part")
@@ -501,7 +522,8 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.zone DROP COLUMN pick_area")
     assert upgrade_pick17(w.db) == ["item_image", "item_code", "short_reason", "item.pack_qty, item.critical",
                                     "outbound_line.note", "outbound_line.short_reason",
-                                    "outbound_order.priority_set_by", "zone.pick_area", "order_part",
+                                    "outbound_order.priority_set_by", "outbound_order.erp_priority",
+                                    "zone.pick_area", "order_part",
                                     "parcel.order_part_id", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:

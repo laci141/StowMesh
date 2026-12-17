@@ -13,17 +13,27 @@ COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_or
 PRIORITY_OPEN = ("new", "allocated", "short", "released", "picking")      # kým sa vychystáva, poradie má zmysel
 
 
-def set_order_priority(c, ctx, *, order_id, priority):
-    """P9.1, P9.6: človek zmení prioritu výdajky (0–100, bežná 50; späť na 50 = zrušiť prioritu). Zapíše sa kto
-    a kedy; taká priorita má prednosť pred prioritou z ďalšej verzie dokladu z ERP (change_outbound_order)."""
-    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 100:
+def set_order_priority(c, ctx, *, order_id, priority=None):
+    """P9.1, P9.6: človek zmení prioritu výdajky (0–100, bežná 50); zapíše sa kto a kedy a taká priorita má
+    prednosť pred prioritou z ďalšej verzie dokladu z ERP (change_outbound_order). priority=None zruší ručnú
+    prioritu: platí znova priorita z ERP (erp_priority, bez nej bežná 50) aj z jeho ďalších verzií. Každá zmena
+    aj zrušenie ide do event_log (order_priority) s tým, kto ju urobil."""
+    if priority is not None and (isinstance(priority, bool) or not isinstance(priority, int)
+                                 or not 0 <= priority <= 100):
         raise DomainError("bad_payload", "Priorita je celé číslo 0–100 (bežná 50)")
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status not in PRIORITY_OPEN:
         raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status} — priorita sa už nemení")
-    update(c, "outbound_order", order.id, {"priority": priority, "priority_set_by": ctx.user_id,
-                                           "priority_set_at": DBNOW})
-    return {"order_id": order.id, "priority": priority}
+    manual = priority is not None
+    if not manual:
+        priority = 50 if order.erp_priority is None else order.erp_priority
+    update(c, "outbound_order", order.id, {"priority": priority, "priority_set_by": ctx.user_id if manual else None,
+                                           "priority_set_at": DBNOW if manual else None})
+    insert(c, "event_log", dict(event_type="order_priority", user_id=ctx.user_id, device_id=ctx.device_id,
+                                session_id=ctx.session_id,
+                                payload=json.dumps({"order_id": order.id, "priority": priority, "manual": manual})),
+           returning=False)
+    return {"order_id": order.id, "priority": priority, "manual": manual}
 
 # nová verzia sa uplatní iba pred koncom vychystávania; potom už ERP dostalo pick.confirmed
 VERSION_OPEN = ("new", "allocated", "short", "released", "picking")
@@ -184,7 +194,7 @@ def create_outbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, er
     notes = _line_notes(line_notes, doc)
     oid = insert(c, "outbound_order", dict(warehouse_id=warehouse_id, erp_system_id=erp_system_id,
                                            erp_doc_id=erp_doc_id, erp_doc_no=erp_doc_no, kind=kind,
-                                           priority=priority, erp_version=int(erp_version),
+                                           priority=priority, erp_priority=priority, erp_version=int(erp_version),
                                            **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs,
                                                      note)))
     new_status(c, ctx, "outbound_order", oid, "new")
@@ -406,6 +416,7 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
              {"erp_doc_id": order.erp_doc_id, "erp_version": v, "current_version": order.erp_version,
               "reasons": problems})
         return {"order_id": order.id, "status": "rejected", "erp_version": order.erp_version, "reasons": problems}
+    erp_priority = priority                     # P9.6: priorita z ERP sa pamätá aj pod ručnou (po zrušení platí)
     if order.priority_set_by is not None:
         priority = None                         # P9.1: priorita, ktorú zmenil človek, má prednosť pred ERP
 
@@ -474,6 +485,7 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
                 c.execute(f"UPDATE {S}.outbound_line SET note = %(n)s WHERE id = %(id)s",
                           {"n": notes.get(erp_line_id), "id": ln.id})
     head = {"erp_version": v, **({"priority": priority} if priority is not None else {}),
+            **({"erp_priority": erp_priority} if erp_priority is not None else {}),
             **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs, note)}
     hp = {"id": order.id}
     c.execute(f"UPDATE {S}.outbound_order SET {sets(c, head, hp)} WHERE id = %(id)s", hp)

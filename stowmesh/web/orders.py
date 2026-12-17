@@ -58,6 +58,7 @@ DONE = {   # hlásenie po úspešnom kroku (?done=…) — pevné texty, nie tex
     "wave": "Vlna je zostavená.", "released": "Vlna je uvoľnená — skladníci ju vidia v čítačke.",
     "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
     "priority": "Priorita je zmenená — čítačky ju vidia hneď; ďalšia verzia z ERP ju neprepíše.",
+    "priority_clear": "Ručná priorita je zrušená — platí priorita z ERP.",
 }
 EXPIRED = "Formulár vypršal, skúste to znova."
 
@@ -377,6 +378,8 @@ async def order_action(request: Request, order_id: int):
             if priority not in PRIORITIES:
                 return (None, "Vyberte prioritu."), None
             return do(request, me, "set_order_priority", step, order_id=order_id, priority=priority), "priority"
+        if action == "priority_clear":
+            return do(request, me, "set_order_priority", step, order_id=order_id), "priority_clear"
         return (None, "Neznámy krok."), None
     (result, err), done = await run_in_threadpool(act)
     if err:

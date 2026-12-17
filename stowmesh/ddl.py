@@ -245,6 +245,15 @@ def upgrade_pick17(db):
             body = re.search(r"CONSTRAINT outbound_order_priority_set_by_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.outbound_order ADD CONSTRAINT outbound_order_priority_set_by_fkey {body}")
             done.append("outbound_order.priority_set_by")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbound_order", "c": "erp_priority"}):  # P9.6: priorita z ERP
+            col = re.search(r"\n    erp_priority ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.outbound_order ADD erp_priority {col}")
+            ck = re.search(r"\n    CONSTRAINT outbound_order_erp_priority_check ([^\n]*?),?\n", text)
+            if ck:
+                c.execute(f"ALTER TABLE stowmesh.outbound_order ADD CONSTRAINT outbound_order_erp_priority_check "
+                          f"{ck.group(1)}")
+            c.execute("UPDATE stowmesh.outbound_order SET erp_priority = priority WHERE priority_set_by IS NULL")
+            done.append("outbound_order.erp_priority")
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "zone", "c": "pick_area"}):     # V-D1: celok vychystávania
             c.execute(f"ALTER TABLE stowmesh.zone ADD pick_area {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}(40)")
             body = re.search(r"CONSTRAINT zone_ck2 ([^\n]*?),?\n", text).group(1)

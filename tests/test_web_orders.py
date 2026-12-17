@@ -145,7 +145,15 @@ def test_p9_1_priority_on_web(wo):
     assert r.headers["location"].endswith("?done=priority")
     assert orders_of(wo, wo.erp)[-1].priority == 80
     page = wo.c.get(r.headers["location"])
-    assert "Priorita je zmenená" in page.text and "Vysoká" in page.text and "zmenil " in page.text
+    assert "Priorita je zmenená" in page.text and "Vysoká" in page.text and "ručná — zmenil " in page.text
+    # P9.6: zrušenie ručnej priority vráti prioritu z dokladu; tlačidlo je iba pri ručnej
+    r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": csrf(wo), "step": step_of(page.text),
+                                                       "action": "priority_clear"})
+    assert r.headers["location"].endswith("?done=priority_clear")
+    assert orders_of(wo, wo.erp)[-1].priority == 50
+    page = wo.c.get(r.headers["location"])
+    assert "Ručná priorita je zrušená" in page.text and "z dokladu" in page.text
+    assert "Zrušiť ručnú prioritu" not in page.text
 
 
 def _sheet(body):

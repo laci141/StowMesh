@@ -752,6 +752,7 @@ CREATE TABLE stowmesh.outbound_order (
     note NVARCHAR(4000) NULL,
     priority_set_by INTEGER NULL,
     priority_set_at DATETIMEOFFSET NULL,
+    erp_priority SMALLINT NULL CONSTRAINT outbound_order_erp_priority_check CHECK (erp_priority BETWEEN 0 AND 100),
     created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     updated_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     CONSTRAINT outbound_order_pkey PRIMARY KEY (id),
