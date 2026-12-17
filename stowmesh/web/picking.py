@@ -5,17 +5,21 @@ manko na riadkoch, „Nenašiel som“ zo dňa, výdajky rozrobené dlhšie ako 
 (správa do ERP odmietnutá alebo vzdaná, doklad z ERP nespracovaný, riadok výdajky s chybou). Nič sa tu nepočíta
 inak ako v API — priebeh je z outbound_order_progress, balíky z parcel, začiatok zo status_history.
 """
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Request
+from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
+from .. import parts
 from ..api.work import _customers
-from ..core import S, in_list
+from ..core import S, in_list, setting
 from ..db import Row
-from . import current_user, render, router, to_login
-from .orders import ACTIVE, PRIORITIES
+from . import csrf_ok, current_user, render, router, to_login
+from .orders import ACTIVE, EXPIRED, PRIORITIES, can, do, posted
 from .reports import _date, _int, query_url, warehouses, zone_of
 
 BOARD_MAX = 1000
@@ -64,11 +68,13 @@ SELECT {TOP[c.dialect]} {OUTBOUND},
         users = {u.id: u.display_name for u in c.all(
             f"SELECT id, display_name FROM {S}.app_user WHERE id IN ({in_list('u', sorted(ids), q)})", q)}
     customers = _customers(c, [r.order_id for r in rows]) if rows else {}
+    split = parts.summary(c, [r.order_id for r in rows if r.status in ("released", "picking", "picked")])
     out = []
     for r in rows:
         ordered = float(r.qty_ordered or 0)
         done = float(r.qty_picked or 0) + float(r.qty_short or 0)
         out.append(Row(r, customer=customers.get(r.order_id), picker=users.get(r.picker_id or r.pick_user_id),
+                       parts=split.get(r.order_id, []),                # V-D6: časti po celkoch
                        pct=min(100, round(100 * done / ordered)) if ordered else 0,
                        late=r.due_at is not None and r.status not in ("confirmed", "shipped") and _aware(r.due_at) < now))
     return out
@@ -225,3 +231,50 @@ def picking_page(request: Request):
                   f=params, hours=HOURS, high=HIGH, priorities=PRIORITIES, duration=duration, inbox_days=INBOX_DAYS,
                   cut=BOARD_MAX if len(board) == BOARD_MAX else 0, today=day == now.astimezone(tz).date(),
                   self_url=query_url("/web/picking", params))
+
+
+# ------------------------------------------------------------------ celky vychystávania (V-D1, V-D5, V-D6)
+
+def _areas_page(request, me, status=200, errors=None, wh=None):
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+        ids = [w.id for w in whs]
+        wh = wh if wh in ids else _int(request.query_params.get("warehouse"))
+        wh = wh if wh in ids else next(iter(ids), None)
+        zones = c.all(f"SELECT code, name, pick_area FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code",
+                      {"w": wh}) if wh is not None else []
+        help_places = setting(c, wh, "pick_help_places") if wh is not None else None
+    return render(request, "pick_areas.html", status, me=me, whs=whs, wh=wh, zones=zones, help_places=help_places,
+                  errors=errors or [], step=str(uuid.uuid4()), can_area=can(me, "set_pick_area"),
+                  can_setting=can(me, "set_setting"), saved=request.query_params.get("done") == "saved")
+
+
+@router.get("/pick-areas")
+def pick_areas_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _areas_page(request, me)
+
+
+def _areas_save(request, me, form):
+    wh = _int(form.get("warehouse"))
+    if form.get("what") == "help":
+        _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="pick_help_places",
+                    value=(form.get("pick_help_places") or "").strip())
+    else:
+        _, err = do(request, me, "set_pick_area", form.get("step"), warehouse_id=wh,
+                    zone_code=form.get("zone") or "", pick_area=form.get("pick_area") or "")
+    if err is None:
+        return RedirectResponse(f"/web/pick-areas?warehouse={wh}&done=saved", status_code=303)
+    return _areas_page(request, me, 400, [err], wh)
+
+
+@router.post("/pick-areas")
+async def pick_areas_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_areas_page, request, me, 400, [EXPIRED], _int(form.get("warehouse")))
+    return await run_in_threadpool(_areas_save, request, me, form)

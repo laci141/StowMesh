@@ -6,7 +6,8 @@ výdajka × celok × skladník (order_part). Výdajka nedostane jedného skladn�
 zamkne iba svoju časť; balíky patria časti (parcel.order_part_id) a pravidlo jedného otvoreného balíka platí
 v rámci časti. Sklad bez celkov sa správa ako doteraz.
 """
-from .core import S, DomainError, insert, setting
+from .core import S, DomainError, in_list, insert, setting
+from .db import Row
 
 ZONE_OF = "COALESCE(l.zone_id, pl.zone_id)"         # nálepka berie zónu od rodiča
 
@@ -104,6 +105,39 @@ def parcel_part(c, ctx, order, pick_area):
     if order.picker_id is not None and order.picker_id != ctx.user_id:
         return join_help(c, ctx, order)
     return None
+
+
+def summary(c, order_ids):
+    """V-D6: časti výdajok pre kanceláriu — {výdajka: [Row(area, pickers, done, total)]} iba pre výdajky s časťami;
+    miesta (rezervácie bez zrušených) po celkoch, hotové = vychystané alebo skrátené."""
+    ids = sorted(set(order_ids))
+    out, names = {}, {}
+    for k in range(0, len(ids), 500):
+        p = {}
+        chunk = in_list("o", ids[k:k + 500], p)
+        for r in c.all(f"SELECT op.outbound_order_id, op.pick_area, u.display_name FROM {S}.order_part op "
+                        f"JOIN {S}.app_user u ON u.id = op.picker_id WHERE op.outbound_order_id IN ({chunk}) "
+                        "ORDER BY op.id", p):
+            names.setdefault(r.outbound_order_id, {}).setdefault(r.pick_area, []).append(r.display_name)
+        named = [o for o in ids[k:k + 500] if o in names]
+        if not named:
+            continue
+        p = {}
+        chunk = in_list("o", named, p)
+        for r in c.all(f"""
+SELECT a.order_id, z.pick_area, SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END) AS done, COUNT(*) AS total
+  FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id JOIN {S}.location l ON l.id = s.location_id
+  LEFT JOIN {S}.location pl ON pl.id = l.parent_id JOIN {S}.zone z ON z.id = {ZONE_OF}
+ WHERE a.order_id IN ({chunk}) AND a.status <> 'cancelled'
+ GROUP BY a.order_id, z.pick_area""", p):
+            out.setdefault(r.order_id, {})[r.pick_area] = (int(r.done), int(r.total))
+    res = {}
+    for o, by_area in names.items():
+        areas = set(by_area) | set(out.get(o, {}))
+        res[o] = [Row(area=a, pickers=by_area.get(a, []), done=out.get(o, {}).get(a, (0, 0))[0],
+                      total=out.get(o, {}).get(a, (0, 0))[1])
+                  for a in sorted(areas, key=lambda a: (a is not None, a or ""))]
+    return res
 
 
 def check_parcel(c, parcel, location_id):

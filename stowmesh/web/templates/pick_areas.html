@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Celky vychystávania · {{ app_name }}{% endblock %}
+{% block crumb %}Celky vychystávania{% endblock %}
+{% block content %}
+{{ ui.header('Celky vychystávania', 'Zóny v inej budove alebo vzdialenej časti skladu patria do celku (napr. „B“). Výdajka s miestami vo viacerých celkoch sa vychystáva po častiach súbežne — každú časť robí iný skladník so svojím balíkom a výdajka je hotová až po všetkých. Zóny bez celku tvoria hlavný celok; sklad bez celkov vychystáva ako doteraz.') }}
+{% if saved %}{{ ui.done('Uložené.') }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field('Sklad') %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Zóna') }}{{ ui.th('Názov') }}{{ ui.th('Celok') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for z in zones %}
+            <tr id="zone-{{ z.code }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2 font-mono text-xs">{{ z.code }}</td>
+                <td class="px-3 py-2">{{ z.name }}</td>
+                <td class="px-3 py-2">
+                    {% if can_area %}
+                    <form method="post" class="flex flex-wrap items-center gap-3">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="zone" value="{{ z.code }}">
+                        <input name="pick_area" value="{{ z.pick_area or '' }}" maxlength="40" placeholder="hlavný celok" class="input" aria-label="Celok zóny {{ z.code }}">
+                        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+                    </form>
+                    {% else %}{{ z.pick_area or 'hlavný celok' }}{% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3">{{ ui.empty('Sklad nemá zóny.') }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<section id="help" class="card mt-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">Pomoc pri veľkej výdajke</h2>
+    <p class="mb-3 text-xs text-text-mute">Rozrobenú výdajku s aspoň toľkými otvorenými miestami uvidí v čítačke aj iný skladník ako „Pomôcť“. Pomocník ide od konca trasy so svojím balíkom. 0 = vypnuté.</p>
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="help">
+        {% call ui.field('Otvorených miest aspoň') %}<input name="pick_help_places" value="{{ help_places }}" inputmode="numeric" class="input w-28">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+    </form>
+    {% else %}<p class="text-sm">{{ help_places }}</p>{% endif %}
+</section>
+{% endblock %}

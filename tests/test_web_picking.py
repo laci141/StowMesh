@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from stowmesh.core import Ctx
+from stowmesh.api.auth import set_pin
+from stowmesh.core import Ctx, setting
 from stowmesh.domain import _insert
 from stowmesh.inbox import accept
 from tests.test_web import Web
@@ -153,6 +154,67 @@ def test_k5_order_detail_parcels_and_timeline(tb):
     assert re.search(rf'<tr class="align-top text-danger">\s*<td[^>]*>[^<]*</td>\s*<td[^>]*>Nenašiel som: {sku} na {a1}',
                      tl)
     assert "Výdajka zatiaľ nemá balík" in w.c.get(f"/web/orders/{w.short_order}").text
+
+
+def test_v_d6_pick_areas_and_parts_on_board_and_detail(tb):
+    """V-D1, V-D5, V-D6 na webe: vedúci nastaví zóne celok a prah pomoci; kancelária celok nezmení; tabuľa a detail
+    delenej výdajky ukážu časti (celok, skladník, miesta hotové/spolu) a balík časti."""
+    w = tb
+    with w.db.begin() as c:
+        zone = _insert(c, "zone", dict(warehouse_id=w.wh, code="DB", name="Budova D"))
+        d1 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="D-01", kind="storage"))
+        boss = _insert(c, "app_user", dict(login="web_celky", display_name="Vedúci Celky"))
+        _insert(c, "user_role", dict(user_id=boss, role="supervisor"), returning=False)
+        worker = c.scalar(f"SELECT display_name FROM {S}.app_user WHERE id = %(u)s", {"u": w.worker})
+    set_pin(w.db, "web_celky", "135791")
+    sc = w.web.client()
+    assert w.web.login(sc, "web_celky", "135791").status_code == 303
+
+    page = sc.get("/web/pick-areas").text
+    assert 'id="zone-DB"' in page and 'href="/web/pick-areas"' in page
+    form = {"csrf": sc.cookies.get("sm_csrf"), "step": _step(page), "warehouse": str(w.wh), "zone": "DB",
+            "pick_area": " D "}
+    r = sc.post("/web/pick-areas", data=form, follow_redirects=False)
+    assert (r.status_code, r.headers.get("location")) == (303, f"/web/pick-areas?warehouse={w.wh}&done=saved"), r.text
+    help_form = {**form, "step": _step(sc.get("/web/pick-areas").text), "what": "help", "pick_help_places": "x"}
+    assert sc.post("/web/pick-areas", data=help_form, follow_redirects=False).status_code == 400
+    r = sc.post("/web/pick-areas", data={**help_form, "pick_help_places": "5"}, follow_redirects=False)
+    assert r.status_code == 303
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT pick_area FROM {S}.zone WHERE id = %(z)s", {"z": zone}) == "D"
+        assert setting(c, w.wh, "pick_help_places") == "5"
+    office = w.c.get("/web/pick-areas").text                                   # kancelária: celok iba vidí
+    assert 'name="pick_area"' not in office and 'name="pick_help_places"' in office
+    r = w.c.post("/web/pick-areas", data={**form, "csrf": w.c.cookies.get("sm_csrf"), "step": _step(office)},
+                 follow_redirects=False)
+    assert r.status_code == 400 and "oprávnenie" in r.text
+
+    w.received_stock("Y200", 5, to=d1)
+    doc = w.next_doc("TB")
+    oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+               lines=[("1", "X100", 1), ("2", "Y200", 2)])["order_id"]
+    w.do("allocate", order_id=oid)
+    w.do("release", order_id=oid)
+    sscc = f"88{uuid.uuid4().int % 10**16:016d}"
+    parcel = w.do("open_parcel", order_id=oid, sscc=sscc, close_open=False, pick_area="D")["parcel_id"]
+    with w.db.connect() as c:
+        a = c.scalar(f"SELECT MIN(a.id) FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+                     "WHERE a.order_id = %(o)s AND s.location_id = %(l)s", {"o": oid, "l": d1})
+    w.do("pick", task_id=w.task(a), qty=2, parcel_id=parcel)
+
+    board = w.c.get("/web/picking").text
+    assert re.search(rf'id="part-{oid}-D"[^>]*>celok D: {worker} · miesta 1/1<', board), board
+    assert re.search(rf'id="part-{oid}-"[^>]*>hlavný celok: nikto · miesta 0/1<', board)
+    detail = _section(w.c.get(f"/web/orders/{oid}").text, "parcels")
+    assert re.search(rf'id="part-D"[^>]*>Celok D: {worker} · miesta 1/1<', detail)
+    assert sscc in detail and f"časť: celok D — {worker}" in detail
+    r = sc.post("/web/pick-areas", data={**form, "step": _step(sc.get("/web/pick-areas").text), "pick_area": ""},
+                follow_redirects=False)
+    assert r.status_code == 303                                               # späť: zóna v hlavnom celku
+
+
+def _step(html):
+    return re.search(r'name="step" value="([0-9a-f-]{36})"', html).group(1)
 
 
 def test_board_needs_login(tb):

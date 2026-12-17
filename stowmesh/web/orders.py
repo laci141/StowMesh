@@ -30,6 +30,7 @@ from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, norm
 from ..db import Row
 from ..domain import run
 from ..orders import PRIORITY_OPEN
+from ..parts import summary as part_summary
 from . import csrf_ok, current_user, env, read_form, render, router, to_login
 from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, num, query_url,
                       warehouses, when, zone_of)
@@ -251,7 +252,10 @@ SELECT m.id, m.occurred_at, m.kind, m.outbound_line_id, m.qty, i.sku, i.uom, lf.
  WHERE l.order_id = %(o)s AND m.kind IN ('pick', 'unpick')
  ORDER BY m.occurred_at, m.id""", p)
     parcels = c.all(f"""
-SELECT p.id, p.sscc, p.status, p.created_at, p.closed_at, p.shipped_at, p.cancel_reason FROM {S}.parcel p
+SELECT p.id, p.sscc, p.status, p.created_at, p.closed_at, p.shipped_at, p.cancel_reason, p.order_part_id,
+       op.pick_area AS part_area, pu.display_name AS part_picker
+  FROM {S}.parcel p LEFT JOIN {S}.order_part op ON op.id = p.order_part_id
+  LEFT JOIN {S}.app_user pu ON pu.id = op.picker_id
  WHERE p.outbound_order_id = %(o)s OR p.id IN (SELECT m.to_parcel_id FROM {S}.stock_movement m
        JOIN {S}.outbound_line l ON l.id = m.outbound_line_id WHERE l.order_id = %(o)s AND m.kind = 'pick')
  ORDER BY p.id""", p)
@@ -328,8 +332,9 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
             return render(request, "notfound.html", 404, me=me, what=f"Výdajka {order_id} neexistuje.")
         tz = zone_of(warehouses(c), head.warehouse_id)
         taken, parcels, events = _trail(c, order_id, lines)
+        order_parts = part_summary(c, [order_id]).get(order_id, [])        # V-D6
     return render(request, "order.html", status, me=me, o=head, lines=lines, tz=tz, error=error,
-                  taken=taken, parcels=parcels, events=events, parcel_status=PARCEL_STATUS,
+                  taken=taken, parcels=parcels, events=events, parcel_status=PARCEL_STATUS, parts=order_parts,
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
                   can_allocate=can(me, "allocate") and head.status in ("new", "short", "allocated"),
                   can_cancel=(can(me, "cancel_order") and bool(head.local_doc)

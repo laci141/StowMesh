@@ -43,10 +43,16 @@
 
 <div class="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
     <section id="parcels" class="card">
+        {% if parts %}
+        <h2 class="mb-2 text-sm font-semibold text-text">Časti výdajky</h2>
+        {% for pt in parts %}<div id="part-{{ pt.area or '' }}" class="mb-1 text-sm">{{ 'Celok ' ~ pt.area if pt.area else 'Hlavný celok' }}: {{ pt.pickers|join(', ') or 'nikto' }} · miesta {{ pt.done }}/{{ pt.total }}</div>{% endfor %}
+        <div class="mb-3"></div>
+        {% endif %}
         <h2 class="mb-2 text-sm font-semibold text-text">Balíky ({{ parcels|length }})</h2>
         {% for p in parcels %}
         <div id="parcel-{{ p.id }}" class="mb-2 rounded-md border border-border p-2 text-sm">
             <div class="flex justify-between gap-2"><span class="font-mono text-xs">{{ p.sscc }}</span><span class="badge {{ 'badge-primary' if p.status == 'open' else ('bg-rose-50 text-rose-700' if p.status == 'cancelled' else 'badge-success') }}">{{ parcel_status.get(p.status, p.status) }}</span></div>
+            {% if p.order_part_id %}<div class="text-xs text-text-mute">časť: {{ 'celok ' ~ p.part_area if p.part_area else 'hlavný celok' }} — {{ p.part_picker or '?' }}</div>{% endif %}
             {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">prázdny</div>{% endfor %}
             <div class="text-xs text-text-mute">otvorený {{ p.created_at|when(tz) }}{% if p.closed_at %} · uzavretý {{ p.closed_at|when(tz) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
         </div>

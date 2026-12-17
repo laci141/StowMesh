@@ -133,6 +133,7 @@
                     {% if o.parcels %}<span>balíky {{ o.parcels }}</span>{% endif %}
                 </div>
                 {% if o.picker or o.started_at %}<div class="text-xs text-text-mute">{{ o.picker or '' }}{% if o.started_at and key == 'picking' %} · {{ duration(o.started_at, now) }}{% endif %}</div>{% endif %}
+                {% for pt in o.parts %}<div id="part-{{ o.order_id }}-{{ pt.area or '' }}" class="text-xs text-text-mute">{{ 'celok ' ~ pt.area if pt.area else 'hlavný celok' }}: {{ pt.pickers|join(', ') or 'nikto' }} · miesta {{ pt.done }}/{{ pt.total }}</div>{% endfor %}
             </a>
             {% else %}
             <p class="text-xs text-text-mute">—</p>
