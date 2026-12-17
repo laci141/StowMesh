@@ -352,6 +352,34 @@ void main() {
     expect(isNewerVersion('0.1.0+8', '0.1.0+9'), isFalse);
   });
 
+  testWidgets('a running app: ⋮ → Check for updates asks the server again (pilot 17.12.)',
+      (tester) async {
+    final server = FakeServer()..userLang = null;
+    final session = newSession(server);
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
+    await session.start();
+    await session.connect('https://10.0.0.5', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('update.banner')), findsNothing);
+
+    Future<void> menuCheck() async {
+      await tester.tap(find.byKey(const Key('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home.check_update')));
+      await tester.pumpAndSettle();
+    }
+
+    await menuCheck(); // nothing newer: a line says so
+    expect(find.text('You have the newest version $appVersion.'), findsOneWidget);
+    expect(find.byKey(const Key('update.banner')), findsNothing);
+
+    server.appOffer = {'version': '9.0.0+1', 'sha256': 'abc', 'size': 1}; // published while the app runs
+    await menuCheck();
+    expect(find.text('New app version 9.0.0+1'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 10)); // the "newest" line goes away
+  });
+
   testWidgets('update from inside the app: the server offers a newer version, one tap downloads and installs it',
       (tester) async {
     final server = FakeServer()

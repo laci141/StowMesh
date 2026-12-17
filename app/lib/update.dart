@@ -59,12 +59,13 @@ class UpdateBanner extends StatefulWidget {
   const UpdateBanner({super.key});
 
   @override
-  State<UpdateBanner> createState() => _UpdateBannerState();
+  State<UpdateBanner> createState() => UpdateBannerState();
 }
 
-class _UpdateBannerState extends State<UpdateBanner> with WidgetsBindingObserver {
+class UpdateBannerState extends State<UpdateBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _offer;
   bool _checked = false;
+  DateTime _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
   double? _progress; // downloading: 0..1, or -1 while the size is unknown
   String? _state; // confirm, permission, bad_hash, failed
   String _detail = '';
@@ -82,10 +83,16 @@ class _UpdateBannerState extends State<UpdateBanner> with WidgetsBindingObserver
   }
 
   /// Back from the "Install unknown apps" setting: once allowed, the update goes on by itself — no second tap.
+  /// Back from a screen off or another app: asks the server again (pilot 17.12.: a running app offered the new
+  /// version only after it was closed and opened), at most once a minute.
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
-    if (state != AppLifecycleState.resumed || _state != 'permission' || _progress != null) return;
-    if (await installAllowed() && mounted && _state == 'permission') _update();
+    if (state != AppLifecycleState.resumed || _progress != null) return;
+    if (_state == 'permission') {
+      if (await installAllowed() && mounted && _state == 'permission') _update();
+    } else if (_offer == null && DateTime.now().difference(_lastCheck) > const Duration(minutes: 1) && mounted) {
+      check();
+    }
   }
 
   @override
@@ -97,15 +104,22 @@ class _UpdateBannerState extends State<UpdateBanner> with WidgetsBindingObserver
     }
   }
 
-  Future<void> _check(Session s) async {
+  /// Asks the server for a newer app (also "Check for updates" in the ⋮ menu): true = offered (the band shows),
+  /// false = this is the newest, null = could not ask (no network, older server).
+  Future<bool?> check() => _check(App.of(context).session);
+
+  Future<bool?> _check(Session s) async {
     final api = s.api, token = s.anyToken;
-    if (api == null || token == null) return;
+    if (api == null || token == null) return null;
+    _lastCheck = DateTime.now();
     try {
       final r = await api.get('/v1/app/latest', token: token);
       final v = r['version'];
-      if (mounted && v is String && isNewerVersion(v, appVersion)) setState(() => _offer = r);
+      final newer = v is String && isNewerVersion(v, appVersion);
+      if (mounted && newer) setState(() => _offer = r);
+      return newer;
     } catch (_) {
-      // an older server or no network: no offer, nothing to say
+      return null; // an older server or no network: no offer
     }
   }
 

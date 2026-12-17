@@ -162,6 +162,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with ScanListener {
+  final _update = GlobalKey<UpdateBannerState>();
   final Map<String, int> _waiting = {};
   bool _loaded = false;
 
@@ -217,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
           padding: EdgeInsets.zero,
           children: [
             _header(context),
-            const UpdateBanner(),
+            UpdateBanner(key: _update),
             if (s.notice != null) _notice(context, s),
             // Two tiles per row, as tall as the longer one needs: a larger font on the device grows the tile
             // instead of cutting its text off (pilot Zebra 11.12.: "Miesto spojenia / nič nečaká").
@@ -315,10 +316,12 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
               onSelected: (v) => switch (v) {
                 'settings' => Navigator.push(
                     context, MaterialPageRoute<void>(builder: (_) => const SoundSettingsScreen())),
+                'update' => _checkUpdate(context),
                 _ => s.logout(),
               },
               itemBuilder: (_) => [
                 _menuItem('settings', 'home.settings', Icons.settings, t('home.settings')),
+                _menuItem('update', 'home.check_update', Icons.system_update, t('home.check_update')),
                 _menuItem('logout', 'home.logout', Icons.logout, t('home.logout')),
               ],
             ),
@@ -328,6 +331,19 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     );
   }
 
+  /// ⋮ → Check for updates: a newer app shows the update band on top, otherwise a short line says why not.
+  Future<void> _checkUpdate(BuildContext context) async {
+    final t = App.of(context).t;
+    final messenger = ScaffoldMessenger.of(context);
+    final found = await _update.currentState?.check();
+    if (found == true) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          key: const Key('home.update_result'),
+          content: Text(found == false ? t('update.newest', {'version': appVersion}) : t('update.check_failed'))));
+  }
+
   static PopupMenuItem<String> _menuItem(String value, String key, IconData icon, String label) => PopupMenuItem(
         key: Key(key),
         value: value,
@@ -335,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
         child: Row(children: [
           Icon(icon, size: 28),
           const SizedBox(width: 16),
-          Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Flexible(child: Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
         ]),
       );
 
