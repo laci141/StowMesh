@@ -133,6 +133,7 @@ ROLES = {
     "create_location": ("locations", "admin"),
     "create_locations": ("locations", "admin"),
     "save_user": ("admin",),
+    "set_pick_area": ("supervisor", "admin"),                 # V-D1: zóna → celok vychystávania
 }
 
 # množstvo a miera: konečné, najviac 3 desatinné miesta ako stĺpce NUMERIC(…, 3) (K1); rozsah a znamienko
@@ -242,6 +243,7 @@ PARAMS = {
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
     # správa (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "pick_area": str,                                         # V-D1, V-D3: celok vychystávania
 }
 
 # U13: parametre iba pre skúšky v procese (čas plánovača) — cez HTTP by budúci čas vrátil rozrobené jazdy

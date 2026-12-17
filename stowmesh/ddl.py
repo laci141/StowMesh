@@ -206,7 +206,7 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 def upgrade_pick17(db):
     """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1).
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1; časti výdajky, V-D1–V-D3).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -245,6 +245,25 @@ def upgrade_pick17(db):
             body = re.search(r"CONSTRAINT outbound_order_priority_set_by_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.outbound_order ADD CONSTRAINT outbound_order_priority_set_by_fkey {body}")
             done.append("outbound_order.priority_set_by")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "zone", "c": "pick_area"}):     # V-D1: celok vychystávania
+            c.execute(f"ALTER TABLE stowmesh.zone ADD pick_area {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}(40)")
+            body = re.search(r"CONSTRAINT zone_ck2 ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.zone ADD CONSTRAINT zone_ck2 {body}")
+            done.append("zone.pick_area")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "order_part"}):                   # V-D2: časť výdajky
+            c.execute(_statement(text, "CREATE TABLE stowmesh.order_part "))
+            c.execute(_statement(text, "CREATE INDEX order_part_order "))
+            done.append("order_part")
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.order_part TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute("GRANT SELECT ON stowmesh.order_part TO stowmesh_read")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "order_part_id"}):  # V-D3: balík časti
+            c.execute("ALTER TABLE stowmesh.parcel ADD order_part_id BIGINT")
+            body = re.search(r"CONSTRAINT parcel_order_part_id_fkey ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.parcel ADD CONSTRAINT parcel_order_part_id_fkey {body}")
+            done.append("parcel.order_part_id")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

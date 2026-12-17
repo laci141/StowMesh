@@ -494,9 +494,15 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.outbound_order DROP CONSTRAINT outbound_order_priority_set_by_fkey")
         c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_by")
         c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_at")
+        c.execute(f"ALTER TABLE {S}.parcel DROP CONSTRAINT parcel_order_part_id_fkey")      # V-D1–V-D3
+        c.execute(f"ALTER TABLE {S}.parcel DROP COLUMN order_part_id")
+        c.execute(f"DROP TABLE {S}.order_part")
+        c.execute(f"ALTER TABLE {S}.zone DROP CONSTRAINT zone_ck2")
+        c.execute(f"ALTER TABLE {S}.zone DROP COLUMN pick_area")
     assert upgrade_pick17(w.db) == ["item_image", "item_code", "short_reason", "item.pack_qty, item.critical",
                                     "outbound_line.note", "outbound_line.short_reason",
-                                    "outbound_order.priority_set_by", "parcel: cancelled -> open"]
+                                    "outbound_order.priority_set_by", "zone.pick_area", "order_part",
+                                    "parcel.order_part_id", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

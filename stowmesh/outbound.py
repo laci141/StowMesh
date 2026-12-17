@@ -4,7 +4,7 @@ import random
 from datetime import timedelta
 from decimal import Decimal
 
-from . import route, runs, shipments, waves
+from . import parts, route, runs, shipments, waves
 from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
@@ -375,7 +375,8 @@ def release(c, ctx, *, order_id):
     return {"order_id": order.id, "status": "released", "wave_id": res["wave_id"], "runs": res["runs"]}
 
 
-def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None, close_open=None):
+def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None, close_open=None,
+                pick_area=None):
     """Kód balíka sa overí vopred: súbežné založenie toho istého kódu skončí porušením unikátnosti, run() krok
     zopakuje a druhý pokus vráti zrozumiteľnú chybu (nie surovú chybu databázy po 6 pokusoch).
     shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (docs/behaviour.md 3.5).
@@ -383,7 +384,8 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
     V-B3 (čítačka pri vychystávaní): výdajka má najviac jeden otvorený balík — s close_open=False sa
     nový štítok pri otvorenom balíku odmietne (parcel_still_open), s close_open=True sa otvorený balík najprv
     uzavrie (prázdny zruší). Bez close_open (None) pravidlo neplatí: baliareň smie mať otvorených viac. V-B5: štítok
-    zrušeného (prázdneho) balíka sa dá použiť znova — balík sa otvorí pre túto výdajku."""
+    zrušeného (prázdneho) balíka sa dá použiť znova — balík sa otvorí pre túto výdajku. V-D3: pick_area (celok
+    časti zo zoznamu čítačky) — pri delenej výdajke patrí balík časti skladníka v tom celku."""
     sscc = str(sscc).strip()
     if len(sscc) != 18 or not sscc.isascii() or not sscc.isdigit():
         raise DomainError("bad_sscc", f"{sscc} nie je kód balíka (18 číslic)")
@@ -397,7 +399,8 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", f"Balík sa zakladá k výdajke vo vychystávaní (je {order.status})")
-    _one_open(c, ctx, order, close_open)
+    part = parts.parcel_part(c, ctx, order, pick_area)
+    _one_open(c, ctx, order, close_open, part=part)
     if old is not None:
         if old.warehouse_id != order.warehouse_id:
             raise DomainError("duplicate_sscc", f"Balík s kódom {sscc} je v inom sklade")
@@ -406,22 +409,24 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
             raise DomainError("duplicate_sscc", f"Balík s kódom {sscc} už existuje")
         set_status(c, ctx, "parcel", p.id, "cancelled", "open", "štítok znova použitý", extra={
             "outbound_order_id": order.id, "parcel_type_code": parcel_type_code, "cancelled_at": None,
-            "cancel_reason": None})
+            "cancel_reason": None, "order_part_id": part})
         return {"parcel_id": p.id, "reused": True}
     pid = insert(c, "parcel", dict(warehouse_id=order.warehouse_id, sscc=sscc, outbound_order_id=order.id,
-                                   parcel_type_code=parcel_type_code))
+                                   parcel_type_code=parcel_type_code, order_part_id=part))
     new_status(c, ctx, "parcel", pid, "open")
     return {"parcel_id": pid}
 
 
-def _one_open(c, ctx, order, close_open, keep=None):
+def _one_open(c, ctx, order, close_open, keep=None, part=None):
     """Otvorené balíky výdajky okrem keep: close_open=False odmietnutie, True ich uzavrie (prázdny zruší),
-    None nič (pravidlo jedného otvoreného balíka si vyžiada čítačka)."""
+    None nič (pravidlo jedného otvoreného balíka si vyžiada čítačka). part: pri delenej výdajke iba balíky
+    tej istej časti (V-D3) — cudzia časť má svoj otvorený balík."""
     from .dispatch import close_parcel
     if close_open is None:
         return
-    still = [p for p in c.all(f"SELECT id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s AND status = 'open' "
-                              "ORDER BY id", {"o": order.id}) if p.id != keep]
+    still = [p for p in c.all(f"SELECT id, sscc, order_part_id FROM {S}.parcel WHERE outbound_order_id = %(o)s "
+                              "AND status = 'open' ORDER BY id", {"o": order.id})
+             if p.id != keep and p.order_part_id == part]
     if still and not close_open:
         raise DomainError("parcel_still_open", f"Balík {still[0].sscc} výdajky {order.erp_doc_no} je ešte otvorený",
                           data={"parcel_id": still[0].id, "sscc": still[0].sscc})
@@ -536,6 +541,7 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     if p0.status != "open":
         raise DomainError("bad_parcel", "Balík nie je otvorený balík tejto výdajky")
     alloc_loc, scan_loc = _scan_target(c, a0, tag_code, location_id)
+    parts.check_parcel(c, p0, alloc_loc)                # V-D3: balík inej časti výdajky
     eff_alloc = effective(c, alloc_loc)
     eff_scan = effective(c, scan_loc)
     _require_tag(c, a0, tag_code, eff_scan)
@@ -592,8 +598,9 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     if eff_scan.effective_kind in PICKABLE:             # z regálu; z vozíka už prošlo kontrolou pri zbere
         _refuse_expired(c, a, src, eff_scan.effective_id)
 
+    picker = parts.touch(c, ctx, order, alloc_loc)      # V-D2: pri delenej výdajke časť, nie celá výdajka
     if order.status == "released":
-        set_status(c, ctx, "outbound_order", order.id, "released", "picking", extra={"picker_id": ctx.user_id})
+        set_status(c, ctx, "outbound_order", order.id, "released", "picking", extra={"picker_id": picker})
         order = Row({**order, "status": "picking"})
     if c.execute(f"UPDATE {S}.allocation SET picked_qty = picked_qty + %(q)s "
                  "WHERE id = %(id)s AND status = 'open' AND picked_qty + short_qty + %(q)s <= qty",
@@ -837,8 +844,10 @@ def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found", short_r
     order = lock(c, "outbound_order", a0.order_id, "Výdajka")
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status}")
+    picker = parts.touch(c, ctx, order, c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s",
+                                                 {"s": a0.stock_id}))
     if order.status == "released":
-        set_status(c, ctx, "outbound_order", order.id, "released", "picking", extra={"picker_id": ctx.user_id})
+        set_status(c, ctx, "outbound_order", order.id, "released", "picking", extra={"picker_id": picker})
         order = Row({**order, "status": "picking"})
     line = lock(c, "outbound_line", a0.outbound_line_id, "Riadok výdajky")
     a = lock(c, "allocation", a0.id, "Rezervácia")

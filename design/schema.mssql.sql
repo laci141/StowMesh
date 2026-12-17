@@ -196,10 +196,12 @@ CREATE TABLE stowmesh.zone (
     warehouse_id SMALLINT NOT NULL,
     code NVARCHAR(10) NOT NULL,
     name NVARCHAR(200) NOT NULL,
+    pick_area NVARCHAR(40) NULL,
     CONSTRAINT zone_pkey PRIMARY KEY (id),
     CONSTRAINT zone_warehouse_id_code_key UNIQUE (warehouse_id, code),
     CONSTRAINT zone_id_warehouse_id_key UNIQUE (id, warehouse_id),
     CONSTRAINT zone_ck1 CHECK (LEN(code) BETWEEN 1 AND 10 AND DATALENGTH(code) = 2 * LEN(code)),
+    CONSTRAINT zone_ck2 CHECK (pick_area IS NULL OR LEN(pick_area) BETWEEN 1 AND 40),
     CONSTRAINT zone_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 )
 GO
@@ -948,12 +950,30 @@ GO
 CREATE INDEX outbound_line_item ON stowmesh.outbound_line (item_id) WHERE status IN ('open', 'short')
 GO
 
+-- V-D2 (docs/decisions.md): časť výdajky = výdajka × celok vychystávania (zone.pick_area) × skladník; balíky časti V-D3.
+CREATE TABLE stowmesh.order_part (
+    id BIGINT NOT NULL IDENTITY(1,1),
+    warehouse_id SMALLINT NOT NULL,
+    outbound_order_id BIGINT NOT NULL,
+    pick_area NVARCHAR(40) NULL,
+    picker_id INTEGER NOT NULL,
+    started_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT order_part_pkey PRIMARY KEY (id),
+    CONSTRAINT order_part_outbound_order_id_warehouse_id_fkey FOREIGN KEY(outbound_order_id, warehouse_id) REFERENCES stowmesh.outbound_order (id, warehouse_id),
+    CONSTRAINT order_part_picker_id_fkey FOREIGN KEY(picker_id) REFERENCES stowmesh.app_user (id)
+)
+GO
+
+CREATE INDEX order_part_order ON stowmesh.order_part (outbound_order_id)
+GO
+
 CREATE TABLE stowmesh.parcel (
     id BIGINT NOT NULL IDENTITY(1,1),
     warehouse_id SMALLINT NOT NULL,
     sscc CHAR(18) NOT NULL,
     outbound_order_id BIGINT NULL,
     shipment_id BIGINT NULL,
+    order_part_id BIGINT NULL,
     parcel_type_code NVARCHAR(20) NULL,
     status NVARCHAR(20) NOT NULL DEFAULT 'open' CONSTRAINT parcel_status_check CHECK (status IN ('open', 'closed', 'shipped', 'cancelled')),
     cancel_reason NVARCHAR(500) NULL,
@@ -963,6 +983,7 @@ CREATE TABLE stowmesh.parcel (
     shipped_at DATETIMEOFFSET NULL,
     cancelled_at DATETIMEOFFSET NULL,
     CONSTRAINT parcel_pkey PRIMARY KEY (id),
+    CONSTRAINT parcel_order_part_id_fkey FOREIGN KEY(order_part_id) REFERENCES stowmesh.order_part (id),
     CONSTRAINT parcel_id_warehouse_id_key UNIQUE (id, warehouse_id),
     CONSTRAINT parcel_outbound_order_id_warehouse_id_fkey FOREIGN KEY(outbound_order_id, warehouse_id) REFERENCES stowmesh.outbound_order (id, warehouse_id),
     CONSTRAINT parcel_shipment_id_warehouse_id_fkey FOREIGN KEY(shipment_id, warehouse_id) REFERENCES stowmesh.shipment (id, warehouse_id),

@@ -210,6 +210,10 @@ section 3.
 | V-P1 | An item can have a pack size; the quantity step shows the pieces in packs. |
 | V-P2 | A critical item asks once more "pieces, not packs?" before the quantity is confirmed; Enter does not answer. |
 | V-P3 | Pack size and the critical flag are set by the supervisor on the web (also for ERP items). |
+| V-D1 | A zone can belong to a picking area (`zone.pick_area`, e.g. another building); zones without one form the main area. A warehouse without areas works as before. |
+| V-D2 | An order with places in more areas is picked in parts at the same time: one list row per part, each part taken by its own picker (`order_part`); a part locks only its places, the order gets no single picker. |
+| V-D3 | Each part has its own parcels (`parcel.order_part_id`); one open parcel applies within the part; goods of another part are refused for the parcel. |
+| V-D4 | The order is picked only when all parts are done; the reader shows what is left per area and who picks it; packing needs the parcels of all parts closed. |
 | V-Z1 | A refused scan sounds an error and vibrates; the error sound cannot be switched off. |
 | V-Z3 | A finished order has its own sound. |
 | V-Z4 | The picker chooses the sounds and vibration in Settings; each can be played. |

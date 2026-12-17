@@ -88,7 +88,7 @@ def shared_units(c, parcel_id, order_id=None):
 def parcel_for(c, parcel_id, order_id):
     """Balík, do ktorého smie ísť tovar výdajky: jej vlastný, alebo spoločný balík jej zásielky.
     Vráti (riadok balíka, výdajka na riadku zásoby) — výdajka je vyplnená iba pri spoločnom balíku."""
-    p = one(c, f"SELECT id, status, outbound_order_id, shipment_id FROM {S}.parcel WHERE id = %(p)s",
+    p = one(c, f"SELECT id, status, outbound_order_id, shipment_id, order_part_id FROM {S}.parcel WHERE id = %(p)s",
             {"p": parcel_id}, f"Balík {parcel_id}")
     if p.outbound_order_id is not None:
         if p.outbound_order_id != order_id:

@@ -33,8 +33,11 @@ def _last(col):
     return f"CASE WHEN {col} IS NULL THEN 1 ELSE 0 END, {col}"
 
 
-def _pick_rows(c, who, warehouse_id, order_id, run_id, limit):
+def _pick_rows(c, who, warehouse_id, order_id, run_id, limit, pick_area=None):
     p, where = {"me": who.user_id, "limit": limit}, []
+    if pick_area is not None:                    # V-D2: iba miesta časti ('' = hlavný celok)
+        where.append("AND COALESCE(z.pick_area, '') = %(area)s")
+        p["area"] = pick_area.strip()
     if warehouse_id is not None:
         where.append("AND a.warehouse_id = %(wh)s")
         p["wh"] = warehouse_id
@@ -50,7 +53,8 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
        a.order_id, o.erp_doc_no, o.status AS order_status, o.priority, o.due_at,
        o.picker_id, a.outbound_line_id AS line_id, a.item_id, i.sku, i.name AS item_name, i.uom,
        i.pack_qty, i.critical, ln.note AS line_note, s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
-       COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick
+       COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick,
+       z.pick_area
   FROM {S}.allocation a
   JOIN {S}.task t ON t.id = a.task_id
   JOIN {S}.outbound_order o ON o.id = a.order_id
@@ -59,6 +63,7 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
   JOIN {S}.stock s ON s.id = a.stock_id
   JOIN {S}.location l ON l.id = s.location_id
   LEFT JOIN {S}.location pl ON pl.id = l.parent_id
+  LEFT JOIN {S}.zone z ON z.id = COALESCE(l.zone_id, pl.zone_id)
  WHERE a.status = 'open' AND o.status IN ('released', 'picking')
    AND (o.picker_id IS NULL OR o.picker_id = %(me)s)
    AND a.qty > a.picked_qty + a.short_qty
@@ -69,27 +74,85 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
           {_last('COALESCE(pl.walk_seq, l.walk_seq)')}, COALESCE(pl.code, l.code), t.id, a.id {LIMIT[c.dialect]}""", p)
 
 
+def _parts(c, order_ids):
+    """Časti delených výdajok (V-D2): {výdajka: {celok: [skladník…]}}."""
+    out, ids = {}, sorted(order_ids)
+    for k in range(0, len(ids), 500):
+        p = {}
+        for r in c.all(f"SELECT outbound_order_id, pick_area, picker_id FROM {S}.order_part "
+                       f"WHERE outbound_order_id IN ({in_list('o', ids[k:k + 500], p)}) ORDER BY id", p):
+            out.setdefault(r.outbound_order_id, {}).setdefault(r.pick_area, []).append(r.picker_id)
+    return out
+
+
+def _not_taken(rows, parts, me):
+    """Miesta bez častí, ktoré si vzal iný skladník (V-D2: časť zamkne len svoje miesta)."""
+    return [r for r in rows if me in parts.get(r.order_id, {}).get(r.pick_area, [me])]
+
+
+def _area_sql(pick_area, p):
+    if pick_area is None:
+        return "", ""
+    p["area"] = pick_area.strip()
+    return (f"LEFT JOIN {S}.location pl ON pl.id = l.parent_id "
+            f"LEFT JOIN {S}.zone z ON z.id = COALESCE(l.zone_id, pl.zone_id)",
+            "AND COALESCE(z.pick_area, '') = %(area)s")
+
+
 @router.get("/pick", summary="Čo vychystať: miesta otvorených úloh uvoľnených výdajok v poradí trasy")
 def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
-         order_id: int | None = None, run_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
+         order_id: int | None = None, run_id: int | None = None, pick_area: str | None = None,
+         limit: int = Query(200, ge=1, le=MAX)):
+    """pick_area (V-D2): iba miesta časti delenej výdajky v tom celku ('' = hlavný celok)."""
     with request.app.state.db.connect() as c:
-        p, rows = _pick_rows(c, who, warehouse_id, order_id, run_id, limit)
-        out = {"rows": [row_out(r) for r in rows]}
+        p, rows = _pick_rows(c, who, warehouse_id, order_id, run_id, limit, pick_area)
+        parts = _parts(c, {r.order_id for r in rows} | ({order_id} if order_id is not None else set()))
+        out = {"rows": [row_out(r) for r in _not_taken(rows, parts, who.user_id)]}
         if order_id is not None:
-            # otvorený balík výdajky: po návrate na doklad sa pokračuje doň, nepýta sa nový štítok (pilot 16.12.)
+            area = None if pick_area is None else (pick_area.strip() or None)
+            mine = c.scalar(f"SELECT MIN(id) FROM {S}.order_part WHERE outbound_order_id = %(o)s AND picker_id = %(u)s "
+                            f"AND COALESCE(pick_area, '') = %(a)s", {"o": order_id, "u": who.user_id, "a": area or ""}) \
+                if pick_area is not None and order_id in parts else None
+            # otvorený balík výdajky (pri delenej balík mojej časti, V-D3): po návrate na doklad sa pokračuje doň
+            own = "AND order_part_id = %(part)s" if mine is not None else ""
             parcel = c.one(f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
-                           f"AND status = 'open' ORDER BY id DESC {LIMIT[c.dialect]}", {"o": order_id, "limit": 1})
+                           f"AND status = 'open' {own} ORDER BY id DESC {LIMIT[c.dialect]}",
+                           {"o": order_id, "limit": 1, "part": mine})
             out["parcel"] = None if parcel is None else {"parcel_id": parcel.id, "sscc": parcel.sscc}
             out["note"] = _notes(c, [order_id]).get(order_id)          # P1.2: ukáže sa pri otvorení výdajky
-            # miesta celej výdajky (jazdy): počítadlo nezačne od nuly po návrate na doklad
+            # miesta celej výdajky (jazdy, časti): počítadlo nezačne od nuly po návrate na doklad
             run = "AND t.pick_run_id = %(r)s" if run_id is not None else ""
+            join, area_where = _area_sql(pick_area, p)
             n = c.one(f"""
 SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
        COALESCE(SUM(CASE WHEN a.status <> 'cancelled' THEN 1 ELSE 0 END), 0) AS total
   FROM {S}.allocation a JOIN {S}.task t ON t.id = a.task_id
- WHERE a.order_id = %(o)s {run}""", p)
+  JOIN {S}.stock s ON s.id = a.stock_id JOIN {S}.location l ON l.id = s.location_id {join}
+ WHERE a.order_id = %(o)s {run} {area_where}""", p)
             out["places"] = {"done": int(n.done), "total": int(n.total)}
+            if order_id in parts or pick_area is not None:
+                out["parts"] = _left_parts(c, order_id, parts.get(order_id, {}))
     return out
+
+
+def _left_parts(c, order_id, taken):
+    """V-D4: čo z delenej výdajky ešte ostáva — po celkoch: kto ju robí a koľko miest chýba."""
+    left = {r.pick_area: int(r.n) for r in c.all(f"""
+SELECT z.pick_area, COUNT(*) AS n FROM {S}.allocation a
+  JOIN {S}.stock s ON s.id = a.stock_id
+  JOIN {S}.location l ON l.id = s.location_id
+  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
+  JOIN {S}.zone z ON z.id = COALESCE(l.zone_id, pl.zone_id)
+ WHERE a.order_id = %(o)s AND a.status = 'open' AND a.qty > a.picked_qty + a.short_qty
+ GROUP BY z.pick_area""", {"o": order_id})}
+    users = {}
+    ids = sorted({u for us in taken.values() for u in us})
+    if ids:
+        p = {}
+        users = {r.id: r.display_name for r in c.all(
+            f"SELECT id, display_name FROM {S}.app_user WHERE id IN ({in_list('u', ids, p)})", p)}
+    return [{"pick_area": a, "pickers": [users.get(u) for u in taken.get(a, [])], "places_left": n}
+            for a, n in sorted(left.items(), key=lambda x: (x[0] is not None, x[0] or ""))]
 
 
 def _customers(c, order_ids):
@@ -124,37 +187,51 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
                 limit: int = Query(200, ge=1, le=MAX)):
     """Pilot 16.12.: pri stovkách riadkov je zoznam miest neprehľadný — skladník vyberá výdajku. Poradie ako
     /pick (moja rozrobená, potom priorita, termín, trasa); prvé miesto = kde výdajka začína."""
+    me = who.user_id
     with request.app.state.db.connect() as c:
         _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000)
+        parts = _parts(c, {r.order_id for r in rows})
+        rows = _not_taken(rows, parts, me)
         customers = _customers(c, {r.order_id for r in rows})
         notes = _notes(c, {r.order_id for r in rows})
+    areas = {}
+    for r in rows:
+        areas.setdefault(r.order_id, set()).add(r.pick_area)
+    split = {o for o, a in areas.items() if len(a) > 1} | set(parts)      # V-D2: riadok na časť
     orders = {}
     for r in rows:
-        o = orders.get(r.order_id)
+        key = (r.order_id, r.pick_area if r.order_id in split else None)
+        o = orders.get(key)
         if o is None:
-            o = orders[r.order_id] = {
+            in_split = r.order_id in split
+            o = orders[key] = {
                 "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "customer": customers.get(r.order_id),
                 "note": notes.get(r.order_id),
                 "priority": r.priority, "urgent": r.priority > NORMAL_PRIORITY, "due_at": out(r.due_at),
-                "mine": r.picker_id == who.user_id, "first_place": r.place_code, "places": 0, "later": 0,
-                "units": {}}
+                "mine": me in parts.get(r.order_id, {}).get(r.pick_area, []) if in_split else r.picker_id == me,
+                "split": in_split, "pick_area": r.pick_area,
+                "first_place": r.place_code, "places": 0, "later": 0, "units": {}}
         o["places"] += 1
         o["later"] += r.later_at is not None
         o["units"][r.uom] = o["units"].get(r.uom, 0) + r.qty_to_pick
-    res = list(orders.values())[:limit]
-    # rozrobená výdajka ukáže svoj otvorený balík (V-L3: „rozrobená · balík …0100“)
-    mine = sorted(o["order_id"] for o in res if o["mine"])
+    res = sorted(orders.values(), key=lambda o: not o["mine"])[:limit]   # moja rozrobená časť hore ako výdajka
+    # rozrobená výdajka ukáže svoj otvorený balík (V-L3: „rozrobená · balík …0100“); časť balík svojej časti
+    mine = sorted({o["order_id"] for o in res if o["mine"]})
     open_parcels = {}
     if mine:
         with request.app.state.db.connect() as c:
             for k in range(0, len(mine), 500):
                 p = {}
-                for r in c.all(f"SELECT outbound_order_id, sscc FROM {S}.parcel WHERE status = 'open' "
-                               f"AND outbound_order_id IN ({in_list('o', mine[k:k + 500], p)}) ORDER BY id", p):
-                    open_parcels[r.outbound_order_id] = r.sscc
+                for r in c.all(f"SELECT pa.outbound_order_id, pa.sscc, op.pick_area, op.picker_id FROM {S}.parcel pa "
+                               f"LEFT JOIN {S}.order_part op ON op.id = pa.order_part_id WHERE pa.status = 'open' "
+                               f"AND pa.outbound_order_id IN ({in_list('o', mine[k:k + 500], p)}) ORDER BY pa.id", p):
+                    if r.picker_id is None:
+                        open_parcels[(r.outbound_order_id, None)] = r.sscc
+                    elif r.picker_id == me:
+                        open_parcels[(r.outbound_order_id, r.pick_area)] = r.sscc
     for o in res:
         o["units"] = [{"uom": u, "qty": out(q)} for u, q in o["units"].items()]
-        o["open_parcel"] = open_parcels.get(o["order_id"])
+        o["open_parcel"] = open_parcels.get((o["order_id"], o["pick_area"] if o["split"] else None))
     return {"rows": res}
 
 

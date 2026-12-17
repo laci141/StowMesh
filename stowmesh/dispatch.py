@@ -94,7 +94,7 @@ def reopen_parcel(c, ctx, *, parcel_id, close_open=None):
     if p.status != "closed":
         raise DomainError("bad_state", f"Balík {p.sscc} je {p.status}")
     if p.outbound_order_id is not None:
-        _one_open(c, ctx, orders[0], close_open, keep=p.id)
+        _one_open(c, ctx, orders[0], close_open, keep=p.id, part=p.order_part_id)
     set_status(c, ctx, "parcel", p.id, "closed", "open", extra={"closed_at": None})
     return {"parcel_id": p.id, "status": "open"}
 

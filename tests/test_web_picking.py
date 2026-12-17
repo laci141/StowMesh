@@ -1,4 +1,4 @@
-"""Tabuľa vychystávania na webe (design/17 2A: K-1, K-3; P8.3–P8.6): výdajky po stavoch s firmou, prioritou,
+"""Tabuľa vychystávania na webe (docs/decisions.md: K-1, K-3): výdajky po stavoch s firmou, prioritou,
 termínom, skladníkom, priebehom, balíkmi a časom od začatia; Problémy — manko, „Nenašiel som“, rozrobené dlhšie
 ako N hodín, chyby prenosu do ERP aj z ERP."""
 import json

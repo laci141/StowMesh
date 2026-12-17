@@ -1,4 +1,4 @@
-"""Prehľad vychystávania pre kanceláriu (design/17 2A, P8): tabuľa výdajok po stavoch (K-1) a Problémy (K-3, P8.3–8.6).
+"""Prehľad vychystávania pre kanceláriu (docs/decisions.md, K-1–K-5): tabuľa výdajok po stavoch (K-1) a Problémy (K-3, P8.3–8.6).
 
 Tabuľa ukazuje výdajky, ktoré sa ešte vychystávajú alebo čakajú, a tie, ktoré boli hotové v zvolený deň. Problémy:
 manko na riadkoch, „Nenašiel som“ zo dňa, výdajky rozrobené dlhšie ako N hodín a chyby prenosu oboma smermi

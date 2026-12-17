@@ -9,7 +9,7 @@ from collections import Counter
 
 from .core import NOW, S, DomainError, insert, in_list, lock, normalize_code, one, require_role, update
 
-COMMANDS = ("create_location", "create_locations", "save_user")
+COMMANDS = ("create_location", "create_locations", "save_user", "set_pick_area")
 
 KINDS = ("storage", "pick", "receiving", "shipping", "quarantine")   # vozík (typ vozíka), výpožičky a nálepky inak
 MAX_BULK = 1000
@@ -89,6 +89,22 @@ def create_location(c, ctx, *, code, zone_code, warehouse_id=None, kind="storage
     lid = insert(c, "location", dict(warehouse_id=wh, zone_id=zone, code=code, kind=kind))
     return {"location_id": lid, "warehouse_id": wh, "code": code, "kind": kind, "zone_code": zone_code,
             "zone_created": new_zone}
+
+
+def set_pick_area(c, ctx, *, zone_code, pick_area=None, warehouse_id=None):
+    """V-D1: zóna patrí do celku vychystávania (napr. „B" = budova B); prázdny = hlavný celok. Výdajky s miestami
+    vo viacerých celkoch sa potom vychystávajú po častiach súbežne (docs/decisions.md, V-D1)."""
+    require_role(c, ctx, "supervisor", "admin")
+    wh = _warehouse(c, warehouse_id)
+    zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(z)s",
+                    {"w": wh, "z": _zone_code(zone_code)})
+    if zone is None:
+        raise DomainError("not_found", f"Zóna {zone_code} neexistuje")
+    area = (pick_area or "").strip() or None
+    if area is not None and len(area) > 40:
+        raise DomainError("invalid_value", "Celok vychystávania má najviac 40 znakov")
+    update(c, "zone", zone, {"pick_area": area})
+    return {"zone_id": zone, "pick_area": area}
 
 
 def _int(t, key, lo, hi, default):
