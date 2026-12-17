@@ -135,11 +135,13 @@ def typo_variants(code):
 
 @router.get("/locations", summary="Lokácia alebo nálepka podľa kódu (presná zhoda, čítačka po skene miesta)")
 def locations(request: Request, code: str = Query(..., min_length=1), warehouse_id: int | None = None,
-              typed: bool = Query(False, description="Kód napísaný ručne: bez presnej zhody nájde jediný kód "
-                                                      "so zámenou O/0 alebo I/1 (corrected_from)"),
+              typed: bool = Query(False, description="Kód napísaný ručne (iba informácia; zámenu O/0 a I/1 "
+                                                      "server skúša pri každom kóde)"),
               who: Principal = Depends(user)):
     """Nálepka bez zásoby, ktorá bola vydaná, alebo neznámy kód vydanej nálepky z pôvodného systému vráti aj
-    `issued` (Z82: čo a koľko bolo vydané, kedy a komu) — čítačka ponúkne vrátenie (tag_return)."""
+    `issued` (Z82: čo a koľko bolo vydané, kedy a komu) — čítačka ponúkne vrátenie (tag_return).
+    Bez presnej zhody nájde jediný kód so zámenou O/0 alebo I/1 (corrected_from) — aj pri skene, lebo
+    kód v pôvodnom systéme mohol napísať človek ručne (nálepka 5922CFL0 je v Dochádzke ako 5922CFLO)."""
     from ..tagreturn import issued_tag
     asked = scanned_code(code)
     p, wh = {"c": asked}, ""
@@ -154,7 +156,7 @@ SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code 
     found, corrected = asked, None
     with request.app.state.db.connect() as c:
         rows = c.all(sql, p)
-        if not rows and typed and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
+        if not rows and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
             alts = typo_variants(asked)
             if alts:
                 q = {}

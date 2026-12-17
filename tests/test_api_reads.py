@@ -130,14 +130,15 @@ def test_locations_lookup(st):
 
 
 def test_locations_typed_code_and_issued_tag(st):
-    """Ručne napísaný kód so zámenou O/0 nájde jedinú existujúcu lokáciu (iba typed); kód vydanej nálepky
+    """Kód so zámenou O/0 nájde jedinú existujúcu lokáciu (napísaný aj naskenovaný); kód vydanej nálepky
     z pôvodného systému vráti issued (Z82)."""
     rd, _ = st
     w = rd.w
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
         spoj = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="SP01", kind="storage"))
-    assert rd.rows("/v1/locations", code="SPO1") == []                          # sken: iba presná zhoda
+    r = rd.get("/v1/locations", code="SPO1").json()        # sken: kód v systéme mohol napísať človek ručne
+    assert ([x["location_id"] for x in r["rows"]], r["code"], r["corrected_from"]) == ([spoj], "SP01", "SPO1")
     r = rd.get("/v1/locations", code="spoI", typed="true").json()
     assert ([x["location_id"] for x in r["rows"]], r["code"], r["corrected_from"]) == ([spoj], "SP01", "SPOI")
     assert rd.get("/v1/locations", code="SP01", typed="true").json()["corrected_from"] is None
