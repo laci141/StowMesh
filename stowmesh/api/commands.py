@@ -41,6 +41,7 @@ ROLES = {
     "create_outbound_order": ("integration", "office"),
     "change_outbound_order": ("integration", "office"),
     "cancel_order": ("integration", "office", "supervisor"),
+    "set_order_priority": ("office", "supervisor"),
     "ack_receipt_part": ("integration", "office"),
     "reject_receipt_part": ("integration", "office"),
     "resend_receipt_part": ("office", "supervisor"),

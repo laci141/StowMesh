@@ -115,7 +115,7 @@ def short_reasons(request: Request, who: Principal = Depends(user)):
 
 OUTBOUND = """o.id AS order_id, o.warehouse_id, o.erp_system_id, o.erp_doc_id, o.erp_doc_no, o.erp_version, o.kind,
        o.customer_ref, o.carrier_code, o.priority, o.due_at, o.wave_id, o.shipment_id, o.status, o.cancel_reason,
-       o.picker_id,
+       o.picker_id, o.priority_set_by, o.priority_set_at,
        o.created_at, o.updated_at,
        COALESCE(pr.line_count, 0) AS line_count, COALESCE(pr.qty_ordered, 0) AS qty_ordered,
        COALESCE(pr.qty_allocated, 0) AS qty_allocated, COALESCE(pr.qty_picked, 0) AS qty_picked,

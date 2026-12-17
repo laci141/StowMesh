@@ -428,6 +428,49 @@ def test_p4_2_short_reason_codebook(stocked):
     assert (ln["short_reason"], ln["short_reason_name"]) == (None, None)
 
 
+def test_p9_1_manual_priority(stocked):
+    """P9.1, P9.6: kancelária alebo vedúci ručne zmení prioritu výdajky; zapíše sa kto a kedy; čítačka ju hneď vidí
+    (V-L4). Ďalšia verzia z ERP ručnú prioritu neprepíše, výdajke bez ručnej zmeny ju ERP mení ďalej. Zrušenie =
+    späť na bežnú 50. Skladník prioritu nemení; zrušená výdajka sa už nemení."""
+    w = stocked
+    client, h = _picker(w)
+
+    def prio(oid):
+        with w.db.connect() as c:
+            return c.one(f"SELECT priority, priority_set_by, priority_set_at FROM {S}.outbound_order "
+                         "WHERE id = %(o)s", {"o": oid})
+
+    def urgent(oid):
+        return {x["order_id"]: x["urgent"] for x in client.get("/v1/work/pick/orders", headers=h).json()["rows"]}[oid]
+
+    oid, other = _order(w, 1), _order(w, 1)
+    assert prio(oid).priority_set_by is None and urgent(oid) is False
+    assert w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=80) == {"order_id": oid, "priority": 80}
+    o = prio(oid)
+    assert (o.priority, o.priority_set_by) == (80, w.boss) and o.priority_set_at is not None
+    assert urgent(oid) is True
+
+    w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 1)], priority=20)
+    assert prio(oid).priority == 80                                           # ručná má prednosť
+    w.do("change_outbound_order", order_id=other, erp_version=2, lines=[("1", "X100", 1)], priority=70)
+    assert (prio(other).priority, prio(other).priority_set_by) == (70, None)  # bez ručnej zmeny platí ERP
+
+    w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=50)
+    assert (prio(oid).priority, urgent(oid)) == (50, False)
+
+    for bad in (-1, 101):
+        with pytest.raises(DomainError) as e:
+            w.do("set_order_priority", ctx=w.boss_ctx, order_id=oid, priority=bad)
+        assert e.value.code == "bad_payload", bad
+    r = client.post("/v1/commands/set_order_priority", headers=h,
+                    json={"step_id": str(uuid.uuid4()), "order_id": oid, "priority": 90})
+    assert r.status_code == 403, r.text
+    w.do("cancel_order", ctx=w.boss_ctx, order_id=other, reason="zákazník zrušil")
+    with pytest.raises(DomainError) as e:
+        w.do("set_order_priority", ctx=w.boss_ctx, order_id=other, priority=80)
+    assert e.value.code == "bad_state"
+
+
 def test_upgrade_pick17(stocked):
     """Existujúca databáza dostane prechod parcel cancelled → open príkazom upgrade-pick17; opakovanie nič nemení."""
     w = stocked
@@ -448,8 +491,12 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.outbound_line DROP CONSTRAINT outbound_line_short_reason_fkey")
         c.execute(f"ALTER TABLE {S}.outbound_line DROP COLUMN short_reason")
         c.execute(f"DROP TABLE {S}.short_reason")
+        c.execute(f"ALTER TABLE {S}.outbound_order DROP CONSTRAINT outbound_order_priority_set_by_fkey")
+        c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_by")
+        c.execute(f"ALTER TABLE {S}.outbound_order DROP COLUMN priority_set_at")
     assert upgrade_pick17(w.db) == ["item_image", "item_code", "short_reason", "item.pack_qty, item.critical",
-                                    "outbound_line.note", "outbound_line.short_reason", "parcel: cancelled -> open"]
+                                    "outbound_line.note", "outbound_line.short_reason",
+                                    "outbound_order.priority_set_by", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

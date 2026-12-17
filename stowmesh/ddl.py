@@ -206,7 +206,7 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 def upgrade_pick17(db):
     """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2).
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -238,6 +238,13 @@ def upgrade_pick17(db):
             body = re.search(r"CONSTRAINT outbound_line_short_reason_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.outbound_line ADD CONSTRAINT outbound_line_short_reason_fkey {body}")
             done.append("outbound_line.short_reason")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbound_order", "c": "priority_set_by"}):  # P9.1: kto, kedy
+            when = {MS: "DATETIMEOFFSET", PG: "TIMESTAMP WITH TIME ZONE"}.get(db.dialect, "DATETIME(6)")
+            c.execute("ALTER TABLE stowmesh.outbound_order ADD priority_set_by INTEGER")
+            c.execute(f"ALTER TABLE stowmesh.outbound_order ADD priority_set_at {when}")
+            body = re.search(r"CONSTRAINT outbound_order_priority_set_by_fkey ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.outbound_order ADD CONSTRAINT outbound_order_priority_set_by_fkey {body}")
+            done.append("outbound_order.priority_set_by")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

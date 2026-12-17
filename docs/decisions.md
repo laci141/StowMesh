@@ -219,3 +219,4 @@ section 3.
 | P3.2 | Info: scan goods or a place — where the goods lie and how many, what is on the place, last movements. |
 | P3.3 | An item has other codes with a kind (OE, TecDoc, PLU, customer …); Info and the web find it by any of them; a scan in a work step stays an exact SKU or barcode match. |
 | P4.2 | The way of a shortage (not found, nothing at the place) is always written; the picker may add a reason from the warehouse list kept by the supervisor on the web (damaged, wrong goods ...). The reason is on the order line and in the signal of the place; an inactive reason is not offered. |
+| P9.1 | Office or supervisor change an order priority on the web (low / normal / high; normal = priority cancelled) while it is still being picked; who and when is written and shown. A priority set by a person wins over the priority of a later ERP version. |

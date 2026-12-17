@@ -2,13 +2,28 @@
 import json
 from decimal import Decimal
 
-from .core import (CONTESTING_REPLAN, D, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open,
-                   lock_stock, new_status, normalize_code, quantity, set_status, sets, shrink_allocation,
-                   change_allocated)
+from .core import (CONTESTING_REPLAN, DBNOW, D, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids,
+                   lock_open, lock_stock, new_status, normalize_code, quantity, set_status, sets, shrink_allocation,
+                   change_allocated, update)
 from .outbound import _allocate_lines, _candidates, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
 from .tasks import settle
 
-COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_order")
+COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_order", "set_order_priority")
+
+PRIORITY_OPEN = ("new", "allocated", "short", "released", "picking")      # kým sa vychystáva, poradie má zmysel
+
+
+def set_order_priority(c, ctx, *, order_id, priority):
+    """P9.1, P9.6: človek zmení prioritu výdajky (0–100, bežná 50; späť na 50 = zrušiť prioritu). Zapíše sa kto
+    a kedy; taká priorita má prednosť pred prioritou z ďalšej verzie dokladu z ERP (change_outbound_order)."""
+    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 100:
+        raise DomainError("bad_payload", "Priorita je celé číslo 0–100 (bežná 50)")
+    order = lock(c, "outbound_order", order_id, "Výdajka")
+    if order.status not in PRIORITY_OPEN:
+        raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status} — priorita sa už nemení")
+    update(c, "outbound_order", order.id, {"priority": priority, "priority_set_by": ctx.user_id,
+                                           "priority_set_at": DBNOW})
+    return {"order_id": order.id, "priority": priority}
 
 # nová verzia sa uplatní iba pred koncom vychystávania; potom už ERP dostalo pick.confirmed
 VERSION_OPEN = ("new", "allocated", "short", "released", "picking")
@@ -391,6 +406,8 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
              {"erp_doc_id": order.erp_doc_id, "erp_version": v, "current_version": order.erp_version,
               "reasons": problems})
         return {"order_id": order.id, "status": "rejected", "erp_version": order.erp_version, "reasons": problems}
+    if order.priority_set_by is not None:
+        priority = None                         # P9.1: priorita, ktorú zmenil človek, má prednosť pred ERP
 
     reason = f"verzia {v}"
     live = {k: ln for k, ln in old.items() if ln.status not in ("cancelled", "error")}

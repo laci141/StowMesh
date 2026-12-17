@@ -129,6 +129,24 @@ def test_wave_refuses_unallocated(wo):
     assert orders_of(wo, wo.erp)[-1].wave_id is None
 
 
+def test_p9_1_priority_on_web(wo):
+    """P9.1: kancelária zmení prioritu aj výdajky z ERP; detail ukáže kto a kedy, bez CSRF nič, mimo zoznamu nie."""
+    page = wo.c.get(f"/web/orders/{wo.erp_order}")
+    assert "Zmeniť prioritu" in page.text and "z dokladu" in page.text
+    r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": csrf(wo), "step": step_of(page.text),
+                                                       "action": "priority", "priority": "77"})
+    assert r.status_code == 409 and "Vyberte prioritu" in r.text
+    r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": "zle", "step": step_of(page.text),
+                                                       "action": "priority", "priority": "80"})
+    assert r.status_code == 400 and orders_of(wo, wo.erp)[-1].priority == 50
+    r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": csrf(wo), "step": step_of(page.text),
+                                                       "action": "priority", "priority": "80"})
+    assert r.headers["location"].endswith("?done=priority")
+    assert orders_of(wo, wo.erp)[-1].priority == 80
+    page = wo.c.get(r.headers["location"])
+    assert "Priorita je zmenená" in page.text and "Vysoká" in page.text and "zmenil " in page.text
+
+
 def test_erp_order_read_only(wo):
     page = wo.c.get(f"/web/orders/{wo.erp_order}")
     assert "Výdajka z ERP ERP" in page.text and "Zrušiť výdajku" not in page.text

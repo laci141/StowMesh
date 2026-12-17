@@ -27,6 +27,7 @@ from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
 from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
 from ..domain import run
+from ..orders import PRIORITY_OPEN
 from . import csrf_ok, current_user, env, read_form, render, router, to_login
 from .reports import _int, _text, api, query_url, warehouses, zone_of
 
@@ -52,6 +53,7 @@ DONE = {   # hlásenie po úspešnom kroku (?done=…) — pevné texty, nie tex
     "created": "Výdajka je založená.", "allocated": "Rezervované.", "cancelled": "Výdajka je zrušená.",
     "wave": "Vlna je zostavená.", "released": "Vlna je uvoľnená — skladníci ju vidia v čítačke.",
     "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
+    "priority": "Priorita je zmenená — čítačky ju vidia hneď; ďalšia verzia z ERP ju neprepíše.",
 }
 EXPIRED = "Formulár vypršal, skúste to znova."
 
@@ -173,8 +175,10 @@ async def orders_allocate(request: Request):
 
 def _order(c, order_id):
     head = c.one(f"""
-SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc, w.wave_no
+SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc, w.wave_no,
+       pu.display_name AS priority_set_name
   {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id LEFT JOIN {S}.wave w ON w.id = o.wave_id
+  LEFT JOIN {S}.app_user pu ON pu.id = o.priority_set_by
  WHERE o.id = %(o)s""", {"o": order_id})
     if head is None:
         return None, []
@@ -197,7 +201,9 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
                   can_allocate=can(me, "allocate") and head.status in ("new", "short", "allocated"),
                   can_cancel=(can(me, "cancel_order") and bool(head.local_doc)
-                              and head.status in ("new", "allocated", "short", "released", "picking")))
+                              and head.status in ("new", "allocated", "short", "released", "picking")),
+                  can_priority=can(me, "set_order_priority") and head.status in PRIORITY_OPEN,
+                  priorities=PRIORITIES)
 
 
 @router.get("/orders/{order_id}")
@@ -229,6 +235,11 @@ async def order_action(request: Request, order_id: int):
             if not reason:
                 return (None, "Napíšte dôvod zrušenia."), None
             return do(request, me, "cancel_order", step, order_id=order_id, reason=reason), "cancelled"
+        if action == "priority":
+            priority = _int(form.get("priority"))
+            if priority not in PRIORITIES:
+                return (None, "Vyberte prioritu."), None
+            return do(request, me, "set_order_priority", step, order_id=order_id, priority=priority), "priority"
         return (None, "Neznámy krok."), None
     (result, err), done = await run_in_threadpool(act)
     if err:

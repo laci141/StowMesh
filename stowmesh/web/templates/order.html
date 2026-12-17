@@ -7,8 +7,10 @@
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
-<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-5">
     <section class="card"><div class="eyebrow">Stav</div><div class="mt-1">{{ ui.order_badge(o.status) }}</div></section>
+    <section class="card" id="priority"><div class="eyebrow">Priorita</div><div class="mt-1 text-base font-semibold text-text">{{ priorities.get(o.priority, o.priority) }}</div>
+        <div class="text-xs text-text-mute">{% if o.priority_set_by %}zmenil {{ o.priority_set_name or o.priority_set_by }}, {{ o.priority_set_at|when(tz) }}{% else %}z dokladu{% endif %}</div></section>
     <section class="card"><div class="eyebrow">Odberateľ</div><div class="mt-1 text-base font-semibold text-text">{{ o.customer_ref or '—' }}</div></section>
     <section class="card"><div class="eyebrow">Termín</div><div class="mt-1 text-base font-semibold text-text">{{ o.due_at|when(tz) if o.due_at else '—' }}</div></section>
     <section class="card"><div class="eyebrow">Vlna</div><div class="mt-1 text-base font-semibold text-text">{% if o.wave_id %}<a href="/web/waves/{{ o.wave_id }}" class="text-primary hover:underline">{{ o.wave_no }}</a>{% else %}—{% endif %}</div></section>
@@ -38,8 +40,18 @@
     </table>
 </div>
 
-{% if can_allocate or can_cancel %}
+{% if can_allocate or can_cancel or can_priority %}
 <div class="mt-4 flex flex-wrap items-start gap-3">
+    {% if can_priority %}
+    <form method="post" class="card flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="action" value="priority">
+        {% call ui.field('Priorita') %}<select name="priority" class="input">
+            {% for v, label in priorities.items() %}<option value="{{ v }}"{% if v == o.priority %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">Zmeniť prioritu</button>
+    </form>
+    {% endif %}
     {% if can_allocate %}
     <form method="post" class="card flex items-center gap-3">
         {{ ui.step_fields(csrf, step) }}
