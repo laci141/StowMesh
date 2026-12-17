@@ -1,0 +1,98 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Tabuľa vychystávania · {{ app_name }}{% endblock %}
+{% block crumb %}Tabuľa vychystávania{% endblock %}
+{% block content %}
+{% if today %}<meta http-equiv="refresh" content="60">{% endif %}
+{{ ui.header('Tabuľa vychystávania', 'Výdajky po stavoch a problémy. Dnešná tabuľa sa obnovuje každú minútu.') }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, f.warehouse) }}
+    {% call ui.field('Deň') %}<input type="date" name="day" value="{{ f.day }}" class="input">{% endcall %}
+    {% call ui.field('Rozrobená dlhšie ako') %}
+    <select name="hours" class="input">
+        {% for h in hours %}<option value="{{ h }}" {% if f.hours == h %}selected{% endif %}>{{ h }} h</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+
+{% set pr = problems %}
+{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length %}
+<section id="problems" class="mb-6 rounded-lg border {{ 'border-rose-300 bg-rose-50' if n_problems else 'border-border bg-white' }} p-4">
+    <h2 class="text-lg font-semibold {{ 'text-rose-700' if n_problems else 'text-text' }} flex items-center gap-2">{{ icon('alert-triangle', 'w-5 h-5') }}Problémy{% if n_problems %} ({{ n_problems }}){% endif %}</h2>
+    {% if not n_problems %}<p class="mt-1 text-sm text-text-mute">Žiadne problémy.</p>{% endif %}
+
+    {% if pr.stale %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Rozrobené dlhšie ako {{ f.hours }} h</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for o in pr.stale %}<li id="stale-{{ o.order_id }}"><a href="/web/orders/{{ o.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ o.erp_doc_no }}</a> {{ o.customer or '' }} — {{ duration(o.started_at, now) }}, {{ o.picker or 'bez skladníka' }}, {{ o.pct }} %</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.short %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Manko</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for s in pr.short %}<li><a href="/web/orders/{{ s.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.erp_doc_no }}</a> {{ s.sku or s.erp_item_code }} {{ s.item_name or '' }} — chýba {{ s.qty_short|num }} z {{ s.qty_ordered|num }} {{ s.uom or '' }}{% if s.reason %} ({{ s.reason }}){% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.not_found %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Nenašiel som</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for s in pr.not_found %}<li>{{ s.occurred_at|when(tz) }} <a href="/web/location/{{ s.location_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.location_code }}</a> {% if s.item_id %}<a href="/web/item/{{ s.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.sku }}</a> {{ s.item_name }}{% endif %} — {{ s.display_name or '—' }}{% if s.note %} ({{ s.note }}){% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.to_erp %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Neprenieslo sa do ERP</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for m in pr.to_erp %}<li id="outbox-{{ m.id }}">{{ m.created_at|when(tz) }} {{ m.erp_code }} {{ m.message_type }}{% if m.order_id %} <a href="/web/orders/{{ m.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ m.erp_doc_no }}</a>{% endif %} — {{ 'odmietnutá' if m.status == 'rejected' else 'vzdané po ' ~ m.attempts ~ ' pokusoch' }}{% if m.last_error %}: {{ m.last_error }}{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.from_erp %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Doklad z ERP sa nespracoval (posledných {{ inbox_days }} dní)</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for m in pr.from_erp %}<li id="inbox-{{ m.id }}">{{ m.received_at|when(tz) }} {{ m.erp_code }} {{ m.doc_kind }} <span class="font-mono text-xs">{{ m.erp_doc_id }}</span> v{{ m.erp_version }} — {{ 'odmietnutý' if m.status == 'rejected' else 'chyba' }}{% if m.last_error %}: {{ m.last_error }}{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.line_errors %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">Riadky výdajok s chybou</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for l in pr.line_errors %}<li><a href="/web/orders/{{ l.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ l.erp_doc_no }}</a> riadok {{ l.line_no }} {{ l.erp_item_code or '' }} — {{ l.error_text or '' }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+</section>
+
+{% if cut %}{{ ui.notice('Na tabuli je prvých ' ~ cut ~ ' výdajok podľa priority — vyberte sklad.') }}{% endif %}
+<div class="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
+    {% for key, title, rows in columns %}
+    <section id="col-{{ key }}" class="rounded-lg border border-border bg-surface p-3">
+        <h2 class="mb-2 flex items-center justify-between text-sm font-semibold text-text">{{ title }} <span class="badge">{{ rows|length }}</span></h2>
+        <div class="space-y-2">
+            {% for o in rows %}
+            <a href="/web/orders/{{ o.order_id }}" class="block rounded-md border {{ 'border-rose-400' if o.priority >= high else 'border-border' }} bg-white p-2 text-sm shadow-sm hover:border-primary">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-mono text-xs text-primary">{{ o.erp_doc_no }}</span>
+                    {% if o.priority >= high %}<span class="badge bg-rose-50 text-rose-700 font-bold">{{ icon('alert-triangle', 'w-3 h-3') }} PRIORITA</span>
+                    {% elif o.priority < 50 %}<span class="badge">nízka</span>{% endif %}
+                </div>
+                <div class="font-semibold text-text">{{ o.customer or '—' }}</div>
+                {% if o.due_at %}<div class="text-xs {{ 'text-danger font-semibold' if o.late else 'text-text-mute' }}">termín {{ o.due_at|when(tz) }}</div>{% endif %}
+                <div class="mt-1 h-1.5 w-full rounded bg-slate-100"><div class="h-1.5 rounded {{ 'bg-rose-500' if o.qty_short|float > 0 else 'bg-emerald-500' }}" style="width: {{ o.pct }}%"></div></div>
+                <div class="mt-1 flex flex-wrap justify-between gap-x-2 text-xs text-text-mute">
+                    <span>riadky {{ o.lines_done }}/{{ o.line_count }} · ks {{ o.qty_picked|num }}/{{ o.qty_ordered|num }}</span>
+                    {% if o.parcels %}<span>balíky {{ o.parcels }}</span>{% endif %}
+                </div>
+                {% if o.picker or o.started_at %}<div class="text-xs text-text-mute">{{ o.picker or '' }}{% if o.started_at and key == 'picking' %} · {{ duration(o.started_at, now) }}{% endif %}</div>{% endif %}
+            </a>
+            {% else %}
+            <p class="text-xs text-text-mute">—</p>
+            {% endfor %}
+        </div>
+    </section>
+    {% endfor %}
+</div>
+{% endblock %}

@@ -7,7 +7,7 @@
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
-<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-5">
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-5">
     <section class="card"><div class="eyebrow">Stav</div><div class="mt-1">{{ ui.order_badge(o.status) }}</div></section>
     <section class="card" id="priority"><div class="eyebrow">Priorita</div><div class="mt-1 text-base font-semibold text-text">{{ priorities.get(o.priority, o.priority) }}</div>
         <div class="text-xs text-text-mute">{% if o.priority_set_by %}zmenil {{ o.priority_set_name or o.priority_set_by }}, {{ o.priority_set_at|when(tz) }}{% else %}z dokladu{% endif %}</div></section>

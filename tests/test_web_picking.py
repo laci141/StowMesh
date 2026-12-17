@@ -1,0 +1,103 @@
+"""Tabuľa vychystávania na webe (design/17 2A: K-1, K-3; P8.3–P8.6): výdajky po stavoch s firmou, prioritou,
+termínom, skladníkom, priebehom, balíkmi a časom od začatia; Problémy — manko, „Nenašiel som“, rozrobené dlhšie
+ako N hodín, chyby prenosu do ERP aj z ERP."""
+import json
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from stowmesh.core import Ctx
+from stowmesh.domain import _insert
+from stowmesh.inbox import accept
+from tests.test_web import Web
+
+S = "stowmesh"
+
+
+def _order(w, qty, **extra):
+    doc = w.next_doc("TB")
+    oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+               lines=[("1", "X100", qty)], **extra)["order_id"]
+    w.do("allocate", order_id=oid)
+    return oid, doc
+
+
+def _alloc(w, oid):
+    with w.db.connect() as c:
+        return c.scalar(f"SELECT MIN(id) FROM {S}.allocation WHERE order_id = %(o)s AND status = 'open'", {"o": oid})
+
+
+def _section(html, sid):
+    m = re.search(rf'<section id="{sid}".*?</section>', html, re.S)
+    return m.group(0) if m else ""
+
+
+@pytest.fixture(scope="module")
+def tb(world):
+    w = world
+    w.received_stock("X100", 30, to=w.a1)
+    w.web = Web(w)
+    w.c = w.web.client()
+    assert w.web.login(w.c, "web_kancel", "246810").status_code == 303
+    return w
+
+
+def test_k1_k3_board_and_problems(tb):
+    w = tb
+    wait, wait_no = _order(w, 2)
+    pick, pick_no = _order(w, 4, priority=80, ship_to={"name": "Moto Baláž"},
+                           due_at=datetime(2026, 1, 5, 8, 0, tzinfo=timezone.utc))
+    w.do("release", order_id=pick)
+    parcel = w.do("open_parcel", order_id=pick, sscc=f"88{uuid.uuid4().int % 10**16:016d}",
+                  close_open=False)["parcel_id"]
+    w.do("pick", task_id=w.task(_alloc(w, pick)), qty=1, parcel_id=parcel)
+    with w.db.begin() as c:
+        assert c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": pick}) == "picking"
+        # história je iba na zápis: začiatok pred 6 h = starší záznam toho istého prechodu
+        _insert(c, "status_history", dict(entity="outbound_order", entity_id=pick, from_status="released",
+                                          to_status="picking",
+                                          changed_at=datetime.now(timezone.utc) - timedelta(hours=6)),
+                returning=False)
+        _insert(c, "outbox_message", dict(erp_system_id=w.erp, message_type="pick.confirmed",
+                                          aggregate_kind="outbound_order", aggregate_id=wait, seq=1,
+                                          payload=json.dumps({}), status="dead", attempts=9,
+                                          last_error="ERP neodpovedá"))
+        u = _insert(c, "app_user", dict(login="tb-erp", display_name="ERP"))
+        _insert(c, "user_role", dict(user_id=u, role="integration"), returning=False)
+    r = accept(w.db, Ctx(user_id=u, device_id=w.device), erp_system_id=w.erp, doc_kind="outbound_order",
+               action="upsert", erp_doc_id="TB-ZLY", erp_version=1, payload={"due_at": "zajtra"})
+    assert r["status"] == "rejected"
+
+    page = w.c.get("/web/picking")
+    assert page.status_code == 200, page.text
+    html = page.text
+    assert 'http-equiv="refresh"' in html                                        # dnešná tabuľa sa obnovuje
+    waiting, picking = _section(html, "col-waiting"), _section(html, "col-picking")
+    assert wait_no in waiting and pick_no not in waiting
+    card = picking[picking.index(pick_no):]
+    assert "PRIORITA" in card and "Moto Baláž" in card and "balíky 1" in card and "riadky 0/1" in card
+    assert "text-danger" in card                                                   # termín je za nami
+    assert re.search(r"6 h 0\d min", card)
+
+    problems = _section(html, "problems")
+    assert f'id="stale-{pick}"' in problems and "Rozrobené dlhšie ako 4 h" in problems
+    assert "Neprenieslo sa do ERP" in problems and "ERP neodpovedá" in problems and wait_no in problems
+    assert "Doklad z ERP sa nespracoval" in problems and "TB-ZLY" in problems
+    assert "Manko" not in problems and "Nenašiel som" not in problems
+    assert f'id="stale-{pick}"' not in w.c.get("/web/picking", params={"hours": 8}).text
+
+    w.do("release", order_id=wait)
+    w.do("pick_short", task_id=w.task(_alloc(w, wait)), reason="not_found")
+    problems = _section(w.c.get("/web/picking").text, "problems")
+    assert "Manko" in problems and "chýba 2 z 2" in problems and "Nenašiel som" in problems
+
+    old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text                # iný deň: bez obnovy
+    assert 'http-equiv="refresh"' not in old and "Nenašiel som" not in _section(old, "problems")
+    assert pick_no in old.split('id="col-waiting"')[1]                         # rozrobené sú na tabuli vždy
+
+
+def test_board_needs_login(tb):
+    r = tb.web.client().get("/web/picking", follow_redirects=False)
+    assert r.status_code in (302, 303) and "/web/login" in r.headers["location"]
