@@ -138,3 +138,27 @@ def test_upgrade_count_adds_check_columns_once(dialect):
             c.execute(f"INSERT INTO stowmesh.setting (warehouse_id, name, value) VALUES ({wh}, 'nothing', '0')")
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("dialect", [PG, MS, MY])
+def test_upgrade_tag_return_adds_tables_once(dialect):
+    """Databáza spred Z82: upgrade_tag_return doplní tabuľky tag_issued a tag_return, druh pohybu tag_return a jeho
+    obmedzenie; druhé spustenie nič nemení."""
+    from stowmesh.ddl import upgrade_tag_return
+    db = fresh_db(dialect, db="sm_tagret_up")
+    try:
+        install(db)
+        with db.begin() as c:
+            c.execute("DROP TABLE stowmesh.tag_return")
+            c.execute("DROP TABLE stowmesh.tag_issued")
+            c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_ck19")
+            c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_kind_check")
+            c.execute("ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_kind_check "
+                      "CHECK (kind IN ('receipt', 'issue'))")
+        assert upgrade_tag_return(db) == ["tag_issued", "tag_return", "stock_movement.kind", "stock_movement_ck19"]
+        assert upgrade_tag_return(db) == []
+        with db.connect() as c:
+            assert c.scalar("SELECT COUNT(*) FROM stowmesh.tag_return") == 0
+            assert c.scalar("SELECT COUNT(*) FROM stowmesh.tag_issued") == 0
+    finally:
+        db.close()

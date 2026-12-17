@@ -135,6 +135,11 @@ def import_tags(c, ctx, *, codes, source):
     alebo zhodný s lokáciou, čiarovým kódom či SKU artikla sa odmietne (sken by nebol jednoznačný).
     Kód prevzatý už skôr sa preskočí."""
     require_role(c, ctx, "office", "admin")
+    return take_over_codes(c, ctx, codes, source)
+
+
+def take_over_codes(c, ctx, codes, source):
+    """import_tags bez kontroly roly (volá aj register vydaných nálepiek, Z82)."""
     src = str(source or "").strip()
     if not 1 <= len(src) <= 40:
         raise DomainError("bad_payload", "Zdroj kódov má 1 až 40 znakov")

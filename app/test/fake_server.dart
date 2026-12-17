@@ -45,7 +45,7 @@ class FakeServer {
   int refused = 0; // commands the server refused (4xx)
   final pickedQty = <int, num>{}; // task id -> quantity picked
   int placesDone = 0; // pick rows picked whole or "not found" (the server's places.done)
-  List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'open_parcel', 'close_parcel'];
+  List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'tag_return', 'open_parcel', 'close_parcel'];
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
   Map<String, String> lastPickQuery = {};
@@ -140,6 +140,15 @@ class FakeServer {
                  'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks'},
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
+
+  /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
+  final Map<String, Map<String, Object?>> issuedTags = {
+    '1C22C8AK': {'code': '1C22C8AK', 'item_id': 42, 'sku': 'UHOLNIK-90', 'name': 'Úholník 90', 'uom': 'ks',
+                 'qty': '10.000', 'issued_on': '2022-01-20', 'issued_to': 'Bezemek P. – súkromná spotreba'},
+    '1B18FP0N': {'code': '1B18FP0N', 'item_id': 43, 'sku': 'UHOLNIK-70', 'name': 'Úholník 70', 'uom': 'ks',
+                 'qty': '25.000', 'issued_on': '2022-01-20', 'issued_to': null},
+  };
+  final Map<String, Map<String, Object?>> returnedTags = {}; // code -> {sku, name, uom, parent_id}
 
   /// Customer returns: DV-5 announced by the ERP (2 brake pads); new ones get numbers VR70, VR71, …
   List<Map<String, Object?>> returnOrders = [
@@ -639,14 +648,24 @@ class FakeServer {
           'rows': [if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'}],
         });
       case '/v1/locations':
-        final code = r.url.queryParameters['code'];
-        final loc = locations[code];
+        final asked = r.url.queryParameters['code']!;
+        bool known(String c) => locations.containsKey(c) || issuedTags.containsKey(c) || returnedTags.containsKey(c);
+        // typed by hand: the letter O for a zero (the server tries every O/0, I/1 swap)
+        final fixed = asked.replaceAll('O', '0');
+        final code = !known(asked) && r.url.queryParameters['typed'] == 'true' && known(fixed) ? fixed : asked;
+        final back = returnedTags[code];
+        final loc = locations[code] ??
+            (back == null ? null : {'location_id': 900, 'kind': 'tag', 'tag_item_id': 42, 'tag_sku': back['sku'],
+                                    'tag_item_name': back['name'], 'tag_uom': back['uom'], 'parent_id': back['parent_id']});
         final moved = tagParents[code];
         return _json(200, {
           'rows': [
             if (loc != null)
               {...loc, 'code': code, if (moved != null) ...{'parent_id': moved, 'parent_code': _codeOf(moved)}},
           ],
+          'code': code,
+          'corrected_from': code == asked ? null : asked,
+          'issued': back == null ? issuedTags[code] : null,
         });
       case '/v1/work/putaway':
         return _json(200, {'rows': [for (final s in _stockAt({})) if (s['place_code'] == 'RAMPA') s]});
@@ -947,6 +966,18 @@ class FakeServer {
           s['place_code'] = _codeOf(to);
         }
         result = {'moved': was != to, 'to': to};
+      case 'tag_return':
+        final code = b['tag_code'] as String;
+        final i = issuedTags[code];
+        if (i == null || returnedTags.containsKey(code)) {
+          return _json(409, {'error': 'not_issued', 'message': 'Nálepka $code nie je vydaná — nie je čo vrátiť'});
+        }
+        if (num.parse('${b['qty']}') > num.parse('${i['qty']}')) {
+          return _json(409, {'error': 'bad_qty', 'message': 'Vrátiť sa dá najviac 10'});
+        }
+        returnedTags[code] = {'sku': i['sku'], 'name': i['name'], 'uom': i['uom'], 'parent_id': b['to_location_id']};
+        tagParents[code] = b['to_location_id'] as int;
+        result = {'tag_return_id': 1, 'tag_code': code, 'location_id': b['to_location_id'], 'qty': '${b['qty']}.000'};
       case 'create_location':
         final code = '${b['code']}'.toUpperCase();
         if (locations.containsKey(code) || createdLocations.contains(code)) {

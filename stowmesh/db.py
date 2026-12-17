@@ -411,7 +411,10 @@ class Database:
         if self.dialect == MY:
             return pymysql.connect(host=p["host"], port=p["port"], user=p["user"], password=p["password"],
                                    database=p["dbname"], autocommit=autocommit, charset="utf8mb4",
-                                   init_command=MY_SESSION)
+                                   init_command=MY_SESSION,
+                                   # rowcount UPDATE = nájdené riadky ako na PG/SQL Serveri, nie iba zmenené
+                                   # (UPDATE … inak INSERT by pri nezmenených hodnotách vložil duplicitu)
+                                   client_flag=pymysql.constants.CLIENT.FOUND_ROWS)
         return pymssql.connect(server=p["host"], port=str(p["port"]), user=p["user"], password=p["password"],
                                database=p["dbname"], autocommit=autocommit)
 

@@ -114,20 +114,59 @@ SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_ac
     return {"rows": [row_out(r) for r in rows]}
 
 
+TYPO = {"O": "0", "0": "O", "I": "1", "1": "I"}     # znaky, ktoré si človek pri písaní kódu zamení
+MAX_TYPO = 8                                        # najviac 2^8 tvarov jedného kódu
+
+
+def typo_variants(code):
+    """Iné tvary ručne napísaného kódu so zámenou O/0 a I/1 (pôvodný tvar nie)."""
+    spots = [i for i, ch in enumerate(code) if ch in TYPO]
+    if not spots or len(spots) > MAX_TYPO:
+        return []
+    out = []
+    for mask in range(1, 1 << len(spots)):
+        s = list(code)
+        for bit, i in enumerate(spots):
+            if mask >> bit & 1:
+                s[i] = TYPO[s[i]]
+        out.append("".join(s))
+    return out
+
+
 @router.get("/locations", summary="Lokácia alebo nálepka podľa kódu (presná zhoda, čítačka po skene miesta)")
 def locations(request: Request, code: str = Query(..., min_length=1), warehouse_id: int | None = None,
+              typed: bool = Query(False, description="Kód napísaný ručne: bez presnej zhody nájde jediný kód "
+                                                      "so zámenou O/0 alebo I/1 (corrected_from)"),
               who: Principal = Depends(user)):
-    p, wh = {"c": scanned_code(code)}, ""
+    """Nálepka bez zásoby, ktorá bola vydaná, alebo neznámy kód vydanej nálepky z pôvodného systému vráti aj
+    `issued` (Z82: čo a koľko bolo vydané, kedy a komu) — čítačka ponúkne vrátenie (tag_return)."""
+    from ..tagreturn import issued_tag
+    asked = scanned_code(code)
+    p, wh = {"c": asked}, ""
     if warehouse_id is not None:
         wh, p["wh"] = "AND l.warehouse_id = %(wh)s", warehouse_id
-    with request.app.state.db.connect() as c:
-        rows = c.all(f"""
+    sql = f"""
 SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code AS parent_code, l.tag_item_id,
        l.walk_seq, l.is_active, ti.sku AS tag_sku, ti.name AS tag_item_name, ti.uom AS tag_uom
   FROM {S}.location l LEFT JOIN {S}.location p ON p.id = l.parent_id LEFT JOIN {S}.item ti ON ti.id = l.tag_item_id
  WHERE l.code = %(c)s {wh}
- ORDER BY l.warehouse_id, l.id""", p)
-    return {"rows": [row_out(r) for r in rows]}
+ ORDER BY l.warehouse_id, l.id"""
+    found, corrected = asked, None
+    with request.app.state.db.connect() as c:
+        rows = c.all(sql, p)
+        if not rows and typed and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
+            alts = typo_variants(asked)
+            if alts:
+                q = {}
+                lst = in_list("a", alts, q)
+                hits = set(c.column(f"SELECT code FROM {S}.location WHERE code IN ({lst}) UNION "
+                                    f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", q))
+                if len(hits) == 1:
+                    found, corrected = hits.pop(), asked
+                    rows = c.all(sql, {**p, "c": found})
+        issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
+    return {"rows": [row_out(r) for r in rows], "code": found, "corrected_from": corrected,
+            "issued": row_out(issued) if issued is not None else None}
 
 
 @router.get("/zones", summary="Zóny skladov s počtom lokácií a poslednou založenou lokáciou (Z80)")

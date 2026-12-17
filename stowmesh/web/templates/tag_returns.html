@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Vrátené nálepky · {{ app_name }}{% endblock %}
+{% block crumb %}Vrátené nálepky{% endblock %}
+{% block content %}
+{{ ui.header('Vrátené nálepky', 'Tovar s nálepkou, ktorá bola vydaná, sa našiel na polici a skladník ho naskladnil späť. Vrátenie sa dá zrušiť, kým je na nálepke celé vrátené množstvo.') }}
+{{ ui.done(done) }}
+{{ ui.errors([error] if error else []) }}
+
+{% if not rows %}
+    {{ ui.empty('Zatiaľ sa nevrátila žiadna nálepka.') }}
+{% else %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th('Vrátené') }}{{ ui.th('Nálepka') }}{{ ui.th('Artikel') }}{{ ui.th('Množstvo', True) }}{{ ui.th('Miesto') }}{{ ui.th('Kto') }}{{ ui.th('Pôvodný výdaj') }}{{ ui.th('') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            <tr class="hover:bg-surface{% if r.cancelled_at %} text-text-mute{% endif %}">
+                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.returned_at|when(tz) }}</td>
+                <td class="px-3 py-2 font-mono">{{ r.tag_code }}</td>
+                <td class="px-3 py-2"><span class="font-mono">{{ r.sku }}</span> <span class="text-xs text-text-mute">{{ r.item_name }}</span></td>
+                <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ r.qty|num }} <span class="text-xs text-text-mute">{{ r.uom }}</span></td>
+                <td class="px-3 py-2 font-mono">{{ r.place_code }}</td>
+                <td class="px-3 py-2">{{ r.user_name }}</td>
+                <td class="px-3 py-2 text-xs">{{ r.issued_on or '' }}{% if r.issued_to %} · {{ r.issued_to }}{% endif %}{% if r.issued_qty %} · {{ r.issued_qty|num }} {{ r.uom }}{% endif %}{% if r.source %} <span class="text-text-mute">({{ r.source }})</span>{% endif %}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                    {% if r.cancelled_at %}
+                        <span class="text-xs">Zrušené {{ r.cancelled_at|when(tz) }} · {{ r.cancelled_name }}</span>
+                    {% elif can_cancel and (r.on_tag or 0) >= r.qty %}
+                        <form method="post" onsubmit="return confirm('Zrušiť vrátenie nálepky {{ r.tag_code }}? Tovar zmizne zo skladu a nálepka bude znova vydaná.')">
+                            {{ ui.step_fields(csrf, steps[r.id]) }}<input type="hidden" name="tag_return_id" value="{{ r.id }}">
+                            <button class="btn btn-secondary text-xs">Zrušiť vrátenie</button>
+                        </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+{% endblock %}

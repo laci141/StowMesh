@@ -83,6 +83,7 @@ def main():
     sub.add_parser("upgrade-roles", help="existujúca databáza: doplní roly používateľov z dnešnej schémy")
     sub.add_parser("upgrade-web", help="existujúca databáza: app_user.email a sso_pass pre web (docs/web-sso.md)")
     sub.add_parser("upgrade-count", help="existujúca databáza: inventúra s kontrolou počtu (Z81)")
+    sub.add_parser("upgrade-tag-return", help="existujúca databáza: vrátenie vydanej nálepky (Z82)")
     e = sub.add_parser("email", help="e-mail používateľa pre jednotné prihlásenie do webu (docs/web-sso.md)")
     e.add_argument("login")
     e.add_argument("address", nargs="?", help="bez adresy sa e-mail zruší")
@@ -145,6 +146,10 @@ def main():
             from ..ddl import upgrade_count
             done = upgrade_count(db)
             print(f"doplnené: {', '.join(done)}" if done else "schéma inventúry je aktuálna")
+        elif a.cmd == "upgrade-tag-return":
+            from ..ddl import upgrade_tag_return
+            done = upgrade_tag_return(db)
+            print(f"doplnené: {', '.join(done)}" if done else "schéma vrátenia nálepiek je aktuálna")
         elif a.cmd == "email":
             try:
                 print(auth.set_email(db, a.login, a.address) or "e-mail zrušený")

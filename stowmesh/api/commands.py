@@ -75,6 +75,9 @@ ROLES = {
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
     "opening": ("admin",),
+    "import_issued_tags": ("integration", "office", "admin"),
+    "tag_return": FLOOR,
+    "cancel_tag_return": ("office", "supervisor"),
     # vychystanie a expedícia
     "open_parcel": ("picker", "packer", "supervisor"),
     "pick": ("picker", "supervisor"),
@@ -155,6 +158,16 @@ class FreeReceiptLine(BaseModel):
     best_before: date | None = None
 
 
+class IssuedTagLine(BaseModel):
+    """Nálepka vydaná v pôvodnom systéme (Z82); item_code = SKU alebo kód artikla v ERP."""
+    model_config = ConfigDict(extra="forbid")
+    code: str
+    item_code: str
+    qty: QTY
+    issued_on: date
+    issued_to: str | None = None
+
+
 class DifferenceCategory(BaseModel):
     """Kategória riadku dávky rozdielov inventúry (Z69); category None ju zmaže."""
     model_config = ConfigDict(extra="forbid")
@@ -196,6 +209,7 @@ PARAMS = {
     "loan_id": INT, "borrower_id": INT, "owner_id": INT, "ident": str, "due_on": date,
     "barcodes": _list(list[str]), "codes": _list(list[str]), "source": str,
     "location_ids": _list(list[INT]),
+    "issued_lines": _list(list[IssuedTagLine]), "tag_return_id": INT,
     # vlny a priestor (docs/behaviour.md 3.5)
     "wave_id": INT, "run_id": INT, "user_id": INT, "slots": INT, "min_orders": INT, "max_wait_min": INT,
     "lead_min": INT,
@@ -222,7 +236,7 @@ PARAMS = {
 # a vystrelil šablóny predčasne
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
+AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "tagreturn": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
         "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa", "admin": "správa"}
 

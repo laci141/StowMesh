@@ -158,6 +158,35 @@ def upgrade_count(db):
     return done
 
 
+def upgrade_tag_return(db):
+    """Existujúca databáza: vrátenie vydanej nálepky (Z82) — tabuľky tag_issued a tag_return, druh pohybu
+    tag_return a jeho obmedzenie. Opakovanie nič nemení. Vráti zoznam zmien."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        for table, indexes in (("tag_issued", ()), ("tag_return", ("tag_return_tag", "tag_return_time"))):
+            if not c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+                for name in indexes:
+                    c.execute(_statement(text, f"CREATE INDEX {name} "))
+                done.append(table)
+        if _widen_check(c, db.dialect, text, "stock_movement", "stock_movement_kind_check", "kind", "tag_return"):
+            done.append("stock_movement.kind")
+        if not c.scalar(CHECK_NOW[db.dialect], {"t": "stock_movement", "k": "stock_movement_ck19"}):
+            body = re.search(r"CONSTRAINT stock_movement_ck19 ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_ck19 {body}")
+            done.append("stock_movement_ck19")
+        if db.dialect == PG:
+            for table in ("tag_issued", "tag_return"):
+                if table not in done:
+                    continue
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

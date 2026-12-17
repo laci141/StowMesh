@@ -68,6 +68,61 @@ void main() {
     expect(message(tester), 'XYZ-1 nie je miesto ani nálepka');
   });
 
+  testWidgets('Z82: an issued tag found on a shelf is put back with a count up to what was issued', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    await scan(tester, hub, '1C22C8AK');                                  // before the place: says so, no question
+    expect(message(tester), 'Nálepka 1C22C8AK: najprv naskenuj miesto');
+    expect(find.byKey(const Key('ts.issued')), findsNothing);
+
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '1C22C8AK');
+    expect(message(tester), 'Nálepka 1C22C8AK bola vyskladnená. Naskladniť späť na B-05-01?');
+    expect(find.text('Vyskladnené 20. 1. 2022: 10 ks'), findsOneWidget);
+    expect(find.text('Bezemek P. – súkromná spotreba'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('ts.qty'))).controller!.text, '10');
+
+    await tester.enterText(find.byKey(const Key('ts.qty')), '12');       // more than was issued
+    await tester.tap(find.byKey(const Key('ts.return')));
+    await tester.pumpAndSettle();
+    expect(message(tester), 'Najviac 10 ks — toľko bolo na nálepke vyskladnené');
+    expect(server.sent('tag_return'), isEmpty);
+
+    await tester.enterText(find.byKey(const Key('ts.qty')), '8');
+    await tester.tap(find.byKey(const Key('ts.return')));
+    await tester.pumpAndSettle();
+    final step = server.sent('tag_return').single;
+    expect(step, containsPair('tag_code', '1C22C8AK'));
+    expect(step, containsPair('to_location_id', 102));
+    expect(step, containsPair('qty', '8'));
+    expect(message(tester), '1C22C8AK (UHOLNIK-90) naskladnená späť na B-05-01: 8');
+    expect(find.byKey(const Key('ts.issued')), findsNothing);
+    expect(find.text('Uložené na B-05-01: 1'), findsOneWidget);
+
+    await scan(tester, hub, '1C22C8AK');                                  // now an ordinary tag on the place
+    expect(message(tester), '1C22C8AK (UHOLNIK-90) už leží na B-05-01');
+    expect(server.sent('tag_return'), hasLength(1));
+  });
+
+  testWidgets('Z82: "do not return" closes the question; a code typed with O for zero is corrected', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '1C22C8AK');
+    await tester.tap(find.byKey(const Key('ts.not_return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ts.issued')), findsNothing);
+    expect(server.sent('tag_return'), isEmpty);
+
+    await scan(tester, hub, '1B18FPON');                                  // a scanner reads exactly: no guessing
+    expect(message(tester), '1B18FPON nie je miesto ani nálepka');
+    await scan(tester, hub, '1B18FPON', ScanSource.manual);
+    expect(message(tester),
+        'Kód 1B18FPON opravený na 1B18FP0N · Nálepka 1B18FP0N bola vyskladnená. Naskladniť späť na B-05-01?');
+    await tester.tap(find.byKey(const Key('ts.return')));
+    await tester.pumpAndSettle();
+    expect(server.sent('tag_return').single, containsPair('tag_code', '1B18FP0N'));
+    expect(message(tester), 'Kód 1B18FPON opravený na 1B18FP0N · 1B18FP0N (UHOLNIK-70) naskladnená späť na B-05-01: 25');
+  });
+
   testWidgets('lost answer: retry sends the same step, the tag is listed once', (tester) async {
     final (server, hub) = await openTagStore(tester);
     await scan(tester, hub, 'B-05-01');

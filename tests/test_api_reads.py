@@ -129,6 +129,28 @@ def test_locations_lookup(st):
     assert [r["stock_id"] for r in rd.rows("/v1/stock", location_code="]C0A-03")] == [s["tagged"]]
 
 
+def test_locations_typed_code_and_issued_tag(st):
+    """Ručne napísaný kód so zámenou O/0 nájde jedinú existujúcu lokáciu (iba typed); kód vydanej nálepky
+    z pôvodného systému vráti issued (Z82)."""
+    rd, _ = st
+    w = rd.w
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        spoj = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="SP01", kind="storage"))
+    assert rd.rows("/v1/locations", code="SPO1") == []                          # sken: iba presná zhoda
+    r = rd.get("/v1/locations", code="spoI", typed="true").json()
+    assert ([x["location_id"] for x in r["rows"]], r["code"], r["corrected_from"]) == ([spoj], "SP01", "SPOI")
+    assert rd.get("/v1/locations", code="SP01", typed="true").json()["corrected_from"] is None
+    w.do("import_issued_tags", ctx=w.clerk_ctx, warehouse_id=w.wh, source="dochadzka", issued_lines=[
+        {"code": "6514AT90", "item_code": "X100", "qty": 1, "issued_on": "2026-05-14", "issued_to": "Projekt 7"}])
+    r = rd.get("/v1/locations", code="6514AT9O", typed="true").json()
+    assert (r["rows"], r["code"], r["corrected_from"]) == ([], "6514AT90", "6514AT9O")
+    iss = r["issued"]
+    assert (iss["item_id"], iss["sku"], iss["qty"], iss["issued_on"], iss["issued_to"]) == (
+        w.x, "X-100", "1.000", "2026-05-14", "Projekt 7")
+    assert rd.get("/v1/locations", code="A-01").json()["issued"] is None
+
+
 def test_scanned_barcode_forms(st):
     """Skener pošle EAN-13 ako GTIN-14, GS1-128 s AI 01 alebo s identifikátorom symbológie — artikel sa nájde."""
     rd, _ = st

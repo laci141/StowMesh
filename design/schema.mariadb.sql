@@ -1596,6 +1596,65 @@ CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_
 
 CREATE INDEX stock_issue_project ON stowmesh.stock_issue (project_id, created_at);
 
+-- Z82: nálepka vydaná ešte v pôvodnom systéme (import_issued_tags) — ak sa tovar s ňou znova nájde, dá sa vrátiť
+CREATE TABLE stowmesh.tag_issued (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    warehouse_id SMALLINT NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    item_id BIGINT NOT NULL,
+    qty NUMERIC(12, 3) NOT NULL,
+    issued_on DATE NOT NULL,
+    issued_to VARCHAR(200),
+    source VARCHAR(40) NOT NULL,
+    imported_by INTEGER NOT NULL,
+    imported_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    CONSTRAINT tag_issued_pkey PRIMARY KEY (id),
+    CONSTRAINT tag_issued_qty_check CHECK (qty > 0),
+    CONSTRAINT tag_issued_code_key UNIQUE (code),
+    CONSTRAINT tag_issued_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT tag_issued_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
+    CONSTRAINT tag_issued_imported_by_fkey FOREIGN KEY(imported_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Z82: vrátenie vydanej nálepky (tag_return) — výdaj z pôvodného systému (tag_issued_id) alebo zo Stowmeshu
+-- (issue_id); zrušenie (cancel_tag_return) zásobu znova odoberie, riadok ostáva so stĺpcami cancelled_*
+CREATE TABLE stowmesh.tag_return (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    warehouse_id SMALLINT NOT NULL,
+    tag_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    lot_id BIGINT NOT NULL,
+    qty NUMERIC(12, 3) NOT NULL,
+    tag_issued_id BIGINT,
+    issue_id BIGINT,
+    to_location_id BIGINT NOT NULL,
+    user_id INTEGER NOT NULL,
+    device_id INTEGER,
+    session_id BIGINT,
+    client_step_id UUID,
+    returned_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    cancelled_by INTEGER,
+    cancelled_at DATETIME(6),
+    CONSTRAINT tag_return_pkey PRIMARY KEY (id),
+    CONSTRAINT tag_return_qty_check CHECK (qty > 0),
+    CONSTRAINT tag_return_ck1 CHECK ((tag_issued_id IS NULL AND issue_id IS NOT NULL) OR (tag_issued_id IS NOT NULL AND issue_id IS NULL)),
+    CONSTRAINT tag_return_ck2 CHECK ((cancelled_at IS NULL AND cancelled_by IS NULL) OR (cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL)),
+    CONSTRAINT tag_return_tag_id_warehouse_id_fkey FOREIGN KEY(tag_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
+    CONSTRAINT tag_return_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
+    CONSTRAINT tag_return_lot_id_item_id_fkey FOREIGN KEY(lot_id, item_id) REFERENCES stowmesh.lot (id, item_id),
+    CONSTRAINT tag_return_tag_issued_id_fkey FOREIGN KEY(tag_issued_id) REFERENCES stowmesh.tag_issued (id),
+    CONSTRAINT tag_return_issue_id_fkey FOREIGN KEY(issue_id) REFERENCES stowmesh.stock_issue (id),
+    CONSTRAINT tag_return_to_location_id_fkey FOREIGN KEY(to_location_id) REFERENCES stowmesh.location (id),
+    CONSTRAINT tag_return_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT tag_return_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT tag_return_session_id_fkey FOREIGN KEY(session_id) REFERENCES stowmesh.work_session (id),
+    CONSTRAINT tag_return_cancelled_by_fkey FOREIGN KEY(cancelled_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX tag_return_tag ON stowmesh.tag_return (tag_id, returned_at);
+
+CREATE INDEX tag_return_time ON stowmesh.tag_return (warehouse_id, returned_at);
+
 -- Z69: dávka rozdielov inventúry do ERP (docs/behaviour.md 3.12) — rozdiel ide do ERP iba v dávke, ktorú človek
 -- skontroluje a potvrdí; potvrdenie zapíše jednu správu stock.adjusted, zrušenie uvoľní rozdiely pre ďalšiu dávku
 CREATE TABLE stowmesh.difference_batch (
@@ -1671,7 +1730,7 @@ CREATE TABLE stowmesh.stock_movement (
     session_id BIGINT,
     client_step_id UUID,
     client_time DATETIME(6),
-    CONSTRAINT stock_movement_kind_check CHECK (kind IN ('receipt', 'unreceive', 'putaway', 'move', 'tag', 'pick', 'unpick', 'ship', 'count', 'hold', 'release', 'return', 'opening', 'issue', 'lend', 'lend_return')),
+    CONSTRAINT stock_movement_kind_check CHECK (kind IN ('receipt', 'unreceive', 'putaway', 'move', 'tag', 'pick', 'unpick', 'ship', 'count', 'hold', 'release', 'return', 'opening', 'issue', 'lend', 'lend_return', 'tag_return')),
     CONSTRAINT stock_movement_qty_check CHECK (qty > 0 AND qty <= 1000000),
     CONSTRAINT stock_movement_entry_method_check CHECK (entry_method IN ('scan', 'manual')),
     CONSTRAINT stock_movement_pkey PRIMARY KEY (id, occurred_at),
@@ -1696,6 +1755,7 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck16 CHECK (kind NOT IN ('lend', 'lend_return') OR (loan_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL)),
     CONSTRAINT stock_movement_ck17 CHECK (unit_price IS NULL OR (kind = 'issue' AND unit_price >= 0)),
     CONSTRAINT stock_movement_ck18 CHECK ((unit_price IS NULL) = (currency IS NULL)),
+    CONSTRAINT stock_movement_ck19 CHECK (kind <> 'tag_return' OR (from_parcel_id IS NULL AND to_parcel_id IS NULL AND ((from_location_id IS NULL AND to_location_id IS NOT NULL) OR (from_location_id IS NOT NULL AND to_location_id IS NULL)))),
     CONSTRAINT stock_movement_issue_id_fkey FOREIGN KEY(issue_id) REFERENCES stowmesh.stock_issue (id),
     CONSTRAINT stock_movement_loan_id_fkey FOREIGN KEY(loan_id) REFERENCES stowmesh.loan (id),
     CONSTRAINT stock_movement_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),

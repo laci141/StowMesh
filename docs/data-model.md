@@ -152,6 +152,12 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   list). `issue_reason.project_required` makes the project mandatory for that reason; an inactive project takes no
   new issues.
 - **`borrower`, `loan`** — who holds what, how many, returned, lost, due date; movements `lend` and `lend_return`.
+- **`tag_issued`** — tags issued in a previous system before the switch (code, item, issued quantity, date, to whom,
+  source; Z82). The code is also taken over in `tag_import`.
+- **`tag_return`** — a tag that had left the warehouse found again and stored back: the original issue (`tag_issued_id`
+  or `issue_id` of a Stowmesh issue), quantity (at most the issued one), lot, place, who and when; movement
+  `tag_return` with only `to_location_id`. A cancellation (`cancelled_by`, `cancelled_at`) writes a `tag_return`
+  movement with only `from_location_id` and the tag counts as issued again.
 
 ### 1.9 People, devices, audit
 

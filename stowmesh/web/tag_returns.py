@@ -1,0 +1,63 @@
+"""Web: vrátené nálepky (Z82) — čo skladníci naskladnili späť, s pôvodným výdajom; vedúci vrátenie zruší."""
+import uuid
+
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+
+from ..api.reads import LIMIT, TOP
+from ..core import S
+from . import csrf_ok, current_user, render, router, to_login
+from .orders import EXPIRED, back, can, do, posted
+from .reports import warehouses, zone_of
+
+LIST_MAX = 500
+DONE = {"cancelled": "Vrátenie je zrušené, nálepka je znova vydaná."}
+
+
+def _page(request, me, status=200, error=None):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT {TOP[c.dialect]} r.id, r.qty, r.returned_at, r.cancelled_at, l.code AS tag_code, pl.code AS place_code,
+       i.sku, i.name AS item_name, i.uom, u.display_name AS user_name, cu.display_name AS cancelled_name,
+       COALESCE(ti.issued_on, CAST(si.created_at AS DATE)) AS issued_on,
+       COALESCE(ti.issued_to, pr.name, si.recipient) AS issued_to, ti.qty AS issued_qty, ti.source,
+       (SELECT SUM(s.qty) FROM {S}.stock s WHERE s.location_id = r.tag_id) AS on_tag
+  FROM {S}.tag_return r
+  JOIN {S}.location l ON l.id = r.tag_id
+  JOIN {S}.location pl ON pl.id = r.to_location_id
+  JOIN {S}.item i ON i.id = r.item_id
+  JOIN {S}.app_user u ON u.id = r.user_id
+  LEFT JOIN {S}.app_user cu ON cu.id = r.cancelled_by
+  LEFT JOIN {S}.tag_issued ti ON ti.id = r.tag_issued_id
+  LEFT JOIN {S}.stock_issue si ON si.id = r.issue_id
+  LEFT JOIN {S}.project pr ON pr.id = si.project_id
+ ORDER BY r.id DESC {LIMIT[c.dialect]}""", {"limit": LIST_MAX})
+        tz = zone_of(warehouses(c), None)
+    return render(request, "tag_returns.html", status, me=me, rows=rows, tz=tz, error=error,
+                  steps={r.id: str(uuid.uuid4()) for r in rows}, done=DONE.get(request.query_params.get("done")),
+                  can_cancel=can(me, "cancel_tag_return"))
+
+
+@router.get("/tag-returns")
+def tag_returns_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _page(request, me)
+
+
+@router.post("/tag-returns")
+async def tag_return_cancel(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_page, request, me, 400, EXPIRED)
+    try:
+        rid = int(form.get("tag_return_id") or "")
+    except ValueError:
+        return await run_in_threadpool(_page, request, me, 400, "Formulár je neplatný, načítajte stránku znova.")
+    result, err = await run_in_threadpool(do, request, me, "cancel_tag_return", form.get("step"), tag_return_id=rid)
+    if err:
+        return await run_in_threadpool(_page, request, me, 409, err)
+    return back("/web/tag-returns", "cancelled")
