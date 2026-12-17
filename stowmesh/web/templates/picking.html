@@ -66,6 +66,52 @@
     {% endif %}
 </section>
 
+{% set st = stats %}
+<div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
+    <section id="pickers" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">Skladníci</h2>
+        {% if not st.people %}<p class="text-xs text-text-mute">V tento deň nikto nevychystával.</p>{% else %}
+        <table class="min-w-full text-sm">
+            <thead class="text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kto') }}{{ ui.th('Teraz') }}{{ ui.th('Posledný sken') }}{{ ui.th('Riadky', True) }}{{ ui.th('Ks', True) }}{{ ui.th('Za hodinu', True, 'riadkov za hodinu od prvého po posledné vychystanie dňa') }}</tr></thead>
+            <tbody class="divide-y divide-border">
+                {% for u in st.people %}
+                <tr id="picker-{{ u.user_id }}" class="align-top">
+                    <td class="px-3 py-1 font-semibold">{{ u.name }}</td>
+                    <td class="px-3 py-1 text-xs">{% for o in u.orders %}<a href="/web/orders/{{ o.order_id }}" class="font-mono text-primary hover:underline">{{ o.erp_doc_no }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+                    <td class="px-3 py-1 text-xs whitespace-nowrap">{% if u.last_at %}{{ 'pred ' ~ duration(u.last_at, now) if today else u.last_at|when(tz) }}{% else %}—{% endif %}</td>
+                    <td class="px-3 py-1 text-right tabular-nums">{{ u.lines }}</td>
+                    <td class="px-3 py-1 text-right tabular-nums">{{ u.qty|num }}</td>
+                    <td class="px-3 py-1 text-right tabular-nums">{{ u.per_hour|num }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </section>
+    <section id="hours" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">Deň po hodinách</h2>
+        {% if not st.by_hour %}<p class="text-xs text-text-mute">Žiadne vychystanie.</p>{% endif %}
+        {% for h in st.by_hour %}
+        <div id="hour-{{ h.hour }}" class="flex items-center gap-2 text-xs">
+            <span class="w-10 tabular-nums text-text-mute">{{ '%02d' % h.hour }}:00</span>
+            <div class="h-1.5 flex-1 rounded bg-slate-100"><div class="h-1.5 rounded bg-emerald-500" style="width: {{ h.pct }}%"></div></div>
+            <span class="tabular-nums whitespace-nowrap">{{ h.lines }} r · {{ h.qty|num }} ks{% if h.orders %} · {{ h.orders }} výd.{% endif %}</span>
+        </div>
+        {% endfor %}
+        {% if st.cut %}<p class="mt-1 text-xs text-text-mute">Iba prvých 50 000 vychystaní dňa.</p>{% endif %}
+    </section>
+    <section id="due" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">Ostáva do termínu</h2>
+        {% if not st.due %}<p class="text-xs text-text-mute">Žiadna nevychystaná výdajka s termínom.</p>{% endif %}
+        {% for d in st.due %}
+        <div id="due-{{ d.key|replace(':', '') }}" class="flex justify-between gap-2 text-sm {{ 'text-danger font-semibold' if d.key == 'late' else '' }}">
+            <span>{{ 'Po termíne' if d.key == 'late' else ('Neskôr' if d.key == 'later' else 'do ' ~ d.key) }}</span>
+            <span class="tabular-nums">{{ d.orders }} výd. · {{ d.lines }} r · {{ d.qty|num }} ks</span>
+        </div>
+        {% endfor %}
+    </section>
+</div>
+
 {% if cut %}{{ ui.notice('Na tabuli je prvých ' ~ cut ~ ' výdajok podľa priority — vyberte sklad.') }}{% endif %}
 <div class="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
     {% for key, title, rows in columns %}

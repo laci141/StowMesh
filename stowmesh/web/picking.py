@@ -20,6 +20,7 @@ from .reports import _date, _int, query_url, warehouses, zone_of
 
 BOARD_MAX = 1000
 PROBLEMS_MAX = 200
+PICKS_MAX = 50_000                    # vychystaní za deň pre skladníkov a grafy
 HOURS = (1, 2, 4, 8, 24, 48)          # „rozrobená dlhšie ako“ — výber na stránke
 INBOX_DAYS = 7                        # doklady z ERP, ktoré sa nespracovali, za posledných N dní
 STAGES = (                            # (kľúč, nadpis stĺpca, stavy výdajky)
@@ -121,6 +122,76 @@ def _aware(v):
     return v if v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
 
 
+def _day(c, f, board, tz, now):
+    """K-2 skladníci a K-4 deň po hodinách: z vychystaní (stock_movement kind = pick) zvoleného dňa a skladu."""
+    p = {"d0": f["d0"], "d1": f["d1"], "limit": PICKS_MAX}
+    wh = ""
+    if f.get("warehouse"):
+        wh, p["wh"] = " AND m.warehouse_id = %(wh)s", f["warehouse"]
+    picks = c.all(f"""
+SELECT {TOP[c.dialect]} m.occurred_at, m.user_id, m.outbound_line_id, m.qty
+  FROM {S}.stock_movement m
+ WHERE m.kind = 'pick' AND m.occurred_at >= %(d0)s AND m.occurred_at < %(d1)s{wh}
+ ORDER BY m.occurred_at {LIMIT[c.dialect]}""", p)
+    last = {r.user_id: r.at for r in c.all(f"""
+SELECT m.user_id, MAX(m.occurred_at) AS at FROM {S}.stock_movement m
+ WHERE m.occurred_at >= %(d0)s AND m.occurred_at < %(d1)s{wh} GROUP BY m.user_id""", p)}
+    done = c.all(f"""
+SELECT h.changed_at FROM {S}.status_history h JOIN {S}.outbound_order o ON o.id = h.entity_id
+ WHERE h.entity = 'outbound_order' AND h.to_status = 'picked' AND h.changed_at >= %(d0)s AND h.changed_at < %(d1)s
+   {wh.replace('m.', 'o.')}""", p)
+
+    people, hours = {}, {}
+    for r in picks:
+        at = _aware(r.occurred_at)
+        x = people.setdefault(r.user_id, {"lines": set(), "qty": 0.0, "first": at, "last": at})
+        x["lines"].add(r.outbound_line_id)
+        x["qty"] += float(r.qty)
+        x["last"] = at
+        hr = hours.setdefault(at.astimezone(tz).hour, {"lines": set(), "qty": 0.0, "orders": 0})
+        hr["lines"].add(r.outbound_line_id)
+        hr["qty"] += float(r.qty)
+    for r in done:
+        hours.setdefault(_aware(r.changed_at).astimezone(tz).hour, {"lines": set(), "qty": 0.0, "orders": 0})["orders"] += 1
+
+    working = {}
+    for o in board:
+        if o.status == "picking" and (o.picker_id or o.pick_user_id):
+            working.setdefault(o.picker_id or o.pick_user_id, []).append(o)
+    ids = set(people) | set(working)
+    names = {}
+    if ids:
+        q = {}
+        names = {u.id: u.display_name for u in c.all(
+            f"SELECT id, display_name FROM {S}.app_user WHERE id IN ({in_list('u', sorted(ids), q)})", q)}
+    rows = []
+    for uid in ids:
+        x = people.get(uid)
+        lines = len(x["lines"]) if x else 0
+        span = max(1.0, (x["last"] - x["first"]).total_seconds() / 3600) if x else 1.0   # tempo aspoň za hodinu
+        rows.append(Row(user_id=uid, name=names.get(uid, f"#{uid}"), orders=working.get(uid, []),
+                        last_at=last.get(uid), lines=lines, qty=x["qty"] if x else 0, per_hour=round(lines / span, 1)))
+    rows.sort(key=lambda r: (-r.lines, r.name))
+
+    top = max([len(h["lines"]) for h in hours.values()] + [1])
+    by_hour = [Row(hour=h, lines=len(v["lines"]), qty=v["qty"], orders=v["orders"],
+                   pct=round(100 * len(v["lines"]) / top)) for h, v in sorted(hours.items())]
+
+    due = {}
+    for o in board:
+        if o.status in ("confirmed", "shipped", "picked", "packed") or o.due_at is None:
+            continue
+        at = _aware(o.due_at)
+        key = "late" if at < now else (at.astimezone(tz).strftime("%H:00") if at < f["d1"] else "later")
+        d = due.setdefault(key, Row(key=key, orders=0, lines=0, qty=0.0))
+        d["orders"] += 1
+        d["lines"] += max(0, int(o.line_count) - int(o.lines_done))
+        d["qty"] += max(0.0, float(o.qty_ordered) - float(o.qty_picked) - float(o.qty_short))
+    order = ["late"] + sorted(k for k in due if k not in ("late", "later")) + ["later"]
+    return {"people": rows, "by_hour": by_hour, "due": [due[k] for k in order if k in due],
+            "cut": len(picks) == PICKS_MAX}
+
+
 def duration(since, now):
     """„3 h 05 min“ / „12 min“ od začatia."""
     if since is None:
@@ -146,9 +217,11 @@ def picking_page(request: Request):
         f["d1"] = f["d0"] + timedelta(days=1)
         board = _board(c, f, now)
         problems = _problems(c, f, board, now)
+        day_stats = _day(c, f, board, tz, now)
     columns = [(key, title, [r for r in board if r.status in states]) for key, title, states in STAGES]
     params = {"warehouse": f["warehouse"], "hours": f["hours"], "day": day.isoformat()}
-    return render(request, "picking.html", me=me, columns=columns, problems=problems, whs=whs, tz=tz, now=now,
+    return render(request, "picking.html", me=me, columns=columns, problems=problems, stats=day_stats, whs=whs, tz=tz,
+                  now=now,
                   f=params, hours=HOURS, high=HIGH, priorities=PRIORITIES, duration=duration, inbox_days=INBOX_DAYS,
                   cut=BOARD_MAX if len(board) == BOARD_MAX else 0, today=day == now.astimezone(tz).date(),
                   self_url=query_url("/web/picking", params))

@@ -98,6 +98,38 @@ def test_k1_k3_board_and_problems(tb):
     assert pick_no in old.split('id="col-waiting"')[1]                         # rozrobené sú na tabuli vždy
 
 
+def test_k2_k4_pickers_and_day(tb):
+    """K-2: kto na čom robí, posledný sken, dnes riadky/kusy a tempo; K-4: deň po hodinách a čo ostáva do termínu."""
+    w = tb
+    w.received_stock("X100", 10, to=w.a3)
+    now = datetime.now(timezone.utc)
+    late, late_no = _order(w, 3, due_at=now - timedelta(hours=1))
+    _, later_no = _order(w, 2, due_at=now + timedelta(days=3))
+    w.do("release", order_id=late)
+    parcel = w.do("open_parcel", order_id=late, sscc=f"88{uuid.uuid4().int % 10**16:016d}",
+                  close_open=False)["parcel_id"]
+    w.do("pick", task_id=w.task(_alloc(w, late)), qty=2, parcel_id=parcel)
+    with w.db.connect() as c:
+        u = c.one(f"SELECT u.id, u.display_name FROM {S}.app_user u WHERE u.id = (SELECT m.user_id FROM "
+                  f"{S}.stock_movement m WHERE m.id = (SELECT MAX(x.id) FROM {S}.stock_movement x WHERE x.kind = 'pick'))")
+    uid, name = u.id, u.display_name
+    html = w.c.get("/web/picking").text
+    row = re.search(rf'<tr id="picker-{uid}".*?</tr>', html, re.S).group(0)
+    assert name in row and late_no in row and "pred " in row
+    hours = _section(html, "hours")
+    sums = re.findall(r"(\d+) r · (\d+) ks(?: · (\d+) výd\.)?", hours)
+    # oba testy modulu: riadky 1 + 1, kusy 1 + 2; celé vychystané (mankom) sú dve výdajky z prvého testu
+    assert [sum(int(x[i] or 0) for x in sums) for i in range(3)] == [2, 3, 2]
+    due = _section(html, "due")
+    assert "Po termíne" in due and "Neskôr" in due and "text-danger" in due
+    late_row = re.search(r'id="due-late".*?</div>', due, re.S).group(0)
+    assert "1 r" in late_row and "1 ks" in late_row                                   # z 3 ks ostáva 1
+
+    old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text
+    assert "V tento deň nikto nevychystával" not in _section(old, "pickers")          # rozrobená výdajka ostáva
+    assert "Žiadne vychystanie" in _section(old, "hours")
+
+
 def test_board_needs_login(tb):
     r = tb.web.client().get("/web/picking", follow_redirects=False)
     assert r.status_code in (302, 303) and "/web/login" in r.headers["location"]
