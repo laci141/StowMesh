@@ -226,6 +226,46 @@ def test_p1_2_p1_4_order_and_line_note(stocked):
         assert e.value.code == "bad_payload", bad
 
 
+def test_p3_3_other_item_codes_search(stocked):
+    """P3.3: artikel má ďalšie kódy s druhom (katalóg, PLU, OE, TecDoc, zákaznícky…) z ERP; hľadá sa podľa
+    ktoréhokoľvek (aj SKU, EAN), bez medzier a pomlčiek a bez ohľadu na veľké písmená. Jeden OE kód môže mať viac
+    artiklov — hľadanie ich vráti všetky; sken v krokoch práce (/v1/items) ostáva iba SKU a čiarový kód."""
+    w = stocked
+    client, h = _picker(w)
+    with w.db.connect() as c:
+        name = c.scalar(f"SELECT i.name FROM {S}.item i JOIN {S}.erp_item_ref r ON r.item_id = i.id "
+                        "WHERE r.erp_system_id = %(e)s AND r.erp_code = 'X100'", {"e": w.erp})
+    x = w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name,
+             other_codes={"oe": ["1K0 615-301.AA", "1k0615301aa"], "plu": ["4711"], "tecdoc": ["TD 99"]})["item_id"]
+    y = w.do("upsert_item", erp_system_id=w.erp, erp_code="P3-OE", sku="P3-OE", name="Kotúč druhý výrobca",
+             other_codes={"oe": ["1K0615301AA"], "customer": ["ZK-12"]})["item_id"]
+
+    def found(code):
+        r = client.get("/v1/items/search", headers=h, params={"code": code})
+        assert r.status_code == 200, r.text
+        return {(x["item_id"], x["matched_kind"]) for x in r.json()["rows"]}
+
+    assert found("1k0-615 301aa") == {(x, "oe"), (y, "oe")}
+    assert found("4711") == {(x, "plu")}
+    assert found("td99") == {(x, "tecdoc")}
+    assert found("X100") == {(x, "sku")}
+    assert found("nič-také") == set()
+    assert client.get("/v1/items", headers=h, params={"code": "4711"}).json()["rows"] == []   # sken: nie
+
+    d = client.get(f"/v1/items/{x}", headers=h).json()
+    assert d["codes"] == [{"kind": "oe", "code": "1K0615301AA"}, {"kind": "plu", "code": "4711"},
+                          {"kind": "tecdoc", "code": "TD99"}]
+    w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name)       # bez kódov: ostanú
+    assert len(client.get(f"/v1/items/{x}", headers=h).json()["codes"]) == 3
+    w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name, other_codes={"plu": ["4711"]})
+    assert client.get(f"/v1/items/{x}", headers=h).json()["codes"] == [{"kind": "plu", "code": "4711"}]
+
+    for bad in ({"OE!": ["1"]}, {"oe": ["x" * 65]}, {"oe": [" - "]}, {"oe": "1K0"}):
+        with pytest.raises(DomainError) as e:
+            w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name, other_codes=bad)
+        assert e.value.code == "bad_payload", bad
+
+
 JPEG = b"\xff\xd8\xff\xe0" + b"spec17" * 20
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 40
 
@@ -333,7 +373,8 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.item DROP COLUMN pack_qty")
         c.execute(f"ALTER TABLE {S}.item DROP COLUMN critical")
         c.execute(f"ALTER TABLE {S}.outbound_line DROP COLUMN note")
-    assert upgrade_pick17(w.db) == ["item_image", "item.pack_qty, item.critical", "outbound_line.note",
+        c.execute(f"DROP TABLE {S}.item_code")
+    assert upgrade_pick17(w.db) == ["item_image", "item_code", "item.pack_qty, item.critical", "outbound_line.note",
                                     "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:

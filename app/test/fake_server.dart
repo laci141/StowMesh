@@ -121,6 +121,7 @@ class FakeServer {
     40: {
       'item_id': 40, 'sku': 'BRZ-100', 'name': 'Brzdové platničky', 'uom': 'ks', 'is_active': true,
       'barcodes': ['8580000000001', '4006633000017'], 'erp_codes': ['BRZ-100'], 'names': {'en': 'Brake pads'},
+      'codes': [{'kind': 'oe', 'code': '1K0698151'}, {'kind': 'tecdoc', 'code': 'TD4711'}], // P3.3
       'images': [
         {'seq': 1, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'a' * 64},
         {'seq': 2, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'b' * 64},

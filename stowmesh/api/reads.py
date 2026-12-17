@@ -9,7 +9,8 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..core import S, barcode_candidates, in_list, raw_scan, scanned_code
+from ..core import S, barcode_candidates, in_list, normalize_code, raw_scan, scanned_code
+from ..items import code_key
 from ..db import MY, PG
 from .auth import Principal, staff, user
 from .errors import ApiError
@@ -114,6 +115,40 @@ SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_ac
     return {"rows": [row_out(r) for r in rows]}
 
 
+SEARCH_MAX = 50
+
+
+@router.get("/items/search", summary="Hľadanie artikla podľa ktoréhokoľvek kódu: SKU, čiarový kód, kód v ERP, "
+                                     "ďalšie kódy (katalóg, PLU, OE, TecDoc…)")
+def items_search(request: Request, code: str = Query(..., min_length=1, max_length=100),
+                 who: Principal = Depends(user)):
+    """P3.3 (obrazovka Info na čítačke, web): na rozdiel od /v1/items (sken v krokoch práce) vráti aj viac artiklov —
+    jeden OE kód má viac výrobcov. matched_kind = podľa čoho sa našiel (sku, barcode, erp, alebo druh kódu)."""
+    raw = raw_scan(code)
+    p = {"c": raw, "e": normalize_code(raw), "k": code_key(code)}
+    bcs = in_list("bc", barcode_candidates(code), p)
+    with request.app.state.db.connect() as c:
+        hits = c.all(f"""
+SELECT h.item_id, h.matched_kind FROM (
+  SELECT i.id AS item_id, 'sku' AS matched_kind, 0 AS pri FROM {S}.item i WHERE i.sku = %(c)s
+  UNION ALL SELECT b.item_id, 'barcode', 1 FROM {S}.item_barcode b WHERE b.barcode IN ({bcs})
+  UNION ALL SELECT r.item_id, 'erp', 2 FROM {S}.erp_item_ref r WHERE r.erp_code = %(e)s
+  UNION ALL SELECT k.item_id, k.kind, 3 FROM {S}.item_code k WHERE k.code = %(k)s
+) h ORDER BY h.pri, h.matched_kind, h.item_id""", p)
+        best = {}
+        for h in hits:
+            best.setdefault(h.item_id, h.matched_kind)
+        ids = list(best)[:SEARCH_MAX]
+        rows = []
+        if ids:
+            q = {}
+            rows = c.all(f"SELECT id AS item_id, owner_id, sku, name, uom, is_active FROM {S}.item "
+                         f"WHERE id IN ({in_list('i', ids, q)})", q)
+    order = {i: n for n, i in enumerate(ids)}
+    return {"rows": [{**row_out(r), "matched_kind": best[r.item_id]}
+                     for r in sorted(rows, key=lambda r: order[r.item_id])]}
+
+
 TYPO = {"O": "0", "0": "O", "I": "1", "1": "I"}     # znaky, ktoré si človek pri písaní kódu zamení
 MAX_TYPO = 8                                        # najviac 2^8 tvarov jedného kódu
 
@@ -200,10 +235,11 @@ def item_detail(item_id: int, request: Request, who: Principal = Depends(user)):
         erp_codes = c.column(f"SELECT DISTINCT erp_code FROM {S}.erp_item_ref WHERE item_id = %(i)s ORDER BY erp_code", p)
         names = {r.lang: r.name for r in c.all(f"SELECT lang, name FROM {S}.item_text WHERE item_id = %(i)s "
                                                 "ORDER BY lang", p)}
+        codes = c.all(f"SELECT kind, code FROM {S}.item_code WHERE item_id = %(i)s ORDER BY kind, code", p)
         images = c.all(f"SELECT seq, content_type, size_bytes, sha256 FROM {S}.item_image WHERE item_id = %(i)s "
                        "ORDER BY seq", p)
     return {**row_out(it), "barcodes": barcodes, "erp_codes": erp_codes, "names": names,
-            "images": [row_out(r) for r in images]}
+            "codes": [{"kind": r.kind, "code": r.code} for r in codes], "images": [row_out(r) for r in images]}
 
 
 @router.get("/items/{item_id}/images/{seq}", summary="Fotka artikla (obrázok; ETag = sha256)",

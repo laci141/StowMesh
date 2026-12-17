@@ -211,9 +211,11 @@ def upgrade_pick17(db):
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
-        for table in ("item_text", "item_image"):
+        for table in ("item_text", "item_image", "item_code"):
             if not c.scalar(HAS_TABLE[db.dialect], {"t": table}):
                 c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+                if table == "item_code":                                        # P3.3: hľadanie podľa kódu
+                    c.execute(_statement(text, "CREATE INDEX item_code_code "))
                 done.append(table)
                 if db.dialect == PG:
                     if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):

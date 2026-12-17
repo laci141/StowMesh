@@ -570,6 +570,18 @@ CREATE TABLE stowmesh.item_image (
     CONSTRAINT item_image_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+CREATE TABLE stowmesh.item_code (
+    item_id BIGINT NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    code VARCHAR(64) NOT NULL,
+    CONSTRAINT item_code_pkey PRIMARY KEY (item_id, kind, code),
+    CONSTRAINT item_code_ck1 CHECK (CHAR_LENGTH(kind) BETWEEN 1 AND 20),
+    CONSTRAINT item_code_ck2 CHECK (CHAR_LENGTH(code) BETWEEN 1 AND 64),
+    CONSTRAINT item_code_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX item_code_code ON stowmesh.item_code (code);
+
 CREATE TABLE stowmesh.putaway_rule (
     id INTEGER NOT NULL AUTO_INCREMENT,
     warehouse_id SMALLINT NOT NULL,

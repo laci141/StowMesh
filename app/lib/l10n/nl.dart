@@ -728,6 +728,7 @@ const Map<String, String> nl = {
   'item.no_photo': 'Geen foto',
   'item.code': 'Code',
   'item.ean': 'EAN',
+  'item.other_codes': 'Andere codes',
   'pick.urgent': 'Prioriteit',
   'ov.title': 'Orderoverzicht',
   'ov.done': 'Klaar: {done} van {total} regels',

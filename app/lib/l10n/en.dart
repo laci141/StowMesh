@@ -729,6 +729,7 @@ const Map<String, String> en = {
   'item.no_photo': 'No photo',
   'item.code': 'Code',
   'item.ean': 'EAN',
+  'item.other_codes': 'Other codes',
   'pick.urgent': 'Priority',
   'ov.title': 'Order overview',
   'ov.done': 'Done: {done} of {total} lines',

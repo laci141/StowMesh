@@ -744,6 +744,7 @@ const Map<String, String> ro = {
   'item.no_photo': 'Fără fotografie',
   'item.code': 'Cod',
   'item.ean': 'EAN',
+  'item.other_codes': 'Alte coduri',
   'pick.urgent': 'Prioritate',
   'ov.title': 'Prezentare comandă',
   'ov.done': 'Gata: {done} din {total} rânduri',

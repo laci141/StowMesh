@@ -744,6 +744,7 @@ const Map<String, String> cs = {
   'item.no_photo': 'Bez fotky',
   'item.code': 'Kód',
   'item.ean': 'EAN',
+  'item.other_codes': 'Další kódy',
   'pick.urgent': 'Priorita',
   'ov.title': 'Přehled výdejky',
   'ov.done': 'Hotovo: {done} z {total} řádků',

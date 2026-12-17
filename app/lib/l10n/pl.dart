@@ -760,6 +760,7 @@ const Map<String, String> pl = {
   'item.no_photo': 'Brak zdjęcia',
   'item.code': 'Kod',
   'item.ean': 'EAN',
+  'item.other_codes': 'Inne kody',
   'pick.urgent': 'Priorytet',
   'ov.title': 'Przegląd zamówienia',
   'ov.done': 'Gotowe: {done} z {total} wierszy',

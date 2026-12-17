@@ -122,6 +122,24 @@ def test_v_p3_item_handling_by_supervisor(wm):
     assert (it.pack_qty, bool(it.critical)) == (None, False)
 
 
+def test_p3_3_items_search_by_other_codes(wm):
+    """P3.3: zoznam artiklov na webe nájde artikel aj podľa ďalšieho kódu (OE s medzerami a pomlčkou), karta artikla
+    ukáže ďalšie kódy s druhom."""
+    w = wm
+    with w.db.connect() as k:
+        it = k.one(f"SELECT i.sku, i.name, r.erp_system_id, r.erp_code FROM {S}.item i "
+                   f"JOIN {S}.erp_item_ref r ON r.item_id = i.id WHERE i.id = %(i)s", {"i": w.x})
+    sku, name, erp, erp_code = it.sku, it.name, it.erp_system_id, it.erp_code
+    r = w.do("upsert_item", erp_system_id=erp, erp_code=erp_code, sku=sku, name=name,
+             other_codes={"oe": ["7M3 698 151"], "lkq": ["LKQ-55"]})
+    assert r["item_id"] == w.x
+    page = w.c.get("/web/items", params={"q": "7m3-698151"}).text
+    assert f"/web/item/{w.x}" in page
+    card = w.c.get(f"/web/item/{w.x}").text
+    assert "Ďalšie kódy" in card and "LKQ LKQ55" in card and "OE 7M3698151" in card
+    w.do("upsert_item", erp_system_id=erp, erp_code=erp_code, sku=sku, name=name, other_codes={})
+
+
 def test_supervisor_cannot_save_item(wm):
     c = logged(wm, "web_vedko", "112233")
     assert "Nový artikel" not in c.get("/web/items").text

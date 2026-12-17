@@ -728,6 +728,7 @@ const Map<String, String> hu = {
   'item.no_photo': 'Nincs fotó',
   'item.code': 'Kód',
   'item.ean': 'EAN',
+  'item.other_codes': 'További kódok',
   'pick.urgent': 'Prioritás',
   'ov.title': 'Rendelés áttekintése',
   'ov.done': 'Kész: {done} / {total} sor',

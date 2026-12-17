@@ -209,6 +209,7 @@ PARAMS = {
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,
     "pack_qty": QTY, "critical": bool,                        # design/17 V-P1/V-P2
+    "other_codes": Annotated[dict[str, list[str]], Field(max_length=50)],     # P3.3: {druh: [kódy]}
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
     "line_notes": Annotated[dict[str, str | None], Field(max_length=MAX_LIST)],    # P1.4: {riadok v ERP: poznámka}

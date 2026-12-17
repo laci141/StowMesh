@@ -84,6 +84,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         '${it['sku']}',
         for (final e in it['erp_codes'] as List? ?? const []) '$e',
       };
+      final others = [
+        for (final x in (it['codes'] as List? ?? const []).cast<Map<String, dynamic>>()) ('${x['kind']}', '${x['code']}'),
+      ];
       body = ListView(padding: EdgeInsets.all(small ? 8 : 16), children: [
         if (images.isEmpty)
           Container(
@@ -139,6 +142,18 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         Text(t('item.ean'), style: TextStyle(fontSize: 14, color: muted)),
         if (barcodes.isEmpty) Text('—', style: TextStyle(fontSize: 18, color: muted)),
         for (final b in barcodes) Text(b, key: Key('item.ean.$b'), style: monoStyle(context, 18)),
+        // P3.3: other codes from the ERP with their kind (catalogue, PLU, OE, TecDoc…)
+        if (others.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(t('item.other_codes'), style: TextStyle(fontSize: 14, color: muted)),
+          for (final (k, v) in others)
+            Text.rich(
+                key: Key('item.code.$k.$v'),
+                TextSpan(children: [
+                  TextSpan(text: '${k.toUpperCase()}  ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: muted)),
+                  TextSpan(text: v, style: monoStyle(context, 18)),
+                ])),
+        ],
       ]);
     }
     return Scaffold(

@@ -728,6 +728,7 @@ const Map<String, String> it = {
   'item.no_photo': 'Nessuna foto',
   'item.code': 'Codice',
   'item.ean': 'EAN',
+  'item.other_codes': 'Altri codici',
   'pick.urgent': 'Priorità',
   'ov.title': 'Panoramica ordine',
   'ov.done': 'Fatto: {done} di {total} righe',

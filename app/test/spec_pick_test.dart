@@ -353,6 +353,11 @@ void main() {
     expect(find.text('BRZ-100'), findsOneWidget);
     expect(find.byKey(const Key('item.ean.8580000000001')), findsOneWidget);
     expect(find.byKey(const Key('item.ean.4006633000017')), findsOneWidget);
+    // P3.3: the other codes with their kind
+    await tester.scrollUntilVisible(find.byKey(const Key('item.code.tecdoc.TD4711')), 100,
+        scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).last);
+    expect(find.text('Ďalšie kódy'), findsOneWidget);
+    expect(find.byKey(const Key('item.code.oe.1K0698151')), findsOneWidget);
     await tester.binding.handlePopRoute(); // the hardware Back
     await tester.pumpAndSettle();
     expect(prompt(tester), before, reason: 'looking at the item changes nothing');

@@ -18,6 +18,7 @@ from ..admin import KINDS as LOC_KINDS
 from ..admin import MAX_BULK
 from ..api.reads import LIMIT, TOP
 from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
+from ..items import code_key
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, can, do, posted
@@ -59,10 +60,11 @@ def own_systems(c):
 def _items(c, f):
     p, where = {"limit": LIST_MAX, "n": NO_ERP}, []
     if f.get("q"):
-        p["p"] = _like(f["q"])
+        p["p"], p["k"] = _like(f["q"]), code_key(f["q"])
         where.append(f"(LOWER(i.sku) LIKE %(p)s ESCAPE '!' OR LOWER(i.name) LIKE %(p)s ESCAPE '!' "
                      f"OR i.id IN (SELECT b.item_id FROM {S}.item_barcode b "
-                     f"WHERE b.barcode IN ({in_list('bc', barcode_candidates(raw_scan(f['q'])), p)})))")
+                     f"WHERE b.barcode IN ({in_list('bc', barcode_candidates(raw_scan(f['q'])), p)})) "
+                     f"OR i.id IN (SELECT k.item_id FROM {S}.item_code k WHERE k.code = %(k)s))")   # P3.3
     if f.get("category"):
         where.append("i.category = %(cat)s")
         p["cat"] = f["category"]

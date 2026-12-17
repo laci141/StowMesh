@@ -47,14 +47,15 @@ def _price(price, currency):
 
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
-                purchase_price=None, currency=None, names=None, pack_qty=None, critical=None):
+                purchase_price=None, currency=None, names=None, pack_qty=None, critical=None, other_codes=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
     names = názvy v iných jazykoch {"en": "Brake pads"} — celý zoznam (None = nemeniť; design/17 V-K6).
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
     fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
     category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť).
     purchase_price + currency = nákupná cena, ktorú si zapíše výdaj (Z74; obe None = nemeniť).
-    pack_qty, critical = kusy v balení a kritická položka (design/17 V-P1/V-P2; None = nemeniť, inak set_item_handling)."""
+    pack_qty, critical = kusy v balení a kritická položka (design/17 V-P1/V-P2; None = nemeniť, inak set_item_handling).
+    other_codes = ďalšie kódy s druhom {"oe": ["1K0615301AA"], "plu": ["4711"]} — celý zoznam (None = nemeniť; P3.3)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
@@ -105,6 +106,8 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
     skipped = set_barcodes(c, item_id, barcodes) if barcodes is not None else []
     if names is not None:
         set_names(c, item_id, names)
+    if other_codes is not None:
+        set_other_codes(c, item_id, other_codes)
     return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {}),
             **({"skipped_barcodes": skipped} if skipped else {})}
 
@@ -155,6 +158,45 @@ def set_names(c, item_id, names):
         elif have[lang] != name:
             c.execute(f"UPDATE {S}.item_text SET name = %(n)s WHERE item_id = %(i)s AND lang = %(l)s",
                       {"n": name, "i": item_id, "l": lang})
+
+
+_KIND = re.compile(r"[a-z0-9_]{1,20}")
+_SEPARATORS = re.compile(r"[\s\-./]+")
+MAX_OTHER_CODES = 200
+
+
+def code_key(code):
+    """Tvar ďalšieho kódu artikla na uloženie aj hľadanie (P3.3): veľké písmená, bez medzier, pomlčiek, bodiek a
+    lomiek — „1K0 615-301.AA“ a „1k0615301aa“ je ten istý OE kód."""
+    return _SEPARATORS.sub("", str(code)).upper()
+
+
+def set_other_codes(c, item_id, other_codes):
+    """Ďalšie kódy artikla s druhom {druh: [kódy]} (P3.3: katalóg, PLU, OE, TecDoc, zákaznícky…) — celý zoznam.
+    Na rozdiel od čiarových kódov nemusia byť jedinečné: jeden OE kód má viac artiklov rôznych výrobcov."""
+    if not isinstance(other_codes, dict):
+        raise DomainError("bad_payload", "Ďalšie kódy artikla sú {druh: [kódy]}")
+    want = set()
+    for kind, codes in other_codes.items():
+        kind = str(kind).strip().lower()
+        if not _KIND.fullmatch(kind):
+            raise DomainError("bad_payload", f"Druh kódu {kind!r} má 1 až 20 znakov a–z, 0–9 alebo _")
+        if not isinstance(codes, list):
+            raise DomainError("bad_payload", f"Kódy druhu {kind} sú zoznam")
+        for code in codes:
+            key = code_key(code)
+            if not 1 <= len(key) <= 64 or not key.isprintable():
+                raise DomainError("bad_payload", f"Kód {code!r} ({kind}) má mať 1 až 64 tlačiteľných znakov")
+            want.add((kind, key))
+    if len(want) > MAX_OTHER_CODES:
+        raise DomainError("bad_payload", f"Artikel má najviac {MAX_OTHER_CODES} ďalších kódov")
+    have = {(r.kind, r.code) for r in c.all(f"SELECT kind, code FROM {S}.item_code WHERE item_id = %(i)s",
+                                           {"i": item_id})}
+    for kind, code in sorted(have - want):
+        c.execute(f"DELETE FROM {S}.item_code WHERE item_id = %(i)s AND kind = %(k)s AND code = %(c)s",
+                  {"i": item_id, "k": kind, "c": code})
+    for kind, code in sorted(want - have):
+        insert(c, "item_code", dict(item_id=item_id, kind=kind, code=code), returning=False)
 
 
 def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content_type=None, seq=1):

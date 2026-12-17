@@ -760,6 +760,7 @@ const Map<String, String> uk = {
   'item.no_photo': 'Без фото',
   'item.code': 'Код',
   'item.ean': 'EAN',
+  'item.other_codes': 'Інші коди',
   'pick.urgent': 'Пріоритет',
   'ov.title': 'Огляд замовлення',
   'ov.done': 'Готово: {done} з {total} рядків',

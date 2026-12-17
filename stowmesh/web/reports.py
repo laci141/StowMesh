@@ -450,13 +450,15 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
                    "WHERE id = %(i)s", {"i": item_id})
         own = c.scalar(f"SELECT COUNT(*) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
                        "WHERE r.item_id = %(i)s AND e.adapter = %(n)s", {"i": item_id, "n": NO_ERP})
+        codes = [f"{r.kind.upper()} {r.code}" for r in c.all(          # P3.3: OE, PLU, TecDoc … z ERP
+            f"SELECT kind, code FROM {S}.item_code WHERE item_id = %(i)s ORDER BY kind, code", {"i": item_id})]
         whs = warehouses(c)
         tz = zone_of(whs, None)
         recent, more = moves(c, {"item_id": item_id}, tz, 50)
     if form is None:
         form = {"pack_qty": "" if it.pack_qty is None else format(Decimal(str(it.pack_qty)).normalize(), "f"),
                 "critical": "1" if it.critical else ""}
-    return page(request, "item.html", me, status=status, item=summary, extra=it,
+    return page(request, "item.html", me, status=status, item=summary, extra=it, codes=codes,
                 stock=_stock_rows(request, item_id=item_id),
                 whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz,
                 editable=bool(own) and bool(request.state.who.roles & set(ROLES["save_item"])),
