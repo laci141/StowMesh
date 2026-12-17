@@ -33,7 +33,8 @@ CREATE TABLE stowmesh.setting (
     'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
     'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
-    'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check')),
+    'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
+                                          'pick_help_places')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

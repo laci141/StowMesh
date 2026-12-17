@@ -214,6 +214,7 @@ section 3.
 | V-D2 | An order with places in more areas is picked in parts at the same time: one list row per part, each part taken by its own picker (`order_part`); a part locks only its places, the order gets no single picker. |
 | V-D3 | Each part has its own parcels (`parcel.order_part_id`); one open parcel applies within the part; goods of another part are refused for the parcel. |
 | V-D4 | The order is picked only when all parts are done; the reader shows what is left per area and who picks it; packing needs the parcels of all parts closed. |
+| V-D5 | A started order with at least `pick_help_places` open places (default 15, 0 = off) is offered to another picker as help; both get a part in the same area, the helper walks from the end of the route with his own parcels. |
 | V-Z1 | A refused scan sounds an error and vibrates; the error sound cannot be switched off. |
 | V-Z3 | A finished order has its own sound. |
 | V-Z4 | The picker chooses the sounds and vibration in Settings; each can be played. |

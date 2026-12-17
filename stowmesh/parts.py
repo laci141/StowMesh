@@ -6,7 +6,7 @@ výdajka × celok × skladník (order_part). Výdajka nedostane jedného skladn�
 zamkne iba svoju časť; balíky patria časti (parcel.order_part_id) a pravidlo jedného otvoreného balíka platí
 v rámci časti. Sklad bez celkov sa správa ako doteraz.
 """
-from .core import S, DomainError, insert
+from .core import S, DomainError, insert, setting
 
 ZONE_OF = "COALESCE(l.zone_id, pl.zone_id)"         # nálepka berie zónu od rodiča
 
@@ -36,6 +36,9 @@ SELECT DISTINCT z.pick_area FROM {S}.allocation a
 
 
 def is_split(c, order):
+    """Výdajka sa robí po častiach: má miesta vo viacerých celkoch, alebo jej už pomáha iný skladník (V-D5)."""
+    if c.scalar(f"SELECT COUNT(*) FROM {S}.order_part WHERE outbound_order_id = %(o)s", {"o": order.id}):
+        return True
     return has_areas(c, order.warehouse_id) and len(order_areas(c, order.id)) > 1
 
 
@@ -47,13 +50,39 @@ def part_of(c, order_id, area, user_id):
     return None
 
 
-def claim(c, ctx, order, area):
-    """Časť skladníka v celku (výdajka je zamknutá volajúcim) — založí ju pri prvom kroku."""
-    pid = part_of(c, order.id, area, ctx.user_id)
+def _part(c, order, area, user_id):
+    pid = part_of(c, order.id, area, user_id)
     if pid is None:
         pid = insert(c, "order_part", dict(warehouse_id=order.warehouse_id, outbound_order_id=order.id,
-                                           pick_area=area, picker_id=ctx.user_id))
+                                           pick_area=area, picker_id=user_id))
     return pid
+
+
+def claim(c, ctx, order, area):
+    """Časť skladníka v celku (výdajka je zamknutá volajúcim) — založí ju pri prvom kroku."""
+    return _part(c, order, area, ctx.user_id)
+
+
+def help_places(c, wh):
+    return int(setting(c, wh, "pick_help_places") or 0)
+
+
+def open_places(c, order_id):
+    return c.scalar(f"SELECT COUNT(*) FROM {S}.allocation WHERE order_id = %(o)s AND status = 'open' "
+                    "AND qty > picked_qty + short_qty", {"o": order_id})
+
+
+def join_help(c, ctx, order):
+    """V-D5: iný skladník pomôže s rozrobenou výdajkou, ktorá má aspoň pick_help_places otvorených miest.
+    Pôvodný skladník aj pomocník dostanú časť v hlavnom celku; otvorené balíky pôvodného patria jeho časti.
+    Miesta sa nedelia — pomocník ide od konca trasy, pôvodný od začiatku."""
+    n = help_places(c, order.warehouse_id)
+    if not n or open_places(c, order.id) < n:
+        raise DomainError("no_help", f"Výdajku {order.erp_doc_no} robí iný skladník")
+    own = _part(c, order, None, order.picker_id)
+    c.execute(f"UPDATE {S}.parcel SET order_part_id = %(p)s WHERE outbound_order_id = %(o)s "
+              "AND order_part_id IS NULL AND status = 'open'", {"p": own, "o": order.id})
+    return claim(c, ctx, order, None)
 
 
 def touch(c, ctx, order, location_id):
@@ -68,9 +97,13 @@ def touch(c, ctx, order, location_id):
 def parcel_part(c, ctx, order, pick_area):
     """Časť, ku ktorej sa zakladá balík (V-D3). pick_area zo zoznamu na čítačke ('' = hlavný celok);
     bez neho alebo pri nedelenej výdajke žiadna — balík patrí celej výdajke ako doteraz."""
-    if pick_area is None or not is_split(c, order):
+    if pick_area is None:
         return None
-    return claim(c, ctx, order, pick_area.strip() or None)
+    if is_split(c, order):
+        return claim(c, ctx, order, pick_area.strip() or None)
+    if order.picker_id is not None and order.picker_id != ctx.user_id:
+        return join_help(c, ctx, order)
+    return None
 
 
 def check_parcel(c, parcel, location_id):

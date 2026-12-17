@@ -264,6 +264,8 @@ def upgrade_pick17(db):
             body = re.search(r"CONSTRAINT parcel_order_part_id_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.parcel ADD CONSTRAINT parcel_order_part_id_fkey {body}")
             done.append("parcel.order_part_id")
+        if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "pick_help_places"):   # V-D5
+            done.append("setting.pick_help_places")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

@@ -134,3 +134,41 @@ def test_v_d1_to_d4_parts_in_parallel(two):
     w.do("pack_order", ctx=w.boss_ctx, order_id=oid)
     w.do("set_pick_area", ctx=w.boss_ctx, zone_code="B", pick_area="")      # späť: celok zrušený
 
+
+def test_v_d5_help_with_big_order(two):
+    """V-D5: rozrobenú výdajku s aspoň N otvorenými miestami (pick_help_places) vidí iný skladník ako „pomôcť";
+    pomocník ide od konca trasy a má vlastný balík; pôvodný skladník pokračuje vo svojom. 0 = vypnuté."""
+    w = two
+    jano, hj = _login(w, "jano", "RF-01")
+    fero, hf = _login(w, "fero", "RF-02")
+    doc = w.next_doc("PD")
+    oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+               lines=[("1", "X100", 1), ("2", "X100", 1), ("3", "X100", 1), ("4", "X100", 1)])["order_id"]
+    w.do("allocate", order_id=oid)
+    w.do("release", order_id=oid)
+    pj = w.do("open_parcel", order_id=oid, sscc=_sscc(), close_open=False)["parcel_id"]
+    first = jano.get("/v1/work/pick", headers=hj, params={"order_id": oid}).json()["rows"]
+    assert len(first) == 4
+    w.do("pick", task_id=first[0]["task_id"], qty=1, parcel_id=pj)
+    assert _rows(fero, hf, oid) == []                                  # predvolene 15 miest — 3 nestačia
+    w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="pick_help_places", value="3")
+    (h,) = _rows(fero, hf, oid)
+    assert (h["help"], h["mine"], h["pickers"], h["places"]) == (True, False, ["Jano"], 3)
+    assert [r["help"] for r in _rows(jano, hj, oid)] == [False]         # Jano ju má ako svoju
+
+    pf = w.do("open_parcel", ctx=w.fero_ctx, order_id=oid, sscc=_sscc(), close_open=False,
+              pick_area="")["parcel_id"]                               # Janov otvorený balík nevadí
+    fv = fero.get("/v1/work/pick", headers=hf, params={"order_id": oid, "pick_area": ""}).json()
+    assert [r["task_id"] for r in fv["rows"]] == [r["task_id"] for r in first[1:]][::-1]   # od konca trasy
+    assert fv["parcel"]["parcel_id"] == pf
+    w.do("pick", ctx=w.fero_ctx, task_id=fv["rows"][0]["task_id"], qty=1, parcel_id=pf)
+    (mine,) = _rows(fero, hf, oid)
+    assert (mine["help"], mine["mine"], mine["open_parcel"] is not None) == (False, True, True)
+    jv = jano.get("/v1/work/pick", headers=hj, params={"order_id": oid}).json()
+    assert [r["task_id"] for r in jv["rows"]] == [r["task_id"] for r in first[1:3]] and jv["parcel"]["parcel_id"] == pj
+    for r in jv["rows"]:
+        w.do("pick", task_id=r["task_id"], qty=1, parcel_id=pj)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == "picked"
+        assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == w.worker
+    w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="pick_help_places", value="0")
