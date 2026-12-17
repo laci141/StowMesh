@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../app_scope.dart';
 import '../scan.dart';
+import '../sound.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
 import '../theme/stow_theme.dart';
@@ -487,7 +488,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
     if (!mounted || pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     if (row != null) setState(() => _applyLocally(step, row));
-    ok(text);
+    ok(text, _stage == PickStage.done ? Cue.done : Cue.ok); // the last place: the "done" sound (V-Z3)
     var loaded = false;
     await guard(() async => loaded = await _load(quiet: true));
     if (!mounted) return;

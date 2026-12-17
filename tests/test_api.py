@@ -264,6 +264,28 @@ def test_my_language(api):
         c.execute(f"UPDATE {S}.app_user SET lang = 'DE' WHERE login = 'jano'")
 
 
+def test_my_sound_prefs(api):
+    """design/17 V-Z4/Z5: zvuky si človek vyberie v aplikácii, uložia sa na server a idú s ním na iné zariadenie."""
+    jano = api.login(api.rf1, "jano", "123456")
+    put = lambda tok, body: api.client.put("/v1/auth/me/prefs", json=body,  # noqa: E731
+                                           headers={"Authorization": f"Bearer {tok}"})
+    me = lambda tok: api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()  # noqa: E731
+    assert me(jano)["prefs"] == {}                                           # nič nevybral: predvolené z aplikácie
+    sound = {"error": "chyba_krava", "ok": None, "done": "hotovo_2", "attention": None, "vibrate": False}
+    assert put(jano, {"sound": sound}).json() == {"prefs": {"sound": sound}}
+    again = api.login(api.rf2, "jano", "123456")
+    assert me(again)["prefs"] == {"sound": sound}
+    assert "prefs" not in me(again)["user"]
+    for bad in ({"sound": {"ok": "ok_1"}},                                   # chybový zvuk sa vypnúť nedá
+                {"sound": {"error": None}}, {"sound": {"error": "Chyba 1"}},
+                {"sound": {"error": "x", "volume": 3}}, {"theme": "dark"}):
+        r = put(again, bad)
+        assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), bad
+    assert put(api.rf1, {"sound": sound}).json()["error"] == "session_required"
+    assert put(again, {}).json() == {"prefs": {}}
+    assert me(jano)["prefs"] == {}
+
+
 def test_pin_lockout(api):
     set_pin(api.w.db, "vedúci", "432100")
 

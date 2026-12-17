@@ -23,6 +23,7 @@ import 'receive.dart';
 import 'receive_free.dart';
 import 'returns.dart';
 import 'shelf_check.dart';
+import 'sound_settings.dart';
 import 'tag_store.dart';
 import 'users.dart';
 
@@ -304,6 +305,13 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                   ]),
                 ),
               ),
+            ),
+            IconButton(
+              key: const Key('home.sounds'),
+              tooltip: t('sound.title'),
+              icon: const Icon(Icons.volume_up),
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute<void>(builder: (_) => const SoundSettingsScreen())),
             ),
             const LanguageButton(),
             const SizedBox(width: 4),

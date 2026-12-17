@@ -141,6 +141,23 @@ def test_upgrade_count_adds_check_columns_once(dialect):
 
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
+def test_upgrade_prefs_adds_column_once(dialect):
+    """Databáza spred nastavení zvukov: upgrade_prefs doplní app_user.prefs; druhé spustenie nič nemení."""
+    from stowmesh.ddl import upgrade_prefs
+    db = fresh_db(dialect, db="sm_prefs_up")
+    try:
+        install(db)
+        with db.begin() as c:
+            c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN prefs")
+        assert upgrade_prefs(db) == ["app_user.prefs"]
+        assert upgrade_prefs(db) == []
+        with db.connect() as c:
+            assert c.scalar("SELECT COUNT(*) FROM stowmesh.app_user WHERE prefs IS NOT NULL") == 0
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_tag_return_adds_tables_once(dialect):
     """Databáza spred Z82: upgrade_tag_return doplní tabuľky tag_issued a tag_return, druh pohybu tag_return a jeho
     obmedzenie; druhé spustenie nič nemení."""

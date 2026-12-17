@@ -187,6 +187,20 @@ def upgrade_tag_return(db):
     return done
 
 
+def upgrade_prefs(db):
+    """Existujúca databáza: app_user.prefs — vlastné nastavenia aplikácie človeka (zvuky, design/17 V-Z4/Z5).
+    Opakovanie nič nemení. Vráti zoznam zmien."""
+    done = []
+    with db.begin() as c:
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "app_user", "c": "prefs"}):
+            typ = "NVARCHAR(2000) NULL" if db.dialect == MS else "VARCHAR(2000)"
+            c.execute(f"ALTER TABLE stowmesh.app_user ADD prefs {typ}")
+            done.append("app_user.prefs")
+            if db.dialect == PG and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                c.execute("GRANT SELECT (prefs) ON stowmesh.app_user TO stowmesh_read")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

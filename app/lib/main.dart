@@ -11,6 +11,7 @@ import 'screens/connect.dart';
 import 'screens/home.dart';
 import 'screens/login.dart';
 import 'session.dart';
+import 'sound.dart';
 import 'strings.dart';
 import 'theme/stow_theme.dart';
 import 'ui_log.dart';
@@ -38,6 +39,7 @@ Future<void> main() async {
     uiLog.crash(e, s, 'async');
     return false;
   };
+  Sounds.useDevice();
   final session = Session(store);
   final scanner = ScanHub();
   runApp(StowmeshApp(session: session, scanner: scanner));

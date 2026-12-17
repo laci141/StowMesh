@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'sound.dart';
 import 'steps.dart';
 import 'ui_log.dart';
 
@@ -137,6 +138,13 @@ class Session extends ChangeNotifier {
       await store.write('lang', code);
     }
     notifyListeners();
+  }
+
+  /// Saves the person's sound settings on the server (they follow the person to every device, design/17 V-Z5);
+  /// they play at once, also when the server did not answer (the next login loads what the server has).
+  Future<void> setSounds(SoundPrefs prefs) async {
+    Sounds.prefs = prefs;
+    await api!.put('/v1/auth/me/prefs', token: _sessionToken!, body: {'sound': prefs.toJson()});
   }
 
   Future<void> start() async {
@@ -309,6 +317,8 @@ class Session extends ChangeNotifier {
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
     uiLog.sessionId = me['session_id'] as int?;
+    final prefs = me['prefs'];
+    Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
   }
 
@@ -318,6 +328,7 @@ class Session extends ChangeNotifier {
     roles = {};
     commands = {};
     uiLog.sessionId = null;
+    Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own
     await store.write('session_token', null);
   }
 

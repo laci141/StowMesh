@@ -2,7 +2,7 @@ name: stowmesh_scanner
 description: "Stowmesh warehouse scanner app"
 publish_to: 'none'
 
-version: 0.1.0+15
+version: 0.1.0+16
 
 environment:
   sdk: ^3.10.7
@@ -17,6 +17,7 @@ dependencies:
   mobile_scanner: ^7.5.0
   image_picker: ^1.2.3
   path_provider: ^2.1.6
+  audioplayers: ^6.7.1
 
 dev_dependencies:
   flutter_test:
@@ -25,6 +26,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/sounds/      # cues of the app (lib/sound.dart), made by tool/sounds.py from ElevenLabs sound effects
   fonts:
     - family: RobotoMono    # codes (place, item, document); SIL OFL 1.1, assets/fonts/OFL.txt
       fonts:

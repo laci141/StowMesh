@@ -471,7 +471,9 @@ def me(request: Request, who: Principal = Depends(principal)):
            "ui_events": bool(getattr(request.app.state, "ui_events", False))}   # aplikácia zapisuje svoje ovládanie
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
-            u = c.one(f"SELECT login, display_name, lang FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})
+            u = dict(c.one(f"SELECT login, display_name, lang, prefs FROM {S}.app_user WHERE id = %(u)s",
+                           {"u": who.user_id}))
+            out["prefs"] = json.loads(u.pop("prefs") or "{}")   # vlastné nastavenia aplikácie (zvuky, V-Z5)
             # príjem bez dokladu má zmysel iba so systémom, ktorého doklady vznikajú v sklade: inak dlaždica nevisí
             if "receive_free" in out["commands"] and not c.scalar(
                     f"SELECT COUNT(*) FROM {S}.erp_system e WHERE {LOCAL_DOCS}"):
@@ -480,7 +482,7 @@ def me(request: Request, who: Principal = Depends(principal)):
             # pohľad na tú istú výdajku a dlaždice mätú (papierový test 16.12.: „jazda je len iný spôsob vychystávania“)
             if not uses_runs(c):
                 out["commands"] = [x for x in out["commands"] if x not in ("take_next_run", "merge_order")]
-        out["user"] = dict(u)
+        out["user"] = u
     log.info("aplikácia: zariadenie=%s používateľ=%s aplikácia=%r", who.device_id, who.user_id or "-",
              _app_agent(request))
     return out
@@ -498,3 +500,32 @@ def set_my_lang(body: LangRequest, request: Request, who: Principal = Depends(pr
     with request.app.state.db.begin() as c:
         c.execute(f"UPDATE {S}.app_user SET lang = %(l)s WHERE id = %(u)s", {"l": body.lang, "u": who.user_id})
     return {"lang": body.lang}
+
+
+SOUND_ID = r"^[a-z0-9_]{1,40}$"   # meno zvuku z katalógu aplikácie; server katalóg nepozná (zvuky sú v aplikácii)
+
+
+class SoundPrefs(BaseModel):
+    """design/17 V-Z1…V-Z4: chybový zvuk sa vypnúť nedá; ostatné null = vypnuté."""
+    model_config = ConfigDict(extra="forbid")
+    error: str = Field(pattern=SOUND_ID)
+    ok: str | None = Field(default=None, pattern=SOUND_ID)
+    done: str | None = Field(default=None, pattern=SOUND_ID)
+    attention: str | None = Field(default=None, pattern=SOUND_ID)
+    vibrate: bool = True
+
+
+class PrefsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sound: SoundPrefs | None = None
+
+
+@router.put("/me/prefs", summary="Vlastné nastavenia aplikácie prihláseného človeka (zvuky; platia na každom zariadení)")
+def set_my_prefs(body: PrefsRequest, request: Request, who: Principal = Depends(principal)):
+    if who.session_id is None:
+        raise ApiError(403, "session_required", "Nastavenia si uloží iba prihlásený človek")
+    prefs = {"sound": body.sound.model_dump()} if body.sound else {}
+    with request.app.state.db.begin() as c:
+        c.execute(f"UPDATE {S}.app_user SET prefs = %(p)s WHERE id = %(u)s",
+                  {"p": json.dumps(prefs, separators=(",", ":")), "u": who.user_id})
+    return {"prefs": prefs}

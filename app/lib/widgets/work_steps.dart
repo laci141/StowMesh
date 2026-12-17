@@ -5,6 +5,7 @@ import '../api.dart';
 import '../app_scope.dart';
 import '../scan.dart';
 import '../session.dart';
+import '../sound.dart';
 import '../steps.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
@@ -50,7 +51,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     final now = DateTime.now();
     if (now.difference(_buzzed) > const Duration(milliseconds: 600)) {
       _buzzed = now;
-      HapticFeedback.mediumImpact();
+      Sounds.buzz();
     }
     lastBusyInput = what;
     busyInputs.value++;
@@ -95,8 +96,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   }
 
   void fail(Object e) {
-    HapticFeedback.heavyImpact();
-    SystemSound.play(SystemSoundType.alert);
+    Sounds.cue(Cue.error);
     if (mounted) {
       setState(() {
         error = errorText(t, e);
@@ -105,8 +105,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
   }
 
-  void ok([String? text]) {
-    HapticFeedback.lightImpact();
+  /// The step went through (green); [cue] = Cue.done when it was the last one of the document.
+  void ok([String? text, Cue cue = Cue.ok]) {
+    Sounds.cue(cue);
     if (text != null) uiLog.message('ok', text);
     setState(() {
       error = null;
@@ -117,7 +118,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   /// The step went through, but the person should notice something (orange).
   void warn(String text) {
-    HapticFeedback.mediumImpact();
+    Sounds.buzz();
     uiLog.message('warn', text);
     setState(() {
       error = null;
@@ -224,8 +225,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// [yes] / [no] name what each answer does (paper test 16.12.: a bare Yes/No to "is it not there?" says nothing);
   /// [detail] = what follows, smaller under the question. [careful]: see [PadAnswer.careful].
   Future<bool?> askYesNo(String text,
-          {IconData icon = Icons.help, bool careful = false, String? yes, String? no, String? detail}) =>
-      showModalBottomSheet<bool>(
+          {IconData icon = Icons.help, bool careful = false, String? yes, String? no, String? detail}) {
+    Sounds.cue(Cue.attention);
+    return showModalBottomSheet<bool>(
         context: context,
         isDismissible: false,
         enableDrag: false,
@@ -292,6 +294,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
           ));
         },
       );
+  }
 }
 
 /// Quantity with big round − / + buttons; the number can also be typed.
@@ -385,7 +388,7 @@ final tagRe = RegExp(r'^TG[0-9]{10}$');
 
 /// A scan on a screen that takes none (a list, the menu): said at the bottom with a buzz, never lost in silence.
 void sayNotHere(BuildContext context, String text) {
-  HapticFeedback.mediumImpact();
+  Sounds.buzz();
   uiLog.message('warn', text);
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()

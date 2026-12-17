@@ -17,6 +17,8 @@ class FakeServer {
   List<int> apk = utf8.encode('PK new app');
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
+  Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
+  bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
   bool? uiEvents; // the server records the app use (null = an older server without the record)
@@ -575,6 +577,7 @@ class FakeServer {
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
                 'ui_events': ?uiEvents,
+                'prefs': prefs,
               });
       case '/v1/ui-events':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
@@ -584,6 +587,11 @@ class FakeServer {
         if (!isSession) return _json(403, {'error': 'session_required', 'message': 'Iba prihlásený človek'});
         userLang = (jsonDecode(r.body) as Map<String, dynamic>)['lang'] as String?;
         return _json(200, {'lang': userLang});
+      case '/v1/auth/me/prefs':
+        if (!isSession) return _json(403, {'error': 'session_required', 'message': 'Iba prihlásený človek'});
+        if (prefsDown) return _json(503, {'error': 'unavailable', 'message': 'Databáza nedostupná'});
+        prefs = jsonDecode(r.body) as Map<String, dynamic>;
+        return _json(200, {'prefs': prefs});
       case '/v1/auth/login':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
         logins.add(b);

@@ -1,11 +1,11 @@
 ﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
 import '../scan.dart';
 import '../screens/camera_scan.dart';
+import '../sound.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
 import '../ui_log.dart';
@@ -210,8 +210,7 @@ class _PadAnswerState extends State<PadAnswer> {
 
   void _refuse(String what, [String? code]) {
     uiLog.add('msg', {'level': 'busy_input', 'what': what, 'code': code, 'question': true});
-    HapticFeedback.heavyImpact();
-    SystemSound.play(SystemSoundType.alert);
+    Sounds.cue(Cue.error);
     setState(() => _refused = what);
   }
 
@@ -287,8 +286,7 @@ class _RefuseScansState extends State<RefuseScans> {
     _scans ??= App.of(context).scanner.scans.listen((s) {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       uiLog.add('msg', {'level': 'busy_input', 'what': 'scan', 'code': s.code, 'window': 'date'});
-      HapticFeedback.heavyImpact();
-      SystemSound.play(SystemSoundType.alert);
+      Sounds.cue(Cue.error);
       setState(() => _refused = true);
     });
   }

@@ -87,6 +87,7 @@ CREATE TABLE stowmesh.app_user (
     pin_hash NVARCHAR(200) NULL,
     badge NVARCHAR(64) NULL,   -- code of the personal card: scanned at login instead of typing the login (the PIN stays)
     email NVARCHAR(254) NULL,   -- lower case; web console single sign-on matches the pass subject to it (docs/web-sso.md)
+    prefs NVARCHAR(2000) NULL,   -- the person's own app settings as JSON (sounds, design/17 V-Z4/Z5): they follow the person to every device
     is_active BIT NOT NULL DEFAULT 1,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
     CONSTRAINT app_user_login_key UNIQUE (login)
