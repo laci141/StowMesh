@@ -66,6 +66,16 @@ CREATE TABLE stowmesh.issue_reason (
 )
 GO
 
+-- P4.2: dôvod manka navyše k spôsobu (nenašiel som / menej na mieste) — poškodené, zlý tovar …;
+-- číselník vedie vedúci, neaktívny dôvod čítačka neponúkne.
+CREATE TABLE stowmesh.short_reason (
+    code NVARCHAR(20) NOT NULL,
+    name NVARCHAR(200) NOT NULL,
+    is_active BIT NOT NULL DEFAULT 1,
+    CONSTRAINT short_reason_pkey PRIMARY KEY (code)
+)
+GO
+
 CREATE TABLE stowmesh.project (
     id INTEGER NOT NULL IDENTITY(1,1),
     code NVARCHAR(20) NOT NULL,
@@ -916,7 +926,9 @@ CREATE TABLE stowmesh.outbound_line (
     error_text NVARCHAR(1000) NULL,
     cancel_reason NVARCHAR(500) NULL,
     note NVARCHAR(1000) NULL,
+    short_reason NVARCHAR(20) NULL,
     CONSTRAINT outbound_line_pkey PRIMARY KEY (id),
+    CONSTRAINT outbound_line_short_reason_fkey FOREIGN KEY(short_reason) REFERENCES stowmesh.short_reason (code),
     CONSTRAINT outbound_line_order_id_line_no_key UNIQUE (order_id, line_no),
     CONSTRAINT outbound_line_order_id_erp_line_id_key UNIQUE (order_id, erp_line_id),
     CONSTRAINT outbound_line_id_item_id_key UNIQUE (id, item_id),

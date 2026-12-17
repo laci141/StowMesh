@@ -748,6 +748,8 @@ const Map<String, String> hu = {
   'pick.short_detail': 'A sor hiányzónak lesz jelölve, és valaki újraszámolja a helyet. Ha csak kevesebb van, vedd el őket, és add meg a kisebb számot.',
   'pick.short_yes': 'Jelentés: nincs itt',
   'pick.short_no': 'Vissza, keresem tovább',
+  'pick.short_reason_q': 'Miért hiányzik? (nem kötelező)',
+  'pick.short_reason_none': 'Ok nélkül',
   'ask.ok_yes': 'Igen, stimmel',
   'ask.ok_no': 'Nem, másképp van',
   'pick.close_parcel_yes': 'Csomag lezárása',

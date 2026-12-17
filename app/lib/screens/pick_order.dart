@@ -496,7 +496,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final row = _current!;
     if (_zero) {
       // the same as "Not found" (V-M3): nothing is written off, the place gets a recount; the 0 is the answer
-      await _send(WorkStep('pick_short', {'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found'}));
+      final why = await _shortReason();
+      if (why == null || !mounted) return;
+      await _send(WorkStep('pick_short', {
+        'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
+      }));
       return;
     }
     final q = parseQty(_qty.text);
@@ -560,8 +564,69 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final yes = await askYesNo(t('pick.short_q', {'sku': row.sku, 'place': row.placeCode}),
         careful: true, detail: t('pick.short_detail'), yes: t('pick.short_yes'), no: t('pick.short_no'));
     if (yes != true || !mounted) return;
-    final step = WorkStep('pick_short', {'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found'});
+    final why = await _shortReason();
+    if (why == null || !mounted) return;
+    final step = WorkStep('pick_short', {
+      'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
+    });
     await _send(step);
+  }
+
+  List<Map<String, dynamic>>? _shortReasons; // P4.2: the warehouse's list, read once; null = not read yet
+
+  /// P4.2: after a confirmed shortage, an optional reason from the warehouse's list (damaged, wrong goods …).
+  /// '' = without a reason (the first answer, Enter takes it), null = Back: nothing is sent. An empty list asks
+  /// nothing, and a list that cannot be read neither — the reason is extra, the shortage goes as before.
+  Future<String?> _shortReason() async {
+    if (_shortReasons == null) {
+      try {
+        final r = await withSession(context, (s) => s.api!.get('/v1/short-reasons', token: s.token));
+        _shortReasons = ((r['rows'] as List?) ?? const []).cast<Map<String, dynamic>>();
+      } catch (_) {
+        return '';
+      }
+    }
+    if (_shortReasons!.isEmpty || !mounted) return '';
+    Sounds.cue(Cue.attention);
+    final answer = await showModalBottomSheet<Object>(
+        context: context,
+        isDismissible: false,
+        enableDrag: false,
+        isScrollControlled: true,
+        builder: (ctx) => PadAnswer(
+              child: SafeArea(
+                top: false,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const SizedBox(height: 16),
+                  Text(t('pick.short_reason_q'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: Builder(
+                      builder: (inPanel) => ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 4, 20, 20), children: [
+                        FilledButton.icon(
+                          key: const Key('pick.short_reason.none'),
+                          style: StowTheme.answerYes(),
+                          onPressed: () => PadAnswer.yes(inPanel),
+                          icon: const Icon(Icons.check),
+                          label: Text(t('pick.short_reason_none').toUpperCase()),
+                        ),
+                        for (final r in _shortReasons!) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton(
+                            key: Key('pick.short_reason.${r['code']}'),
+                            style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(56), textStyle: const TextStyle(fontSize: 19)),
+                            onPressed: () => Navigator.pop(ctx, r['code'] as String),
+                            child: Text('${r['name']}', textAlign: TextAlign.center),
+                          ),
+                        ],
+                      ]),
+                    ),
+                  ),
+                ]),
+              ),
+            ));
+    return answer == true ? '' : answer is String ? answer : null;
   }
 
   /// "Later" goes round the rest once; when every row left was put off already, it says so instead of another round

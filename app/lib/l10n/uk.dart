@@ -780,6 +780,8 @@ const Map<String, String> uk = {
   'pick.short_detail': 'Рядок буде позначено як відсутній, і хтось перерахує місце. Якщо їх лише менше, візьми їх і введи меншу кількість.',
   'pick.short_yes': 'Повідомити: немає',
   'pick.short_no': 'Назад, шукаю далі',
+  'pick.short_reason_q': 'Чому бракує? (необов’язково)',
+  'pick.short_reason_none': 'Без причини',
   'ask.ok_yes': 'Так, правильно',
   'ask.ok_no': 'Ні, інакше',
   'pick.close_parcel_yes': 'Закрити посилку',

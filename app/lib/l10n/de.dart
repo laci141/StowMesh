@@ -748,6 +748,8 @@ const Map<String, String> de = {
   'pick.short_detail': 'Die Zeile wird als fehlend markiert und jemand zählt den Platz nach. Sind nur weniger da, nimm sie und gib die kleinere Menge ein.',
   'pick.short_yes': 'Melden: nicht da',
   'pick.short_no': 'Zurück, weitersuchen',
+  'pick.short_reason_q': 'Warum fehlt es? (optional)',
+  'pick.short_reason_none': 'Ohne Grund',
   'ask.ok_yes': 'Ja, stimmt',
   'ask.ok_no': 'Nein, anders',
   'pick.close_parcel_yes': 'Paket schließen',

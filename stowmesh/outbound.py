@@ -7,7 +7,7 @@ from decimal import Decimal
 from . import route, runs, shipments, waves
 from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
-                   effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, one,
+                   effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
                    open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update, j)
 from .counting import _new_count_location, ensure_recount
@@ -15,7 +15,7 @@ from .signals import suspicion_at
 from .tasks import line_task, picked, settle, task_allocation, task_state
 
 COMMANDS = ("allocate", "release", "open_parcel", "pick", "move_allocated", "pick_short", "pick_later", "answer_check",
-            "process_replan")
+            "process_replan", "upsert_short_reason")
 
 LIVE_LINE = ("open", "allocated", "short")
 
@@ -809,12 +809,30 @@ def _relocate_for_pick(c, ctx, a, allocs, stocks, swap_rows, q, *, same_parent):
     raise DomainError("insufficient_stock", "Na naskenovanej nálepke nie je toľko kusov")
 
 
-def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found"):
+def upsert_short_reason(c, ctx, *, code, name, is_active=True):
+    """P4.2: dôvod manka do číselníka (založí, premenuje, vypne). Neaktívny čítačka neponúkne ani neprijme."""
+    code, name = normalize_code(code), str(name).strip()
+    if not 1 <= len(code) <= 20 or not name:
+        raise DomainError("bad_reason", "Dôvod manka potrebuje kód (1–20 znakov) a názov")
+    vals = {"c": code, "n": name[:200], "a": bool(is_active)}
+    if c.execute(f"UPDATE {S}.short_reason SET name = %(n)s, is_active = %(a)s WHERE code = %(c)s", vals):
+        return {"code": code, "created": False}
+    insert(c, "short_reason", dict(code=code, name=name[:200], is_active=bool(is_active)), returning=False)
+    return {"code": code, "created": True}
+
+
+def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found", short_reason=None):
     """„Nenašiel som“ (Z22) / skrátenie na mieste úlohy (location_id, bez neho prvé miesto v poradí trasy):
     nič sa neodpisuje, (lokácia, artikel) sa prestane rezervovať, vznikne prepočet; cudzie rezervácie tam sa
-    preplánujú; zvyšok riadka sa skúsi inde v tej istej úlohe, inak nedodaný (Z36)."""
+    preplánujú; zvyšok riadka sa skúsi inde v tej istej úlohe, inak nedodaný (Z36).
+    short_reason (P4.2): voliteľný dôvod z číselníka navyše k spôsobu — zapíše sa k riadku a do signálu miesta."""
     if reason not in ("not_found", "short"):
         raise DomainError("bad_reason", "Dôvod je not_found alebo short")
+    if short_reason is not None:
+        short_reason = normalize_code(short_reason)
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.short_reason WHERE code = %(r)s AND is_active = %(a)s",
+                        {"r": short_reason, "a": True}):
+            raise DomainError("bad_reason", f"Dôvod manka {short_reason} nie je v číselníku")
     task, a0 = task_allocation(c, task_id, location_id=location_id, exact=True)
     order = lock(c, "outbound_order", a0.order_id, "Výdajka")
     if order.status not in ("released", "picking"):
@@ -839,13 +857,15 @@ def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found"):
         raise Retry()                       # zásobu rezervácie medzitým presunuli — kandidáti sú z iného miesta
     shrink_allocation(c, ctx, a, rest, reason)
     change_allocated(c, st.id, -rest)
-    c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s WHERE id = %(id)s",
-              {"q": rest, "id": line.id})
+    c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s"
+              f"{', short_reason = %(r)s' if short_reason else ''} WHERE id = %(id)s",
+              {"q": rest, "id": line.id, "r": short_reason})
     if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
                     "AND reason = 'not_found' AND status = 'open'", {"l": eff, "i": a.item_id}):
         insert(c, "stock_check", dict(warehouse_id=a.warehouse_id, location_id=eff, item_id=a.item_id,
                                       reason="not_found", opened_by=ctx.user_id))
-    signal(c, ctx, a.warehouse_id, eff, a.item_id, "not_found" if reason == "not_found" else "pick_short")
+    signal(c, ctx, a.warehouse_id, eff, a.item_id, "not_found" if reason == "not_found" else "pick_short",
+           note=short_reason)
     cl = ensure_recount(c, ctx, a.warehouse_id, eff, a.item_id)
     replans = []
     for b in c.all(f"SELECT a.id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "

@@ -206,12 +206,12 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 def upgrade_pick17(db):
     """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4).
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
-        for table in ("item_text", "item_image", "item_code"):
+        for table in ("item_text", "item_image", "item_code", "short_reason"):
             if not c.scalar(HAS_TABLE[db.dialect], {"t": table}):
                 c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
                 if table == "item_code":                                        # P3.3: hľadanie podľa kódu
@@ -233,6 +233,11 @@ def upgrade_pick17(db):
             if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": "note"}):
                 c.execute(f"ALTER TABLE stowmesh.{table} ADD note {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}({size})")
                 done.append(f"{table}.note")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbound_line", "c": "short_reason"}):  # P4.2: dôvod manka
+            c.execute(f"ALTER TABLE stowmesh.outbound_line ADD short_reason {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}(20)")
+            body = re.search(r"CONSTRAINT outbound_line_short_reason_fkey ([^\n]*?),?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.outbound_line ADD CONSTRAINT outbound_line_short_reason_fkey {body}")
+            done.append("outbound_line.short_reason")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

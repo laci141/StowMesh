@@ -764,6 +764,8 @@ const Map<String, String> sk = {
   'pick.short_detail': 'Riadok sa označí ako chýbajúci a niekto miesto prepočíta. Ak je ich tu len menej, zober ich a zadaj menší počet.',
   'pick.short_yes': 'Nahlásiť: nie je tu',
   'pick.short_no': 'Späť, hľadám ďalej',
+  'pick.short_reason_q': 'Prečo chýba? (nepovinné)',
+  'pick.short_reason_none': 'Bez dôvodu',
   'ask.ok_yes': 'Áno, sedí to',
   'ask.ok_no': 'Nie, je to inak',
   'pick.close_parcel_yes': 'Uzavrieť balík',

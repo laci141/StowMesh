@@ -764,6 +764,8 @@ const Map<String, String> ro = {
   'pick.short_detail': 'Rândul este marcat ca lipsă și cineva renumără locul. Dacă sunt doar mai puține, ia-le și introdu cantitatea mai mică.',
   'pick.short_yes': 'Raportează: nu e aici',
   'pick.short_no': 'Înapoi, mai caut',
+  'pick.short_reason_q': 'De ce lipsește? (opțional)',
+  'pick.short_reason_none': 'Fără motiv',
   'ask.ok_yes': 'Da, e corect',
   'ask.ok_no': 'Nu, e altfel',
   'pick.close_parcel_yes': 'Închide coletul',

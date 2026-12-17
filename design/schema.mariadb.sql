@@ -66,6 +66,15 @@ CREATE TABLE stowmesh.issue_reason (
     CONSTRAINT issue_reason_pkey PRIMARY KEY (code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- P4.2: dôvod manka navyše k spôsobu (nenašiel som / menej na mieste) — poškodené, zlý tovar …;
+-- číselník vedie vedúci, neaktívny dôvod čítačka neponúkne.
+CREATE TABLE stowmesh.short_reason (
+    code VARCHAR(20) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    CONSTRAINT short_reason_pkey PRIMARY KEY (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 -- Z74: projekt (zákazka), na ktorý sa vydáva tovar; zoznam vedie kancelária alebo ho posiela iný systém
 -- (external_ref = id projektu v ňom). Neaktívny projekt sa na nový výdaj nepoužije.
 CREATE TABLE stowmesh.project (
@@ -951,7 +960,9 @@ CREATE TABLE stowmesh.outbound_line (
     CONSTRAINT outbound_line_qty_short_check CHECK (qty_short >= 0 AND qty_short <= 1000000),
     CONSTRAINT outbound_line_status_check CHECK (status IN ('open', 'allocated', 'short', 'picked', 'error', 'cancelled')),
     note VARCHAR(1000),
+    short_reason VARCHAR(20),
     CONSTRAINT outbound_line_pkey PRIMARY KEY (id),
+    CONSTRAINT outbound_line_short_reason_fkey FOREIGN KEY(short_reason) REFERENCES stowmesh.short_reason (code),
     CONSTRAINT outbound_line_order_id_line_no_key UNIQUE (order_id, line_no),
     CONSTRAINT outbound_line_order_id_erp_line_id_key UNIQUE (order_id, erp_line_id),
     CONSTRAINT outbound_line_id_item_id_key UNIQUE (id, item_id),

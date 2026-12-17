@@ -24,7 +24,9 @@
             <tr class="hover:bg-surface align-top">
                 <td class="px-3 py-2 text-xs text-text-mute">{{ l.line_no }}</td>
                 <td class="px-3 py-2">{% if l.item_id %}<a href="/web/item/{{ l.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ l.sku }}</a> {{ l.item_name }}{% else %}<span class="font-mono text-xs">{{ l.erp_item_code }}</span>{% endif %}
-                    {% if l.error_text %}<div class="text-xs text-danger">{{ l.error_text }}</div>{% endif %}</td>
+                    {% if l.error_text %}<div class="text-xs text-danger">{{ l.error_text }}</div>{% endif %}
+                    {% if l.note %}<div class="text-xs text-text-mute whitespace-pre-line">{{ l.note }}</div>{% endif %}
+                    {% if l.short_reason_name %}<div class="text-xs text-danger">Dôvod manka: {{ l.short_reason_name }}</div>{% endif %}</td>
                 <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ l.qty_ordered|num }} <span class="text-xs text-text-mute">{{ l.uom or '' }}</span></td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_allocated|num }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_picked|num }}</td>

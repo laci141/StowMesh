@@ -748,6 +748,8 @@ const Map<String, String> nl = {
   'pick.short_detail': 'De regel wordt als ontbrekend gemarkeerd en iemand telt de plaats opnieuw. Liggen er alleen minder, neem ze en voer het kleinere aantal in.',
   'pick.short_yes': 'Melden: ligt er niet',
   'pick.short_no': 'Terug, verder zoeken',
+  'pick.short_reason_q': 'Waarom ontbreekt het? (optioneel)',
+  'pick.short_reason_none': 'Zonder reden',
   'ask.ok_yes': 'Ja, klopt',
   'ask.ok_no': 'Nee, anders',
   'pick.close_parcel_yes': 'Pakket sluiten',

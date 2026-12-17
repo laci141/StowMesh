@@ -446,4 +446,84 @@ void main() {
     expect(find.byKey(const Key('pick.line_note')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  /// The warehouse keeps a list of reasons of a shortage (P4.2); the panel offers them after a confirmed one.
+  FakeServer withReasons() => twoRows()
+    ..askAfterPick = null
+    ..shortReasons = [
+      {'code': 'DAMAGED', 'name': 'Poškodené'},
+      {'code': 'WRONG', 'name': 'Zlý tovar na mieste'},
+    ];
+
+  Future<void> notFound(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('pick.short')));
+    await tester.pumpAndSettle();
+    await answer(tester, 'yes');
+  }
+
+  testWidgets('P4.2 "Not found", then a reason from the list: it goes with the shortage; the list is read once',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, withReasons(), zebra: true);
+    await toQty(tester, hub);
+    await notFound(tester);
+    expect(find.text('Prečo chýba? (nepovinné)'), findsOneWidget);
+    expect(find.text('Poškodené'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pick.short_reason.DAMAGED')));
+    await tester.pumpAndSettle();
+    expect(server.sent('pick_short'), [
+      allOf(containsPair('reason', 'not_found'), containsPair('short_reason', 'DAMAGED')),
+    ]);
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');
+
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000099');
+    await notFound(tester);
+    await key(tester, LogicalKeyboardKey.enter); // Enter = without a reason
+    expect(server.sent('pick_short').last.containsKey('short_reason'), isFalse);
+    expect(server.shortReasonReads, 1);
+  });
+
+  testWidgets('P4.2 Back in the reason panel sends nothing; "0" (nothing here) asks the reason too', (tester) async {
+    final (server, hub, _, _) = await openPick(tester, withReasons(), zebra: true);
+    await toQty(tester, hub);
+    await notFound(tester);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(server.sent('pick_short'), isEmpty);
+    expect(prompt(tester), contains('Skontroluj počet'), reason: 'back in the count step, nothing written');
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.byIcon(Icons.remove));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const Key('pick.nothing_here')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick.short_reason.WRONG')));
+    await tester.pumpAndSettle();
+    expect(server.sent('pick_short'), [containsPair('short_reason', 'WRONG')]);
+  });
+
+  testWidgets('P4.2 an empty list asks nothing: the shortage goes as before',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true);
+    await toQty(tester, hub);
+    await notFound(tester);
+    expect(find.byKey(const Key('pick.short_reason.none')), findsNothing);
+    expect(server.sent('pick_short'), [isNot(contains('short_reason'))]);
+  });
+
+  testWidgets('P4.2 Zebra with the largest font and a long list: the panel scrolls, "Without a reason" is on screen',
+      (tester) async {
+    final server = withReasons()
+      ..shortReasons = [for (var i = 1; i <= 9; i++) {'code': 'R$i', 'name': 'Dôvod číslo $i s dlhším názvom'}];
+    final (_, hub, _, _) = await openPick(tester, server, zebra: true, fontScale: 1.3);
+    await toQty(tester, hub);
+    await notFound(tester);
+    expect(tester.takeException(), isNull);
+    final none = tester.getRect(find.byKey(const Key('pick.short_reason.none')));
+    expect(none.bottom, lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio));
+    await tester.scrollUntilVisible(find.byKey(const Key('pick.short_reason.R9')), 200,
+        scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+    await tester.tap(find.byKey(const Key('pick.short_reason.R9')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

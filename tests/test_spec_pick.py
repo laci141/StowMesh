@@ -383,6 +383,51 @@ def test_v_p1_v_p2_pack_qty_critical(stocked):
     assert all((x["pack_qty"], x["critical"]) == (None, False) for x in rows)
 
 
+def test_p4_2_short_reason_codebook(stocked):
+    """P4.2: spôsob manka (nenašiel som / menej na mieste) je povinný; skladník k nemu voliteľne pridá dôvod
+    z číselníka, ktorý vedie vedúci. Dôvod je pri riadku výdajky (čítačka, web) a v signáli miesta; neaktívny ani
+    neznámy dôvod sa nepoužije; skladník číselník nemení."""
+    w = stocked
+    client, h = _picker(w)
+    assert w.do("upsert_short_reason", ctx=w.boss_ctx, code="damaged", name=" Poškodené ") == \
+        {"code": "DAMAGED", "created": True}
+    assert w.do("upsert_short_reason", ctx=w.boss_ctx, code="OLD", name="Starý", is_active=False)["created"]
+    rows = client.get("/v1/short-reasons", headers=h).json()["rows"]
+    assert {r["code"]: r["name"] for r in rows} == {"DAMAGED": "Poškodené"}            # neaktívny sa neponúkne
+    assert w.do("upsert_short_reason", ctx=w.boss_ctx, code="DAMAGED", name="Poškodený tovar") == \
+        {"code": "DAMAGED", "created": False}
+    for bad in ({"code": "", "name": "x"}, {"code": "X", "name": "  "}, {"code": "Y" * 21, "name": "x"}):
+        with pytest.raises(DomainError) as e:
+            w.do("upsert_short_reason", ctx=w.boss_ctx, **bad)
+        assert e.value.code == "bad_reason", bad
+    r = client.post("/v1/commands/upsert_short_reason", headers=h,
+                    json={"step_id": str(uuid.uuid4()), "code": "LAZY", "name": "Nechcelo sa mi"})
+    assert r.status_code == 403, r.text
+
+    w.received_stock("Y200", 3, to=w.a2)
+    oid = _order(w, lines=[("1", "Y200", 2)])
+    task = w.task(_alloc(w, oid))
+    for bad in ("OLD", "NOPE"):
+        with pytest.raises(DomainError) as e:
+            w.do("pick_short", task_id=task, reason="not_found", short_reason=bad)
+        assert e.value.code == "bad_reason", bad
+    r = client.post("/v1/commands/pick_short", headers=h, json={
+        "step_id": str(uuid.uuid4()), "task_id": task, "location_id": w.a2, "reason": "not_found",
+        "short_reason": "damaged"})
+    assert r.status_code == 200, r.text
+    (ln,) = client.get(f"/v1/outbound-orders/{oid}", headers=h).json()["lines"]
+    assert (ln["short_reason"], ln["short_reason_name"]) == ("DAMAGED", "Poškodený tovar")
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT note FROM {S}.stock_signal WHERE location_id = %(l)s AND item_id = %(i)s "
+                        "AND kind = 'not_found' ORDER BY id DESC", {"l": w.a2, "i": w.y}) == "DAMAGED"
+    # bez dôvodu ako doteraz — dôvod je navyše, nie povinný (A-02 je na prepočítanie, tovar leží aj na A-03)
+    w.received_stock("Y200", 1, to=w.a3)
+    oid2 = _order(w, lines=[("1", "Y200", 1)])
+    w.do("pick_short", task_id=w.task(_alloc(w, oid2)), reason="not_found")
+    (ln,) = client.get(f"/v1/outbound-orders/{oid2}", headers=h).json()["lines"]
+    assert (ln["short_reason"], ln["short_reason_name"]) == (None, None)
+
+
 def test_upgrade_pick17(stocked):
     """Existujúca databáza dostane prechod parcel cancelled → open príkazom upgrade-pick17; opakovanie nič nemení."""
     w = stocked
@@ -400,8 +445,11 @@ def test_upgrade_pick17(stocked):
         c.execute(f"ALTER TABLE {S}.item DROP COLUMN critical")
         c.execute(f"ALTER TABLE {S}.outbound_line DROP COLUMN note")
         c.execute(f"DROP TABLE {S}.item_code")
-    assert upgrade_pick17(w.db) == ["item_image", "item_code", "item.pack_qty, item.critical", "outbound_line.note",
-                                    "parcel: cancelled -> open"]
+        c.execute(f"ALTER TABLE {S}.outbound_line DROP CONSTRAINT outbound_line_short_reason_fkey")
+        c.execute(f"ALTER TABLE {S}.outbound_line DROP COLUMN short_reason")
+        c.execute(f"DROP TABLE {S}.short_reason")
+    assert upgrade_pick17(w.db) == ["item_image", "item_code", "short_reason", "item.pack_qty, item.critical",
+                                    "outbound_line.note", "outbound_line.short_reason", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

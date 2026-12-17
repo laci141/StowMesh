@@ -43,7 +43,7 @@ NAV = [   # (sekcia, [(cesta, text, ikona)])
                ("/web/tag-returns", "Naskladnené späť", "rotate-ccw")]),
     ("Vychystávanie", [("/web/orders", "Výdajky", "inbox"), ("/web/waves", "Vlny", "truck")]),
     ("Kmeň", [("/web/items", "Artikle", "package"), ("/web/locations", "Lokácie", "map-pin"),
-              ("/web/labels", "Štítky", "tag")]),
+              ("/web/labels", "Štítky", "tag"), ("/web/short-reasons", "Dôvody manka", "alert-triangle")]),
 ]
 
 

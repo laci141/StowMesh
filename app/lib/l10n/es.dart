@@ -748,6 +748,8 @@ const Map<String, String> es = {
   'pick.short_detail': 'La línea se marca como faltante y alguien recontará la ubicación. Si solo hay menos, tómalas e introduce la cantidad menor.',
   'pick.short_yes': 'Avisar: no está',
   'pick.short_no': 'Volver, sigo buscando',
+  'pick.short_reason_q': '¿Por qué falta? (opcional)',
+  'pick.short_reason_none': 'Sin motivo',
   'ask.ok_yes': 'Sí, es correcto',
   'ask.ok_no': 'No, es distinto',
   'pick.close_parcel_yes': 'Cerrar el paquete',

@@ -180,8 +180,9 @@ SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END 
         return None, []
     lines = c.all(f"""
 SELECT l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom, l.qty_ordered, l.qty_allocated,
-       l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason
+       l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason, l.note, r.name AS short_reason_name
   FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
+  LEFT JOIN {S}.short_reason r ON r.code = l.short_reason
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", {"o": order_id})
     return head, lines
 

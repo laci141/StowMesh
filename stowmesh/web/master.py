@@ -366,6 +366,42 @@ async def locations_new_submit(request: Request):
     return await run_in_threadpool(_locations_submit, request, me, form)
 
 
+# ------------------------------------------------------------------ dôvody manka (P4.2)
+
+def _short_reasons_page(request, me, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT code, name, is_active FROM {S}.short_reason ORDER BY is_active DESC, name")
+    return render(request, "short_reasons.html", status, me=me, rows=rows, errors=errors or [], form=form or {},
+                  step=str(uuid.uuid4()), can_edit=can(me, "upsert_short_reason"),
+                  saved=request.query_params.get("done") == "saved")
+
+
+@router.get("/short-reasons")
+def short_reasons_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _short_reasons_page(request, me)
+
+
+def _short_reason_save(request, me, form):
+    _, err = do(request, me, "upsert_short_reason", form.get("step"), code=form.get("code") or "",
+                name=form.get("name") or "", is_active=form.get("is_active") == "1")
+    if err is None:
+        return RedirectResponse("/web/short-reasons?done=saved", status_code=303)
+    return _short_reasons_page(request, me, 400, [err], form)
+
+
+@router.post("/short-reasons")
+async def short_reasons_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_short_reasons_page, request, me, 400, [EXPIRED], form)
+    return await run_in_threadpool(_short_reason_save, request, me, form)
+
+
 # ------------------------------------------------------------------ štítky
 
 def _labels_form(request, me, status=200, errors=None, form=None):

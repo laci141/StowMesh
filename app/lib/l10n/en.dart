@@ -749,6 +749,8 @@ const Map<String, String> en = {
   'pick.short_detail': 'The line is marked as missing and someone recounts the place. If there are just fewer pieces, take them and enter the smaller number instead.',
   'pick.short_yes': 'Report: not here',
   'pick.short_no': 'Back, keep looking',
+  'pick.short_reason_q': 'Why is it missing? (optional)',
+  'pick.short_reason_none': 'Without a reason',
   'ask.ok_yes': 'Yes, that\'s right',
   'ask.ok_no': 'No, it differs',
   'pick.close_parcel_yes': 'Close the parcel',

@@ -104,6 +104,13 @@ def return_reasons(request: Request, who: Principal = Depends(user)):
     return {"rows": [row_out(r) for r in rows]}
 
 
+@router.get("/short-reasons", summary="Dôvody manka, ktoré čítačka ponúkne pri „Nenašiel som“ (P4.2)")
+def short_reasons(request: Request, who: Principal = Depends(user)):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT code, name FROM {S}.short_reason WHERE is_active = %(a)s ORDER BY name", {"a": True})
+    return {"rows": [row_out(r) for r in rows]}
+
+
 # ------------------------------------------------------------------ výdajky
 
 OUTBOUND = """o.id AS order_id, o.warehouse_id, o.erp_system_id, o.erp_doc_id, o.erp_doc_no, o.erp_version, o.kind,
@@ -140,8 +147,9 @@ def outbound_order(order_id: int, request: Request, who: Principal = Depends(use
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name,
        i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason,
-       l.note
+       l.note, l.short_reason, r.name AS short_reason_name
   FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
+  LEFT JOIN {S}.short_reason r ON r.code = l.short_reason
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", p)
         allocs = c.all(f"""
 SELECT a.id AS allocation_id, a.outbound_line_id AS line_id, a.stock_id, a.item_id, s.location_id,

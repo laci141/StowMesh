@@ -748,6 +748,8 @@ const Map<String, String> pt = {
   'pick.short_detail': 'A linha é marcada como em falta e alguém reconta o local. Se houver apenas menos, leve-os e introduza a quantidade menor.',
   'pick.short_yes': 'Reportar: não está',
   'pick.short_no': 'Voltar, continuo a procurar',
+  'pick.short_reason_q': 'Porque falta? (opcional)',
+  'pick.short_reason_none': 'Sem motivo',
   'ask.ok_yes': 'Sim, está certo',
   'ask.ok_no': 'Não, é diferente',
   'pick.close_parcel_yes': 'Fechar o volume',

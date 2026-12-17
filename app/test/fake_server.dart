@@ -140,6 +140,8 @@ class FakeServer {
   final orderLines = <int, Map<String, Object?>>{};
   final shortTasks = <int>{};
   final orderNotes = <int, String>{}; // order id -> the ERP's note (P1.2); a line's note is 'line_note' of its row
+  var shortReasons = <Map<String, Object?>>[]; // P4.2: the warehouse's reasons of a shortage; empty = not asked
+  var shortReasonReads = 0;
 
   Map<String, Object?> _orderJson(int id) {
     final lines = [for (final x in orderLines.values) if (x['order_id'] == id) x];
@@ -812,6 +814,9 @@ class FakeServer {
         if (id != null) return _json(200, {'rows': [_itemRow(id, code == 'BRZ-100' ? 'sku' : 'barcode')]});
         final other = otherCodes[code.toUpperCase().replaceAll(RegExp(r'[\s\-./]'), '')];
         return _json(200, {'rows': [if (other != null) for (final i in other.$2) _itemRow(i, other.$1)]});
+      case '/v1/short-reasons':
+        shortReasonReads++;
+        return _json(200, {'rows': shortReasons});
       case '/v1/movements':
         final q = r.url.queryParameters;
         if (q['item_id'] == null && q['location_id'] == null) {

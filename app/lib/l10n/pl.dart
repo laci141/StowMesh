@@ -780,6 +780,8 @@ const Map<String, String> pl = {
   'pick.short_detail': 'Wiersz zostanie oznaczony jako brakujący, a ktoś przeliczy miejsce. Jeśli jest ich tylko mniej, weź je i wpisz mniejszą ilość.',
   'pick.short_yes': 'Zgłoś: nie ma',
   'pick.short_no': 'Wróć, szukam dalej',
+  'pick.short_reason_q': 'Dlaczego brakuje? (opcjonalnie)',
+  'pick.short_reason_none': 'Bez powodu',
   'ask.ok_yes': 'Tak, zgadza się',
   'ask.ok_no': 'Nie, jest inaczej',
   'pick.close_parcel_yes': 'Zamknij paczkę',

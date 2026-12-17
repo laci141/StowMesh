@@ -57,6 +57,7 @@ ROLES = {
     "receive_return": ("receiver", "supervisor"),
     "cancel_return": ("receiver", "supervisor"),
     "upsert_issue_reason": ("office", "supervisor"),
+    "upsert_short_reason": ("office", "supervisor"),
     "upsert_project": ("integration", "office", "supervisor"),
     "issue_stock": ("office", "supervisor"),
     "upsert_hold_code": ("office", "supervisor"),
@@ -209,6 +210,7 @@ PARAMS = {
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,
     "pack_qty": QTY, "critical": bool,                        # V-P1/V-P2
+    "short_reason": str,                                      # P4.2: dôvod manka z číselníka
     "other_codes": Annotated[dict[str, list[str]], Field(max_length=50)],     # P3.3: {druh: [kódy]}
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),

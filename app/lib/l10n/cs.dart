@@ -764,6 +764,8 @@ const Map<String, String> cs = {
   'pick.short_detail': 'Řádek se označí jako chybějící a někdo místo přepočítá. Pokud je jich tu jen méně, vezmi je a zadej menší počet.',
   'pick.short_yes': 'Nahlásit: není tu',
   'pick.short_no': 'Zpět, hledám dál',
+  'pick.short_reason_q': 'Proč chybí? (nepovinné)',
+  'pick.short_reason_none': 'Bez důvodu',
   'ask.ok_yes': 'Ano, sedí to',
   'ask.ok_no': 'Ne, je to jinak',
   'pick.close_parcel_yes': 'Uzavřít balík',
