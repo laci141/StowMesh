@@ -1,19 +1,19 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Vrátené nálepky · {{ app_name }}{% endblock %}
-{% block crumb %}Vrátené nálepky{% endblock %}
+{% block title %}Naskladnené späť · {{ app_name }}{% endblock %}
+{% block crumb %}Naskladnené späť{% endblock %}
 {% block content %}
-{{ ui.header('Vrátené nálepky', 'Tovar s nálepkou, ktorá bola vydaná, sa našiel na polici a skladník ho naskladnil späť. Vrátenie sa dá zrušiť, kým je na nálepke celé vrátené množstvo.') }}
+{{ ui.header('Naskladnené späť', 'Tovar s nálepkou, ktorá bola vydaná, sa našiel na polici a skladník ho naskladnil späť. Naskladnenie späť sa dá zrušiť, kým je na nálepke celé naskladnené množstvo.') }}
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
 {% if not rows %}
-    {{ ui.empty('Zatiaľ sa nevrátila žiadna nálepka.') }}
+    {{ ui.empty('Zatiaľ sa nič nenaskladnilo späť.') }}
 {% else %}
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Vrátené') }}{{ ui.th('Nálepka') }}{{ ui.th('Artikel') }}{{ ui.th('Množstvo', True) }}{{ ui.th('Miesto') }}{{ ui.th('Kto') }}{{ ui.th('Pôvodný výdaj') }}{{ ui.th('') }}</tr>
+            <tr>{{ ui.th('Naskladnené') }}{{ ui.th('Nálepka') }}{{ ui.th('Artikel') }}{{ ui.th('Množstvo', True) }}{{ ui.th('Miesto') }}{{ ui.th('Kto') }}{{ ui.th('Pôvodný výdaj') }}{{ ui.th('') }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in rows %}
@@ -29,9 +29,9 @@
                     {% if r.cancelled_at %}
                         <span class="text-xs">Zrušené {{ r.cancelled_at|when(tz) }} · {{ r.cancelled_name }}</span>
                     {% elif can_cancel and (r.on_tag or 0) >= r.qty %}
-                        <form method="post" onsubmit="return confirm('Zrušiť vrátenie nálepky {{ r.tag_code }}? Tovar zmizne zo skladu a nálepka bude znova vydaná.')">
+                        <form method="post" onsubmit="return confirm('Zrušiť naskladnenie späť pre nálepku {{ r.tag_code }}? Tovar zmizne zo skladu a nálepka bude znova vydaná.')">
                             {{ ui.step_fields(csrf, steps[r.id]) }}<input type="hidden" name="tag_return_id" value="{{ r.id }}">
-                            <button class="btn btn-secondary text-xs">Zrušiť vrátenie</button>
+                            <button class="btn btn-secondary text-xs">Zrušiť naskladnenie späť</button>
                         </form>
                     {% endif %}
                 </td>

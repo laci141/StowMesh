@@ -176,15 +176,15 @@ def tag_return(c, ctx, *, tag_code, to_location_id, qty):
 def cancel_tag_return(c, ctx, *, tag_return_id):
     """Zruší vrátenie: celé vrátené množstvo musí byť na nálepke voľné (nič vychystané, presunuté ani rezervované)."""
     require_role(c, ctx, "office", "supervisor")
-    r = lock(c, "tag_return", tag_return_id, "Vrátenie nálepky")
+    r = lock(c, "tag_return", tag_return_id, "Naskladnenie späť")
     if r.cancelled_at is not None:
-        raise DomainError("already_cancelled", "Vrátenie je už zrušené")
+        raise DomainError("already_cancelled", "Naskladnenie späť je už zrušené")
     sid = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(t)s AND lot_id = %(l)s AND hold_code IS NULL",
                    {"t": r.tag_id, "l": r.lot_id})
     st = lock_stock(c, [sid])[sid] if sid else None
     if st is None or st.qty < r.qty or st.qty - st.allocated_qty < r.qty:
-        raise DomainError("stock_changed", "Vrátený tovar sa medzitým použil (vychystal, presunul alebo rezervoval) "
-                                           "— vrátenie sa už nedá zrušiť")
+        raise DomainError("stock_changed", "Tovar naskladnený späť sa medzitým použil (vychystal, presunul alebo rezervoval) "
+                                           "— naskladnenie späť sa už nedá zrušiť")
     take_stock(c, st.id, r.qty)
     move(c, ctx, "tag_return", r.warehouse_id, r.item_id, r.lot_id, r.qty, from_location_id=r.tag_id,
          stock_from_id=st.id, reason_code="cancel")

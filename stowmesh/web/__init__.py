@@ -40,7 +40,7 @@ NAV = [   # (sekcia, [(cesta, text, ikona)])
     ("Prehľad", [("/web/", "Domov", "home"), ("/web/search", "Hľadať", "search")]),
     ("Sklad", [("/web/stock", "Stav skladu", "bar-chart"), ("/web/to-order", "Treba doobjednať", "alert-triangle"),
                ("/web/movements", "Pohyby", "clock"), ("/web/issues", "Výdaje", "file-text"),
-               ("/web/tag-returns", "Vrátené nálepky", "rotate-ccw")]),
+               ("/web/tag-returns", "Naskladnené späť", "rotate-ccw")]),
     ("Vychystávanie", [("/web/orders", "Výdajky", "inbox"), ("/web/waves", "Vlny", "truck")]),
     ("Kmeň", [("/web/items", "Artikle", "package"), ("/web/locations", "Lokácie", "map-pin"),
               ("/web/labels", "Štítky", "tag")]),

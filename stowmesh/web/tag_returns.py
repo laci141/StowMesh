@@ -11,7 +11,7 @@ from .orders import EXPIRED, back, can, do, posted
 from .reports import warehouses, zone_of
 
 LIST_MAX = 500
-DONE = {"cancelled": "Vrátenie je zrušené, nálepka je znova vydaná."}
+DONE = {"cancelled": "Naskladnenie späť je zrušené, nálepka je znova vydaná."}
 
 
 def _page(request, me, status=200, error=None):

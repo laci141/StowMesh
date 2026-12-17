@@ -38,7 +38,7 @@ KINDS = {
     "tag": "Nálepka", "pick": "Vychystanie", "unpick": "Vrátenie z vychystania", "ship": "Expedícia",
     "count": "Inventúra", "hold": "Blokovanie", "release": "Uvoľnenie", "return": "Vrátenie",
     "opening": "Počiatočný stav", "issue": "Výdaj", "lend": "Výpožička", "lend_return": "Vrátenie výpožičky",
-    "tag_return": "Vrátenie vydanej nálepky", "tag_move": "Presun",
+    "tag_return": "Naskladnenie späť", "tag_move": "Presun",
 }
 GROUP_LABELS = {"project": "Projekt", "category": "Kategória", "reason": "Dôvod", "item": "Artikel"}
 
