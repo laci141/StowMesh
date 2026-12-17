@@ -138,11 +138,12 @@ class FakeServer {
   /// detail GET /v1/outbound-orders/{id} (design/17 V-O1…V-O3).
   final orderLines = <int, Map<String, Object?>>{};
   final shortTasks = <int>{};
+  final orderNotes = <int, String>{}; // order id -> the ERP's note (P1.2); a line's note is 'line_note' of its row
 
   Map<String, Object?> _orderJson(int id) {
     final lines = [for (final x in orderLines.values) if (x['order_id'] == id) x];
     return {
-      'order_id': id, 'erp_doc_no': lines.firstOrNull?['erp_doc_no'], 'status': 'picking',
+      'order_id': id, 'erp_doc_no': lines.firstOrNull?['erp_doc_no'], 'status': 'picking', 'note': orderNotes[id],
       'lines': [
         for (final x in lines)
           () {
@@ -698,6 +699,7 @@ class FakeServer {
           // like the server: places of the whole document when asked for one document
           if (r.url.queryParameters.containsKey('order_id')) ...{
             'places': {'done': placesDone, 'total': placesDone + pickRows.length},
+            'note': orderNotes[int.tryParse(r.url.queryParameters['order_id']!)],
             // like the server: the newest open parcel of the document goes on after a return to it
             'parcel': [
               for (final p in parcels.values)

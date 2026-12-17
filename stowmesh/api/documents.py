@@ -135,11 +135,12 @@ def outbound_orders(request: Request, who: Principal = Depends(user),
 def outbound_order(order_id: int, request: Request, who: Principal = Depends(user)):
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
-        head = c.one(f"SELECT {OUTBOUND}, o.ship_to, o.attrs {OUTBOUND_FROM} WHERE o.id = %(o)s", p)
+        head = c.one(f"SELECT {OUTBOUND}, o.ship_to, o.attrs, o.note {OUTBOUND_FROM} WHERE o.id = %(o)s", p)
         _visible(who, head, "Výdajka", order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name,
-       i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason
+       i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason,
+       l.note
   FROM {S}.outbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", p)
         allocs = c.all(f"""

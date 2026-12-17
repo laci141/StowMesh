@@ -733,6 +733,8 @@ const Map<String, String> sk = {
   'pick.not_here': 'Na {place} {sku} podľa evidencie nie je. Naskenuj {target}.',
   'pick.not_here_kept': 'Na {place} {sku} podľa evidencie nie je — ostáva miesto {target}, ktoré si naskenoval predtým.',
   'pick.back_to': 'Späť na {place}',
+  'pick.note_title': 'Poznámka k výdajke',
+  'pick.note_ok': 'Rozumiem',
   'pick.critical_q': 'Vyskladnil si {qty} {uom} po kusoch, NIE {qty} balení?',
   'pick.critical_yes': 'Áno, {qty} {uom}',
   'pick.critical_fix': 'Opraviť',

@@ -49,11 +49,12 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
        t.pick_run_id AS run_id, t.stop_seq, t.slot_no,
        a.order_id, o.erp_doc_no, o.status AS order_status, o.priority, o.due_at,
        o.picker_id, a.outbound_line_id AS line_id, a.item_id, i.sku, i.name AS item_name, i.uom,
-       i.pack_qty, i.critical, s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
+       i.pack_qty, i.critical, ln.note AS line_note, s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
        COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick
   FROM {S}.allocation a
   JOIN {S}.task t ON t.id = a.task_id
   JOIN {S}.outbound_order o ON o.id = a.order_id
+  JOIN {S}.outbound_line ln ON ln.id = a.outbound_line_id
   JOIN {S}.item i ON i.id = a.item_id
   JOIN {S}.stock s ON s.id = a.stock_id
   JOIN {S}.location l ON l.id = s.location_id
@@ -79,6 +80,7 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
             parcel = c.one(f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
                            f"AND status = 'open' ORDER BY id DESC {LIMIT[c.dialect]}", {"o": order_id, "limit": 1})
             out["parcel"] = None if parcel is None else {"parcel_id": parcel.id, "sscc": parcel.sscc}
+            out["note"] = _notes(c, [order_id]).get(order_id)          # P1.2: ukáže sa pri otvorení výdajky
             # miesta celej výdajky (jazdy): počítadlo nezačne od nuly po návrate na doklad
             run = "AND t.pick_run_id = %(r)s" if run_id is not None else ""
             n = c.one(f"""
@@ -105,6 +107,18 @@ def _customers(c, order_ids):
     return out
 
 
+def _notes(c, order_ids):
+    """Poznámky výdajok z ERP (P1.2): {order_id: text} iba pre výdajky, ktoré poznámku majú."""
+    out = {}
+    ids = sorted(order_ids)
+    for k in range(0, len(ids), 500):
+        p = {}
+        for r in c.all(f"SELECT id, note FROM {S}.outbound_order WHERE note IS NOT NULL "
+                       f"AND id IN ({in_list('o', ids[k:k + 500], p)})", p):
+            out[r.id] = r.note
+    return out
+
+
 @router.get("/pick/orders", summary="Čo vychystať po výdajkách: jedna výdajka = jeden riadok (miesta až v nej)")
 def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
                 limit: int = Query(200, ge=1, le=MAX)):
@@ -113,12 +127,14 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     with request.app.state.db.connect() as c:
         _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000)
         customers = _customers(c, {r.order_id for r in rows})
+        notes = _notes(c, {r.order_id for r in rows})
     orders = {}
     for r in rows:
         o = orders.get(r.order_id)
         if o is None:
             o = orders[r.order_id] = {
                 "order_id": r.order_id, "erp_doc_no": r.erp_doc_no, "customer": customers.get(r.order_id),
+                "note": notes.get(r.order_id),
                 "priority": r.priority, "urgent": r.priority > NORMAL_PRIORITY, "due_at": out(r.due_at),
                 "mine": r.picker_id == who.user_id, "first_place": r.place_code, "places": 0, "later": 0,
                 "units": {}}

@@ -371,4 +371,74 @@ void main() {
     expect(find.byKey(const Key('item.name.en')), findsNothing);
     expect(find.text('FIL-200'), findsOneWidget);
   });
+
+  const note = 'Zákazník: zvolen denná.\nVolať pred príchodom, brána sa otvára iba ráno.';
+
+  testWidgets('P1.2 the order note shows when the order opens; a scan does not go past it; it is in the overview',
+      (tester) async {
+    final server = twoRows()..askAfterPick = null;
+    server.orderNotes[3] = note;
+    final (_, hub, _, _) = await openPick(tester, server);
+    expect(find.text('Poznámka k výdajke'), findsOneWidget);
+    expect(find.byKey(const Key('pick.note')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('pick.note'))).data, note);
+    await scan(tester, hub, label); // the panel is on top: the label waits
+    expect(server.sent('open_parcel'), isEmpty);
+    await tester.tap(find.byKey(const Key('pick.note_ok')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pick.note')), findsNothing);
+    await firstRowPicked(tester, hub);
+    expect(find.byKey(const Key('pick.note')), findsNothing, reason: 'shown once, not after every step');
+
+    await tester.tap(find.byKey(const Key('work.doc')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('ov.note'))).data, note);
+  });
+
+  testWidgets('P1.2 Enter takes the note panel, then the label goes on', (tester) async {
+    final server = twoRows()..askAfterPick = null;
+    server.orderNotes[3] = note;
+    final (_, hub, _, _) = await openPick(tester, server);
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pick.note')), findsNothing);
+    await scan(tester, hub, label);
+    expect(prompt(tester), 'Naskenuj miesto A-01-02');
+  });
+
+  testWidgets('P1.2 an order without a note opens straight to the label', (tester) async {
+    await openPick(tester, twoRows()..askAfterPick = null);
+    expect(find.byKey(const Key('pick.note')), findsNothing);
+  });
+
+  testWidgets('P1.4 the line note is under the item of its line only', (tester) async {
+    final server = twoRows()..askAfterPick = null;
+    server.pickRows[1]['line_note'] = 'iba originál balenie';
+    final (_, hub, _, _) = await openPick(tester, server);
+    await scan(tester, hub, label);
+    expect(find.byKey(const Key('pick.line_note')), findsNothing, reason: 'the brake pads have no note');
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');
+    expect(find.text('iba originál balenie'), findsOneWidget);
+    await scan(tester, hub, 'B-05-01');
+    expect(find.text('iba originál balenie'), findsOneWidget, reason: 'also when the item is to be scanned');
+  });
+
+  testWidgets('P1.2 P1.4 Zebra with the largest font: a long note scrolls and its button stays on screen',
+      (tester) async {
+    final server = twoRows()..askAfterPick = null;
+    server.orderNotes[3] = List.filled(60, note).join(' ');
+    server.pickRows[0]['line_note'] = 'Zabaliť zvlášť do bubliny, zákazník reklamoval poškodenie pri minulej dodávke';
+    final (_, hub, _, _) = await openPick(tester, server, zebra: true, fontScale: 1.3);
+    expect(tester.takeException(), isNull);
+    final ok = tester.getRect(find.byKey(const Key('pick.note_ok')));
+    expect(ok.bottom, lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio));
+    await tester.tap(find.byKey(const Key('pick.note_ok')));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, label);
+    expect(find.byKey(const Key('pick.line_note')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

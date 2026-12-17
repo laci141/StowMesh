@@ -718,6 +718,8 @@ const Map<String, String> en = {
   'pick.not_here': 'By the records {sku} is not at {place}. Scan {target}.',
   'pick.not_here_kept': 'By the records {sku} is not at {place} - the place {target} scanned before stays.',
   'pick.back_to': 'Back to {place}',
+  'pick.note_title': 'Note on the order',
+  'pick.note_ok': 'Understood',
   'pick.critical_q': 'You picked {qty} {uom} as single pieces, NOT {qty} packs?',
   'pick.critical_yes': 'Yes, {qty} {uom}',
   'pick.critical_fix': 'Correct it',

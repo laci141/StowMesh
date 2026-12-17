@@ -717,6 +717,8 @@ const Map<String, String> nl = {
   'pick.not_here': 'Volgens de voorraad ligt {sku} niet op {place}. Scan {target}.',
   'pick.not_here_kept': 'Volgens de voorraad ligt {sku} niet op {place} — de eerder gescande plaats {target} blijft.',
   'pick.back_to': 'Terug naar {place}',
+  'pick.note_title': 'Opmerking bij de order',
+  'pick.note_ok': 'Begrepen',
   'pick.critical_q': '{qty} {uom} per stuk gepickt, NIET {qty} verpakkingen?',
   'pick.critical_yes': 'Ja, {qty} {uom}',
   'pick.critical_fix': 'Corrigeren',

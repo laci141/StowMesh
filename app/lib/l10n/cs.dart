@@ -733,6 +733,8 @@ const Map<String, String> cs = {
   'pick.not_here': 'Na {place} podle evidence {sku} není. Naskenuj {target}.',
   'pick.not_here_kept': 'Na {place} podle evidence {sku} není — zůstává místo {target}, které jsi naskenoval předtím.',
   'pick.back_to': 'Zpět na {place}',
+  'pick.note_title': 'Poznámka k výdejce',
+  'pick.note_ok': 'Rozumím',
   'pick.critical_q': 'Vyskladnil jsi {qty} {uom} po kusech, NE {qty} balení?',
   'pick.critical_yes': 'Ano, {qty} {uom}',
   'pick.critical_fix': 'Opravit',

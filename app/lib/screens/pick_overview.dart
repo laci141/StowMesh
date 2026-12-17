@@ -81,10 +81,33 @@ class _PickOverviewScreenState extends State<PickOverviewScreen> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.all(isCompact(context) ? 8 : 16),
-                children: [..._progress(context, t, o), ..._parcels(context, t, o)],
+                children: [..._note(t, o), ..._progress(context, t, o), ..._parcels(context, t, o)],
               ),
             ),
     );
+  }
+
+  /// The order's note from the ERP (P1.2), first: here it can be read again after the panel at the opening.
+  List<Widget> _note(T t, Map<String, dynamic> o) {
+    final note = '${o['note'] ?? ''}'.trim();
+    if (note.isEmpty) return const [];
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.sticky_note_2, size: 20),
+              const SizedBox(width: 6),
+              Text(t('pick.note_title'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            ]),
+            const SizedBox(height: 4),
+            Text(note, key: const Key('ov.note'), style: const TextStyle(fontSize: 17, height: 1.3)),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+    ];
   }
 
   /// V-O3: lines done of all, then each line still missing with the places it is to be picked from.

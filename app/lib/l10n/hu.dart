@@ -717,6 +717,8 @@ const Map<String, String> hu = {
   'pick.not_here': 'A nyilvántartás szerint {sku} nincs itt: {place}. Olvasd be: {target}.',
   'pick.not_here_kept': 'A nyilvántartás szerint {sku} nincs itt: {place} — marad a korábban beolvasott {target}.',
   'pick.back_to': 'Vissza ide: {place}',
+  'pick.note_title': 'Megjegyzés a rendeléshez',
+  'pick.note_ok': 'Értem',
   'pick.critical_q': '{qty} {uom} darabra szedtél ki, NEM {qty} csomagot?',
   'pick.critical_yes': 'Igen, {qty} {uom}',
   'pick.critical_fix': 'Javítás',

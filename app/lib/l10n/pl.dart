@@ -749,6 +749,8 @@ const Map<String, String> pl = {
   'pick.not_here': 'Według stanów {sku} nie ma na {place}. Zeskanuj {target}.',
   'pick.not_here_kept': 'Według stanów {sku} nie ma na {place} — zostaje wcześniej zeskanowane miejsce {target}.',
   'pick.back_to': 'Wróć do {place}',
+  'pick.note_title': 'Uwaga do zamówienia',
+  'pick.note_ok': 'Rozumiem',
   'pick.critical_q': 'Wydałeś {qty} {uom} na sztuki, NIE {qty} opakowań?',
   'pick.critical_yes': 'Tak, {qty} {uom}',
   'pick.critical_fix': 'Popraw',

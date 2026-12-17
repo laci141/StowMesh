@@ -206,7 +206,8 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 def upgrade_pick17(db):
     """Existujúca databáza: vychystávanie podľa design/17 (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2). Opakovanie nič nemení. Vráti zoznam zmien."""
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4).
+    Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -226,6 +227,10 @@ def upgrade_pick17(db):
             c.execute("ALTER TABLE stowmesh.item ADD critical " +
                       ("BIT NOT NULL DEFAULT 0" if db.dialect == MS else "BOOLEAN DEFAULT false NOT NULL"))
             done.append("item.pack_qty, item.critical")
+        for table, size in (("outbound_order", 4000), ("outbound_line", 1000)):        # P1.2, P1.4: poznámka z ERP
+            if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": "note"}):
+                c.execute(f"ALTER TABLE stowmesh.{table} ADD note {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}({size})")
+                done.append(f"{table}.note")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

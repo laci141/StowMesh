@@ -733,6 +733,8 @@ const Map<String, String> ro = {
   'pick.not_here': 'Conform stocului, {sku} nu este la {place}. Scanează {target}.',
   'pick.not_here_kept': 'Conform stocului, {sku} nu este la {place}; rămâne locul {target} scanat înainte.',
   'pick.back_to': 'Înapoi la {place}',
+  'pick.note_title': 'Notă la comandă',
+  'pick.note_ok': 'Am înțeles',
   'pick.critical_q': 'Ai scos {qty} {uom} la bucată, NU {qty} pachete?',
   'pick.critical_yes': 'Da, {qty} {uom}',
   'pick.critical_fix': 'Corectează',

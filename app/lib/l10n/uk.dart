@@ -749,6 +749,8 @@ const Map<String, String> uk = {
   'pick.not_here': 'За обліком {sku} немає на {place}. Скануй {target}.',
   'pick.not_here_kept': 'За обліком {sku} немає на {place} — залишається раніше скановане місце {target}.',
   'pick.back_to': 'Назад до {place}',
+  'pick.note_title': 'Примітка до замовлення',
+  'pick.note_ok': 'Зрозуміло',
   'pick.critical_q': 'Ти відібрав {qty} {uom} поштучно, НЕ {qty} упаковок?',
   'pick.critical_yes': 'Так, {qty} {uom}',
   'pick.critical_fix': 'Виправити',

@@ -101,6 +101,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         }
         _resetPlace();
       });
+      // the order's note from the ERP (design/17 P1.2): read once when the order opens, before the first scan
+      final note = '${r['note'] ?? ''}'.trim();
+      if (first && note.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showNote(note);
+        });
+      }
       return true;
     } catch (e) {
       if (!quiet) fail(e);
@@ -647,6 +654,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         locationId: row.locationId,
         packQty: row.packQty,
         critical: row.critical,
+        lineNote: row.lineNote,
       );
     } else {
       _rows!.removeAt(i);
@@ -1067,6 +1075,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                 maxLines: small ? 4 : 6,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900))),
+            ..._lineNote(row, small),
             SizedBox(height: small ? 4 : 10),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               FieldLabel(t('pick.l.qty')),
@@ -1093,6 +1102,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700))),
       const SizedBox(height: 2),
       Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, 17 * (small ? 0.85 : 1), c.articleText)),
+      ..._lineNote(row, small),
     ]);
     return TaskCard(children: [
       if (placeDone)
@@ -1127,6 +1137,68 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ],
       ...left,
     ]);
+  }
+
+  /// The order's note in a panel at the bottom (P1.2): it can be long, so it scrolls; one answer, "Understood"
+  /// (Enter takes it too). It is also at the top of the order overview (tap on the header).
+  Future<void> _showNote(String note) {
+    Sounds.cue(Cue.attention);
+    return showModalBottomSheet<bool>(
+        context: context,
+        isDismissible: false,
+        enableDrag: false,
+        isScrollControlled: true,
+        builder: (ctx) => PadAnswer(
+              child: SafeArea(
+                top: false,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const SizedBox(height: 16),
+                  const Icon(Icons.sticky_note_2, size: 44),
+                  Text(t('pick.note_title'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Text(note,
+                          key: const Key('pick.note'), style: const TextStyle(fontSize: 19, height: 1.3)),
+                    ),
+                  ),
+                  Builder(
+                    builder: (inPanel) => Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                      child: FilledButton.icon(
+                        key: const Key('pick.note_ok'),
+                        style: StowTheme.answerYes(),
+                        onPressed: () => PadAnswer.yes(inPanel),
+                        icon: const Icon(Icons.check),
+                        label: Text(t('pick.note_ok').toUpperCase()),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ));
+  }
+
+  /// The ERP's note on the line (design/17 P1.4), under the item; nothing when the line has none.
+  List<Widget> _lineNote(PickRow row, bool small) {
+    final note = row.lineNote;
+    if (note == null) return const [];
+    final c = context.stowColors;
+    return [
+      SizedBox(height: small ? 2 : 6),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.sticky_note_2, size: small ? 18 : 22, color: c.warn),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(note,
+              key: const Key('pick.line_note'),
+              maxLines: small ? 2 : 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: small ? 15 : 18, height: 1.2, fontWeight: FontWeight.w700)),
+        ),
+      ]),
+    ];
   }
 
   /// The document is picked: big green confirmation.

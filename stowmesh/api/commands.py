@@ -211,6 +211,7 @@ PARAMS = {
     "pack_qty": QTY, "critical": bool,                        # design/17 V-P1/V-P2
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
+    "line_notes": Annotated[dict[str, str | None], Field(max_length=MAX_LIST)],    # P1.4: {riadok v ERP: poznámka}
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,
     "receipt_lines": _list(list[FreeReceiptLine], 100), "supplier": str, "delivery_note": str,
     "loan_id": INT, "borrower_id": INT, "owner_id": INT, "ident": str, "due_on": date,

@@ -135,6 +135,31 @@ def test_outbound_head_fields_via_inbox(world, erp):
     assert _head_of(w, oid)[1] == "GLS"
 
 
+def test_outbound_notes_via_inbox(world, erp):
+    """P1.2, P1.4: poznámka výdajky a riadka (riadok ako objekt s note) prídu správou dokladu; verzia bez poznámok
+    riadkov ich nechá, verzia s poznámkou iného riadka ju presunie."""
+    w = world
+
+    def notes(oid):
+        with w.db.connect() as c:
+            head = c.scalar(f"SELECT note FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid})
+            return head, {r.erp_line_id: r.note for r in c.all(
+                f"SELECT erp_line_id, note FROM {S}.outbound_line WHERE order_id = %(o)s", {"o": oid})}
+
+    lines = [{"erp_line_id": "1", "item_code": "X100", "qty": "1", "note": "originál"},
+             {"erp_line_id": "2", "item_code": "X100", "qty": "1"}]
+    base = {"warehouse_code": "W1", "erp_doc_no": "OBJ-P14"}
+    r = erp("outbound_order", "upsert", "OBJ-P14", 1, {**base, "lines": lines, "note": "volať pred dodaním"})
+    assert r["status"] == "applied", r
+    oid = r["result"]["order_id"]
+    assert notes(oid) == ("volať pred dodaním", {"1": "originál", "2": None})
+    r = erp("outbound_order", "upsert", "OBJ-P14", 2, {**base, "lines": [["1", "X100", "1"], ["2", "X100", "1"]]})
+    assert r["status"] == "applied" and notes(oid) == ("volať pred dodaním", {"1": "originál", "2": None})
+    lines = [{**lines[0], "note": None}, {**lines[1], "note": "zvlášť"}]
+    r = erp("outbound_order", "upsert", "OBJ-P14", 3, {**base, "lines": lines, "note": ""})
+    assert r["status"] == "applied" and notes(oid) == (None, {"1": None, "2": "zvlášť"})
+
+
 def test_inbound_and_receipt_part_ack(world, erp):
     w = world
     r = erp("inbound_order", "upsert", "PRI-IN-1", 1, {"warehouse_id": w.wh, "erp_doc_no": "PRI-IN-1",

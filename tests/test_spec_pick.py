@@ -197,6 +197,35 @@ def test_v_o1_v_o3_order_overview(stocked):
     assert left and all(a["location_code"] for a in left)
 
 
+def test_p1_2_p1_4_order_and_line_note(stocked):
+    """P1.2, P1.4: poznámka výdajky z ERP (aj dlhá, s riadkami) a poznámka riadka prídu do skladu; čítačka ich dostane
+    v zozname výdajok aj pri riadkoch vychystávania; nová verzia ich zmení, prázdna poznámka = žiadna."""
+    w = stocked
+    client, h = _picker(w)
+    long_note = "Zákazník: zvolen denná\nvolať pred príchodom " + "x" * 3900
+    oid = _order(w, lines=[("1", "X100", 1), ("2", "X100", 1)], note=long_note,
+                 line_notes={"2": "  iba originál balenie  "})
+    rows = {x["order_id"]: x for x in client.get("/v1/work/pick/orders", headers=h).json()["rows"]}
+    assert rows[oid]["note"] == long_note
+    pick = client.get("/v1/work/pick", headers=h, params={"order_id": oid}).json()
+    assert pick["note"] == long_note                                      # pri otvorení výdajky
+    assert sorted((x["line_note"] or "") for x in pick["rows"]) == ["", "iba originál balenie"]
+    d = client.get(f"/v1/outbound-orders/{oid}", headers=h).json()
+    assert d["note"] == long_note
+    assert {str(ln["line_no"]): ln["note"] for ln in d["lines"]} == {"1": None, "2": "iba originál balenie"}
+
+    w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 1), ("2", "X100", 1)],
+         note="   ", line_notes={"1": "zabaliť zvlášť"})
+    d = client.get(f"/v1/outbound-orders/{oid}", headers=h).json()
+    assert d["note"] is None
+    assert {str(ln["line_no"]): ln["note"] for ln in d["lines"]} == {"1": "zabaliť zvlášť", "2": None}
+
+    for bad in ({"note": "x" * 4001}, {"line_notes": {"1": "x" * 1001}}, {"line_notes": {"9": "neznámy riadok"}}):
+        with pytest.raises(DomainError) as e:
+            _order(w, **bad)
+        assert e.value.code == "bad_payload", bad
+
+
 JPEG = b"\xff\xd8\xff\xe0" + b"spec17" * 20
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 40
 
@@ -303,7 +332,9 @@ def test_upgrade_pick17(stocked):
             c.execute(f"ALTER TABLE {S}.item DROP CONSTRAINT {dflt}")
         c.execute(f"ALTER TABLE {S}.item DROP COLUMN pack_qty")
         c.execute(f"ALTER TABLE {S}.item DROP COLUMN critical")
-    assert upgrade_pick17(w.db) == ["item_image", "item.pack_qty, item.critical", "parcel: cancelled -> open"]
+        c.execute(f"ALTER TABLE {S}.outbound_line DROP COLUMN note")
+    assert upgrade_pick17(w.db) == ["item_image", "item.pack_qty, item.critical", "outbound_line.note",
+                                    "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

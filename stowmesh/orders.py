@@ -109,19 +109,39 @@ def create_inbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, erp
     return {"order_id": oid, "lines": out}
 
 
-def _outbound_line(c, ctx, order_id, erp_system_id, no, erp_line_id, code, qty):
+def _outbound_line(c, ctx, order_id, erp_system_id, no, erp_line_id, code, qty, note=None):
     item_id, err = map_item(c, erp_system_id, code)
     status = "error" if err else "open"
     lid = insert(c, "outbound_line", dict(order_id=order_id, line_no=no, erp_line_id=erp_line_id,
                                           erp_item_code=code, item_id=item_id, qty_ordered=qty,
-                                          status=status, error_text=err))
+                                          status=status, error_text=err, note=note))
     new_status(c, ctx, "outbound_line", lid, status)
     return lid, status
 
 
-def _header(customer_ref=None, ship_to=None, carrier_code=None, channel=None, due_at=None, attrs=None):
-    """Polia hlavičky výdajky, ktoré dodá adaptér ERP (docs/behaviour.md 3.5): sklad ich neodhaduje."""
+def _note(v, n, what):
+    """Poznámka z ERP (P1.2, P1.4): text ako prišiel, prázdna = žiadna; dlhšia ako stĺpec je chyba dokladu."""
+    v = str(v).strip()
+    if len(v) > n:
+        raise DomainError("bad_payload", f"{what} má najviac {n} znakov")
+    return v or None
+
+
+def _line_notes(line_notes, lines):
+    """{erp_line_id: poznámka} pre riadky dokladu; riadok, ktorý v doklade nie je, je chyba adaptéra."""
+    ids = {lid for lid, _, _ in lines}
     out = {}
+    for lid, v in (line_notes or {}).items():
+        lid = str(lid).strip()
+        if lid not in ids:
+            raise DomainError("bad_payload", f"Poznámka k riadku {lid!r}, ktorý v doklade nie je")
+        out[lid] = None if v is None else _note(v, 1000, f"Poznámka riadka {lid}")
+    return out
+
+
+def _header(customer_ref=None, ship_to=None, carrier_code=None, channel=None, due_at=None, attrs=None, note=None):
+    """Polia hlavičky výdajky, ktoré dodá adaptér ERP (docs/behaviour.md 3.5): sklad ich neodhaduje."""
+    out = {} if note is None else {"note": _note(note, 4000, "Poznámka výdajky")}
     for name, v, n in (("customer_ref", customer_ref, 100), ("carrier_code", carrier_code, 20), ("channel", channel, 40)):
         if v is not None:
             v = str(v).strip()
@@ -140,18 +160,22 @@ def _header(customer_ref=None, ship_to=None, carrier_code=None, channel=None, du
 
 def create_outbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, erp_doc_no, lines, kind="sale",
                           priority=50, erp_version=1, customer_ref=None, ship_to=None, carrier_code=None,
-                          channel=None, due_at=None, attrs=None):
+                          channel=None, due_at=None, attrs=None, note=None, line_notes=None):
     """lines: [(erp_line_id, erp_item_code, qty_ordered), …]. customer_ref, ship_to, carrier_code, channel, due_at
-    (čas odoslania) a attrs (ľubovoľné polia z ERP) sú podklad pre pravidlá vychystávania a zlučovanie zásielok."""
+    (čas odoslania) a attrs (ľubovoľné polia z ERP) sú podklad pre pravidlá vychystávania a zlučovanie zásielok.
+    note = poznámka výdajky, line_notes = {erp_line_id: poznámka riadka} — skladník ich vidí na čítačke (P1.2, P1.4)."""
     _new_doc(c, "outbound_order", erp_system_id, erp_doc_id)
+    doc = _doc_lines(lines)
+    notes = _line_notes(line_notes, doc)
     oid = insert(c, "outbound_order", dict(warehouse_id=warehouse_id, erp_system_id=erp_system_id,
                                            erp_doc_id=erp_doc_id, erp_doc_no=erp_doc_no, kind=kind,
                                            priority=priority, erp_version=int(erp_version),
-                                           **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs)))
+                                           **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs,
+                                                     note)))
     new_status(c, ctx, "outbound_order", oid, "new")
     out = []
-    for no, (erp_line_id, code, qty) in enumerate(_doc_lines(lines), 1):
-        lid, status = _outbound_line(c, ctx, oid, erp_system_id, no, erp_line_id, code, qty)
+    for no, (erp_line_id, code, qty) in enumerate(doc, 1):
+        lid, status = _outbound_line(c, ctx, oid, erp_system_id, no, erp_line_id, code, qty, notes.get(erp_line_id))
         out.append({"line_id": lid, "status": status})
     return {"order_id": oid, "lines": out}
 
@@ -334,8 +358,10 @@ def _version_need(c, order, old, new):
 
 
 def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None, customer_ref=None, ship_to=None,
-                          carrier_code=None, channel=None, due_at=None, attrs=None):
+                          carrier_code=None, channel=None, due_at=None, attrs=None, note=None, line_notes=None):
     """Nová verzia výdajky z ERP (R2): lines = celý nový doklad [(erp_line_id, erp_item_code, qty), …].
+    line_notes ako lines opisuje celý nový doklad (riadok bez poznámky ju stratí); None = adaptér poznámky neposiela,
+    ostanú. note None = hlavička bez zmeny poznámky, prázdna = zmazať.
     Riadky sa párujú podľa erp_line_id: chýbajúci sa zruší, nový pribudne, zmenené množstvo sa prerezervuje
     (zníženie uvoľní najprv nedodané, potom najnovšie rezervácie). Uplatní sa celá alebo nič: zníženie pod
     vychystané, zmena artikla na riadku alebo výdajka po vychystaní -> order.version.rejected, nič sa nezmení.
@@ -356,6 +382,7 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         return {"order_id": order.id, "status": "stale" if v < order.erp_version else "already",
                 "erp_version": order.erp_version}
     new = _doc_lines(lines)
+    notes = None if line_notes is None else _line_notes(line_notes, new)
     old = {ln.erp_line_id: ln for ln in lock_ids(c, "outbound_line", c.column(
         f"SELECT id FROM {S}.outbound_line WHERE order_id = %(o)s", {"o": order.id})).values()}
     problems = _version_problems(order, old, new)
@@ -418,12 +445,19 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         if erp_line_id in old:
             continue
         no += 1
-        lid, status = _outbound_line(c, ctx, order.id, order.erp_system_id, no, erp_line_id, code, qty)
+        lid, status = _outbound_line(c, ctx, order.id, order.erp_system_id, no, erp_line_id, code, qty,
+                                     (notes or {}).get(erp_line_id))
         added += 1
         if status == "open":
             touched.append(lid)
+    if notes is not None:
+        for erp_line_id, _, _ in new:
+            ln = old.get(erp_line_id)
+            if ln is not None and ln.note != notes.get(erp_line_id):
+                c.execute(f"UPDATE {S}.outbound_line SET note = %(n)s WHERE id = %(id)s",
+                          {"n": notes.get(erp_line_id), "id": ln.id})
     head = {"erp_version": v, **({"priority": priority} if priority is not None else {}),
-            **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs)}
+            **_header(customer_ref, ship_to, carrier_code, channel, due_at, attrs, note)}
     hp = {"id": order.id}
     c.execute(f"UPDATE {S}.outbound_order SET {sets(c, head, hp)} WHERE id = %(id)s", hp)
 

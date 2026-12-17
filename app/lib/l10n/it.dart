@@ -717,6 +717,8 @@ const Map<String, String> it = {
   'pick.not_here': 'Secondo la giacenza {sku} non è in {place}. Scansiona {target}.',
   'pick.not_here_kept': 'Secondo la giacenza {sku} non è in {place}: resta {target}, scansionata prima.',
   'pick.back_to': 'Torna a {place}',
+  'pick.note_title': 'Nota sull’ordine',
+  'pick.note_ok': 'Capito',
   'pick.critical_q': 'Hai prelevato {qty} {uom} sfusi, NON {qty} confezioni?',
   'pick.critical_yes': 'Sì, {qty} {uom}',
   'pick.critical_fix': 'Correggi',

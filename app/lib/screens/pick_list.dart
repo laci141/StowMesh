@@ -27,6 +27,7 @@ class PickRow {
     this.locationId = 0,
     this.packQty,
     this.critical = false,
+    this.lineNote,
   });
 
   final int taskId;
@@ -48,6 +49,9 @@ class PickRow {
   /// A critical item asks once more before the count is confirmed: pieces, not packs? (V-P2)
   final bool critical;
 
+  /// The ERP's note on this line of the order (design/17 P1.4), shown on the task card; null = none.
+  final String? lineNote;
+
   static PickRow fromJson(Map<String, dynamic> j) => PickRow(
         taskId: j['task_id'] as int,
         orderId: j['order_id'] as int,
@@ -63,6 +67,7 @@ class PickRow {
         locationId: j['location_id'] as int? ?? 0,
         packQty: num.tryParse('${j['pack_qty']}'),
         critical: j['critical'] == true,
+        lineNote: (j['line_note'] as String?)?.trim().isEmpty ?? true ? null : (j['line_note'] as String).trim(),
       );
 }
 

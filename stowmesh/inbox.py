@@ -236,10 +236,21 @@ def _lines(payload):
     return out
 
 
+def _line_notes(payload):
+    """P1.4: poznámky riadkov {erp_line_id: text} z riadkov-objektov s kľúčom note; keď ho nemá žiadny riadok,
+    adaptér poznámky neposiela (None — nová verzia ich nezmení)."""
+    lines = [ln for ln in payload.get("lines") or [] if isinstance(ln, dict)]
+    if not any("note" in ln for ln in lines):
+        return {}
+    return {"line_notes": {str(ln.get("erp_line_id")): ln.get("note") for ln in lines if ln.get("note") is not None}}
+
+
 def _head(p):
     """Polia hlavičky výdajky pre pravidlá vychystávania (docs/behaviour.md 3.5): odberateľ, adresa, prepravca, kanál,
     čas odoslania (ISO 8601 s časovou zónou) a attrs — čokoľvek ďalšie, čo sklad v pravidlách potrebuje."""
-    out = {k: p[k] for k in ("customer_ref", "ship_to", "carrier_code", "channel", "attrs") if p.get(k) is not None}
+    out = {k: p[k] for k in ("customer_ref", "ship_to", "carrier_code", "channel", "attrs", "note")
+           if p.get(k) is not None}
+    out.update(_line_notes(p))
     if p.get("due_at") is not None:
         try:
             due = datetime.fromisoformat(str(p["due_at"]))
