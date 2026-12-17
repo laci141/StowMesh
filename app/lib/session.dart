@@ -140,7 +140,7 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Saves the person's sound settings on the server (they follow the person to every device, design/17 V-Z5);
+  /// Saves the person's sound settings on the server (they follow the person to every device, V-Z5);
   /// they play at once, also when the server did not answer (the next login loads what the server has).
   Future<void> setSounds(SoundPrefs prefs) async {
     Sounds.prefs = prefs;

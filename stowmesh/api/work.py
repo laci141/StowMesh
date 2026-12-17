@@ -18,7 +18,7 @@ from .reads import LIMIT, TOP, out, row_out
 router = APIRouter(prefix="/v1/work", tags=["práca skladníka"], dependencies=[Depends(staff)])
 MAX = 500
 COUNT_ROLES = frozenset(("counter", "supervisor"))   # ako príkazy count_scan, finish_location, recount_list
-NORMAL_PRIORITY = 50   # predvolená priorita výdajky (schéma); vyššia = prioritná, na čítačke PRIORITA (design/17 V-L4)
+NORMAL_PRIORITY = 50   # predvolená priorita výdajky (schéma); vyššia = prioritná, na čítačke PRIORITA (V-L4)
 
 
 def counter(who: Principal = Depends(user)) -> Principal:
@@ -142,7 +142,7 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
         o["later"] += r.later_at is not None
         o["units"][r.uom] = o["units"].get(r.uom, 0) + r.qty_to_pick
     res = list(orders.values())[:limit]
-    # rozrobená výdajka ukáže svoj otvorený balík (design/17 V-L3: „rozrobená · balík …0100“)
+    # rozrobená výdajka ukáže svoj otvorený balík (V-L3: „rozrobená · balík …0100“)
     mine = sorted(o["order_id"] for o in res if o["mine"])
     open_parcels = {}
     if mine:

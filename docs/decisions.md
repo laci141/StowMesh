@@ -11,6 +11,7 @@ code reviews, each resolved by a decision or a fix and guarded by a regression t
 | `D` | database rule | [section 2](#2-basic-rules-b-d) |
 | `W`, `G`, `P` | picking model, picking stage 4 items, warehouse profile features | [section 3](#3-picking-w-g-p) |
 | `O` | ERP protocol question | [section 4](#4-erp-protocol-o) |
+| `V-…`, `P…`.`…` | picking on the reader: behaviour IDs and requirement numbers | [section 6](#6-picking-on-the-reader-v--p) |
 | `F`, `C`, `L` | findings of the first external review | `tests/test_review_findings.py` |
 | `N`, `V` | findings of the second review | `tests/test_review_v4.py`, `tests/test_review_v4e.py` |
 | `E` | findings of the review of tagged goods and partial receipts | `tests/test_review_v4e.py` |
@@ -179,3 +180,41 @@ decision:
 | J1–J3 | Eighth code review of the published code: after H1 a new version of an order that is not released yet confirmed the order as `short` with its own goods free and took them back only in the refill after the step — in that gap a manual allocation of a lower priority order could take them, or a wave release dropped the order from the wave (J1); the order status went `allocated → short → allocated` and the stored inbox result said `short` (J2). Decided: such a version keeps the goods it is releasing in the same transaction for every item without a rival; a rival is an open replan request competing for the item (`CONTESTING_REPLAN`) on an allocation of another order, or another short order with an open or short line of the item that refilling would serve first (priority, due time, id — with the header of the new version). Goods of a contested item still go to the rival (H1). Allocation by distance again uses every open allocation of the order as a stop unless the caller is releasing it; a replan of one allocation looks for a replacement near the stops of its order (J3); an error about a very long number in an environment variable shows it shortened. |
 | X1–X3 | Ninth code review of the published code: for a contested item the plan of the new version left out the goods being released, but allocation read the free quantity after the release — a stock row that already had some free goods was a candidate, so the order took all of its goods back and the rival stayed short for good (X1); a rival missing 1 piece got all 10 released pieces, and until the refill after the step anyone could take the other 9 (X2); every competing replan request was a rival, even one of an order ranked below (X3). Decided: for an item with rivals the new version of an order that is not released yet may take at most the free goods of the item (including the goods it releases, after pending count write-offs) minus what the rivals still need, and this limit applies to the allocation itself, not only to the plan. A rival is an order ranked before it (priority, due time, id — with the header of the new version): a released order with an allocation of the item waiting for a competing replan (its open rest is the need), or a short order with an open or short line of the item (its missing quantity is the need). The goods set aside for rivals stay free until the refill or replan after the step; serving the rivals inside the version transaction was not done (it would mix lock orders of several orders). |
 | A1–A2 | Tenth code review of the published code: after X3 a competing replan request was a rival only for an order ranked before the new version, but refilling serves every competing request first whatever the rank (Q1) — a not yet released order of priority 90 took the goods a released order of priority 50 needed, which then stayed short for good (A1); a count write-off request has no allocation, so it was never a rival — the version kept its goods and the write-off then cancelled the allocation of a released order (A2). Decided: rivals follow the refilling order exactly — every competing replan request of the item on an allocation of another order (its open rest is the need) or a count write-off (its quantity minus the free goods on its location, including the goods the version releases there), then short orders ranked before the version. X3 is reverted. |
+
+## 6. Picking on the reader (`V-…`, `P…`.`…`)
+
+The picking screens of the app cite behaviour IDs `V-<area><n>`; the server tests (`tests/test_spec_pick.py`) and
+the app tests (`app/test/spec_pick_test.dart`, `app/test/info_test.dart`) carry the same IDs. Dotted numbers
+(`P1.2` …) are requirement numbers of the warehouse office; they are not the profile features `P1`–`P9` of
+section 3.
+
+| ID | Behaviour |
+|---|---|
+| V-L3 | The order I left unfinished is on top of the list, marked with the last digits of its open parcel. |
+| V-L4 | A priority order says PRIORITA in words and with an icon, readable without colour. |
+| V-K6 | A tap on the item name shows its photos, name in another language, EANs, codes; looking changes nothing. |
+| V-M2 | Minus goes down to 0; at 0 the confirm button turns into "nothing here" = not found. |
+| V-M3 | Not found writes nothing off: the place is released, the line is planned elsewhere, a recount is asked. |
+| V-M5 | On a small screen "not found" and "later" are reachable in the quantity step too. |
+| V-B1 | "Finish later" (and the hardware Back) leaves the parcel open and the order mine; nothing is closed. |
+| V-B2 | Coming back, the reader asks for the label of the open parcel before going on. |
+| V-B3 | An order has at most one open parcel; a new label first asks to close the open one. |
+| V-B4 | "Close" in the middle of an order asks whether the parcel is full and points to "finish later". |
+| V-B5 | Closing an empty parcel cancels it; its label can be used again. |
+| V-B6 | A parcel closed by mistake opens again on its scan, until the order is packed or confirmed to the ERP. |
+| V-B7 | Exact messages for a parcel label: closed, of another order (with the customer), already shipped. |
+| V-B8 | The last line asks to close the parcel; then the order is picked. |
+| V-O1 | A tap on the order header lists its parcels (open, closed) with pieces and lines. |
+| V-O2 | A tap on a parcel shows its content; a closed one can be opened again from there (V-B6). |
+| V-O3 | The order progress: lines done of all, what is still missing and where. |
+| V-P1 | An item can have a pack size; the quantity step shows the pieces in packs. |
+| V-P2 | A critical item asks once more "pieces, not packs?" before the quantity is confirmed; Enter does not answer. |
+| V-P3 | Pack size and the critical flag are set by the supervisor on the web (also for ERP items). |
+| V-Z1 | A refused scan sounds an error and vibrates; the error sound cannot be switched off. |
+| V-Z3 | A finished order has its own sound. |
+| V-Z4 | The picker chooses the sounds and vibration in Settings; each can be played. |
+| V-Z5 | Sound settings belong to the user account, kept on the server. |
+| P1.2 | The note of an order from the ERP is shown when the order opens and in its overview. |
+| P1.4 | The note of an order line from the ERP is shown under the item of that line. |
+| P3.2 | Info: scan goods or a place — where the goods lie and how many, what is on the place, last movements. |
+| P3.3 | An item has other codes with a kind (OE, TecDoc, PLU, customer …); Info and the web find it by any of them; a scan in a work step stays an exact SKU or barcode match. |

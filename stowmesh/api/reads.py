@@ -224,7 +224,7 @@ SELECT z.id AS zone_id, z.warehouse_id, w.code AS warehouse_code, z.code, z.name
 
 @router.get("/items/{item_id}", summary="Detail artikla: kódy, čiarové kódy, názvy v iných jazykoch, zoznam fotiek")
 def item_detail(item_id: int, request: Request, who: Principal = Depends(user)):
-    """design/17 V-K6: ťuk na názov tovaru na čítačke — fotky (posúvať), anglický názov, EAN, kód."""
+    """V-K6: ťuk na názov tovaru na čítačke — fotky (posúvať), anglický názov, EAN, kód."""
     p = {"i": item_id}
     with request.app.state.db.connect() as c:
         it = c.one(f"SELECT id AS item_id, owner_id, sku, name, uom, is_active, pack_qty, critical FROM {S}.item "

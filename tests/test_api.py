@@ -265,7 +265,7 @@ def test_my_language(api):
 
 
 def test_my_sound_prefs(api):
-    """design/17 V-Z4/Z5: zvuky si človek vyberie v aplikácii, uložia sa na server a idú s ním na iné zariadenie."""
+    """V-Z4/Z5: zvuky si človek vyberie v aplikácii, uložia sa na server a idú s ním na iné zariadenie."""
     jano = api.login(api.rf1, "jano", "123456")
     put = lambda tok, body: api.client.put("/v1/auth/me/prefs", json=body,  # noqa: E731
                                            headers={"Authorization": f"Bearer {tok}"})

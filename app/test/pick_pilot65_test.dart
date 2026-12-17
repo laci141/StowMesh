@@ -49,7 +49,7 @@ void main() {
     expect(message(tester), 'To je štítok balíka. Balík už máš otvorený — teraz naskenuj artikel BRZ-100');
   });
 
-  testWidgets('+ stops at what the place has for the task, − at 0 (design/17 V-M2); quantities without ",000"', (tester) async {
+  testWidgets('+ stops at what the place has for the task, − at 0 (V-M2); quantities without ",000"', (tester) async {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');
     await scan(tester, hub, 'A-01-02');
@@ -74,7 +74,7 @@ void main() {
     expect(find.byKey(const Key('pick.qty')), findsOneWidget); // still at the quantity, nothing to scan again
   });
 
-  // design/17 V-B2 replaces the silent take-over: back on the order, its open parcel is asked for by its label
+  // V-B2 replaces the silent take-over: back on the order, its open parcel is asked for by its label
   testWidgets('back on the order its open parcel is scanned again, no second label', (tester) async {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');

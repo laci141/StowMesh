@@ -6,7 +6,7 @@ import '../app_scope.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
 
-/// The item at a glance, from a tap on its name while picking (design/17 V-K6): photos to swipe, the name in the
+/// The item at a glance, from a tap on its name while picking (V-K6): photos to swipe, the name in the
 /// picker's and in English, the code(s) and the EANs. Nothing of it is on the main screen.
 class ItemDetailScreen extends StatefulWidget {
   const ItemDetailScreen({super.key, required this.itemId, required this.name});

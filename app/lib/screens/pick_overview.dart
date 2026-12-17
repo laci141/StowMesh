@@ -11,10 +11,10 @@ num _num(Object? x) => num.tryParse('${x ?? 0}') ?? 0;
 
 String _end(String sscc) => sscc.length > 4 ? '…${sscc.substring(sscc.length - 4)}' : sscc;
 
-/// A closed parcel the picker wants to open again from the overview (design/17 V-O2 → V-B6).
+/// A closed parcel the picker wants to open again from the overview (V-O2 → V-B6).
 typedef Reopen = ({int parcelId, String sscc});
 
-/// The order at a glance, from a tap on its header while picking (design/17 2.7): how far it is ("7 of 12 lines
+/// The order at a glance, from a tap on its header while picking (V-O1…V-O3): how far it is ("7 of 12 lines
 /// done") and what is still missing where (V-O3), its parcels — open, closed — with pieces and items (V-O1); a tap
 /// on a parcel shows what is in it (V-O2). Pops with a [Reopen] when a closed parcel is to be opened again.
 class PickOverviewScreen extends StatefulWidget {
@@ -207,7 +207,7 @@ class _PickOverviewScreenState extends State<PickOverviewScreen> {
   }
 }
 
-/// What is in one parcel (design/17 V-O2); a closed parcel of the order can be opened again from here (V-B6).
+/// What is in one parcel (V-O2); a closed parcel of the order can be opened again from here (V-B6).
 class ParcelContentScreen extends StatefulWidget {
   const ParcelContentScreen({super.key, required this.sscc, required this.orderId});
 

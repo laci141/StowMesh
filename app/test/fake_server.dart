@@ -116,7 +116,7 @@ class FakeServer {
         'stops': [for (final (i, r) in pickRows.indexed) {...r, 'stop_seq': i + 1, 'slot_no': 1}],
       };
 
-  /// GET /v1/items/{id} (design/17 V-K6): the brake pads have an English name, two EANs and two photos.
+  /// GET /v1/items/{id} (V-K6): the brake pads have an English name, two EANs and two photos.
   final itemDetails = <int, Map<String, Object?>>{
     40: {
       'item_id': 40, 'sku': 'BRZ-100', 'name': 'Brzdové platničky', 'uom': 'ks', 'is_active': true,
@@ -136,7 +136,7 @@ class FakeServer {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
 
   /// Lines of the orders as first offered (task id -> row); with [pickedQty] and [shortTasks] they make the order
-  /// detail GET /v1/outbound-orders/{id} (design/17 V-O1…V-O3).
+  /// detail GET /v1/outbound-orders/{id} (V-O1…V-O3).
   final orderLines = <int, Map<String, Object?>>{};
   final shortTasks = <int>{};
   final orderNotes = <int, String>{}; // order id -> the ERP's note (P1.2); a line's note is 'line_note' of its row
@@ -246,6 +246,28 @@ class FakeServer {
             'hold': b['condition'] == 'damaged' ? 'DAMAGED' : null};
   }
   static const items = {'8580000000001': 40, 'BRZ-100': 40, '8580000000099': 41};
+
+  /// P3.3: other codes (normalized) -> (kind, items); one OE code of two makers.
+  static const otherCodes = {
+    '1K0698151': ('oe', [40, 41]),
+    'TD4711': ('tecdoc', [40]),
+  };
+
+  /// GET /v1/movements (P3.2), newest first: brake pads received on the ramp, 3 put away to B-05-01.
+  List<Map<String, Object?>> movements = [
+    {'movement_id': 2, 'occurred_at': '2026-12-17T09:15:00Z', 'kind': 'putaway', 'item_id': 40, 'sku': 'BRZ-100',
+     'item_name': 'Brzdové platničky', 'uom': 'ks', 'qty': '3.000', 'from_location_id': 103,
+     'from_place_code': 'RAMPA', 'to_location_id': 102, 'to_place_code': 'B-05-01', 'login': null,
+     'display_name': null},
+    {'movement_id': 1, 'occurred_at': '2026-12-17T08:00:00Z', 'kind': 'receipt', 'item_id': 40, 'sku': 'BRZ-100',
+     'item_name': 'Brzdové platničky', 'uom': 'ks', 'qty': '13.000', 'from_location_id': null,
+     'from_place_code': null, 'to_location_id': 103, 'to_place_code': 'RAMPA', 'login': null, 'display_name': null},
+  ];
+
+  static Map<String, Object?> _itemRow(int id, String kind) => {
+        'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200',
+        'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks', 'matched_kind': kind,
+      };
 
   List<Map<String, Object?>> zones = [
     {'zone_id': 1, 'warehouse_id': 1, 'code': 'A', 'name': 'A', 'locations': 12, 'last_code': 'A-01-02'},
@@ -472,7 +494,7 @@ class FakeServer {
     return _json(409, {'error': code, 'message': message, 'data': ?data});
   }
 
-  /// design/17 V-B3 like outbound._one_open: null = the rule does not apply / the other parcels were closed,
+  /// V-B3 like outbound._one_open: null = the rule does not apply / the other parcels were closed,
   /// else the refusal parcel_still_open.
   http.Response? _oneOpen(Object? orderId, bool? closeOpen, Object? keep) {
     if (closeOpen == null) return null;
@@ -549,6 +571,7 @@ class FakeServer {
         for (final s in stock)
           if ((num.parse('${s['qty']}') > 0) &&
               (q['tag_code'] == null || s['location_code'] == q['tag_code']) &&
+              (q['item_id'] == null || '${s['item_id']}' == q['item_id']) &&
               (q['location_code'] == null || s['place_code'] == q['location_code']))
             s
       ];
@@ -715,11 +738,11 @@ class FakeServer {
           final o = orders.putIfAbsent(x['order_id'], () => {
                 'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
                 'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
-                'urgent': ((x['priority'] as int?) ?? 50) > 50, // like the server (design/17 V-L4)
+                'urgent': ((x['priority'] as int?) ?? 50) > 50, // like the server (V-L4)
               });
           o['places'] = (o['places'] as int) + 1;
           if (x['later_at'] != null) o['later'] = (o['later'] as int) + 1;
-          // like the server (design/17 V-L3): a document with my open parcel is mine, started, with the parcel
+          // like the server (V-L3): a document with my open parcel is mine, started, with the parcel
           final open = parcels.values
               .where((p) => p['outbound_order_id'] == x['order_id'] && p['status'] == 'open')
               .lastOrNull;
@@ -782,6 +805,26 @@ class FakeServer {
               {'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200', 'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks',
                'tag_tracked': id == 41}  // filters are kept on tags: received piece by piece
           ]
+        });
+      case '/v1/items/search':
+        final code = r.url.queryParameters['code']!;
+        final id = items[code];
+        if (id != null) return _json(200, {'rows': [_itemRow(id, code == 'BRZ-100' ? 'sku' : 'barcode')]});
+        final other = otherCodes[code.toUpperCase().replaceAll(RegExp(r'[\s\-./]'), '')];
+        return _json(200, {'rows': [if (other != null) for (final i in other.$2) _itemRow(i, other.$1)]});
+      case '/v1/movements':
+        final q = r.url.queryParameters;
+        if (q['item_id'] == null && q['location_id'] == null) {
+          return _json(422, {'error': 'invalid_request', 'message': 'Zadajte item_id alebo location_id'});
+        }
+        return _json(200, {
+          'rows': [
+            for (final m in movements)
+              if ((q['item_id'] == null || '${m['item_id']}' == q['item_id']) &&
+                  (q['location_id'] == null ||
+                      '${m['from_location_id']}' == q['location_id'] || '${m['to_location_id']}' == q['location_id']))
+                m
+          ].take(int.parse(q['limit'] ?? '100')).toList(),
         });
       case '/v1/work/count':
         return _json(200, {'rows': countRows});
@@ -853,7 +896,7 @@ class FakeServer {
         runTaken = false;
         result = {'run_id': b['run_id'], 'status': 'open'};
       case 'open_parcel':
-        // like the server (design/17): V-B5 the label of a cancelled parcel is used again; V-B3 one open parcel of
+        // like the server: V-B5 the label of a cancelled parcel is used again; V-B3 one open parcel of
         // the document when the reader asks for it (close_open false = refuse, true = close the open one first)
         final old = parcels[b['sscc']];
         if (old != null && old['status'] != 'cancelled') {

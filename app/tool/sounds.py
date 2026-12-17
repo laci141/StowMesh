@@ -1,8 +1,8 @@
-"""Builds app/assets/sounds/*.ogg from the ElevenLabs downloads (design/17, appendix A).
+"""Builds app/assets/sounds/*.ogg from the ElevenLabs downloads (V-Z1…V-Z4).
 
 Each sound: silence trimmed at both ends, cut to the longest length of its kind (with a fade-out), loudness made
 even (RMS target of the kind, peak at most -1 dBFS), mono 44.1 kHz Ogg Vorbis. Run again after new downloads:
-    py app/tool/sounds.py C:/Users/peter/Downloads
+    py app/tool/sounds.py C:/Users/<you>/Downloads
 Needs numpy and ffmpeg on PATH.
 """
 import glob

@@ -43,13 +43,13 @@ class PickRow {
   final String qty;
   final bool later;
 
-  /// Pieces in one pack (design/17 V-P1); null = the item is not packed by more pieces.
+  /// Pieces in one pack (V-P1); null = the item is not packed by more pieces.
   final num? packQty;
 
   /// A critical item asks once more before the count is confirmed: pieces, not packs? (V-P2)
   final bool critical;
 
-  /// The ERP's note on this line of the order (design/17 P1.4), shown on the task card; null = none.
+  /// The ERP's note on this line of the order (P1.4), shown on the task card; null = none.
   final String? lineNote;
 
   static PickRow fromJson(Map<String, dynamic> j) => PickRow(
@@ -86,8 +86,8 @@ class PickOrderRow {
     this.urgent = false,
   });
 
-  final String? openParcel; // label of my open parcel of a started order (design/17 V-L3)
-  final bool urgent; // a priority order (design/17 V-L4)
+  final String? openParcel; // label of my open parcel of a started order (V-L3)
+  final bool urgent; // a priority order (V-L4)
 
   final int orderId;
   final String docNo;
@@ -225,7 +225,7 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
       },
       trailing: one == null ? null : QtyHero(one.$1, one.$2, size: 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // design/17 V-L4: the word and the icon say it also without colour (a grey screen, a colour-blind picker)
+        // V-L4: the word and the icon say it also without colour (a grey screen, a colour-blind picker)
         if (r.urgent)
           Container(
             key: Key('pick.urgent.${r.orderId}'),
@@ -246,7 +246,7 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
           Text(r.customer ?? r.docNo,
               key: Key('pick.order_title.${r.orderId}'),
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-          // design/17 V-L3: which box the started order goes on in — "started · parcel …0100"
+          // V-L3: which box the started order goes on in — "started · parcel …0100"
           if (r.mine)
             _mark(
                 Icons.play_circle,

@@ -100,14 +100,18 @@ def movements(request: Request, who: Principal = Depends(user),
             p[name] = val
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
-SELECT {TOP[c.dialect]} m.id AS movement_id, m.occurred_at, m.warehouse_id, m.kind, m.item_id, i.sku, m.lot_id, m.qty,
+SELECT {TOP[c.dialect]} m.id AS movement_id, m.occurred_at, m.warehouse_id, m.kind, m.item_id, i.sku,
+       i.name AS item_name, i.uom, m.lot_id, m.qty,
        m.from_location_id, lf.code AS from_location_code, m.to_location_id, lt.code AS to_location_code,
+       COALESCE(pf.code, lf.code) AS from_place_code, COALESCE(pt.code, lt.code) AS to_place_code,   -- P3.2
        m.from_parcel_id, m.to_parcel_id, m.from_hold, m.to_hold, m.reason_code, m.outbound_line_id,
        m.inbound_line_id, m.receipt_part_id, m.count_id, m.entry_method, m.user_id, u.login, m.device_id
   FROM {S}.stock_movement m
   JOIN {S}.item i ON i.id = m.item_id
   LEFT JOIN {S}.location lf ON lf.id = m.from_location_id
   LEFT JOIN {S}.location lt ON lt.id = m.to_location_id
+  LEFT JOIN {S}.location pf ON pf.id = lf.parent_id
+  LEFT JOIN {S}.location pt ON pt.id = lt.parent_id
   LEFT JOIN {S}.app_user u ON u.id = m.user_id
  WHERE {' AND '.join(where)}
  ORDER BY m.id DESC {LIMIT[c.dialect]}""", p)

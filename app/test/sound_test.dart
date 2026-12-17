@@ -1,4 +1,4 @@
-// design/17 V-Z1…V-Z5: sounds of the app, chosen by the person and kept on the server.
+// V-Z1…V-Z5: sounds of the app, chosen by the person and kept on the server.
 import 'dart:io';
 
 import 'package:flutter/material.dart';

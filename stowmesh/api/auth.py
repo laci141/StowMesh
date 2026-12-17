@@ -506,7 +506,7 @@ SOUND_ID = r"^[a-z0-9_]{1,40}$"   # meno zvuku z katalógu aplikácie; server ka
 
 
 class SoundPrefs(BaseModel):
-    """design/17 V-Z1…V-Z4: chybový zvuk sa vypnúť nedá; ostatné null = vypnuté."""
+    """V-Z1…V-Z4: chybový zvuk sa vypnúť nedá; ostatné null = vypnuté."""
     model_config = ConfigDict(extra="forbid")
     error: str = Field(pattern=SOUND_ID)
     ok: str | None = Field(default=None, pattern=SOUND_ID)

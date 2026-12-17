@@ -22,6 +22,7 @@ import 'putaway.dart';
 import 'receive.dart';
 import 'receive_free.dart';
 import 'returns.dart';
+import 'info.dart';
 import 'shelf_check.dart';
 import 'sound_settings.dart';
 import 'tag_store.dart';
@@ -130,6 +131,7 @@ final _entries = [
   _Entry('menu.receive_free', StowActivity.receive, Icons.move_to_inbox_outlined, 'receive_free',
       (_) => const ReceiveFreeScreen()),
   _Entry('menu.issue', StowActivity.issue, Icons.outbox_outlined, 'issue_stock', (_) => const IssueScreen()),
+  _Entry('menu.info', StowActivity.shelf, Icons.info_outline, '', (_) => const InfoScreen()), // P3.2
   _Entry('menu.shelf', StowActivity.shelf, Icons.document_scanner_outlined, '', (_) => const ShelfCheckScreen()),
   _Entry('menu.locations', StowActivity.shelf, Icons.add_location_alt_outlined, 'create_location',
       (_) => const LocationsScreen()),

@@ -98,7 +98,7 @@ def test_erp_item_read_only(wm):
 
 
 def test_v_p3_item_handling_by_supervisor(wm):
-    """design/17 V-P3: kusy v balení a kritickú položku nastaví vedúci na webe pri artikli z ERP (ERP ich často nemá);
+    """V-P3: kusy v balení a kritickú položku nastaví vedúci na webe pri artikli z ERP (ERP ich často nemá);
     zlé číslo sa ukáže pri formulári. Smie každý, kto smie na web (skladník z čítačky nie — test_spec_pick)."""
     c = logged(wm, "web_vedko", "112233")
     page = c.get(f"/web/item/{wm.x}")

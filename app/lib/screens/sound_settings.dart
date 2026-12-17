@@ -4,7 +4,7 @@ import '../app_scope.dart';
 import '../sound.dart';
 import '../strings.dart';
 
-/// The person's own sounds and vibration (design/17 V-Z4/Z5): for each cue a list of sounds, a tap chooses one and
+/// The person's own sounds and vibration (V-Z4/Z5): for each cue a list of sounds, a tap chooses one and
 /// plays it at once, ▶ only plays. Every change is saved on the server for the person, not for this device.
 class SoundSettingsScreen extends StatefulWidget {
   const SoundSettingsScreen({super.key});

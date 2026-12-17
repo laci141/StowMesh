@@ -188,7 +188,7 @@ def upgrade_tag_return(db):
 
 
 def upgrade_prefs(db):
-    """Existujúca databáza: app_user.prefs — vlastné nastavenia aplikácie človeka (zvuky, design/17 V-Z4/Z5).
+    """Existujúca databáza: app_user.prefs — vlastné nastavenia aplikácie človeka (zvuky, V-Z4/Z5).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     done = []
     with db.begin() as c:
@@ -205,7 +205,7 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 
 def upgrade_pick17(db):
-    """Existujúca databáza: vychystávanie podľa design/17 (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
+    """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
     jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")

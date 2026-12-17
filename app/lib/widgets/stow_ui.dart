@@ -34,7 +34,7 @@ class WorkScaffold extends StatefulWidget {
 
   final String title;
   final String? docNo; // shown big under the process name
-  final VoidCallback? onDocTap; // a tap on the document opens its overview (design/17 V-O1)
+  final VoidCallback? onDocTap; // a tap on the document opens its overview (V-O1)
   final Widget? progress; // right side of the header
   final List<Widget> actions;
   final bool busy;

@@ -1,4 +1,4 @@
-"""Vychystávanie na čítačke podľa špecifikácie (Stowmesh-private design/17, kap. 2) — vrstva S (server).
+"""Vychystávanie na čítačke podľa špecifikácie (docs/decisions.md, kap. 6) — vrstva S (server).
 
 Každý test nesie ID správania zo špecifikácie; appku k tým istým ID skúša app/test/spec_pick_test.dart.
 Oba dialekty, kontrolór invariantov po module (conftest)."""
@@ -264,6 +264,32 @@ def test_p3_3_other_item_codes_search(stocked):
         with pytest.raises(DomainError) as e:
             w.do("upsert_item", erp_system_id=w.erp, erp_code="X100", sku="X100", name=name, other_codes=bad)
         assert e.value.code == "bad_payload", bad
+
+
+def test_p3_2_info_recent_movements(stocked):
+    """P3.2 (obrazovka Info): posledné pohyby artikla alebo miesta (/v1/movements), najnovšie prvé — druh, množstvo,
+    odkiaľ, kam a miesto nálepky (from/to_place_code), kedy (kto — iba vybrané roly, K23). Bez artikla
+    aj miesta sa nedá (celý sklad nie je „info“)."""
+    w = stocked
+    client, h = _picker(w)
+    with w.db.connect() as c:
+        x = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = 'X100'",
+                     {"e": w.erp})
+
+    def moves(**q):
+        r = client.get("/v1/movements", headers=h, params=q)
+        assert r.status_code == 200, r.text
+        return r.json()["rows"]
+
+    by_item = moves(item_id=x)
+    assert by_item and all(m["item_id"] == x and m["item_name"] for m in by_item)
+    assert [m["movement_id"] for m in by_item] == sorted((m["movement_id"] for m in by_item), reverse=True)
+    assert any(m["to_place_code"] == "A-01" for m in by_item)
+    assert {"kind", "qty", "uom", "occurred_at", "from_place_code", "to_place_code"} <= set(by_item[0])
+    by_place = moves(location_id=w.a1)
+    assert by_place and all("A-01" in (m["from_place_code"], m["to_place_code"]) for m in by_place)
+    assert len(moves(item_id=x, limit=1)) == 1
+    assert client.get("/v1/movements", headers=h).status_code == 422
 
 
 JPEG = b"\xff\xd8\xff\xe0" + b"spec17" * 20

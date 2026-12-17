@@ -8,7 +8,7 @@ import 'fake_server.dart';
 import 'review_helpers.dart';
 import 'zebra_screen.dart';
 
-/// Picking on the reader by the specification (Stowmesh-private design/17, chapter 2) — layer A (app).
+/// Picking on the reader by the specification (docs/decisions.md, section 6) — layer A (app).
 /// Every test names the IDs of the behaviour it checks; the server side of the same IDs is tests/test_spec_pick.py.
 void main() {
   setUpAll(loadRealFonts);

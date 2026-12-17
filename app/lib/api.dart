@@ -73,7 +73,7 @@ class ApiClient {
     return _send('PUT', u, body, () => _http.put(u, headers: _headers(token), body: jsonEncode(body ?? const {})));
   }
 
-  /// Raw bytes of a small file (an item photo, design/17 V-K6).
+  /// Raw bytes of a small file (an item photo, V-K6).
   Future<List<int>> bytes(String path, {required String token}) async {
     final u = uri(path);
     final http.Response r;

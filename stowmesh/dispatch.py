@@ -86,7 +86,7 @@ def close_parcel(c, ctx, *, parcel_id):
 
 
 def reopen_parcel(c, ctx, *, parcel_id, close_open=None):
-    """Omylom uzavretý balík, kým výdajka nie je zabalená (design/17 V-B6 — smie aj skladník). close_open ako
+    """Omylom uzavretý balík, kým výdajka nie je zabalená (V-B6 — smie aj skladník). close_open ako
     pri open_parcel (V-B3): False odmietne, keď je otvorený iný balík výdajky, True ho uzavrie, None nič."""
     from .outbound import _one_open
     orders = _parcel_orders(c, parcel_id, PARCEL_WORK, "balík sa už nemení")

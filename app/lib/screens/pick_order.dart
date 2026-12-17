@@ -41,7 +41,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   PickStage _stage = PickStage.parcel;
   int? _parcelId;
   String? _sscc;
-  // the document's open parcel from before (design/17 V-B2): it goes on only after its label is scanned again
+  // the document's open parcel from before (V-B2): it goes on only after its label is scanned again
   int? _openId;
   String? _openSscc;
   String? _reopening; // the label of the closed parcel being opened again (V-B6)
@@ -92,7 +92,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _hidden = (_total - (places['done'] as int) - _rows!.length).clamp(0, _total);
         }
         // back on the document: its open parcel goes on, no new label (pilot 16.12.: two empty parcels per document)
-        // — but only after its label is scanned, which proves the goods go into the right box (design/17 V-B2).
+        // — but only after its label is scanned, which proves the goods go into the right box (V-B2).
         // Not in a run: there the parcel sits in its slot of the cart and the run screen leads.
         final parcel = r['parcel'];
         if (first && widget.runId == null && _parcelId == null && parcel is Map<String, dynamic>) {
@@ -101,7 +101,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         }
         _resetPlace();
       });
-      // the order's note from the ERP (design/17 P1.2): read once when the order opens, before the first scan
+      // the order's note from the ERP (P1.2): read once when the order opens, before the first scan
       final note = '${r['note'] ?? ''}'.trim();
       if (first && note.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -215,7 +215,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
   }
 
-  /// The end of a parcel label as on the sticker: "…0100" (design/17 V-B).
+  /// The end of a parcel label as on the sticker: "…0100" (V-B).
   static String _end(String sscc) => sscc.length > 4 ? '…${sscc.substring(sscc.length - 4)}' : sscc;
 
   /// The parcel goes on: picks go into it.
@@ -230,7 +230,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     ok();
   }
 
-  /// A parcel label (design/17 V-B2…V-B7): the open parcel of the document goes on; a new label opens a new parcel
+  /// A parcel label (V-B2…V-B7): the open parcel of the document goes on; a new label opens a new parcel
   /// (with an open one the picker is asked whether to close it); a closed parcel of this document can be opened
   /// again; a parcel of another document or a shipped one is said exactly.
   Future<void> _scanParcel(String label) async {
@@ -291,7 +291,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }));
   }
 
-  /// The order at a glance (design/17 2.7): progress, what is missing where, its parcels; a closed parcel can be
+  /// The order at a glance (V-O1…V-O3): progress, what is missing where, its parcels; a closed parcel can be
   /// opened again from there (V-O2 → V-B6, with the same question as on its scan).
   Future<void> _overview() async {
     if (blocked) return;
@@ -489,7 +489,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(step);
   }
 
-  /// "−" went down to 0: the box or tag at the place is empty (design/17 V-M2).
+  /// "−" went down to 0: the box or tag at the place is empty (V-M2).
   bool get _zero => num.tryParse(_qty.text.replaceAll(',', '.')) == 0;
 
   Future<void> _confirm() async {
@@ -511,7 +511,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       return;
     }
     if (row.critical) {
-      // design/17 V-P2: 8 packs instead of 8 pieces is the costly mistake; another question than the usual ones,
+      // V-P2: 8 packs instead of 8 pieces is the costly mistake; another question than the usual ones,
       // and Enter does not answer it (careful) — the count was just typed with that very key
       final qty = formatQty(q.toString());
       final pieces = await askYesNo(t('pick.critical_q', {'qty': qty, 'uom': row.uom}),
@@ -532,7 +532,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(step);
   }
 
-  /// design/17 V-P1: what the count is in packs ("8 ks = 1 balenie po 8 ks"); null when the item has no pack size.
+  /// V-P1: what the count is in packs ("8 ks = 1 balenie po 8 ks"); null when the item has no pack size.
   String? _packText(PickRow row, num? q) {
     final pack = row.packQty;
     if (pack == null || pack <= 1 || q == null || q <= 0) return null;
@@ -681,7 +681,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _closeParcel({bool ask = false}) async {
     final id = _parcelId ?? _openId; // at the end of the document also the open parcel from before (V-B8)
     if (id == null) return;
-    // design/17 V-B4: closing in the middle means "the parcel is full"; breaking off is "Finish later"
+    // V-B4: closing in the middle means "the parcel is full"; breaking off is "Finish later"
     if (ask &&
         await askYesNo(t('pick.close_parcel_q', {'sscc': _end(_sscc ?? '')}),
                 icon: Icons.inventory,
@@ -763,7 +763,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         ],
       ),
       secondary: [
-        // also in the quantity step on a reader (design/17 V-M5: test #67 had no way to say "not here" there)
+        // also in the quantity step on a reader (V-M5: test #67 had no way to say "not here" there)
         if (working && _stage != PickStage.parcel) ...[
           OutlinedButton.icon(
             key: const Key('pick.short'),
@@ -865,7 +865,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
               maxLines: 1,
               softWrap: false),
           const SizedBox(width: 8),
-          // design/17 V-B1: interrupting is not closing (test #67: "Close" was used to break off) — the parcel stays
+          // V-B1: interrupting is not closing (test #67: "Close" was used to break off) — the parcel stays
           // open, the document stays mine, back to the list; the label is scanned again on the return (V-B2).
           // A long language shrinks the words instead of running off the narrow strip.
           Expanded(
@@ -895,7 +895,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     );
   }
 
-  /// design/17 V-K6: a tap on the item's name shows its photos, English name, code and EANs — nothing is added to
+  /// V-K6: a tap on the item's name shows its photos, English name, code and EANs — nothing is added to
   /// the main screen for it.
   Widget _itemTap(PickRow row, Widget name) => GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -985,7 +985,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
           const SizedBox(height: 8),
         ],
-        // "−" goes down to 0 = nothing there (design/17 V-M2)
+        // "−" goes down to 0 = nothing there (V-M2)
         QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 0, max: _most(row)),
         if ((row.packQty ?? 0) > 1)
           ListenableBuilder(
@@ -1180,7 +1180,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             ));
   }
 
-  /// The ERP's note on the line (design/17 P1.4), under the item; nothing when the line has none.
+  /// The ERP's note on the line (P1.4), under the item; nothing when the line has none.
   List<Widget> _lineNote(PickRow row, bool small) {
     final note = row.lineNote;
     if (note == null) return const [];

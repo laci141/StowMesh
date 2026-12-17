@@ -440,7 +440,7 @@ def item_page(request: Request, item_id: int):
 
 
 def item_view(request, me, item_id, status=200, errors=None, form=None):
-    """Karta artikla; errors + form = neuložené kusy v balení / kritická (design/17 V-P3) s chybou."""
+    """Karta artikla; errors + form = neuložené kusy v balení / kritická (V-P3) s chybou."""
     try:
         summary = api(RD.item_stock, request, item_id=item_id)
     except ApiError:

@@ -224,7 +224,7 @@ class _Run {
 
   String nextSscc() => (_sscc++).toString().padLeft(18, '0');
 
-  /// The label of the document's open parcel (design/17 V-B2: asked for again after a return to the document).
+  /// The label of the document's open parcel (V-B2: asked for again after a return to the document).
   String? get openLabel =>
       server.parcels.values.where((x) => x['status'] == 'open').map((x) => x['sscc'] as String).lastOrNull;
 
@@ -474,7 +474,7 @@ class _Run {
       } else if (p == 'Naskenuj štítok balíka') {
         await scan(nextSscc());
       } else if (p.startsWith('Pokračuj do balíka ') && openLabel != null) {
-        await scan(openLabel!); // design/17 V-B2: back on the document, its open parcel's label
+        await scan(openLabel!); // V-B2: back on the document, its open parcel's label
       } else if (askedPlace != null) {
         await scan(askedPlace!);
       } else if (p == 'Naskenuj artikel' || p == 'Skontroluj počet a potvrď') {

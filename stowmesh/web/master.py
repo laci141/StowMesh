@@ -226,7 +226,7 @@ async def item_edit_submit(request: Request, item_id: int):
 
 
 def _handling(request, me, form, item_id):
-    """design/17 V-P3: kusy v balení a kritická položka — pri každom artikli, aj z ERP (ERP ich často nemá)."""
+    """V-P3: kusy v balení a kritická položka — pri každom artikli, aj z ERP (ERP ich často nemá)."""
     errors = []
     pack = _number(form.get("pack_qty"), "Kusov v balení", errors)
     if pack is not None and pack <= 0:

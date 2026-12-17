@@ -380,7 +380,7 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
     zopakuje a druhý pokus vráti zrozumiteľnú chybu (nie surovú chybu databázy po 6 pokusoch).
     shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (docs/behaviour.md 3.5).
 
-    design/17 V-B3 (čítačka pri vychystávaní): výdajka má najviac jeden otvorený balík — s close_open=False sa
+    V-B3 (čítačka pri vychystávaní): výdajka má najviac jeden otvorený balík — s close_open=False sa
     nový štítok pri otvorenom balíku odmietne (parcel_still_open), s close_open=True sa otvorený balík najprv
     uzavrie (prázdny zruší). Bez close_open (None) pravidlo neplatí: baliareň smie mať otvorených viac. V-B5: štítok
     zrušeného (prázdneho) balíka sa dá použiť znova — balík sa otvorí pre túto výdajku."""

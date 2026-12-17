@@ -49,12 +49,12 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
                 purchase_price=None, currency=None, names=None, pack_qty=None, critical=None, other_codes=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
-    names = názvy v iných jazykoch {"en": "Brake pads"} — celý zoznam (None = nemeniť; design/17 V-K6).
+    names = názvy v iných jazykoch {"en": "Brake pads"} — celý zoznam (None = nemeniť; V-K6).
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
     fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
     category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť).
     purchase_price + currency = nákupná cena, ktorú si zapíše výdaj (Z74; obe None = nemeniť).
-    pack_qty, critical = kusy v balení a kritická položka (design/17 V-P1/V-P2; None = nemeniť, inak set_item_handling).
+    pack_qty, critical = kusy v balení a kritická položka (V-P1/V-P2; None = nemeniť, inak set_item_handling).
     other_codes = ďalšie kódy s druhom {"oe": ["1K0615301AA"], "plu": ["4711"]} — celý zoznam (None = nemeniť; P3.3)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
@@ -134,7 +134,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
 
 
 def set_names(c, item_id, names):
-    """Názvy artikla v iných jazykoch (design/17 V-K6: anglický názov v detaile tovaru na čítačke) — celý zoznam:
+    """Názvy artikla v iných jazykoch (V-K6: anglický názov v detaile tovaru na čítačke) — celý zoznam:
     chýbajúci jazyk sa zmaže, prázdny názov = bez názvu v tom jazyku."""
     if not isinstance(names, dict):
         raise DomainError("bad_payload", "Názvy artikla sú {jazyk: názov}")
@@ -200,7 +200,7 @@ def set_other_codes(c, item_id, other_codes):
 
 
 def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content_type=None, seq=1):
-    """Fotka artikla (design/17 V-K6: fotky v detaile tovaru na čítačke) podľa kódu v ERP; seq = poradie fotky
+    """Fotka artikla (V-K6: fotky v detaile tovaru na čítačke) podľa kódu v ERP; seq = poradie fotky
     (1 = hlavná). data_base64 None = fotku zmaž. Tá istá fotka znova nič nemení (adaptér môže posielať všetko)."""
     code = normalize_code(erp_code)
     item_id = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
@@ -238,7 +238,7 @@ def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content
 
 
 def set_item_handling(c, ctx, *, item_id, pack_qty=None, critical=False):
-    """design/17 V-P1/V-P2/V-P3: kusy v balení (None = tovar sa nebalí po viac kusoch) a kritická položka (pred
+    """V-P1/V-P2/V-P3: kusy v balení (None = tovar sa nebalí po viac kusoch) a kritická položka (pred
     potvrdením počtu druhá otázka „kusy, nie balenia?“). ERP ich často nemá — nastavuje ich vedúci alebo kancelária pri
     akomkoľvek artikli, aj z ERP; ERP ich prepíše, iba keď ich samo pošle."""
     one(c, f"SELECT id FROM {S}.item WHERE id = %(i)s", {"i": item_id}, f"Artikel {item_id}")

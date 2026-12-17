@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'ui_log.dart';
 
-/// What the app tells by sound (design/17 V-Z1…V-Z4): a refused scan or step, an accepted one, a finished document,
+/// What the app tells by sound (V-Z1…V-Z4): a refused scan or step, an accepted one, a finished document,
 /// a question that needs an answer.
 enum Cue { error, ok, done, attention }
 
@@ -19,7 +19,7 @@ const soundChoices = <Cue, List<String>>{
 /// The person's own sound settings; they are kept on the server and follow the person to every device (V-Z5).
 /// A sound null = off; the error sound cannot be off (V-Z1).
 class SoundPrefs {
-  /// Defaults chosen by Peter 17.12.2026: error 4 (the cow), done 5, question 2, accepted scan off.
+  /// Defaults chosen in the pilot 17.12.2026: error 4 (the cow), done 5, question 2, accepted scan off.
   const SoundPrefs(
       {this.error = 'chyba_4', this.ok, this.done = 'hotovo_5', this.attention = 'pozor_2', this.vibrate = true});
 

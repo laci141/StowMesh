@@ -57,7 +57,7 @@ COLS = {
     "user_role": "user_id role",
     "device": "id code kind",
     "zone": "id warehouse_id code name",
-    "item": "id owner_id sku name uom weight_kg volume_l tag_tracked fragile is_active updated_at",
+    "item": "id owner_id sku name uom weight_kg volume_l tag_tracked fragile critical is_active updated_at",
     "item_barcode": "item_id barcode",
     "erp_system": "id code adapter owner_id",
     "erp_item_ref": "erp_system_id owner_id erp_code item_id",
@@ -208,7 +208,7 @@ class Builder:
         for code in sorted(items):
             iid = self.items[code] = o.id("item")
             name, w, vol, active, created = items[code]
-            o.add("item", iid, OWNER, code[:40], name, src.uom, w, vol, False, False, active, local(created))
+            o.add("item", iid, OWNER, code[:40], name, src.uom, w, vol, False, False, False, active, local(created))
             o.add("erp_item_ref", ERP, OWNER, normalize_code(code)[:64], iid)
         for code, bc in barcodes:
             o.add("item_barcode", self.items[code], bc)
