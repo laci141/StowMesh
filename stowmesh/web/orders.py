@@ -25,14 +25,16 @@ from ..api import waves as WV
 from ..api.commands import ROLES
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
+from ..api.work import _customers
 from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
 from ..db import Row
 from ..domain import run
 from ..orders import PRIORITY_OPEN
 from . import csrf_ok, current_user, env, read_form, render, router, to_login
-from .reports import _int, _text, api, num, query_url, warehouses, zone_of
+from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, num, query_url,
+                      warehouses, when, zone_of)
 
-LIST_MAX = 500
+LIST_MAX = 2000           # P6.4: veľký deň (dnes 1 200 riadkov naraz) bez stránkovania
 LINES_MAX = 200
 
 ORDER_STATUS = {
@@ -105,8 +107,8 @@ async def posted(request, multi=()):
 
 # ------------------------------------------------------------------ zoznam výdajok
 
-def _orders(c, view, f):
-    p, where = {"limit": LIST_MAX}, []
+def _orders(c, view, f, limit=None):
+    p, where = {"limit": limit or LIST_MAX}, []
     if view == "pool":
         where.append("o.status = 'allocated' AND o.wave_id IS NULL")
     elif view == "new":
@@ -122,12 +124,43 @@ def _orders(c, view, f):
     if f.get("q"):
         where.append("(o.erp_doc_no = %(q)s OR o.customer_ref = %(q)s)")
         p["q"] = f["q"]
-    return c.all(f"""
+    picked_by = (f"SELECT MAX(m.user_id) FROM {S}.stock_movement m JOIN {S}.outbound_line l "
+                 "ON l.id = m.outbound_line_id WHERE l.order_id = o.id AND m.kind = 'pick'")
+    if f.get("picker"):                       # P6.1: skladník = ten, kto si výdajku vzal, alebo kto z nej vychystal
+        where.append(f"(o.picker_id = %(picker)s OR EXISTS (SELECT 1 FROM {S}.stock_movement m JOIN {S}.outbound_line l "
+                     "ON l.id = m.outbound_line_id WHERE l.order_id = o.id AND m.kind = 'pick' AND m.user_id = %(picker)s))")
+        p["picker"] = f["picker"]
+    _period(where, p, {**f, "tz": f.get("tz")}, "o.created_at")
+    rows = c.all(f"""
 SELECT {TOP[c.dialect]} {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc,
-       w.wave_no
+       w.wave_no, ({picked_by}) AS pick_user_id
   {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id LEFT JOIN {S}.wave w ON w.id = o.wave_id
  {('WHERE ' + ' AND '.join(where)) if where else ''}
  ORDER BY o.id DESC {LIMIT[c.dialect]}""", p)
+    names, ids = {}, sorted({r.picker_id or r.pick_user_id for r in rows} - {None})
+    for k in range(0, len(ids), 500):
+        q = {}
+        names.update((u.id, u.display_name) for u in c.all(
+            f"SELECT id, display_name FROM {S}.app_user WHERE id IN ({in_list('u', ids[k:k + 500], q)})", q))
+    customers = _customers(c, [r.order_id for r in rows]) if rows else {}
+    return [Row(r, customer=customers.get(r.order_id), picker=names.get(r.picker_id or r.pick_user_id)) for r in rows]
+
+
+def _pickers(c):
+    return c.all(f"SELECT u.id, u.display_name FROM {S}.app_user u WHERE u.id IN "
+                 f"(SELECT r.user_id FROM {S}.user_role r WHERE r.role = 'picker') ORDER BY u.display_name")
+
+
+ORDERS_HEAD = ["Číslo", "Zdroj", "Odberateľ", "Prišlo", "Termín", "Priorita", "Stav", "Skladník", "Riadky",
+               "Objednané", "Vychystané", "Chýba", "Vlna"]
+
+
+def _orders_export(fmt, rows, tz):
+    return export_response(fmt, "vydajky", ORDERS_HEAD, [
+        [o.erp_doc_no, "ručná" if o.local_doc else o.erp_code, o.customer, when(o.created_at, tz),
+         when(o.due_at, tz) if o.due_at else None, PRIORITIES.get(o.priority, o.priority),
+         ORDER_STATUS.get(o.status, o.status), o.picker, int(o.line_count), _dec(o.qty_ordered), _dec(o.qty_picked),
+         _dec(o.qty_short), o.wave_no] for o in rows])
 
 
 @router.get("/orders")
@@ -137,15 +170,21 @@ def orders_page(request: Request):
         return to_login(request)
     q = request.query_params
     view = q.get("view") if q.get("view") in VIEWS else "active"
-    f = dict(warehouse=_int(q.get("warehouse")), erp=_int(q.get("erp")), q=_text(q.get("q"), 100))
+    f = dict(warehouse=_int(q.get("warehouse")), erp=_int(q.get("erp")), q=_text(q.get("q"), 100),
+             picker=_int(q.get("picker")), since=_date(q.get("since")), until=_date(q.get("until")))
+    export = q.get("format") in EXPORTS
     with request.app.state.db.connect() as c:
-        rows = _orders(c, view, f)
         whs = warehouses(c)
+        tz = zone_of(whs, f["warehouse"])
+        rows = _orders(c, view, {**f, "tz": tz}, EXPORT_MAX if export else None)
+        if export:
+            return _orders_export(q.get("format"), rows, tz)
         systems = c.all(f"SELECT e.id, e.code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc "
                         f"FROM {S}.erp_system e ORDER BY e.id")
-        tz = zone_of(whs, f["warehouse"])
-    params = {"view": view, **f}
+        pickers = _pickers(c)
+    params = {"view": view, **{k: (v.isoformat() if isinstance(v, date) else v) for k, v in f.items()}}
     return render(request, "orders.html", me=me, rows=rows, view=view, views=VIEWS, whs=whs, systems=systems, f=params,
+                  pickers=pickers, csv_url=query_url("/web/orders", params, format="csv"),
                   tz=tz, cut=len(rows) == LIST_MAX, can_wave=can(me, "create_wave"),
                   can_create=can(me, "create_outbound_order") and any(s.local_doc for s in systems),
                   can_allocate=can(me, "allocate"), step=str(uuid.uuid4()), done=DONE.get(q.get("done")),

@@ -27,7 +27,7 @@ from ..api.commands import ROLES
 from ..api.errors import ApiError
 from ..api.reads import LIMIT, TOP
 from ..core import NO_ERP, S, barcode_candidates, in_list, raw_scan, scanned_code
-from . import current_user, env, render, router, to_login
+from . import current_user, env, render, router, to_login, xlsx
 
 PAGE = 1000            # riadkov na obrazovke
 EXPORT_MAX = 50_000    # riadkov v CSV
@@ -112,6 +112,10 @@ def _cell(v):
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
+def _dec(v):
+    return None if v in (None, "") else Decimal(str(v))
+
+
 def _csvnum(v):
     return "" if v in (None, "") else format(Decimal(str(v)).normalize(), "f").replace(".", ",")
 
@@ -125,6 +129,21 @@ def csv_response(name, header, rows):
     return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}-{date.today():%Y%m%d}.csv"',
                              "Cache-Control": "no-store"})
+
+
+EXPORTS = ("csv", "xlsx")
+
+
+def export_response(fmt, name, header, rows):
+    """P7: všetky riadky podľa filtra do CSV (bodkočiarka, desatinná čiarka) alebo XLSX (čísla ako čísla).
+    rows = surové hodnoty: None prázdne, Decimal/int/float číslo, ostatné text."""
+    if fmt == "xlsx":
+        return Response(xlsx.workbook(name, header, rows),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{name}-{date.today():%Y%m%d}.xlsx"',
+                                 "Cache-Control": "no-store"})
+    return csv_response(name, header, [[_csvnum(v) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
+                                        else _cell(v) for v in r] for r in rows])
 
 
 def query_url(path, params, **over):
@@ -168,14 +187,13 @@ def _stock_page(request, below_min, path, template_title, export_name):
     f = dict(warehouse_id=_int(q.get("warehouse")), category=_text(q.get("category"), 100))
     with_zero = q.get("zero") == "1" and not below_min
     rows, totals, cut = _stock_all(request, below_min=below_min, with_zero=with_zero, **f)
-    if q.get("format") == "csv":
+    if q.get("format") in EXPORTS:
         head = ["Kód", "Názov", "Kategória", "MJ", "Na sklade", "Voľné", "Blokované", "Rezervované", "Minimum",
                 "Doobjednať", "Nákupná cena", "Mena", "Hodnota"]
-        return csv_response(export_name, head, [
-            [_cell(r["sku"]), _cell(r["name"]), _cell(r["category"]), _cell(r["uom"]), _csvnum(r["on_hand"]),
-             _csvnum(r["available"]), _csvnum(r["held"]), _csvnum(r["allocated"]), _csvnum(r["min_qty"]),
-             _csvnum(r["to_order"]), _csvnum(r["purchase_price"]), r["currency"] or "", _csvnum(r["value"])]
-            for r in rows])
+        return export_response(q.get("format"), export_name, head, [
+            [r["sku"], r["name"], r["category"], r["uom"], _dec(r["on_hand"]), _dec(r["available"]), _dec(r["held"]),
+             _dec(r["allocated"]), _dec(r["min_qty"]), _dec(r["to_order"]), _dec(r["purchase_price"]), r["currency"],
+             _dec(r["value"])] for r in rows])
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL AND is_active = %(t)s "
@@ -213,11 +231,11 @@ def issues_page(request: Request):
     rows = sorted(r["rows"], key=lambda x: (x["key"] is None, x["key"] or ""))
     currencies = sorted({cur for x in rows for cur in x["cost"]})
     totals = {cur: sum((Decimal(x["cost"][cur]) for x in rows if cur in x["cost"]), Decimal("0")) for cur in currencies}
-    if q.get("format") == "csv":
+    if q.get("format") in EXPORTS:
         head = [GROUP_LABELS[group], "Názov", "Výdajov", "Pohybov", "Bez ceny"] + [f"Náklady {c}" for c in currencies]
-        return csv_response(f"vydaje-{group}", head, [
-            [_cell(x["key"] or "(bez)"), _cell(x["name"]), x["issues"], x["movements"], x["without_price"]]
-            + [_csvnum(x["cost"].get(cur)) for cur in currencies] for x in rows])
+        return export_response(q.get("format"), f"vydaje-{group}", head, [
+            [x["key"] or "(bez)", x["name"], _dec(x["issues"]), _dec(x["movements"]), _dec(x["without_price"])]
+            + [_dec(x["cost"].get(cur)) for cur in currencies] for x in rows])
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         projects = c.all(f"SELECT code, name FROM {S}.project WHERE is_active = %(t)s ORDER BY code", {"t": True})
@@ -378,7 +396,7 @@ def movements_page(request: Request):
              item=_text(q.get("item")), location=_text(q.get("location")), user=_text(q.get("user")),
              project=_text(q.get("project"), 20), reason=_text(q.get("reason"), 20),
              since=_date(q.get("since")), until=_date(q.get("until")))
-    export = q.get("format") == "csv"
+    export = q.get("format") in EXPORTS
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         tz = zone_of(whs, f["warehouse"])
@@ -387,10 +405,10 @@ def movements_page(request: Request):
     params = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in f.items()}
     if export:
         head = ["Čas", "Druh", "Kód", "Názov", "Množstvo", "MJ", "Odkiaľ", "Kam", "Dôvod", "Projekt", "Kto", "Zadanie"]
-        return csv_response("pohyby", head, [
-            [when(r.occurred_at, tz, True), KINDS.get(r.kind, r.kind), _cell(r.sku), _cell(r.item_name), _csvnum(r.qty),
-             _cell(r.uom), _cell(_where(r, "from")), _cell(_where(r, "to")), _cell(r.reason_code), _cell(r.project),
-             _cell(r.display_name), "ručne" if r.entry_method == "manual" else "sken"] for r in rows])
+        return export_response(q.get("format"), "pohyby", head, [
+            [when(r.occurred_at, tz, True), KINDS.get(r.kind, r.kind), r.sku, r.item_name, _dec(r.qty), r.uom,
+             _where(r, "from"), _where(r, "to"), r.reason_code, r.project, r.display_name,
+             "ručne" if r.entry_method == "manual" else "sken"] for r in rows])
     return page(request, "movements.html", me, rows=rows, where=_where, tz=tz, whs=whs, f=params,
                 older_url=query_url("/web/movements", params, **more) if more else None,
                 csv_url=query_url("/web/movements", params, format="csv"))

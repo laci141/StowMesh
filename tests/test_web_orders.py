@@ -1,6 +1,7 @@
 """Výdajky a vlny na webe (W5): ručná výdajka v sklade bez ERP, výdajka z ERP iba na čítanie, rezervovanie,
 vlna z vybraných výdajok, uvoľnenie, vrátenie a zrušenie, oprávnenia a opakované odoslanie formulára."""
 import re
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -145,6 +146,62 @@ def test_p9_1_priority_on_web(wo):
     assert orders_of(wo, wo.erp)[-1].priority == 80
     page = wo.c.get(r.headers["location"])
     assert "Priorita je zmenená" in page.text and "Vysoká" in page.text and "zmenil " in page.text
+
+
+def _sheet(body):
+    """Bunky prvého hárka .xlsx: [[hodnota…]…] — text ako str, číslo ako float."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree as ET
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    z = zipfile.ZipFile(io.BytesIO(body))
+    assert {"[Content_Types].xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/styles.xml"} <= set(z.namelist())
+    ET.fromstring(z.read("xl/workbook.xml"))
+    out = []
+    for row in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).iterfind(".//s:row", ns):
+        cells = []
+        for cell in row.iterfind("s:c", ns):
+            t = cell.find("s:is/s:t", ns)
+            cells.append(t.text if t is not None else float(cell.find("s:v", ns).text))
+        out.append(cells)
+    return out
+
+
+def test_p6_p7_orders_filters_and_export(wo):
+    """P6.1 filtre obdobie a skladník, P6.2 (časť WMS) kedy prišla, skladník a stav, P6.4 veľký zoznam, P7 export
+    všetkých riadkov podľa filtra do Excelu aj CSV."""
+    from stowmesh.web.orders import LIST_MAX
+    assert LIST_MAX >= 1200
+    page = wo.c.get("/web/orders", params={"view": "all"})
+    assert "Stiahnuť Excel" in page.text and "Prišla" in page.text and "Skladník" in page.text
+    r = wo.c.get("/web/orders", params={"view": "all", "erp": wo.erp, "format": "xlsx"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    rows = _sheet(r.content)
+    assert rows[0][:4] == ["Číslo", "Zdroj", "Odberateľ", "Prišlo"]
+    mine = [x for x in rows[1:] if x[0] == "ERP-W5-1"]
+    assert len(mine) == 1 and 2.0 in mine[0]                                         # objednané ako číslo
+    csv = wo.c.get("/web/orders", params={"view": "all", "erp": wo.erp, "format": "csv"}).content.decode("utf-8-sig")
+    assert csv.splitlines()[0].startswith("Číslo;Zdroj;Odberateľ;Prišlo") and "ERP-W5-1" in csv
+    future = wo.c.get("/web/orders", params={"view": "all", "since": "2099-01-01", "format": "xlsx"})
+    assert len(_sheet(future.content)) == 1                                         # iba hlavička
+    today = date.today().isoformat()
+    assert "ERP-W5-1" in wo.c.get("/web/orders", params={"view": "all", "since": today, "until": today}).text
+    with wo.db.connect() as c:
+        nobody = c.scalar(f"SELECT MAX(id) FROM {S}.app_user") + 1
+    assert "ERP-W5-1" not in wo.c.get("/web/orders", params={"view": "all", "picker": nobody}).text
+
+
+def test_p7_stock_and_movements_xlsx(wo):
+    for path in ("/web/stock", "/web/movements", "/web/issues"):
+        page = wo.c.get(path)
+        assert "Stiahnuť Excel" in page.text or path == "/web/issues", path
+        r = wo.c.get(path, params={"format": "xlsx"})
+        assert r.status_code == 200 and r.headers["content-disposition"].endswith('.xlsx"'), path
+        assert _sheet(r.content)[0], path
+    rows = _sheet(wo.c.get("/web/stock", params={"format": "xlsx"}).content)
+    lano = next(x for x in rows if x[0] == "LANO-12")
+    assert isinstance(lano[4], float)                                               # na sklade = číslo
 
 
 def test_erp_order_read_only(wo):

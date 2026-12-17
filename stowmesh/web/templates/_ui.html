@@ -14,7 +14,10 @@
         {% if summary %}<p class="text-sm text-text-mute mt-1">{{ summary }}</p>{% endif %}
     </div>
     {% if csv_url %}
-    <a href="{{ csv_url }}" class="btn btn-md btn-secondary">{{ icon('download', 'w-4 h-4') }}Stiahnuť CSV</a>
+    <div class="flex gap-2">
+        <a href="{{ csv_url|replace('format=csv', 'format=xlsx') }}" class="btn btn-md btn-secondary">{{ icon('download', 'w-4 h-4') }}Stiahnuť Excel</a>
+        <a href="{{ csv_url }}" class="btn btn-md btn-ghost">CSV</a>
+    </div>
     {% endif %}
 </header>
 {% endmacro %}
