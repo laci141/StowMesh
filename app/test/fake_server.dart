@@ -52,6 +52,8 @@ class FakeServer {
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
   Map<String, String> lastPickQuery = {};
+  List<Map<String, Object?>>? orderRows; // /work/pick/orders answered as given (parts, help: V-D2, V-D5)
+  List<Map<String, Object?>>? partsLeft; // /work/pick 'parts' of the order (V-D4)
 
   bool batchRun = false; // run 12 is a batch: collect [pickRows] onto the cart, then sort into parcels
   String? cartCode;
@@ -726,6 +728,7 @@ class FakeServer {
           if (r.url.queryParameters.containsKey('order_id')) ...{
             'places': {'done': placesDone, 'total': placesDone + pickRows.length},
             'note': orderNotes[int.tryParse(r.url.queryParameters['order_id']!)],
+            if (partsLeft != null) 'parts': partsLeft, // V-D4: the other parts of the order
             // like the server: the newest open parcel of the document goes on after a return to it
             'parcel': [
               for (final p in parcels.values)
@@ -735,6 +738,7 @@ class FakeServer {
           },
         });
       case '/v1/work/pick/orders':
+        if (orderRows != null) return _json(200, {'rows': orderRows}); // parts and help (V-D2, V-D5) as given
         final orders = <Object?, Map<String, Object?>>{};
         for (final x in pickRows) {
           final o = orders.putIfAbsent(x['order_id'], () => {

@@ -526,4 +526,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  Map<String, Object?> orderRow(int id,
+          {String? area, bool split = false, bool help = false, List<String> pickers = const [], String first = 'A-01-02'}) =>
+      {
+        'order_id': id, 'erp_doc_no': 'VY-00$id', 'first_place': first, 'places': 1, 'later': 0, 'mine': false,
+        'units': [{'uom': 'ks', 'qty': '1'}], 'split': split, 'pick_area': area, 'help': help, 'pickers': pickers,
+      };
+
+  FakeServer partsAndHelp() => twoRows()
+    ..orderRows = [
+      orderRow(3, split: true),
+      orderRow(3, split: true, area: 'B', first: 'B-05-01'),
+      orderRow(4, help: true, pickers: ['Fero']),
+    ];
+
+  Finder on(String card, String text) =>
+      find.descendant(of: find.byKey(Key('pick.order.$card')), matching: find.textContaining(text));
+
+  testWidgets('V-D2 V-D3 each part of an order is a card with its area; its places and its parcel go with the area',
+      (tester) async {
+    final (server, hub) = await openTile(tester, partsAndHelp(), 'menu.pick');
+    expect(on('3.', 'Hlavný celok'), findsOneWidget);
+    expect(on('3.B', 'Celok B'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pick.order.3.B')));
+    await tester.pumpAndSettle();
+    expect(server.lastPickQuery, containsPair('pick_area', 'B'));
+    await scan(tester, hub, label);
+    expect(server.sent('open_parcel'), [containsPair('pick_area', 'B')]);
+  });
+
+  testWidgets('V-D5 another picker\'s big order says "help" and who picks it; the helper works in the main area',
+      (tester) async {
+    final (server, hub) = await openTile(tester, partsAndHelp(), 'menu.pick');
+    expect(on('4', 'Pomôcť — robí ju Fero'), findsOneWidget);
+    expect(on('3.', 'Pomôcť'), findsNothing);
+    await tester.tap(find.byKey(const Key('pick.order.4')));
+    await tester.pumpAndSettle();
+    expect(server.lastPickQuery, containsPair('pick_area', ''));
+    await scan(tester, hub, label);
+    expect(server.sent('open_parcel'), [containsPair('pick_area', '')]);
+  });
+
+  testWidgets('V-D4 my part is picked, the order is not: what is left in the other parts and who picks it',
+      (tester) async {
+    final server = twoRows()
+      ..askAfterPick = null
+      ..partsLeft = [
+        {'pick_area': null, 'pickers': ['Jano'], 'places_left': 2},
+        {'pick_area': 'C', 'pickers': <String>[], 'places_left': 1},
+      ];
+    server.pickRows.removeLast();
+    final (_, hub, _, _) = await openPick(tester, server);
+    await scan(tester, hub, label);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(find.text('Tvoja časť výdajky VY-001 je vychystaná'), findsOneWidget);
+    expect(find.text('Hlavný celok — Jano · miest: 2'), findsOneWidget);
+    expect(find.text('Celok C — zatiaľ nikto · miest: 1'), findsOneWidget);
+  });
 }

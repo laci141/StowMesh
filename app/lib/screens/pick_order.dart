@@ -25,9 +25,11 @@ const _placeRefused = {
 /// the item and the quantity. Each step goes to the server with its own step id; a step that did not get an
 /// answer is sent again with the same id, so it is never written twice.
 class PickOrderScreen extends StatefulWidget {
-  const PickOrderScreen({super.key, required this.orderId, required this.docNo, this.runId, this.customer});
+  const PickOrderScreen(
+      {super.key, required this.orderId, required this.docNo, this.runId, this.customer, this.pickArea});
 
   final int orderId;
+  final String? pickArea; // a part of the order (V-D2, V-D5): '' = the main area, null = the whole order
   final String docNo;
   final String? customer; // whom the order goes to (name from the ERP), shown instead of the number
   final int? runId; // only the stops of this run (a part of the order in another zone belongs to another run)
@@ -52,6 +54,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   int _total = 0; // places of the document (for the progress)
   int _hidden = 0; // open places of the document not in the rows (e.g. waiting for a new place)
   int _parcels = 0; // parcels closed here
+  List<Map<String, dynamic>> _partsLeft = const []; // V-D4: open places of the other parts of the order
   final _putOff = <int>{}; // tasks put off ("later") since the last pick or "not found"
   final _qty = TextEditingController();
   bool _qtyTyped = false; // a digit was typed on the keypad (the first one replaces the proposal)
@@ -80,6 +83,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           (s) => s.api!.get('/v1/work/pick', token: s.token, query: {
                 'order_id': widget.orderId,
                 if (widget.runId != null) 'run_id': widget.runId,
+                if (widget.pickArea != null) 'pick_area': widget.pickArea,
               }));
       if (!mounted) return false;
       setState(() {
@@ -91,6 +95,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _total = places['total'] as int;
           _hidden = (_total - (places['done'] as int) - _rows!.length).clamp(0, _total);
         }
+        // the other parts of the order (V-D4): what is left there and who picks it
+        _partsLeft = [
+          for (final p in (r['parts'] as List? ?? const []))
+            if ((p as Map<String, dynamic>)['places_left'] is int && (p['places_left'] as int) > 0) p,
+        ];
         // back on the document: its open parcel goes on, no new label (pilot 16.12.: two empty parcels per document)
         // — but only after its label is scanned, which proves the goods go into the right box (V-B2).
         // Not in a run: there the parcel sits in its slot of the cart and the run screen leads.
@@ -288,6 +297,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       'sscc': code,
       // one open parcel per document (V-B3); a run's slot is led by the run screen as before
       if (widget.runId == null) 'close_open': open != null,
+      if (widget.pickArea != null) 'pick_area': widget.pickArea, // the parcel of my part (V-D3)
     }));
   }
 
@@ -1266,6 +1276,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     ];
   }
 
+  String _who(Map<String, dynamic> part) {
+    final names = [for (final w in (part['pickers'] as List? ?? const [])) if (w != null) '$w'];
+    return names.isEmpty ? t('pick.part_nobody') : names.join(', ');
+  }
+
   /// The document is picked: big green confirmation.
   Widget _done() {
     final c = context.stowColors;
@@ -1279,12 +1294,28 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           Text(t('common.done'),
               style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 2)),
           const SizedBox(height: 8),
-          Text(t('pick.done', {'no': widget.docNo}),
+          Text(t(_partsLeft.isEmpty ? 'pick.done' : 'pick.part_done', {'no': widget.docNo}),
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
           const SizedBox(height: 8),
           Text(t('pick.stats', {'places': _total, 'parcels': _parcels + (_parcelId == null ? 0 : 1)}),
               style: const TextStyle(fontSize: 17, color: Colors.white)),
+          // V-D4: my part is done, the order is not — what is left in the other parts and who picks it
+          if (_partsLeft.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(t('pick.parts_left'),
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white)),
+            for (final p in _partsLeft)
+              Text(
+                  t('pick.part_left', {
+                    'area': p['pick_area'] == null ? t('pick.area_main') : t('pick.area', {'area': '${p['pick_area']}'}),
+                    'who': _who(p),
+                    'n': p['places_left'],
+                  }),
+                  key: Key('pick.part_left.${p['pick_area'] ?? ''}'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 17, color: Colors.white)),
+          ],
         ]),
       ),
     );

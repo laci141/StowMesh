@@ -84,7 +84,19 @@ class PickOrderRow {
     this.customer,
     this.openParcel,
     this.urgent = false,
+    this.split = false,
+    this.pickArea,
+    this.help = false,
+    this.pickers = const [],
   });
+
+  final bool split; // one part of an order picked in parts (V-D2): only the places of [pickArea]
+  final String? pickArea; // area of the part, null = the main area
+  final bool help; // another picker's started order offered for help (V-D5)
+  final List<String> pickers; // who picks it already (help)
+
+  /// pick_area for /work/pick and open_parcel: '' = the main area; null = the whole order as before
+  String? get areaParam => split || help ? (pickArea ?? '') : null;
 
   final String? openParcel; // label of my open parcel of a started order (V-L3)
   final bool urgent; // a priority order (V-L4)
@@ -108,6 +120,10 @@ class PickOrderRow {
         mine: j['mine'] == true,
         openParcel: (j['open_parcel'] as String?)?.length == 18 ? j['open_parcel'] as String : null,
         urgent: j['urgent'] == true,
+        split: j['split'] == true,
+        pickArea: j['pick_area'] as String?,
+        help: j['help'] == true,
+        pickers: [for (final p in (j['pickers'] as List? ?? const [])) if (p != null) '$p'],
         units: [
           for (final u in (j['units'] as List? ?? const []))
             (formatQty('${(u as Map<String, dynamic>)['qty']}'), '${u['uom'] ?? ''}'),
@@ -214,13 +230,16 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
     final one = r.units.length == 1 ? r.units.first : null;
     final danger = Theme.of(context).colorScheme.error;
     return ListCard(
-      key: Key('pick.order.${r.orderId}'),
+      // a part has its own card (V-D2): the key also names the area
+      key: Key(r.split ? 'pick.order.${r.orderId}.${r.pickArea ?? ''}' : 'pick.order.${r.orderId}'),
       accent: r.urgent ? danger : null,
       onTap: () async {
         await Navigator.push(
             context,
-            stowRoute(context,
-                (_) => PickOrderScreen(orderId: r.orderId, docNo: r.docNo, customer: r.customer)));
+            stowRoute(
+                context,
+                (_) => PickOrderScreen(
+                    orderId: r.orderId, docNo: r.docNo, customer: r.customer, pickArea: r.areaParam)));
         if (mounted) _load();
       },
       trailing: one == null ? null : QtyHero(one.$1, one.$2, size: 30),
@@ -255,6 +274,12 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
                     : t('pick.started_parcel', {'sscc': '…${r.openParcel!.substring(r.openParcel!.length - 4)}'}),
                 c.done),
           if (r.later > 0) _mark(Icons.schedule, t('pick.later'), c.warn),
+          // V-D2: which part of the order this card is; V-D5: someone else's order to help with
+          if (r.split)
+            _mark(Icons.call_split, r.pickArea == null ? t('pick.area_main') : t('pick.area', {'area': r.pickArea!}),
+                c.locationText),
+          if (r.help)
+            _mark(Icons.group_add, t('pick.help', {'who': r.pickers.isEmpty ? '?' : r.pickers.join(', ')}), c.warn),
         ]),
         if (r.customer != null) Text(r.docNo, style: monoStyle(context, 14, muted)),
         Wrap(crossAxisAlignment: WrapCrossAlignment.end, children: [
