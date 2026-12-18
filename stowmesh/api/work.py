@@ -7,6 +7,7 @@ na koniec, potom priorita a termín, nakoniec trasa skladom (walk_seq). Prázdne
 (na PG aj MSSQL).
 """
 import json
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -297,6 +298,83 @@ SELECT k.id AS check_id, k.parcel_id, pa.sscc, pa.status AS parcel_status, k.mod
         customers = _customers(c, {r.outbound_order_id for r in rows if r.outbound_order_id is not None})
     return {"rows": [{**row_out(r), "mine": r.assigned_to == who.user_id,
                       "customer": customers.get(r.outbound_order_id)} for r in rows]}
+
+
+HISTORY_SIGNALS = ("not_found", "pick_short")   # „Nenašiel som“ a menej na mieste
+
+
+def _parcel_goods(c, parcel_ids):
+    """Obsah balíkov: tovar v balíku, odoslaný balík podľa pohybov odoslania."""
+    goods = {}
+    if not parcel_ids:
+        return goods
+    p = {}
+    ids = in_list("p", sorted(parcel_ids), p)
+    for r in c.all(f"""
+SELECT x.parcel_id, x.item_id, i.sku, i.name AS item_name, i.uom, SUM(x.qty) AS qty
+  FROM (SELECT parcel_id, item_id, qty FROM {S}.stock WHERE parcel_id IN ({ids}) AND qty > 0
+        UNION ALL
+        SELECT from_parcel_id, item_id, qty FROM {S}.stock_movement WHERE kind = 'ship' AND from_parcel_id IN ({ids})) x
+  JOIN {S}.item i ON i.id = x.item_id
+ GROUP BY x.parcel_id, x.item_id, i.sku, i.name, i.uom
+ ORDER BY x.parcel_id, i.sku""", p):
+        goods.setdefault(r.parcel_id, []).append({"item_id": r.item_id, "sku": r.sku, "item_name": r.item_name,
+                                                  "uom": r.uom, "qty": out(r.qty)})
+    return goods
+
+
+@router.get("/my-history", summary="Moja história: čo prihlásený urobil od since (predvolene dnes), od najnovšieho")
+def my_history(request: Request, who: Principal = Depends(user), since: datetime | None = None,
+               limit: int = Query(300, ge=1, le=MAX)):
+    """Iba vlastné operácie a iba čítanie (Peter 18.12.): pohyby (vychystané, príjem, zaskladnenie, inventúra, výdaj,
+    výpožičky…), uzavreté balíky s obsahom a „Nenašiel som“ / menej na mieste. since = začiatok dňa na čítačke."""
+    if since is None:
+        since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    p = {"u": who.user_id, "since": since, "limit": limit}
+    with request.app.state.db.connect() as c:
+        moves = c.all(f"""
+SELECT {TOP[c.dialect]} m.id, m.occurred_at AS at, m.kind, m.item_id, i.sku, i.name AS item_name, i.uom, m.qty,
+       lf.code AS from_location_code, COALESCE(pf.code, lf.code) AS from_place_code,
+       lt.code AS to_location_code, COALESCE(pt.code, lt.code) AS to_place_code,
+       COALESCE(oo.erp_doc_no, io.erp_doc_no, si.issue_no, ln.loan_no) AS doc_no,
+       COALESCE(tp.sscc, fp.sscc) AS sscc, m.reason_code
+  FROM {S}.stock_movement m
+  JOIN {S}.item i ON i.id = m.item_id
+  LEFT JOIN {S}.location lf ON lf.id = m.from_location_id
+  LEFT JOIN {S}.location lt ON lt.id = m.to_location_id
+  LEFT JOIN {S}.location pf ON pf.id = lf.parent_id
+  LEFT JOIN {S}.location pt ON pt.id = lt.parent_id
+  LEFT JOIN {S}.outbound_line ol ON ol.id = m.outbound_line_id
+  LEFT JOIN {S}.outbound_order oo ON oo.id = ol.order_id
+  LEFT JOIN {S}.inbound_line il ON il.id = m.inbound_line_id
+  LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
+  LEFT JOIN {S}.stock_issue si ON si.id = m.issue_id
+  LEFT JOIN {S}.loan ln ON ln.id = m.loan_id
+  LEFT JOIN {S}.parcel tp ON tp.id = m.to_parcel_id
+  LEFT JOIN {S}.parcel fp ON fp.id = m.from_parcel_id
+ WHERE m.user_id = %(u)s AND m.occurred_at >= %(since)s
+ ORDER BY m.id DESC {LIMIT[c.dialect]}""", p)
+        parcels = c.all(f"""
+SELECT h.id, h.changed_at AS at, pa.id AS parcel_id, pa.sscc, pa.status AS parcel_status, o.erp_doc_no AS doc_no
+  FROM {S}.status_history h
+  JOIN {S}.parcel pa ON pa.id = h.entity_id
+  LEFT JOIN {S}.outbound_order o ON o.id = pa.outbound_order_id
+ WHERE h.entity = 'parcel' AND h.to_status = 'closed' AND h.user_id = %(u)s AND h.changed_at >= %(since)s""", p)
+        goods = _parcel_goods(c, {r.parcel_id for r in parcels})
+        q = dict(p)
+        signals = c.all(f"""
+SELECT s.id, s.occurred_at AS at, s.kind, s.item_id, i.sku, i.name AS item_name, i.uom,
+       l.code AS location_code, COALESCE(pl.code, l.code) AS place_code
+  FROM {S}.stock_signal s
+  JOIN {S}.location l ON l.id = s.location_id
+  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
+  LEFT JOIN {S}.item i ON i.id = s.item_id
+ WHERE s.user_id = %(u)s AND s.occurred_at >= %(since)s AND s.kind IN ({in_list('k', HISTORY_SIGNALS, q)})""", q)
+    rows = [(r.at, 0, {"type": "move", **row_out(r)}) for r in moves]
+    rows += [(r.at, 1, {"type": "parcel", **row_out(r), "goods": goods.get(r.parcel_id, [])}) for r in parcels]
+    rows += [(r.at, 0, {"type": "signal", **row_out(r)}) for r in signals]
+    rows.sort(key=lambda x: x[:2], reverse=True)   # od najnovšieho; uzavretie balíka nad jeho kusmi
+    return {"since": out(since), "rows": [x[2] for x in rows], "more": len(moves) == limit}
 
 
 @router.get("/tasks/{task_id}", summary="Úloha: stav a jej miesta teraz (po preplánovaní sa miesta zmenia, ID nie)")

@@ -156,6 +156,36 @@ def test_k5_api(packed):
     assert fero.get("/v1/work/parcel-checks", headers=hf).json()["rows"] == []
 
 
+def test_my_history(packed):
+    """Moja história (Peter 18.12.): skladník vidí svoje vychystané kusy (výdajka, miesto, balík), uzavretý balík
+    s obsahom a „Nenašiel som“, od najnovšieho; iný skladník tie isté riadky nevidí."""
+    w = packed
+    with w.db.begin() as c:
+        sig = ins(c, "stock_signal", warehouse_id=w.wh, location_id=w.a1, item_id=w.x, kind="not_found",
+                  weight=3, user_id=w.worker, device_id=w.device)
+    jano, hj = _login(w, "jano", "RF-01")
+    r = jano.get("/v1/work/my-history", headers=hj)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    picks = [x for x in rows if x["type"] == "move" and x["kind"] == "pick" and x["sscc"] == w.sscc]
+    assert sorted((x["sku"], Decimal(x["qty"])) for x in picks) == [("X-100", 3), ("Y-200", 2)]
+    with w.db.connect() as c:
+        doc = c.scalar(f"SELECT erp_doc_no FROM {S}.outbound_order WHERE id = %(o)s", {"o": w.oid})
+    assert {x["doc_no"] for x in picks} == {doc} and {x["from_place_code"] for x in picks} != {None}
+    parcel = next(x for x in rows if x["type"] == "parcel" and x["sscc"] == w.sscc)
+    assert parcel["parcel_status"] == "closed" and parcel["doc_no"] == doc
+    assert [(g["sku"], Decimal(g["qty"])) for g in parcel["goods"]] == [("X-100", 3), ("Y-200", 2)]
+    assert rows.index(parcel) < min(rows.index(x) for x in picks)          # uzavretie je novšie než kusy
+    signal = next(x for x in rows if x["type"] == "signal" and x["id"] == sig)
+    assert signal["kind"] == "not_found" and signal["sku"] == "X-100"
+    assert rows.index(signal) < rows.index(parcel)
+    fero, hf = _login(w, "fero", "RF-02")
+    other = fero.get("/v1/work/my-history", headers=hf).json()["rows"]
+    assert not any(x.get("sscc") == w.sscc or (x["type"] == "signal" and x["id"] == sig) for x in other)
+    later = jano.get("/v1/work/my-history", headers=hj, params={"since": "2999-01-01T00:00:00+00:00"}).json()
+    assert later["rows"] == []
+
+
 def test_k5_web(packed):
     """Web: na detaile výdajky kancelária zadá kontrolu balíka (režim, komu, prečo), vidí výsledok kontroly
     (čo chýba, čo je navyše) a rozdiel vyrieši s poznámkou."""

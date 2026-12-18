@@ -50,6 +50,8 @@ Future<(FakeServer, ScanHub)> openTile(WidgetTester tester, FakeServer server, S
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(Key(tile))); // a small reader with a large font: lower tiles need a scroll
+  await tester.pumpAndSettle();
   await tester.tap(find.byKey(Key(tile)));
   await tester.pumpAndSettle();
   hub.startKeyboard();

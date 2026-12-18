@@ -30,6 +30,8 @@ class FakeServer {
   final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
   final newGoods = <Map<String, dynamic>>[]; // the new goods queue (Z86)
   final parcelChecks = <Map<String, dynamic>>[]; // checks the office gave (GET /v1/work/parcel-checks, V-C1)
+  final history = <Map<String, dynamic>>[]; // GET /v1/work/my-history rows (Peter 18.12.)
+  Map<String, String>? lastHistoryQuery;
   final parcelStock = <int, Map<int, num>>{}; // parcel id -> item id -> pieces in it (finish_parcel_check)
   bool parcelCheckBlock = false; // the warehouse stops packing a parcel with a difference
   bool replanFirstPick = false; // first pick waits for a replan (202)
@@ -846,6 +848,9 @@ class FakeServer {
         return _json(200, {'rows': countRows});
       case '/v1/work/parcel-checks':
         return _json(200, {'rows': parcelChecks});
+      case '/v1/work/my-history':
+        lastHistoryQuery = r.url.queryParameters;
+        return _json(200, {'rows': history, 'more': false});
       case '/v1/new-goods': // Z86: rows of the queue with this barcode
         final bc = r.url.queryParameters['barcode'];
         return _json(200, {'rows': [for (final g in newGoods) if (bc == null || g['barcode'] == bc) g]});

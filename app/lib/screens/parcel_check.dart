@@ -24,7 +24,9 @@ class _Line {
 /// kinds of goods (each once) or with pieces — and the server says what is missing, what is extra and where the
 /// count differs. The office can give a check to a person (the list on top). Nothing in the stock changes.
 class ParcelCheckScreen extends StatefulWidget {
-  const ParcelCheckScreen({super.key});
+  const ParcelCheckScreen({super.key, this.sscc});
+
+  final String? sscc; // opened from My history on this parcel: its check starts at once (own check, items only)
 
   @override
   State<ParcelCheckScreen> createState() => _ParcelCheckScreenState();
@@ -41,6 +43,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
   final _unknown = <String>[];
   final _items = <String, Map<String, dynamic>?>{}; // code -> item (null = no item)
   Map<String, dynamic>? _result;
+  bool _opened = false; // the parcel from My history taken once (a refresh later does not start it again)
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?>? query]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
@@ -57,6 +60,11 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
       final r = await _get('/v1/work/parcel-checks');
       if (!mounted) return;
       setState(() => _checks = (r['rows'] as List).cast<Map<String, dynamic>>());
+      final start = widget.sscc;
+      if (start != null && !_opened) {
+        _opened = true;
+        await _scanParcel(start);
+      }
     } catch (e) {
       fail(e);
     } finally {

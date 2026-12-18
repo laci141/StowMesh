@@ -17,6 +17,7 @@ import 'loans.dart';
 import 'locations.dart';
 import 'merge.dart';
 import 'new_goods.dart';
+import 'my_history.dart';
 import 'my_run.dart';
 import 'pick_list.dart';
 import 'putaway.dart';
@@ -84,6 +85,7 @@ final _entries = [
     (s) => _rows(s, '/v1/work/parcel-checks'),
     'home.pcheck',
   ),
+  _Entry('menu.history', StowActivity.shelf, Icons.history, '', (_) => const MyHistoryScreen()), // Peter 18.12.
   _Entry(
     'menu.putaway',
     StowActivity.putaway,
