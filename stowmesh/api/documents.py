@@ -8,6 +8,7 @@ import json
 from fastapi import APIRouter, Depends, Query, Request
 
 from ..core import S, scanned_code
+from ..parcel_checks import checks_of
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
@@ -166,6 +167,7 @@ SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_
  WHERE ps.outbound_order_id = %(o)s
     OR ps.parcel_id IN (SELECT parcel_id FROM {S}.stock WHERE outbound_order_id = %(o)s)
  ORDER BY ps.parcel_id""", p)
+        checks = checks_of(c, [r.parcel_id for r in parcels])            # V-C1
         parts = c.all(f"""
 SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, cl.code AS cart_code,
        r.merge_location_id, ml.code AS merge_code, r.cart_dropped_at,
@@ -187,7 +189,7 @@ SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, c
     out_parts = [{**row_out(r), "ready": r.status in ("done", "cancelled") or (
                   r.on_shelves == 0 and r.cart_dropped_at is not None)} for r in parts]
     return {**out, "lines": [row_out(r) for r in lines], "allocations": [row_out(r) for r in allocs],
-            "parcels": [row_out(r) for r in parcels], "parts": out_parts}
+            "parcels": [{**row_out(r), "checks": [row_out(k) for k in checks.get(r.parcel_id, [])]} for r in parcels], "parts": out_parts}
 
 
 # ------------------------------------------------------------------ výdaje bez dokladu
@@ -271,4 +273,6 @@ SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
         # komu balík patrí, ako to skladník pozná (V-B7: „Balík …0100 patrí výdajke Moto Baláž“)
         customer = _customers(c, [head.outbound_order_id]).get(head.outbound_order_id) \
             if head.outbound_order_id is not None else None
-    return {**row_out(head), "customer": customer, "content": [row_out(r) for r in content]}
+        checks = [row_out(k) for k in checks_of(c, [head.parcel_id]).get(head.parcel_id, [])]
+    return {**row_out(head), "customer": customer, "content": [row_out(r) for r in content], "checks": checks}
+

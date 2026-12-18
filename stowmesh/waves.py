@@ -72,7 +72,7 @@ SETTINGS = {
     "recount_min_score": _dec_pos, "later_limit": _int_range(1), "returns_unannounced": _choice("0", "1"),
     "return_damaged_hold": lambda v: v, "receipt_damaged_hold": lambda v: v, "issue_unannounced": _choice("0", "1"),
     "loan_days": _int_range(0, 3650), "count_check": _choice("0", "1"),
-    "pick_help_places": _int_range(0, 100000),
+    "pick_help_places": _int_range(0, 100000), "parcel_check_block": _choice("0", "1"),
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),

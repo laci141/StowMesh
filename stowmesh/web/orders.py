@@ -30,6 +30,7 @@ from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, norm
 from ..db import Row
 from ..domain import run
 from ..orders import PRIORITY_OPEN
+from ..parcel_checks import checks_of
 from ..parts import summary as part_summary
 from . import csrf_ok, current_user, env, read_form, render, router, to_login
 from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, num, query_url,
@@ -59,11 +60,16 @@ DONE = {   # hlásenie po úspešnom kroku (?done=…) — pevné texty, nie tex
     "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
     "priority": "Priorita je zmenená — čítačky ju vidia hneď; ďalšia verzia z ERP ju neprepíše.",
     "priority_clear": "Ručná priorita je zrušená — platí priorita z ERP.",
+    "check": "Kontrola balíka je zadaná — skladník ju vidí v čítačke.",
+    "check_resolved": "Kontrola balíka je uzavretá.",
 }
+CHECK_STATUS = {"assigned": "Čaká na kontrolu", "ok": "Skontrolovaný bez rozdielu", "diff": "Rozdiel pri kontrole",
+                "resolved": "Rozdiel vyriešený", "cancelled": "Kontrola zrušená"}
+CHECK_MODE = {"items": "len artikle", "qty": "s počtom kusov"}
 EXPIRED = "Formulár vypršal, skúste to znova."
 
 env.globals.update(order_status=ORDER_STATUS, line_status=LINE_STATUS, wave_status=WAVE_STATUS,
-                   run_status=RUN_STATUS)
+                   run_status=RUN_STATUS, check_mode=CHECK_MODE)
 
 
 # ------------------------------------------------------------------ pomocné
@@ -334,6 +340,10 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
         tz = zone_of(warehouses(c), head.warehouse_id)
         taken, parcels, events = _trail(c, order_id, lines)
         order_parts = part_summary(c, [order_id]).get(order_id, [])        # V-D6
+        checks = checks_of(c, [x.id for x in parcels])                     # V-C1: kontroly balíkov
+        checkers = c.all(f"SELECT DISTINCT u.id, u.display_name FROM {S}.app_user u JOIN {S}.user_role r "
+                         "ON r.user_id = u.id WHERE u.is_active = %(a)s AND r.role IN ('picker', 'packer', 'supervisor') "
+                         "ORDER BY u.display_name", {"a": True}) if can(me, "assign_parcel_check") else []
     return render(request, "order.html", status, me=me, o=head, lines=lines, tz=tz, error=error,
                   taken=taken, parcels=parcels, events=events, parcel_status=PARCEL_STATUS, parts=order_parts,
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
@@ -341,7 +351,8 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
                   can_cancel=(can(me, "cancel_order") and bool(head.local_doc)
                               and head.status in ("new", "allocated", "short", "released", "picking")),
                   can_priority=can(me, "set_order_priority") and head.status in PRIORITY_OPEN,
-                  priorities=PRIORITIES)
+                  priorities=PRIORITIES, checks=checks, checkers=checkers, check_status=CHECK_STATUS,
+                  can_check=can(me, "assign_parcel_check"), can_resolve=can(me, "resolve_parcel_check"))
 
 
 @router.get("/orders/{order_id}")
@@ -380,6 +391,18 @@ async def order_action(request: Request, order_id: int):
             return do(request, me, "set_order_priority", step, order_id=order_id, priority=priority), "priority"
         if action == "priority_clear":
             return do(request, me, "set_order_priority", step, order_id=order_id), "priority_clear"
+        if action == "check_assign":                                   # V-C1: kontrola balíka
+            mode = form.get("mode") if form.get("mode") in ("items", "qty") else None
+            if mode is None:
+                return (None, "Vyberte režim kontroly."), None
+            return do(request, me, "assign_parcel_check", step, parcel_id=_int(form.get("parcel_id")), mode=mode,
+                      user_id=_int(form.get("user_id")), note=(form.get("note") or "").strip()[:500] or None), "check"
+        if action == "check_resolve":
+            note = (form.get("note") or "").strip()[:500]
+            if not note:
+                return (None, "Napíšte, ako sa rozdiel vyriešil."), None
+            return do(request, me, "resolve_parcel_check", step, check_id=_int(form.get("check_id")),
+                      note=note), "check_resolved"
         return (None, "Neznámy krok."), None
     (result, err), done = await run_in_threadpool(act)
     if err:

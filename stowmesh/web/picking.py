@@ -1,4 +1,4 @@
-"""Prehľad vychystávania pre kanceláriu (docs/decisions.md, K-1–K-5): tabuľa výdajok po stavoch (K-1) a Problémy (K-3, P8.3–8.6).
+"""Prehľad vychystávania pre kanceláriu (docs/decisions.md, K-1–V-C1): tabuľa výdajok po stavoch (K-1) a Problémy (K-3, P8.3–8.6).
 
 Tabuľa ukazuje výdajky, ktoré sa ešte vychystávajú alebo čakajú, a tie, ktoré boli hotové v zvolený deň. Problémy:
 manko na riadkoch, „Nenašiel som“ zo dňa, výdajky rozrobené dlhšie ako N hodín a chyby prenosu oboma smermi
@@ -244,7 +244,9 @@ def _areas_page(request, me, status=200, errors=None, wh=None):
         zones = c.all(f"SELECT code, name, pick_area FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code",
                       {"w": wh}) if wh is not None else []
         help_places = setting(c, wh, "pick_help_places") if wh is not None else None
+        check_block = setting(c, wh, "parcel_check_block") if wh is not None else None
     return render(request, "pick_areas.html", status, me=me, whs=whs, wh=wh, zones=zones, help_places=help_places,
+                  parcel_check_block=check_block,
                   errors=errors or [], step=str(uuid.uuid4()), can_area=can(me, "set_pick_area"),
                   can_setting=can(me, "set_setting"), saved=request.query_params.get("done") == "saved")
 
@@ -262,6 +264,9 @@ def _areas_save(request, me, form):
     if form.get("what") == "help":
         _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="pick_help_places",
                     value=(form.get("pick_help_places") or "").strip())
+    elif form.get("what") == "parcel_check":                           # V-C1: blokovanie balíka s rozdielom
+        _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="parcel_check_block",
+                    value=(form.get("parcel_check_block") or "").strip())
     else:
         _, err = do(request, me, "set_pick_area", form.get("step"), warehouse_id=wh,
                     zone_code=form.get("zone") or "", pick_area=form.get("pick_area") or "")

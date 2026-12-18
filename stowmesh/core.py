@@ -43,6 +43,7 @@ DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník 
     "loan_days": "0",               # Z64: predvolený termín vrátenia výpožičky v dňoch (0 = bez termínu)
     "pick_help_places": "15",       # V-D5: rozrobenej výdajke s aspoň toľkými miestami pomôže iný skladník (0 = nie)
     "count_check": "1",             # Z81: inventúra s kontrolou — chýbajúce rozhodnúť, nesediace prepočítať naslepo
+    "parcel_check_block": "0",      # V-C1: balík s rozdielom pri kontrole sa nezabalí ani neodošle, kým ho niekto nevyrieši
     # docs/behaviour.md 3.5: vychystávanie (vlny, jazdy, zlučovanie, trasa)
     "pick_grouping": "none",        # najvyššia úroveň zlučovania zásielok: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # čo tvorí zásielku (polia výdajky, attrs.X)

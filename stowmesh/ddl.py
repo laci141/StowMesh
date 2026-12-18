@@ -206,7 +206,7 @@ TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zru
 
 def upgrade_pick17(db):
     """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1; časti výdajky, V-D1–V-D3).
+    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1; časti výdajky, V-D1–V-D3; kontrola balíka, V-C1).
     Opakovanie nič nemení. Vráti zoznam zmien."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -275,6 +275,18 @@ def upgrade_pick17(db):
             done.append("parcel.order_part_id")
         if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "pick_help_places"):   # V-D5
             done.append("setting.pick_help_places")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "parcel_check"}):                 # V-C1: kontrola balíka
+            c.execute(_statement(text, "CREATE TABLE stowmesh.parcel_check "))
+            c.execute(_statement(text, "CREATE INDEX parcel_check_parcel "))
+            c.execute(_statement(text, "CREATE INDEX parcel_check_open "))
+            done.append("parcel_check")
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.parcel_check TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute("GRANT SELECT ON stowmesh.parcel_check TO stowmesh_read")
+        if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "parcel_check_block"):   # V-C1
+            done.append("setting.parcel_check_block")
         for e, f, t in TRANSITIONS_PICK17:
             p = {"e": e, "f": f, "t": t}
             if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "

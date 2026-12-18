@@ -215,6 +215,9 @@ section 3.
 | V-D3 | Each part has its own parcels (`parcel.order_part_id`); one open parcel applies within the part; goods of another part are refused for the parcel. The label of another part is refused already on the scan (`GET /v1/parcels/{sscc}` gives `order_part_id`, `pick_area`, `part_picker_id`), and a picker with his own part cannot reopen a closed parcel of another part. |
 | V-D4 | The order is picked only when all parts are done; the reader shows what is left per area and who picks it; packing needs the parcels of all parts closed. |
 | V-D5 | A started order with at least `pick_help_places` open places (default 15, 0 = off) is offered to another picker as help; both get a part in the same area, the helper walks from the end of the route with his own parcels. |
+| V-C1 | A picker checks his own parcel blind on the reader (Peter 18.12.2026): only items (each kind scanned once) or with pieces; packer, supervisor and office may check any parcel. The result (missing, extra, wrong count, unknown codes) is only a warning: stock, parcel and ERP do not change (`parcel_check`, `event_log` `parcel_check`). |
+| V-C2 | Office or supervisor give a parcel to check on the web order detail (mode, a person or anyone, why); the reader lists the checks given to me first, then those for anyone; the web shows each check with its result and who did it. |
+| V-C3 | `parcel_check_block` (default 0, web page Picking areas): a parcel with an unresolved difference is neither packed nor shipped. A later check without a difference, or the office's "Resolved" with a note, clears it. |
 | V-Z1 | A refused scan sounds an error and vibrates; the error sound cannot be switched off. |
 | V-Z3 | A finished order has its own sound. |
 | V-Z4 | The picker chooses the sounds and vibration in Settings; each can be played. |

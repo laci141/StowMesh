@@ -34,7 +34,7 @@ CREATE TABLE stowmesh.setting (
     'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
-                                          'pick_help_places')),
+                                          'pick_help_places', 'parcel_check_block')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -1034,6 +1034,39 @@ CREATE TABLE stowmesh.parcel (
 CREATE INDEX parcel_order ON stowmesh.parcel (outbound_order_id);
 
 CREATE INDEX parcel_shipment ON stowmesh.parcel (shipment_id);
+
+-- Kontrola balíka (docs/decisions.md, V-C1): skladník preskenuje balík naslepo (len artikle / s počtom), sám alebo na
+-- pokyn kancelárie; rozdiel je iba upozornenie (zásoba ani ERP sa nemenia), odoslanie blokuje nastavenie parcel_check_block.
+CREATE TABLE stowmesh.parcel_check (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    warehouse_id SMALLINT NOT NULL,
+    parcel_id BIGINT NOT NULL,
+    mode VARCHAR(10) NOT NULL,
+    status VARCHAR(20) DEFAULT 'assigned' NOT NULL,
+    assigned_to INTEGER,
+    created_by INTEGER NOT NULL,
+    created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    note VARCHAR(500),
+    checked_by INTEGER,
+    checked_at DATETIME(6),
+    result LONGTEXT,
+    resolved_by INTEGER,
+    resolved_at DATETIME(6),
+    resolve_note VARCHAR(500),
+    CONSTRAINT parcel_check_mode_check CHECK (mode IN ('items', 'qty')),
+    CONSTRAINT parcel_check_status_check CHECK (status IN ('assigned', 'ok', 'diff', 'resolved', 'cancelled')),
+    CONSTRAINT parcel_check_pkey PRIMARY KEY (id),
+    CONSTRAINT parcel_check_ck1 CHECK (status IN ('assigned', 'cancelled') OR (checked_by IS NOT NULL AND checked_at IS NOT NULL)),
+    CONSTRAINT parcel_check_parcel_id_warehouse_id_fkey FOREIGN KEY(parcel_id, warehouse_id) REFERENCES stowmesh.parcel (id, warehouse_id),
+    CONSTRAINT parcel_check_assigned_to_fkey FOREIGN KEY(assigned_to) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_checked_by_fkey FOREIGN KEY(checked_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_resolved_by_fkey FOREIGN KEY(resolved_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX parcel_check_parcel ON stowmesh.parcel_check (parcel_id);
+
+CREATE INDEX parcel_check_open ON stowmesh.parcel_check (warehouse_id, status);
 
 -- Z35: dávka = riadok príjmu × časť príjmu; rezervuje sa až po potvrdení ERP (erp_confirmed_at).
 -- Dávka bez časti (počiatočný stav Z26, prebytok inventúry) potvrdenie nepotrebuje.

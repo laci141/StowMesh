@@ -520,11 +520,12 @@ def test_upgrade_pick17(stocked):
         c.execute(f"DROP TABLE {S}.order_part")
         c.execute(f"ALTER TABLE {S}.zone DROP CONSTRAINT zone_ck2")
         c.execute(f"ALTER TABLE {S}.zone DROP COLUMN pick_area")
+        c.execute(f"DROP TABLE {S}.parcel_check")                                         # V-C1
     assert upgrade_pick17(w.db) == ["item_image", "item_code", "short_reason", "item.pack_qty, item.critical",
                                     "outbound_line.note", "outbound_line.short_reason",
                                     "outbound_order.priority_set_by", "outbound_order.erp_priority",
                                     "zone.pick_area", "order_part",
-                                    "parcel.order_part_id", "parcel: cancelled -> open"]
+                                    "parcel.order_part_id", "parcel_check", "parcel: cancelled -> open"]
     assert upgrade_pick17(w.db) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.status_transition WHERE entity = 'parcel' "

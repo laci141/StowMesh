@@ -55,6 +55,39 @@
             {% if p.order_part_id %}<div class="text-xs text-text-mute">časť: {{ 'celok ' ~ p.part_area if p.part_area else 'hlavný celok' }} — {{ p.part_picker or '?' }}</div>{% endif %}
             {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">prázdny</div>{% endfor %}
             <div class="text-xs text-text-mute">otvorený {{ p.created_at|when(tz) }}{% if p.closed_at %} · uzavretý {{ p.closed_at|when(tz) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
+            {% set pc = checks.get(p.id, []) %}
+            {% for k in pc %}
+            <div id="check-{{ k.check_id }}" class="mt-2 border-t border-border pt-2 text-xs {{ 'text-danger' if k.status == 'diff' else '' }}">
+                <div class="font-semibold">{{ check_status.get(k.status, k.status) }} <span class="font-normal text-text-mute">({{ check_mode.get(k.mode, k.mode) }})</span></div>
+                {% if k.status == 'assigned' %}<div class="text-text-mute">zadal {{ k.created_name }} {{ k.created_at|when(tz) }} — {{ k.assigned_name or 'ktokoľvek zo skladu' }}{% if k.note %} · {{ k.note }}{% endif %}</div>{% endif %}
+                {% if k.checked_at %}<div class="text-text-mute">kontroloval {{ k.checked_name }}, {{ k.checked_at|when(tz) }}</div>{% endif %}
+                {% if k.result %}
+                {% for d in k.result.missing %}<div>chýba {{ d.sku }} {{ d.name }}{% if k.mode == 'qty' %} — {{ d.expected|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
+                {% for d in k.result.extra %}<div>navyše {{ d.sku }} {{ d.name }}{% if d.counted %} — {{ d.counted|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
+                {% for d in k.result.qty %}<div>{{ d.sku }}: má byť {{ d.expected|num }}, napočítané {{ d.counted|num }} {{ d.uom or '' }}</div>{% endfor %}
+                {% for code in k.result.unknown %}<div>neznámy kód {{ code }}</div>{% endfor %}
+                {% endif %}
+                {% if k.resolve_note %}<div class="text-text-mute">{{ k.resolved_name }}, {{ k.resolved_at|when(tz) }}: {{ k.resolve_note }}</div>{% endif %}
+                {% if can_resolve and k.status in ('diff', 'assigned') %}
+                <form method="post" class="mt-1 flex gap-2">
+                    {{ ui.step_fields(csrf, step) }}
+                    <input type="hidden" name="action" value="check_resolve"><input type="hidden" name="check_id" value="{{ k.check_id }}">
+                    <input name="note" class="input" maxlength="500" required placeholder="{{ 'Ako sa rozdiel vyriešil' if k.status == 'diff' else 'Prečo kontrolu rušíte' }}">
+                    <button type="submit" class="btn btn-md btn-secondary">{{ 'Vyriešené' if k.status == 'diff' else 'Zrušiť' }}</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endfor %}
+            {% if can_check and p.status in ('open', 'closed') and not (pc and pc[0].status == 'assigned') %}
+            <form method="post" class="mt-2 flex flex-wrap items-end gap-2 border-t border-border pt-2">
+                {{ ui.step_fields(csrf, step) }}
+                <input type="hidden" name="action" value="check_assign"><input type="hidden" name="parcel_id" value="{{ p.id }}">
+                <select name="mode" class="input">{% for v, label in check_mode.items() %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select>
+                <select name="user_id" class="input"><option value="">ktokoľvek zo skladu</option>{% for u in checkers %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select>
+                <input name="note" class="input" maxlength="500" placeholder="Prečo (nepovinné)">
+                <button type="submit" class="btn btn-md btn-secondary">Dať na kontrolu</button>
+            </form>
+            {% endif %}
         </div>
         {% else %}<p class="text-xs text-text-mute">Výdajka zatiaľ nemá balík.</p>{% endfor %}
     </section>

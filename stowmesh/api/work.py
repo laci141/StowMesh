@@ -278,6 +278,27 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     return {"rows": res}
 
 
+@router.get("/parcel-checks", summary="Kontroly balíkov, ktoré kancelária zadala mne alebo komukoľvek (V-C1)")
+def parcel_checks(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
+    p = {"u": who.user_id}
+    wh = ""
+    if warehouse_id is not None:
+        wh, p["w"] = " AND k.warehouse_id = %(w)s", warehouse_id
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT k.id AS check_id, k.parcel_id, pa.sscc, pa.status AS parcel_status, k.mode, k.note, k.created_at,
+       u.display_name AS created_name, k.assigned_to, pa.outbound_order_id, o.erp_doc_no
+  FROM {S}.parcel_check k
+  JOIN {S}.parcel pa ON pa.id = k.parcel_id
+  JOIN {S}.app_user u ON u.id = k.created_by
+  LEFT JOIN {S}.outbound_order o ON o.id = pa.outbound_order_id
+ WHERE k.status = 'assigned' AND (k.assigned_to = %(u)s OR k.assigned_to IS NULL){wh}
+ ORDER BY {_last('k.assigned_to')}, k.id""", p)
+        customers = _customers(c, {r.outbound_order_id for r in rows if r.outbound_order_id is not None})
+    return {"rows": [{**row_out(r), "mine": r.assigned_to == who.user_id,
+                      "customer": customers.get(r.outbound_order_id)} for r in rows]}
+
+
 @router.get("/tasks/{task_id}", summary="Úloha: stav a jej miesta teraz (po preplánovaní sa miesta zmenia, ID nie)")
 def task(task_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:

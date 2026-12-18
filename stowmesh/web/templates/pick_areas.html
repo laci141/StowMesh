@@ -60,4 +60,21 @@
     </form>
     {% else %}<p class="text-sm">{{ help_places }}</p>{% endif %}
 </section>
+
+<section id="parcel-check" class="card mt-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">Kontrola balíka</h2>
+    <p class="mb-3 text-xs text-text-mute">Keď kontrola balíka nájde rozdiel, zásoba ani ERP sa nemenia — kancelária dostane upozornenie na detaile výdajky. Ak je blokovanie zapnuté, balík s rozdielom sa nezabalí ani neodošle, kým rozdiel niekto nevyrieši alebo kým ďalšia kontrola neprejde bez rozdielu.</p>
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="parcel_check">
+        {% call ui.field('Balík s rozdielom') %}<select name="parcel_check_block" class="input">
+            <option value="0"{% if parcel_check_block != '1' %} selected{% endif %}>iba upozorniť kanceláriu</option>
+            <option value="1"{% if parcel_check_block == '1' %} selected{% endif %}>blokovať zabalenie a odoslanie</option>
+        </select>{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+    </form>
+    {% else %}<p class="text-sm">{{ 'blokovať zabalenie a odoslanie' if parcel_check_block == '1' else 'iba upozorniť kanceláriu' }}</p>{% endif %}
+</section>
 {% endblock %}

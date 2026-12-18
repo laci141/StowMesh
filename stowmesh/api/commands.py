@@ -100,6 +100,9 @@ ROLES = {
     "pack_order": ("packer", "supervisor"),
     "ship_order": ("packer", "supervisor"),
     "ship_shipment": ("packer", "supervisor"),
+    "assign_parcel_check": ("office", "supervisor"),          # V-C1: kontrola balíka
+    "finish_parcel_check": FLOOR + ("office",),
+    "resolve_parcel_check": ("office", "supervisor"),
     # inventúra a signály
     "create_count": ("counter", "supervisor"),
     "count_scan": ("counter", "supervisor"),
@@ -180,6 +183,13 @@ class DifferenceCategory(BaseModel):
     category: str | None = None
 
 
+class CheckCount(BaseModel):
+    """Čo skladník pri kontrole balíka naskenoval (V-C1); qty sa porovnáva iba v režime qty."""
+    model_config = ConfigDict(extra="forbid")
+    item_id: INT
+    qty: QTY
+
+
 # zoznamy s hornou hranicou (K24): veľkosť požiadavky aj počet parametrov SQL (SQL Server najviac 2 100)
 MAX_LIST = 1000
 
@@ -244,6 +254,7 @@ PARAMS = {
     # správa (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "pick_area": str,                                         # V-D1, V-D3: celok vychystávania
+    "check_id": INT, "counts": _list(list[CheckCount]),       # V-C1: kontrola balíka
 }
 
 # U13: parametre iba pre skúšky v procese (čas plánovača) — cez HTTP by budúci čas vrátil rozrobené jazdy
@@ -251,7 +262,7 @@ PARAMS = {
 LOCAL_ONLY = {"now"}
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "tagreturn": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
-        "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
+        "dispatch": "expedícia", "shipments": "expedícia", "parcel_checks": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa", "admin": "správa"}
 
 

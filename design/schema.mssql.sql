@@ -29,7 +29,7 @@ CREATE TABLE stowmesh.setting (
     name NVARCHAR(40) NOT NULL,
     value NVARCHAR(200) NOT NULL,
     CONSTRAINT setting_pkey PRIMARY KEY (warehouse_id, name),
-    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check', 'pick_help_places')),
+    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check', 'pick_help_places', 'parcel_check_block')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 )
 GO
@@ -1003,6 +1003,40 @@ CREATE INDEX parcel_order ON stowmesh.parcel (outbound_order_id)
 GO
 
 CREATE INDEX parcel_shipment ON stowmesh.parcel (shipment_id) WHERE shipment_id IS NOT NULL
+GO
+
+-- Kontrola balíka (docs/decisions.md, V-C1): skladník preskenuje balík naslepo (len artikle / s počtom), sám alebo na
+-- pokyn kancelárie; rozdiel je iba upozornenie (zásoba ani ERP sa nemenia), odoslanie blokuje nastavenie parcel_check_block.
+CREATE TABLE stowmesh.parcel_check (
+    id BIGINT NOT NULL IDENTITY(1,1),
+    warehouse_id SMALLINT NOT NULL,
+    parcel_id BIGINT NOT NULL,
+    mode NVARCHAR(10) NOT NULL CONSTRAINT parcel_check_mode_check CHECK (mode IN ('items', 'qty')),
+    status NVARCHAR(20) NOT NULL DEFAULT 'assigned' CONSTRAINT parcel_check_status_check CHECK (status IN ('assigned', 'ok', 'diff', 'resolved', 'cancelled')),
+    assigned_to INTEGER NULL,
+    created_by INTEGER NOT NULL,
+    created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    note NVARCHAR(500) NULL,
+    checked_by INTEGER NULL,
+    checked_at DATETIMEOFFSET NULL,
+    result NVARCHAR(max) NULL,
+    resolved_by INTEGER NULL,
+    resolved_at DATETIMEOFFSET NULL,
+    resolve_note NVARCHAR(500) NULL,
+    CONSTRAINT parcel_check_pkey PRIMARY KEY (id),
+    CONSTRAINT parcel_check_ck1 CHECK (status IN ('assigned', 'cancelled') OR (checked_by IS NOT NULL AND checked_at IS NOT NULL)),
+    CONSTRAINT parcel_check_parcel_id_warehouse_id_fkey FOREIGN KEY(parcel_id, warehouse_id) REFERENCES stowmesh.parcel (id, warehouse_id),
+    CONSTRAINT parcel_check_assigned_to_fkey FOREIGN KEY(assigned_to) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_checked_by_fkey FOREIGN KEY(checked_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT parcel_check_resolved_by_fkey FOREIGN KEY(resolved_by) REFERENCES stowmesh.app_user (id)
+)
+GO
+
+CREATE INDEX parcel_check_parcel ON stowmesh.parcel_check (parcel_id)
+GO
+
+CREATE INDEX parcel_check_open ON stowmesh.parcel_check (warehouse_id, status) WHERE status IN ('assigned', 'diff')
 GO
 
 CREATE TABLE stowmesh.lot (

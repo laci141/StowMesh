@@ -10,6 +10,7 @@ from . import runs, shipments
 from .core import (DBNOW, S, DomainError, Retry, add_stock, emit, find_stock, goods_target, in_list, insert, location,
                    lock, lock_ids, lock_open, lock_stock, move, new_status, one, quantity, set_status, take_stock)
 from .orders import release_allocations
+from .parcel_checks import require_checked
 
 COMMANDS = ("close_parcel", "reopen_parcel", "cancel_parcel", "pack_order", "ship_order", "cancel_order", "unpick")
 
@@ -135,6 +136,7 @@ def pack_order(c, ctx, *, order_id):
     if still_open:
         raise DomainError("parcel_open", f"Otvorené balíky: {', '.join(still_open)} — uzavri ich alebo zruš")
     closed = [p for p in parcels if p.status == "closed"]
+    require_checked(c, [p.parcel_id for p in closed])                 # V-C1: rozdiel pri kontrole balíka
     content = {}
     for r in c.all(f"SELECT m.to_parcel_id, l.erp_line_id, l.erp_item_code, SUM(m.qty) AS qty "
                    f"FROM {S}.outbound_line l JOIN {S}.stock_movement m ON m.outbound_line_id = l.id "
@@ -178,6 +180,7 @@ def ship_order(c, ctx, *, order_id, tracking=None):
 
 def ship_parcels(c, ctx, pids, tracking):
     """Tovar z uzavretých balíkov opustí sklad; balíky sú odoslané. Vráti počet kusov."""
+    require_checked(c, pids)
     p = {}
     sids = c.column(f"SELECT id FROM {S}.stock WHERE qty > 0 AND parcel_id IN ({in_list('p', pids, p)})", p) \
         if pids else []
