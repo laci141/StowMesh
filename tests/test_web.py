@@ -99,6 +99,30 @@ def test_pin_login_logout(web):
     assert c.get("/web/").status_code == 303
 
 
+def test_behind_proxy_prefix(web):
+    """Pilot: nginx /stowmesh/ → API bez podcesty; odkazy, formuláre, presmerovania a cookies nesú /stowmesh."""
+    app = create_app(web.w.db, web_cookie_secure=False)
+    app.state.web = replace(app.state.web, prefix="/stowmesh")
+    c = TestClient(app, follow_redirects=False)                    # prehliadač za proxy: cookie posielame ručne
+    r = c.get("/web/")
+    assert r.headers["location"] == "/stowmesh/web/login?next=/web/"
+    r = c.get("/web/login")
+    assert "Path=/stowmesh/web" in r.headers["set-cookie"]
+    assert 'action="/stowmesh/web/login"' in r.text and 'href="/stowmesh/web/static/app.css"' in r.text
+    assert 'value="/stowmesh/web/"' in r.text and '"/web/' not in r.text
+    csrf = r.cookies.get("sm_csrf")
+    c.cookies.clear()
+    r = c.post("/web/login", headers={"cookie": f"sm_csrf={csrf}"},
+               data={"csrf": csrf, "login": "web_kancel", "pin": "246810", "next": "/stowmesh/web/orders"})
+    assert (r.status_code, r.headers["location"]) == (303, "/stowmesh/web/orders")
+    assert "Path=/stowmesh/web" in r.headers["set-cookie"]
+    token = r.cookies.get("sm_web")
+    c.cookies.clear()
+    r = c.get("/web/", headers={"cookie": f"sm_web={token}; sm_csrf={csrf}"})
+    assert r.status_code == 200 and 'href="/stowmesh/web/orders"' in r.text and '"/web/' not in r.text
+    assert int(r.headers["content-length"]) == len(r.content)
+
+
 def test_logout_ends_session(web):
     c = web.client()
     web.login(c, "web_kancel", "246810", next="/web/")

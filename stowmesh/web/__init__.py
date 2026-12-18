@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from ..core import S, insert
 from ..api import auth as A
 from .icons import icon
+from .prefix import WebPrefix, clean_prefix
 
 log = logging.getLogger("stowmesh.web")
 
@@ -55,13 +56,15 @@ class WebConfig:
     sso_issuer: str | None = None
     sso_button: str | None = None
     sso_login_url: str | None = None
+    prefix: str = ""        # podcesta reverznej proxy (STOWMESH_WEB_PREFIX, prefix.py)
 
 
 def config_from_env(cookie_secure=None):
     secure = cookie_secure if cookie_secure is not None else os.environ.get("STOWMESH_WEB_COOKIE_SECURE", "1") != "0"
     get = lambda k: (os.environ.get(k) or "").strip() or None   # noqa: E731
     return WebConfig(cookie_secure=secure, sso_secret=get("STOWMESH_SSO_SECRET"), sso_issuer=get("STOWMESH_SSO_ISSUER"),
-                     sso_button=get("STOWMESH_SSO_BUTTON"), sso_login_url=get("STOWMESH_SSO_LOGIN_URL"))
+                     sso_button=get("STOWMESH_SSO_BUTTON"), sso_login_url=get("STOWMESH_SSO_LOGIN_URL"),
+                     prefix=clean_prefix(get("STOWMESH_WEB_PREFIX")))
 
 
 @dataclass(frozen=True)
@@ -83,8 +86,10 @@ def client_ip(request):
     return host[:64]
 
 
-def safe_next(value):
-    """Kam po prihlásení: iba cesta vnútri webu (žiadna cudzia adresa)."""
+def safe_next(value, prefix=""):
+    """Kam po prihlásení: iba cesta vnútri webu (žiadna cudzia adresa). Cestu s podcestou proxy vráti bez nej."""
+    if value and prefix and value.startswith(prefix + "/web/"):
+        value = value[len(prefix):]
     if value and value.startswith("/web/") and "//" not in value and "\\" not in value:
         return value
     return "/web/"
@@ -206,7 +211,7 @@ def login_page(request: Request, next: str = "/web/"):
 @router.post("/login")
 async def login_submit(request: Request):
     form = await read_form(request)
-    nxt = safe_next(form.get("next"))
+    nxt = safe_next(form.get("next"), request.app.state.web.prefix)
     if not csrf_ok(request, form):
         return render(request, "login.html", 400, next=nxt, sso=request.app.state.web,
                       error="Formulár vypršal, skúste to znova.")
@@ -254,4 +259,5 @@ def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
     from . import master, orders, picking, reports, sso, tag_returns   # noqa: F401 — zaregistrujú svoje stránky na router
     app.include_router(router)
+    app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")
