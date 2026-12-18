@@ -7,6 +7,8 @@ import re
 
 _IN_HTML = re.compile(rb"""(?<=["'(=])/web(?=[/"'?#)])""")
 _COOKIE_PATH = re.compile(rb"(?i)(;\s*path=)/web\b")
+# relatívne /web… aj absolútne https://host/web… (redirect_slashes v Starlette vracia absolútnu URL)
+_LOCATION = re.compile(rb"^((?:https?://[^/?#]+)?)/web(?=[/?#]|$)")
 
 
 def clean_prefix(value):
@@ -35,8 +37,8 @@ class WebPrefix:
                 headers = []
                 html = False
                 for k, v in message.get("headers", []):
-                    if k == b"location" and v.startswith(b"/web"):
-                        v = prefix + v
+                    if k == b"location":
+                        v = _LOCATION.sub(rb"\1" + prefix + b"/web", v, count=1)
                     elif k == b"set-cookie":
                         v = _COOKIE_PATH.sub(rb"\1" + prefix + b"/web", v)
                     elif k == b"content-type" and v.startswith(b"text/html"):

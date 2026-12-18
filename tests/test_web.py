@@ -106,6 +106,8 @@ def test_behind_proxy_prefix(web):
     c = TestClient(app, follow_redirects=False)                    # prehliadač za proxy: cookie posielame ručne
     r = c.get("/web/")
     assert r.headers["location"] == "/stowmesh/web/login?next=/web/"
+    r = c.get("/web", headers={"host": "server.example"})          # redirect_slashes vracia absolútnu URL
+    assert r.headers["location"] == "http://server.example/stowmesh/web/"
     r = c.get("/web/login")
     assert "Path=/stowmesh/web" in r.headers["set-cookie"]
     assert 'action="/stowmesh/web/login"' in r.text and 'href="/stowmesh/web/static/app.css"' in r.text
