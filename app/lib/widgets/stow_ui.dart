@@ -12,10 +12,8 @@ import 'work_steps.dart';
 /// Frame of every work screen: header (process, document, progress), optional strip, messages, what to scan,
 /// the content, and at the bottom the side actions above the one main action.
 ///
-/// Phones without a scanner get the camera at the bottom: the big SKENOVAŤ button when the screen has no main
-/// action, otherwise a square camera button next to it — or, on a screen where scanning is the work itself
-/// ([scanFirst], the parcel check), the big SKENOVAŤ with the main action under it (Peter 18.12.). Devices with a
-/// scanner scan with the trigger.
+/// Phones without a scanner get the big SKENOVAŤ button at the bottom, with the main action under it on every
+/// screen (Peter 18.12.: no small camera square). Devices with a scanner scan with the trigger.
 class WorkScaffold extends StatefulWidget {
   const WorkScaffold({
     super.key,
@@ -30,7 +28,6 @@ class WorkScaffold extends StatefulWidget {
     this.scanBar,
     this.secondary = const [],
     this.primary,
-    this.scanFirst = false,
     this.error,
     this.onDocTap,
   });
@@ -47,7 +44,6 @@ class WorkScaffold extends StatefulWidget {
   final Widget body;
   final List<Widget> secondary;
   final Widget? primary;
-  final bool scanFirst; // without a scanner: the big SKENOVAŤ above the main action, not a small square beside it
   final String? error; // a new error flashes the red frame around the screen
 
   @override
@@ -210,7 +206,7 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
         ]),
       ),
       bottomNavigationBar: _Footer(
-          secondary: w.secondary, primary: w.primary, camera: w.scanBar != null, scanFirst: w.scanFirst,
+          secondary: w.secondary, primary: w.primary, camera: w.scanBar != null,
           want: w.scanBar is ScanBar ? w.scanBar as ScanBar : null),
     );
     return Stack(children: [
@@ -242,12 +238,11 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
 
 class _Footer extends StatelessWidget {
   const _Footer(
-      {required this.secondary, required this.primary, required this.camera, this.scanFirst = false, this.want});
+      {required this.secondary, required this.primary, required this.camera, this.want});
 
   final List<Widget> secondary;
   final Widget? primary;
   final bool camera; // the screen takes scans
-  final bool scanFirst;
   final ScanBar? want; // what to scan, shown in the camera
 
   @override
@@ -264,29 +259,11 @@ class _Footer extends StatelessWidget {
               label: Text(app.t('scan.big')),
             );
         Widget? main;
-        if (primary != null && cam && scanFirst) {
+        if (primary != null && cam) {
           main = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             bigScan(),
             SizedBox(height: isCompact(context) ? 6 : StowSizes.gapPrimary),
             primary!,
-          ]);
-        } else if (primary != null && cam) {
-          main = Row(children: [
-            SizedBox.square(
-              dimension: StowSizes.primaryButton,
-              child: OutlinedButton(
-                key: const Key('scan.big'),
-                style: OutlinedButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  shape: const RoundedRectangleBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(StowSizes.radiusPrimary))),
-                ),
-                onPressed: () => scanWithCamera(context, want),
-                child: Icon(Icons.qr_code_scanner, size: 32, semanticLabel: app.t('scan.camera')),
-              ),
-            ),
-            const SizedBox(width: StowSizes.gapSecondary),
-            Expanded(child: primary!),
           ]);
         } else if (cam) {
           main = bigScan();

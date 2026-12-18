@@ -199,7 +199,6 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
       error: error,
       messages: messages(theme),
       scanBar: ScanBar(prompt: t('ng.scan'), kind: ScanKind.article),
-      scanFirst: true,
       body: ListView(
         padding: const EdgeInsets.all(StowSizes.screenPadding),
         children: [
