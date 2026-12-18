@@ -56,6 +56,18 @@ void main() {
     expect(prompt(tester), 'Skontroluj počet a potvrď');
   });
 
+  testWidgets('phone without a scanner: big SCAN until the item, not in the count step (Peter 18.12.)', (tester) async {
+    final (server, hub) = await openOrder(tester);
+    await scan(tester, hub, '000000000000000123', ScanSource.camera);
+    await scan(tester, hub, 'A-01-02', ScanSource.camera);
+    expect(find.byKey(const Key('scan.big')), findsOneWidget);
+    await scan(tester, hub, '8580000000001', ScanSource.camera);
+    expect(prompt(tester), 'Skontroluj počet a potvrď');
+    expect(find.byKey(const Key('scan.big')), findsNothing);
+    expect(find.byKey(const Key('scan.camera')), findsNothing);
+    expect(find.byKey(const Key('pick.confirm')), findsOneWidget);
+  });
+
   testWidgets('keyboard scanner: keys + Enter make one scan, a focused text field keeps its keys', (tester) async {
     final hub = ScanHub()..startKeyboard();
     final got = <Scan>[];

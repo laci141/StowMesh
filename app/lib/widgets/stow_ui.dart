@@ -251,7 +251,9 @@ class _Footer extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: app.scanner.hasScanner,
       builder: (context, hasScanner, _) {
-        final cam = camera && !hasScanner;
+        // a count step is answered with the confirm button; a scan there only corrects the step before (Peter 18.12.)
+        final countStep = want?.kind == ScanKind.count && primary != null;
+        final cam = camera && !hasScanner && !countStep;
         Widget bigScan() => FilledButton.icon(
               key: const Key('scan.big'),
               onPressed: () => scanWithCamera(context, want),
