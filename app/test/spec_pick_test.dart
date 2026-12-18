@@ -58,6 +58,45 @@ void main() {
     expect(server.sent('open_parcel'), hasLength(1), reason: 'the same parcel goes on, no new one');
   });
 
+  testWidgets('V-B1 finish later with a scanned, unconfirmed item asks: Potvrdiť picks it, Neukladať drops it on purpose',
+      (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await scan(tester, hub, label);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001'); // the count waits for Potvrdiť (pilot 18.12., Q1)
+    await tester.tap(find.byKey(const Key('pick.finish_later')));
+    await tester.pumpAndSettle();
+    expect(find.text('Potvrdiť 2 ks pred prerušením?'), findsOneWidget);
+    await answer(tester, 'no');
+    expect(server.sent('pick'), isEmpty, reason: 'Neukladať wrote a pick');
+    expect(find.textContaining('rozrobená · balík …0123'), findsOneWidget, reason: 'Neukladať did not leave');
+
+    await tester.tap(find.byKey(const Key('pick.order.3')));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, label);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('pick.finish_later')));
+    await tester.pumpAndSettle();
+    await answer(tester, 'yes');
+    expect(server.sent('pick').single, containsPair('qty', '2'));
+    expect(find.textContaining('rozrobená · balík …0123'), findsOneWidget, reason: 'Potvrdiť did not leave after the pick');
+  });
+
+  testWidgets('V-B1 system Back with an unconfirmed item asks the same; Back on the question stays', (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await scan(tester, hub, label);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Potvrdiť 2 ks pred prerušením?'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pick.confirm')), findsOneWidget, reason: 'Back on the question left the order');
+    expect(server.sent('pick'), isEmpty);
+  });
+
   testWidgets('V-B3 a new label with the parcel still open asks; No goes back to it, Yes closes it and opens the new',
       (tester) async {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);

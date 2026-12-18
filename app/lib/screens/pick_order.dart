@@ -565,6 +565,26 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(step);
   }
 
+  /// A scanned item whose count is not confirmed yet: leaving would drop it without a word (pilot 18.12., Q1).
+  bool get _unsaved => _stage == PickStage.qty && _current != null && !_zero;
+
+  /// Finish later / Back: an unconfirmed count is confirmed or dropped on purpose first (Peter 18.12.);
+  /// Back on the question stays here. A confirm that did not go through (refused, lost, "fix the count") stays too.
+  Future<void> _leave() async {
+    if (_unsaved) {
+      final row = _current!;
+      final args = {'qty': _qty.text, 'uom': row.uom, 'sku': row.sku};
+      final answer = await askYesNo(t('pick.leave_q', args),
+          icon: Icons.pause, detail: t('pick.leave_detail', args), yes: t('pick.leave_yes', args), no: t('pick.leave_no'));
+      if (answer == null || !mounted) return;
+      if (answer) {
+        await _confirm();
+        if (!mounted || pending != null || error != null || _stage == PickStage.qty) return;
+      }
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   /// V-P1: what the count is in packs ("8 ks = 1 balenie po 8 ks"); null when the item has no pack size.
   String? _packText(PickRow row, num? q) {
     final pack = row.packQty;
@@ -835,7 +855,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (rows != null && rows.length + _hidden > _total) _total = rows.length + _hidden;
     final left = (rows?.length ?? 0) + _hidden;
     final working = row != null && _stage != PickStage.done;
-    return WorkScaffold(
+    // system Back in the quantity step asks like Finish later (the count may change without a rebuild: _leave decides)
+    return PopScope(
+      canPop: _stage != PickStage.qty || row == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !blocked) _leave();
+      },
+      child: WorkScaffold(
       // the customer is what the picker knows the order by; the number stays for the office (paper test 16.12.)
       title: widget.customer == null ? t('pick.title') : '${t('pick.title')} · ${widget.docNo}',
       docNo: widget.customer ?? widget.docNo,
@@ -909,6 +935,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
               ),
         _ => null,
       },
+      ),
     );
   }
 
@@ -966,7 +993,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             child: OutlinedButton(
               key: const Key('pick.finish_later'),
               style: button,
-              onPressed: blocked ? null : () => Navigator.pop(context),
+              onPressed: blocked ? null : _leave,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
