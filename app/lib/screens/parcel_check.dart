@@ -216,6 +216,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
               onPressed: busy ? null : () => guard(_load)),
       ],
       messages: messages(theme),
+      scanFirst: true, // scanning is the work here; Vyhodnotiť only at the end (Peter 18.12.)
       scanBar: r != null
           ? null
           : sscc == null

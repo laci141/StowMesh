@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/scan.dart';
 
 import 'fake_server.dart';
 import 'review_helpers.dart';
@@ -91,6 +92,20 @@ void main() {
     await tester.tap(find.byKey(const Key('pcheck.next')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pcheck.given.31')), findsNothing, reason: 'done checks leave the list');
+  });
+
+  testWidgets('phone without a scanner: the big SKENOVAŤ with words, Vyhodnotiť under it (Peter 18.12.)',
+      (tester) async {
+    final server = warehouse();
+    final (_, hub) = await openTile(tester, server, 'menu.pcheck');
+    hub.add(const Scan(_sscc, ScanSource.camera));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pcheck.sscc')), findsOneWidget);
+    final big = find.byKey(const Key('scan.big'));
+    expect(find.descendant(of: big, matching: find.text('SKENOVAŤ')), findsOneWidget);
+    final finish = find.byKey(const Key('pcheck.finish'));
+    expect(tester.getRect(big).bottom, lessThanOrEqualTo(tester.getRect(finish).top));
+    expect(tester.getSize(big).width, tester.getSize(finish).width, reason: 'full width, not a square');
   });
 
   testWidgets('a shipped parcel cannot be checked', (tester) async {
