@@ -37,6 +37,15 @@ File(securityRes, "xml/network_security_config.xml").apply {
 }
 if (httpHosts.isNotEmpty()) logger.warn("Stowmesh: plain http allowed for $httpHosts")
 
+// The app compares the server's offer with appVersion in lib/version.dart: if it lags behind pubspec.yaml, the new
+// APK offers itself again forever (pilot +14, +27). Such an APK is never built.
+val pubspecVersion = rootProject.file("../pubspec.yaml").readLines()
+    .first { it.startsWith("version:") }.substringAfter("version:").trim()
+val dartVersion = Regex("appVersion = '([^']+)'").find(rootProject.file("../lib/version.dart").readText())?.groupValues?.get(1)
+if (dartVersion != pubspecVersion) {
+    throw GradleException("Stowmesh: lib/version.dart has appVersion '$dartVersion', pubspec.yaml has '$pubspecVersion' - make them equal")
+}
+
 android {
     namespace = "org.stowmesh.stowmesh_scanner"
     compileSdk = flutter.compileSdkVersion
