@@ -276,7 +276,41 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     for o in res:
         o["units"] = [{"uom": u, "qty": out(q)} for u, q in o["units"].items()]
         o["open_parcel"] = open_parcels.get((o["order_id"], o["pick_area"] if o["split"] else None))
-    return {"rows": res}
+        o["done"] = False
+    with request.app.state.db.connect() as c:
+        res = _done_open(c, me, warehouse_id, {(o["order_id"], o["pick_area"] if o["split"] else None) for o in res}) + res
+    return {"rows": res[:limit]}
+
+
+def _done_open(c, me, warehouse_id, listed):
+    """Moja vychystaná výdajka (časť), ktorej balík je ešte otvorený: ostane v zozname hore, kým balík neuzavriem —
+    inak sa k nemu skladník nevráti (test #70 R2: Späť po poslednom kuse, balík …0155 ostal otvorený)."""
+    p = {"me": me}
+    wh = ""
+    if warehouse_id is not None:
+        wh, p["w"] = " AND o.warehouse_id = %(w)s", warehouse_id
+    rows = c.all(f"""
+SELECT pa.outbound_order_id, pa.sscc, pa.order_part_id, op.pick_area, o.erp_doc_no, o.priority, o.due_at
+  FROM {S}.parcel pa
+  JOIN {S}.outbound_order o ON o.id = pa.outbound_order_id
+  LEFT JOIN {S}.order_part op ON op.id = pa.order_part_id
+ WHERE pa.status = 'open' AND o.status NOT IN ('cancelled', 'cancel_pending')
+   AND (op.picker_id = %(me)s OR (pa.order_part_id IS NULL AND o.picker_id = %(me)s)){wh}
+ ORDER BY pa.id""", p)
+    found = {}
+    for r in rows:
+        key = (r.outbound_order_id, r.pick_area if r.order_part_id is not None else None)
+        if key not in listed:
+            found[key] = r                                  # posledný otvorený balík výdajky (časti)
+    if not found:
+        return []
+    customers = _customers(c, {o for o, _ in found})
+    notes = _notes(c, {o for o, _ in found})
+    return [{"order_id": o, "erp_doc_no": r.erp_doc_no, "customer": customers.get(o), "note": notes.get(o),
+             "priority": r.priority, "urgent": r.priority > NORMAL_PRIORITY, "due_at": out(r.due_at),
+             "mine": True, "split": r.order_part_id is not None, "pick_area": area, "help": False, "pickers": [],
+             "first_place": None, "places": 0, "later": 0, "units": [], "open_parcel": r.sscc, "done": True}
+            for (o, area), r in found.items()]
 
 
 @router.get("/parcel-checks", summary="Kontroly balíkov, ktoré kancelária zadala mne alebo komukoľvek (V-C1)")

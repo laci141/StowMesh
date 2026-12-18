@@ -160,6 +160,32 @@ def test_v_b1_v_l3_unfinished_order_api(stocked):
     assert (r.status_code, r.json()["error"], r.json()["data"]["sscc"]) == (409, "parcel_still_open", s1)
 
 
+def test_v_l3_done_order_open_parcel_stays_listed(stocked):
+    """V-L3 (test #70 R2): vychystaná výdajka, ktorej balík ostal otvorený (Späť po poslednom kuse), ostane v mojom
+    zozname hore ako „hotová · uzavri balík“, kým balík neuzavriem; detail vráti balík; po uzavretí zmizne.
+    Časť delenej výdajky skúša test_order_parts."""
+    w = stocked
+    client, h = _picker(w)
+    oid = _order(w, 1, customer="Autoservis Novák")
+    s1 = _sscc()
+    p1 = w.do("open_parcel", order_id=oid, sscc=s1, close_open=False)["parcel_id"]
+    w.do("pick", task_id=w.task(_alloc(w, oid)), qty=1, parcel_id=p1)
+
+    rows = client.get("/v1/work/pick/orders", headers=h).json()["rows"]
+    (o,) = [x for x in rows if x["order_id"] == oid]
+    assert (o["done"], o["mine"], o["open_parcel"], o["places"], o["customer"]) == (True, True, s1, 0,
+                                                                                   "Autoservis Novák")
+    assert rows.index(o) < next((i for i, x in enumerate(rows) if not x["mine"]), len(rows))   # hore
+    assert all(x["done"] is False for x in rows if x["order_id"] != oid and x["places"] > 0)
+    detail = client.get("/v1/work/pick", params={"order_id": oid}, headers=h).json()
+    assert detail["rows"] == [] and detail["parcel"] == {"parcel_id": p1, "sscc": s1}
+
+    r = client.post("/v1/commands/close_parcel", json={"step_id": str(uuid.uuid4()), "parcel_id": p1}, headers=h)
+    assert r.status_code == 200, r.text
+    rows = client.get("/v1/work/pick/orders", headers=h).json()["rows"]
+    assert oid not in [x["order_id"] for x in rows]
+
+
 def test_v_l4_urgent_order(stocked):
     """V-L4: prioritná výdajka (priorita nad bežnou 50) má v zozname príznak urgent a je hore pred bežnými."""
     w = stocked

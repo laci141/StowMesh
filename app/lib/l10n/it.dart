@@ -907,4 +907,10 @@ const Map<String, String> it = {
   'hist.k.lend': 'Prestato',
   'hist.k.lend_return': 'Rientrato dal prestito',
   'hist.k.tag_return': 'Rientrato dall\'etichetta',
+  'pick.done_leave_q': 'L\'ordine è pronto. Chiudere il collo {sscc}?',
+  'pick.done_leave_detail': 'Tutto è prelevato, il collo è ancora aperto. Se esci, l\'ordine resta nell\'elenco finché il collo non è chiuso.',
+  'pick.done_leave_no': 'Più tardi',
+  'pick.done_close': 'Chiudi il collo {sscc}',
+  'pick.done_parcel': 'pronto · chiudi il collo {sscc}',
+  'pick.done_close_hint': 'Tutto prelevato, resta da chiudere il collo',
 };

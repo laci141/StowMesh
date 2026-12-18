@@ -924,4 +924,10 @@ const Map<String, String> ro = {
   'hist.k.lend': 'Împrumutat',
   'hist.k.lend_return': 'Returnat din împrumut',
   'hist.k.tag_return': 'Returnat de pe etichetă',
+  'pick.done_leave_q': 'Comanda este gata. Închizi coletul {sscc}?',
+  'pick.done_leave_detail': 'Totul este cules, coletul este încă deschis. Dacă pleci, comanda rămâne în listă până închizi coletul.',
+  'pick.done_leave_no': 'Mai târziu',
+  'pick.done_close': 'Închide coletul {sscc}',
+  'pick.done_parcel': 'gata · închide coletul {sscc}',
+  'pick.done_close_hint': 'Totul cules, mai rămâne de închis coletul',
 };

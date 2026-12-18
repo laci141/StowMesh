@@ -924,4 +924,10 @@ const Map<String, String> cs = {
   'hist.k.lend': 'Zapůjčeno',
   'hist.k.lend_return': 'Vráceno z výpůjčky',
   'hist.k.tag_return': 'Vráceno z nálepky',
+  'pick.done_leave_q': 'Výdejka je hotová. Uzavřít balík {sscc}?',
+  'pick.done_leave_detail': 'Vše je vychystané, balík je ještě otevřený. Když odejdeš, výdejka zůstane v seznamu, dokud balík neuzavřeš.',
+  'pick.done_leave_no': 'Později',
+  'pick.done_close': 'Uzavři balík {sscc}',
+  'pick.done_parcel': 'hotová · uzavři balík {sscc}',
+  'pick.done_close_hint': 'Vše vychystané, zbývá uzavřít balík',
 };

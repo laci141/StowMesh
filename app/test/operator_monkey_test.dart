@@ -33,6 +33,8 @@ import 'zebra_screen.dart';
 
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[
+  85, 148, // 18.12.2026 (test #70 R2): Back on the last item left the order with its parcel open, gone from the list
+  228, // 18.12.2026: a typed "0" + Enter wrote "not found" without a question
   7113, 7117, 7134, 7291, 7383, // 12.12.2026: the document opened while the answer got lost — an empty screen, no Retry
   9824, // 12.12.2026: Retry of a lost "close parcel" left the closed parcel as the current one
   63432, // 12.12.2026 (Zebra): a "later" written after the app gave up (16 s) was blamed on the next Enter
@@ -100,6 +102,7 @@ class _Run {
   bool has(String key) => find.byKey(Key(key)).evaluate().isNotEmpty;
   bool shows(String text) => find.textContaining(text).evaluate().isNotEmpty;
   bool get onOrder => find.byType(PickOrderScreen).evaluate().isNotEmpty;
+  bool get openParcelLeft => server.parcels.values.any((p) => p['outbound_order_id'] == 3 && p['status'] == 'open');
   bool get askedShort => shows('niekto miesto prepočíta');
   bool get askedClose => shows('Ďalšie kusy pôjdu do nového balíka');
 
@@ -413,7 +416,7 @@ class _Run {
       _moves.update(b, (v) => v + 1, ifAbsent: () => 1);
     }
     if (!onOrder) {
-      if (server.pickRows.isNotEmpty) await reopen();
+      if (server.pickRows.isNotEmpty || openParcelLeft) await reopen();
       return;
     }
     final all = moves();
@@ -446,10 +449,12 @@ class _Run {
     for (var i = 0; i < 80; i++) {
       final p = prompt;
       if (!onOrder) {
-        if (server.pickRows.isEmpty) return true;
+        // done = nothing to pick AND no parcel left open: test #70 R2 left the screen with the parcel open, and the
+        // simulator called that a success — the order was gone from the list, the parcel could not be closed
+        if (server.pickRows.isEmpty && !openParcelLeft) return true;
         await reopen();
         if (!onOrder) {
-          log.add('?? cannot open the document again');
+          log.add('?? cannot open the document again${openParcelLeft ? ' (its parcel is still open)' : ''}');
           return false;
         }
       } else if (has('ask.yes')) {
@@ -496,6 +501,8 @@ class _Run {
       for (final c in server.commands)
         if (server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String: c,
     }.values;
+    // what was started is finished: no parcel of the order stays open (test #70 R2)
+    expect(openParcelLeft, isFalse, reason: 'a parcel of the order stayed open\n$report');
     final shorted = {for (final c in accepted) if (c['command'] == 'pick_short') c['task_id']};
     expect(shorted.length <= shortAsked, isTrue, reason: '"not found" written without its question\n$report');
     for (final t in _qtyOf.keys) {

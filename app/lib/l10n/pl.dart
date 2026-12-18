@@ -941,4 +941,10 @@ const Map<String, String> pl = {
   'hist.k.lend': 'Wypożyczone',
   'hist.k.lend_return': 'Zwrócone z wypożyczenia',
   'hist.k.tag_return': 'Zwrócone z etykiety',
+  'pick.done_leave_q': 'Wydanie gotowe. Zamknąć paczkę {sscc}?',
+  'pick.done_leave_detail': 'Wszystko skompletowane, paczka jest jeszcze otwarta. Jeśli wyjdziesz, wydanie zostanie na liście, dopóki nie zamkniesz paczki.',
+  'pick.done_leave_no': 'Później',
+  'pick.done_close': 'Zamknij paczkę {sscc}',
+  'pick.done_parcel': 'gotowe · zamknij paczkę {sscc}',
+  'pick.done_close_hint': 'Wszystko skompletowane, zostało zamknąć paczkę',
 };

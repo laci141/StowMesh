@@ -907,4 +907,10 @@ const Map<String, String> de = {
   'hist.k.lend': 'Verliehen',
   'hist.k.lend_return': 'Aus Leihe zurück',
   'hist.k.tag_return': 'Vom Etikett zurück',
+  'pick.done_leave_q': 'Der Auftrag ist fertig. Paket {sscc} schließen?',
+  'pick.done_leave_detail': 'Alles ist kommissioniert, das Paket ist noch offen. Wenn du gehst, bleibt der Auftrag in der Liste, bis das Paket geschlossen ist.',
+  'pick.done_leave_no': 'Später',
+  'pick.done_close': 'Paket {sscc} schließen',
+  'pick.done_parcel': 'fertig · Paket {sscc} schließen',
+  'pick.done_close_hint': 'Alles kommissioniert, nur das Paket ist noch zu schließen',
 };

@@ -907,4 +907,10 @@ const Map<String, String> hu = {
   'hist.k.lend': 'Kölcsönadva',
   'hist.k.lend_return': 'Kölcsönből vissza',
   'hist.k.tag_return': 'Címkéről vissza',
+  'pick.done_leave_q': 'A kiadás kész. Lezárod a(z) {sscc} csomagot?',
+  'pick.done_leave_detail': 'Minden ki van szedve, a csomag még nyitva van. Ha kilépsz, a kiadás a listán marad, amíg a csomagot le nem zárod.',
+  'pick.done_leave_no': 'Később',
+  'pick.done_close': 'Zárd le a(z) {sscc} csomagot',
+  'pick.done_parcel': 'kész · zárd le a(z) {sscc} csomagot',
+  'pick.done_close_hint': 'Minden kiszedve, csak a csomagot kell lezárni',
 };

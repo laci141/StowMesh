@@ -907,4 +907,10 @@ const Map<String, String> es = {
   'hist.k.lend': 'Prestado',
   'hist.k.lend_return': 'Devuelto del préstamo',
   'hist.k.tag_return': 'Devuelto de la etiqueta',
+  'pick.done_leave_q': 'El pedido está listo. ¿Cerrar el paquete {sscc}?',
+  'pick.done_leave_detail': 'Todo está preparado, el paquete sigue abierto. Si sales, el pedido queda en la lista hasta cerrar el paquete.',
+  'pick.done_leave_no': 'Más tarde',
+  'pick.done_close': 'Cierra el paquete {sscc}',
+  'pick.done_parcel': 'listo · cierra el paquete {sscc}',
+  'pick.done_close_hint': 'Todo preparado, solo falta cerrar el paquete',
 };

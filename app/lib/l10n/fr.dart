@@ -907,4 +907,10 @@ const Map<String, String> fr = {
   'hist.k.lend': 'Prêté',
   'hist.k.lend_return': 'Rendu d\'un prêt',
   'hist.k.tag_return': 'Rendu d\'une étiquette',
+  'pick.done_leave_q': 'La commande est terminée. Fermer le colis {sscc} ?',
+  'pick.done_leave_detail': 'Tout est préparé, le colis est encore ouvert. Si tu pars, la commande reste dans la liste jusqu\'à la fermeture du colis.',
+  'pick.done_leave_no': 'Plus tard',
+  'pick.done_close': 'Ferme le colis {sscc}',
+  'pick.done_parcel': 'terminée · ferme le colis {sscc}',
+  'pick.done_close_hint': 'Tout est préparé, il reste à fermer le colis',
 };

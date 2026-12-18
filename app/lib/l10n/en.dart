@@ -908,4 +908,10 @@ const Map<String, String> en = {
   'hist.k.lend': 'Lent',
   'hist.k.lend_return': 'Returned from a loan',
   'hist.k.tag_return': 'Returned from a tag',
+  'pick.done_leave_q': 'The order is done. Close parcel {sscc}?',
+  'pick.done_leave_detail': 'Everything is picked, the parcel is still open. If you leave, the order stays on the list until the parcel is closed.',
+  'pick.done_leave_no': 'Later',
+  'pick.done_close': 'Close parcel {sscc}',
+  'pick.done_parcel': 'done · close parcel {sscc}',
+  'pick.done_close_hint': 'All picked, only the parcel is left to close',
 };

@@ -907,4 +907,10 @@ const Map<String, String> pt = {
   'hist.k.lend': 'Emprestado',
   'hist.k.lend_return': 'Devolvido do empréstimo',
   'hist.k.tag_return': 'Devolvido da etiqueta',
+  'pick.done_leave_q': 'O pedido está concluído. Fechar o volume {sscc}?',
+  'pick.done_leave_detail': 'Está tudo separado, o volume ainda está aberto. Se saíres, o pedido fica na lista até o volume ser fechado.',
+  'pick.done_leave_no': 'Mais tarde',
+  'pick.done_close': 'Fecha o volume {sscc}',
+  'pick.done_parcel': 'concluído · fecha o volume {sscc}',
+  'pick.done_close_hint': 'Tudo separado, falta fechar o volume',
 };

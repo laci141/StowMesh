@@ -107,8 +107,10 @@ def test_v_d1_to_d4_parts_in_parallel(two):
     w.do("pick", task_id=w.task(_alloc_at(w, oid, w.a1)), qty=2, parcel_id=pj)
     with w.db.connect() as c:
         assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) is None
-    # Jano svoju časť dokončil, B vidí iba Fero (Jano ju nemá v zozname, Fero nemá hlavný celok)
-    assert _rows(jano, hj, oid) == []
+    # Jano svoju časť dokončil, B vidí iba Fero (Jano ju nemá v zozname, Fero nemá hlavný celok); Jano má svoju
+    # hotovú časť hore, kým neuzavrie jej balík (test #70: inak sa k otvorenému balíku nevráti)
+    (jr,) = _rows(jano, hj, oid)
+    assert (jr["done"], jr["split"], jr["pick_area"], jr["places"]) == (True, True, None, 0)
     (fr,) = _rows(fero, hf, oid)
     assert (fr["pick_area"], fr["mine"], fr["open_parcel"] is not None) == ("B", True, True)
     with pytest.raises(DomainError) as e:                                      # V-B3 v rámci časti
@@ -121,6 +123,7 @@ def test_v_d1_to_d4_parts_in_parallel(two):
     fv = fero.get("/v1/work/pick", headers=hf, params={"order_id": oid, "pick_area": "B"}).json()
     assert [r["pick_area"] for r in fv["rows"]] == ["B"] and fv["parcel"]["parcel_id"] == pf
     w.do("close_parcel", parcel_id=pj)
+    assert _rows(jano, hj, oid) == []
     with w.db.connect() as c:
         assert c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == "picking"
 

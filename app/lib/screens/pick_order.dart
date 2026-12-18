@@ -178,8 +178,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         _qtyTyped = true;
         final text = _qty.text;
         _qty.text = text.isEmpty ? '' : text.substring(0, text.length - 1);
+      // a typed "0" + Enter is a slip on the keypad as easily as an answer: it asks like "Not found" (simulator
+      // seed 228); the NOTHING HERE button after "−" stays without a question (V-M2)
       case PadKind.enter when _stage == PickStage.qty:
-        _confirm();
+        _zero ? _short() : _confirm();
       case PadKind.escape when _stage == PickStage.qty && _tagCode == null:
         setState(() => _stage = PickStage.item);
       case PadKind.escape when _stage == PickStage.qty || _stage == PickStage.item:
@@ -580,10 +582,22 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       if (answer) {
         await _confirm();
         if (!mounted || pending != null || error != null || _stage == PickStage.qty) return;
+        // that was the last piece: stay on "done · close the parcel" — leaving here left the parcel open and the
+        // order gone from the list (test #70 R2: Back, "Don't save" slipped, the next tap confirmed)
+        if (_stage == PickStage.done && _hasParcel) return;
       }
+    }
+    // the order is done, its parcel still open: close it now, or leave on purpose (the list keeps it, V-L3)
+    if (_stage == PickStage.done && _hasParcel) {
+      final close = await askYesNo(t('pick.done_leave_q', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
+          icon: Icons.inventory, detail: t('pick.done_leave_detail'), yes: t('pick.close_parcel'), no: t('pick.done_leave_no'));
+      if (close == null || !mounted) return;
+      if (close) return _closeParcel();
     }
     if (mounted) Navigator.pop(context);
   }
+
+  bool get _hasParcel => _parcelId != null || _openId != null;
 
   /// V-P1: what the count is in packs ("8 ks = 1 balenie po 8 ks"); null when the item has no pack size.
   String? _packText(PickRow row, num? q) {
@@ -857,7 +871,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final working = row != null && _stage != PickStage.done;
     // system Back in the quantity step asks like Finish later (the count may change without a rebuild: _leave decides)
     return PopScope(
-      canPop: _stage != PickStage.qty || row == null,
+      canPop: (_stage != PickStage.qty || row == null) && !(_stage == PickStage.done && _hasParcel),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !blocked) _leave();
       },
@@ -1346,6 +1360,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           const SizedBox(height: 8),
           Text(t('pick.stats', {'places': _total, 'parcels': _parcels + (_parcelId == null ? 0 : 1)}),
               style: const TextStyle(fontSize: 17, color: Colors.white)),
+          // test #70: the end must say what is left to do — the parcel is still open
+          if (_hasParcel) ...[
+            const SizedBox(height: 12),
+            Text(t('pick.done_close', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
+                key: const Key('pick.done_close'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
+          ],
           // V-D4: my part is done, the order is not — what is left in the other parts and who picks it
           if (_partsLeft.isNotEmpty) ...[
             const SizedBox(height: 12),

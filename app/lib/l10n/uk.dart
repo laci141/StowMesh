@@ -941,4 +941,10 @@ const Map<String, String> uk = {
   'hist.k.lend': 'Видано в позику',
   'hist.k.lend_return': 'Повернено з позики',
   'hist.k.tag_return': 'Повернено з етикетки',
+  'pick.done_leave_q': 'Видачу завершено. Закрити пакунок {sscc}?',
+  'pick.done_leave_detail': 'Усе зібрано, пакунок ще відкритий. Якщо вийдеш, видача залишиться у списку, доки пакунок не закрито.',
+  'pick.done_leave_no': 'Пізніше',
+  'pick.done_close': 'Закрий пакунок {sscc}',
+  'pick.done_parcel': 'готово · закрий пакунок {sscc}',
+  'pick.done_close_hint': 'Усе зібрано, залишилось закрити пакунок',
 };

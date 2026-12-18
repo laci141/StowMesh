@@ -907,4 +907,10 @@ const Map<String, String> nl = {
   'hist.k.lend': 'Uitgeleend',
   'hist.k.lend_return': 'Terug van lening',
   'hist.k.tag_return': 'Terug van label',
+  'pick.done_leave_q': 'De order is klaar. Pakket {sscc} sluiten?',
+  'pick.done_leave_detail': 'Alles is verzameld, het pakket is nog open. Als je weggaat, blijft de order in de lijst tot het pakket gesloten is.',
+  'pick.done_leave_no': 'Later',
+  'pick.done_close': 'Sluit pakket {sscc}',
+  'pick.done_parcel': 'klaar · sluit pakket {sscc}',
+  'pick.done_close_hint': 'Alles verzameld, alleen het pakket nog sluiten',
 };

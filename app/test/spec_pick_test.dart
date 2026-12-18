@@ -97,6 +97,42 @@ void main() {
     expect(server.sent('pick'), isEmpty);
   });
 
+  testWidgets('test #70 R2: Back on the last item, Potvrdiť finishes the order — it stays on "close the parcel"; '
+      'leaving keeps it on the list until the parcel is closed', (tester) async {
+    final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+    await firstRowPicked(tester, hub);
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000099'); // the last item, the count waits for Potvrdiť
+    await tester.binding.handlePopRoute(); // Robert: Back, "Neukladať" slipped, the next tap hit Potvrdiť
+    await tester.pumpAndSettle();
+    await answer(tester, 'yes');
+    expect(server.sent('pick'), hasLength(2));
+    expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget, reason: 'the order left with its parcel open');
+    expect(find.text('Uzavri balík …0123'), findsOneWidget);
+
+    // Back on the done order asks; Back on the question stays
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Výdajka je hotová. Uzavrieť balík …0123?'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget);
+
+    // "Later" leaves on purpose: the list keeps the order with its open parcel, the tap leads back to closing it
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await answer(tester, 'no');
+    expect(server.sent('close_parcel'), isEmpty);
+    expect(find.textContaining('hotová · uzavri balík …0123'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pick.order.3')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick.close_parcel')));
+    await tester.pumpAndSettle();
+    expect(server.sent('close_parcel'), hasLength(1));
+    expect(server.parcels[label]!['status'], 'closed');
+    expect(find.byKey(const Key('pick.order.3')), findsNothing, reason: 'the closed parcel still listed the order');
+  });
+
   testWidgets('V-B3 a new label with the parcel still open asks; No goes back to it, Yes closes it and opens the new',
       (tester) async {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);

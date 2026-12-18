@@ -59,6 +59,7 @@ class FakeServer {
   bool runTaken = false;
   Map<String, String> lastPickQuery = {};
   List<Map<String, Object?>>? orderRows; // /work/pick/orders answered as given (parts, help: V-D2, V-D5)
+  final docNos = <Object?, Object?>{}; // order id -> its number, remembered from the list for a picked document
   List<Map<String, Object?>>? partsLeft; // /work/pick 'parts' of the order (V-D4)
 
   bool batchRun = false; // run 12 is a batch: collect [pickRows] onto the cart, then sort into parcels
@@ -750,6 +751,7 @@ class FakeServer {
         if (orderRows != null) return _json(200, {'rows': orderRows}); // parts and help (V-D2, V-D5) as given
         final orders = <Object?, Map<String, Object?>>{};
         for (final x in pickRows) {
+          docNos[x['order_id']] = x['erp_doc_no'];
           final o = orders.putIfAbsent(x['order_id'], () => {
                 'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
                 'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
@@ -774,7 +776,17 @@ class FakeServer {
             u['qty'] = '${num.parse('${u['qty']}') + q}';
           }
         }
-        return _json(200, {'rows': orders.values.toList()});
+        // like the server (test #70 R2): my picked document whose parcel is still open stays on top until it is closed
+        final done = <Object?, Map<String, Object?>>{};
+        for (final p in parcels.values) {
+          final id = p['outbound_order_id'];
+          if (p['status'] != 'open' || p['order_part_id'] != null || orders.containsKey(id)) continue;
+          done[id] = {
+            'order_id': id, 'erp_doc_no': docNos[id] ?? '$id', 'first_place': null, 'places': 0, 'later': 0,
+            'mine': true, 'units': <Object>[], 'open_parcel': p['sscc'], 'done': true,
+          };
+        }
+        return _json(200, {'rows': [...done.values, ...orders.values]});
       case '/v1/work/run':
         return _json(200, {'run': runTaken && _runLive && !cartDropped ? _runJson() : null});
       case '/v1/work/merge':

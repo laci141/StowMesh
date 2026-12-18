@@ -88,7 +88,11 @@ class PickOrderRow {
     this.pickArea,
     this.help = false,
     this.pickers = const [],
+    this.done = false,
   });
+
+  /// picked, only its parcel is still open: it stays here until the parcel is closed (test #70 R2)
+  final bool done;
 
   final bool split; // one part of an order picked in parts (V-D2): only the places of [pickArea]
   final String? pickArea; // area of the part, null = the main area
@@ -124,6 +128,7 @@ class PickOrderRow {
         pickArea: j['pick_area'] as String?,
         help: j['help'] == true,
         pickers: [for (final p in (j['pickers'] as List? ?? const [])) if (p != null) '$p'],
+        done: j['done'] == true,
         units: [
           for (final u in (j['units'] as List? ?? const []))
             (formatQty('${(u as Map<String, dynamic>)['qty']}'), '${u['uom'] ?? ''}'),
@@ -266,7 +271,10 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
               key: Key('pick.order_title.${r.orderId}'),
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
           // V-L3: which box the started order goes on in — "started · parcel …0100"
-          if (r.mine)
+          if (r.done && r.openParcel != null)
+            _mark(Icons.inventory, t('pick.done_parcel', {'sscc': '…${r.openParcel!.substring(r.openParcel!.length - 4)}'}),
+                c.warn)
+          else if (r.mine)
             _mark(
                 Icons.play_circle,
                 r.openParcel == null
@@ -282,12 +290,14 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
             _mark(Icons.group_add, t('pick.help', {'who': r.pickers.isEmpty ? '?' : r.pickers.join(', ')}), c.warn),
         ]),
         if (r.customer != null) Text(r.docNo, style: monoStyle(context, 14, muted)),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.end, children: [
+        if (!r.done) Wrap(crossAxisAlignment: WrapCrossAlignment.end, children: [
           Text('${t('pick.first_place')} ', style: TextStyle(fontSize: 14, color: muted)),
           Text(r.firstPlace, style: monoStyle(context, 18, c.locationText)),
         ]),
         Text(
-          [t('pick.left', {'n': r.places}), if (one == null) for (final u in r.units) '${u.$1} ${u.$2}'].join(' · '),
+          r.done
+              ? t('pick.done_close_hint')
+              : [t('pick.left', {'n': r.places}), if (one == null) for (final u in r.units) '${u.$1} ${u.$2}'].join(' · '),
           style: TextStyle(fontSize: 14, color: muted),
         ),
       ]),
