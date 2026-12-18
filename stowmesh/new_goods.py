@@ -36,8 +36,8 @@ def _log(c, ctx, payload):
 
 def known_item(c, code):
     """Artikel, ktorý sken kódu nájde (SKU alebo čiarový kód v ktoromkoľvek tvare GTIN), alebo None."""
-    p = {"c": raw_scan(code)}
-    rows = c.all(f"SELECT i.id, i.sku, i.name FROM {S}.item i WHERE i.sku = %(c)s OR i.id IN "
+    p = {"c": raw_scan(code), "u": normalize_code(code)}
+    rows = c.all(f"SELECT i.id, i.sku, i.name FROM {S}.item i WHERE i.sku IN (%(c)s, %(u)s) OR i.id IN "
                  f"(SELECT b.item_id FROM {S}.item_barcode b WHERE b.barcode IN "
                  f"({in_list('bc', barcode_candidates(code), p)})) ORDER BY i.id", p)
     return rows[0] if rows else None

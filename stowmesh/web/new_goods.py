@@ -1,0 +1,102 @@
+"""Web: front nového tovaru (Z86) — čo skladníci zachytili v aplikácii (fotky, kód výrobcu, náš štítok, počet,
+miesto). Kancelária riadok spracuje: priradí existujúci artikel (SKU alebo čiarový kód, alebo z podobných podľa
+textu z fotky), založí nový artikel kmeňa bez ERP, alebo riadok zamietne s dôvodom. Riadok s miestom sa pri
+spracovaní hneď prijme; bez miesta sa naskladní neskôr bežným príjmom bez dokladu.
+"""
+import uuid
+
+from fastapi import Request
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
+
+from ..api import new_goods as NG
+from ..core import S
+from ..new_goods import known_item
+from . import csrf_ok, current_user, render, router, to_login
+from .master import UOMS, own_systems
+from .orders import EXPIRED, back, can, do, posted
+from .reports import _int, _text, api, warehouses, zone_of
+
+STATUS = {"waiting": "Čaká", "done": "Spracované", "rejected": "Zamietnuté"}
+DONE = {"resolved": "Spracované — artikel má kód a fotky, s miestom je tovar prijatý.",
+        "rejected": "Riadok je zamietnutý."}
+
+
+def _page(request, me, status=200, error=None, form=None):
+    q = request.query_params
+    view = q.get("status") if q.get("status") in STATUS else "waiting"
+    rows = api(NG.new_goods, request, status=view)["rows"]
+    find_for, find_q = _int(q.get("for")), _text(q.get("q"), 200)
+    similar = api(NG.similar, request, q=find_q)["rows"] if find_for and find_q else []
+    with request.app.state.db.connect() as c:
+        tz = zone_of(warehouses(c), None)
+        systems = own_systems(c)
+        cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
+    return render(request, "new_goods.html", status, me=me, rows=rows, view=view, views=STATUS, tz=tz, error=error,
+                  form=form or {}, error_for=_int((form or {}).get("new_goods_id")), find_for=find_for,
+                  find_q=find_q or "", similar=similar, systems=systems, cats=cats, uoms=UOMS,
+                  steps={r["new_goods_id"]: str(uuid.uuid4()) for r in rows},
+                  done=DONE.get(q.get("done")), can_resolve=can(me, "resolve_new_goods"),
+                  can_reject=can(me, "reject_new_goods"))
+
+
+@router.get("/new-goods")
+def new_goods_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _page(request, me)
+
+
+@router.get("/new-goods/{new_goods_id}/photos/{seq}")
+def new_goods_photo(request: Request, new_goods_id: int, seq: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    with request.app.state.db.connect() as c:
+        r = c.one(f"SELECT content_type, data FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s AND seq = %(q)s",
+                  {"g": new_goods_id, "q": seq})
+    if r is None:
+        return Response(status_code=404)
+    return Response(content=bytes(r.data), media_type=r.content_type, headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _act(request, me, form):
+    gid, action, step = _int(form.get("new_goods_id")), form.get("action"), form.get("step")
+    if gid is None:
+        return (None, "Formulár je neplatný, načítajte stránku znova."), None
+    if action == "assign":
+        item_id = _int(form.get("item_id"))
+        if item_id is None:
+            code = (form.get("code") or "").strip()
+            if not code:
+                return (None, "Zadajte SKU alebo čiarový kód existujúceho artikla."), None
+            with request.app.state.db.connect() as c:
+                hit = known_item(c, code)
+            if hit is None:
+                return (None, f"Artikel „{code[:60]}“ nepoznám — skúste Hľadať podobné alebo založte nový."), None
+            item_id = hit.id
+        return do(request, me, "resolve_new_goods", step, new_goods_id=gid, item_id=item_id,
+                  note=_text(form.get("note"), 500)), "resolved"
+    if action == "create":
+        return do(request, me, "resolve_new_goods", step, new_goods_id=gid, sku=(form.get("sku") or "").strip(),
+                  name=(form.get("name") or "").strip(), uom=_text(form.get("uom"), 10) or "ks",
+                  category=_text(form.get("category"), 40), tag_tracked=form.get("tag_tracked") == "1",
+                  erp_system_id=_int(form.get("erp")), note=_text(form.get("note"), 500)), "resolved"
+    if action == "reject":
+        return do(request, me, "reject_new_goods", step, new_goods_id=gid,
+                  note=(form.get("note") or "").strip()[:500]), "rejected"
+    return (None, "Neznámy krok."), None
+
+
+@router.post("/new-goods")
+async def new_goods_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_page, request, me, 400, EXPIRED, form)
+    (result, err), done = await run_in_threadpool(_act, request, me, form)
+    if err:
+        return await run_in_threadpool(_page, request, me, 409, err, form)
+    return back("/web/new-goods", done)

@@ -1,0 +1,122 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}Nový tovar · {{ app_name }}{% endblock %}
+{% block crumb %}Nový tovar{% endblock %}
+{% block content %}
+{{ ui.header('Nový tovar', 'Tovar, ktorý sklad ešte nepozná — skladník ho odfotil a naskenoval v aplikácii. Priraďte existujúci artikel alebo založte nový: kód výrobcu a fotky prejdú k artiklu a tovar s miestom sa hneď prijme na to miesto. Bez miesta ho skladník naskladní neskôr v Príjme bez dokladu.') }}
+{{ ui.done(done) }}
+{% if error and not error_for %}{{ ui.errors([error]) }}{% endif %}
+
+<div class="mb-4 flex gap-2">
+    {% for k, label in views.items() %}
+    <a href="/web/new-goods?status={{ k }}" class="btn btn-md {{ 'btn-primary' if k == view else 'btn-secondary' }}">{{ label }}</a>
+    {% endfor %}
+</div>
+
+{% if not rows %}
+    {{ ui.empty('Vo fronte nič nečaká.' if view == 'waiting' else 'Nič tu nie je.') }}
+{% else %}
+<div class="flex flex-col gap-4">
+{% for r in rows %}
+{% set gid = r.new_goods_id %}
+{% set mine = error_for == gid %}
+<section class="card flex flex-col gap-3" id="g{{ gid }}">
+    <div class="flex flex-wrap items-start gap-4">
+        <div class="flex flex-wrap gap-2">
+            {% for p in r.photos %}
+            <a href="/web/new-goods/{{ gid }}/photos/{{ p.seq }}" target="_blank" rel="noopener">
+                <img src="/web/new-goods/{{ gid }}/photos/{{ p.seq }}" alt="Fotka {{ p.seq }}" loading="lazy"
+                     class="rounded border border-border object-cover bg-surface" style="width:8rem;height:8rem">
+            </a>
+            {% else %}
+            <div style="width:8rem;height:8rem" class="flex items-center justify-center rounded border border-dashed border-border text-xs text-text-mute text-center p-2">bez fotky{% if r.barcode %} — rovnaký kód je vo fronte s fotkou{% endif %}</div>
+            {% endfor %}
+        </div>
+        <div class="flex-1 min-w-64 text-sm flex flex-col gap-1">
+            <div class="text-base font-semibold">Riadok {{ gid }} · {{ r.qty|num }} ks</div>
+            {% if r.barcode %}<div>Kód výrobcu <span class="font-mono">{{ r.barcode }}</span>{% if r.same_barcode_waiting %} <span class="badge badge-primary">ten istý kód čaká ešte {{ r.same_barcode_waiting }}×, spracuje sa s ním</span>{% endif %}</div>{% endif %}
+            {% if r.tag_code %}<div>Náš štítok <span class="font-mono">{{ r.tag_code }}</span></div>{% endif %}
+            <div>Miesto {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — pri spracovaní sa prijme{% else %}<span class="text-text-mute">nezadané — po spracovaní naskladniť v Príjme bez dokladu</span>{% endif %}</div>
+            {% if r.note %}<div class="text-text-mute">Poznámka: {{ r.note }}</div>{% endif %}
+            <div class="text-xs text-text-mute">{{ r.created_at|when(tz) }} · {{ r.created_by_name }}</div>
+            {% if r.status != 'waiting' %}
+            <div class="mt-1">
+                <span class="badge {{ 'badge-success' if r.status == 'done' else 'bg-rose-50 text-rose-700' }}">{{ views[r.status] }}</span>
+                {% if r.item_id %}<a href="/web/item/{{ r.item_id }}" class="font-mono text-primary hover:underline">{{ r.sku }}</a> {{ r.item_name }}{% endif %}
+                {% if r.receipt_no %} · príjem {{ r.receipt_no }}{% endif %}
+                <span class="text-xs text-text-mute">· {{ r.resolved_at|when(tz) }} · {{ r.resolved_by_name }}{% if r.resolve_note %} · {{ r.resolve_note }}{% endif %}</span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if r.status == 'waiting' %}
+    {% if mine %}{{ ui.errors([error]) }}{% endif %}
+    {% if can_resolve %}
+    <div class="grid gap-3 lg:grid-cols-2">
+        <div class="rounded border border-border p-3 flex flex-col gap-2">
+            <div class="eyebrow">Existujúci artikel</div>
+            <form method="post" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
+                {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="assign">
+                {% call ui.field('SKU alebo čiarový kód') %}<input name="code" value="{{ form.code if mine and form.action == 'assign' else '' }}" maxlength="64" class="input font-mono">{% endcall %}
+                <button class="btn btn-md btn-primary">Priradiť</button>
+            </form>
+            <form method="get" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
+                <input type="hidden" name="for" value="{{ gid }}">
+                {% call ui.field('Hľadať podobné (text z fotky, názov, objednávacie číslo)') %}<input name="q" value="{{ find_q if find_for == gid else '' }}" maxlength="200" class="input">{% endcall %}
+                <button class="btn btn-md btn-secondary">{{ icon('search', 'w-4 h-4') }}Hľadať</button>
+            </form>
+            {% if find_for == gid %}
+                {% if similar %}
+                <ul class="divide-y divide-border text-sm">
+                    {% for s in similar %}
+                    <li class="flex items-center gap-2 py-1">
+                        <span class="font-mono">{{ s.sku }}</span><span class="flex-1">{{ s.name }}{% if not s.is_active %} <span class="text-text-mute">(vyradený)</span>{% endif %}</span>
+                        {% if s.is_active %}
+                        <form method="post" action="/web/new-goods">
+                            {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="assign"><input type="hidden" name="item_id" value="{{ s.item_id }}">
+                            <button class="btn btn-secondary text-xs">Priradiť</button>
+                        </form>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}<div class="text-sm text-text-mute">Nič podobné som nenašiel.</div>{% endif %}
+            {% endif %}
+        </div>
+        <form method="post" action="/web/new-goods#g{{ gid }}" class="rounded border border-border p-3 flex flex-col gap-2">
+            {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="create">
+            <div class="eyebrow">Nový artikel</div>
+            {% set f = form if mine and form.action == 'create' else {} %}
+            <div class="flex flex-wrap items-end gap-2">
+                {% if systems|length > 1 %}
+                {% call ui.field('Kmeň') %}<select name="erp" class="input">{% for s in systems %}<option value="{{ s.id }}" {% if f.erp == s.id|string %}selected{% endif %}>{{ s.code }}</option>{% endfor %}</select>{% endcall %}
+                {% endif %}
+                {% call ui.field('SKU') %}<input name="sku" value="{{ f.sku or '' }}" maxlength="40" required class="input font-mono">{% endcall %}
+                {% call ui.field('Názov') %}<input name="name" value="{{ f.name or '' }}" maxlength="200" required class="input">{% endcall %}
+                {% call ui.field('Jednotka') %}<input name="uom" value="{{ f.uom or 'ks' }}" maxlength="10" list="uoms" class="input w-24">{% endcall %}
+                {% call ui.field('Kategória') %}<input name="category" value="{{ f.category or '' }}" maxlength="40" list="cats" class="input">{% endcall %}
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="tag_tracked" value="1" {% if f.tag_tracked == '1' %}checked{% endif %}> sleduje sa po kusoch (nálepky)</label>
+                <div class="flex-1"></div>
+                <button class="btn btn-md btn-primary" {% if not systems %}disabled title="Žiadny kmeň skladu bez ERP"{% endif %}>Založiť a spracovať</button>
+            </div>
+        </form>
+    </div>
+    {% endif %}
+    {% if can_reject %}
+    <form method="post" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
+        {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="reject">
+        {% call ui.field('Zamietnuť — dôvod') %}<input name="note" maxlength="500" required class="input w-80" placeholder="omyl, duplicita, tovar vrátený…">{% endcall %}
+        <button class="btn btn-md btn-secondary">Zamietnuť</button>
+    </form>
+    {% endif %}
+    {% endif %}
+</section>
+{% endfor %}
+</div>
+<datalist id="uoms">{% for u in uoms %}<option value="{{ u }}">{% endfor %}</datalist>
+<datalist id="cats">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist>
+{% endif %}
+{% endblock %}

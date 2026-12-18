@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 
 from .. import web
 from ..scheduler import Scheduler
-from . import (app_update, auth, commands, documents, erp, errors, history, labels, loans, new_goods, reads, reports,
+from . import (app_update, auth, commands, documents, erp, errors, history, labels, loans, mcp, new_goods, reads, reports,
                users, waves, work)
 from . import ui_events as ui_log
 
@@ -108,6 +108,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(users.router)
     app.include_router(app_update.router)
     app.include_router(new_goods.router)
+    app.include_router(mcp.router)
     web.install(app, web_cookie_secure)
 
     @app.middleware("http")

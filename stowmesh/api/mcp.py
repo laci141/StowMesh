@@ -1,0 +1,223 @@
+"""MCP server (Model Context Protocol, JSON-RPC 2.0 cez HTTP POST /mcp) pre front nového tovaru (Z86).
+
+Asistent AI za človeka z kancelárie prezrie čakajúci nový tovar s fotkami, nájde podobné artikle a riadok spracuje
+alebo zamietne. Prihlásenie je bežný token používateľa (Authorization: Bearer …, napr. `python -m stowmesh.api
+service MCP-PETER peter`) — MCP smie presne to, čo ten používateľ cez /v1 (roly príkazov z commands.ROLES).
+Spracovanie má režim preview (nič nezapíše, povie, čo sa stane) a apply. Session ani initialize netreba.
+"""
+import base64
+import json
+import uuid
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from ..core import S, DomainError, in_list
+from ..domain import run
+from ..new_goods import _waiting_same, known_item
+from . import new_goods as NG
+from .auth import Principal, staff
+from .commands import ROLES
+
+router = APIRouter(tags=["mcp"])
+
+PROTOCOL = "2025-06-18"
+_INT = {"type": "integer"}
+_STR = {"type": "string"}
+
+TOOLS = [
+    {"name": "new_goods_queue",
+     "description": "New goods captured on the warehouse readers that wait for the office (oldest first): maker's "
+                    "barcode, our tag, quantity, place where the goods lie (then processing receives them there), "
+                    "note, who and when, number of photos. status: waiting (default), done, rejected, all.",
+     "inputSchema": {"type": "object", "properties": {"status": {"type": "string",
+                                                                  "enum": ["waiting", "done", "rejected", "all"]},
+                                                       "limit": _INT}}},
+    {"name": "new_goods_photo",
+     "description": "One photo of a new goods row (seq from 1) as an image — use it to recognise the product.",
+     "inputSchema": {"type": "object", "properties": {"new_goods_id": _INT, "seq": _INT},
+                     "required": ["new_goods_id", "seq"]}},
+    {"name": "find_items",
+     "description": "Items of the warehouse matching a text read from a photo or label: all words in SKU or name, or "
+                    "an equal barcode, SKU or other code (order number, OE). Exact SKU/barcode hit comes first.",
+     "inputSchema": {"type": "object", "properties": {"text": _STR}, "required": ["text"]}},
+    {"name": "resolve_new_goods",
+     "description": "Process a waiting row: item_id = an existing item, or sku + name (+ uom, category, tag_tracked) = "
+                    "a new item of the warehouse's own master. The maker's barcode is learned to the item, photos go to "
+                    "the item, a row with a place is received onto it; waiting rows with the same barcode go along. "
+                    "mode=preview (default) writes nothing and says what would happen; mode=apply does it.",
+     "inputSchema": {"type": "object", "properties": {
+         "new_goods_id": _INT, "item_id": _INT, "sku": _STR, "name": _STR, "uom": _STR, "category": _STR,
+         "tag_tracked": {"type": "boolean"}, "note": _STR, "mode": {"type": "string", "enum": ["preview", "apply"]}},
+         "required": ["new_goods_id"]}},
+    {"name": "reject_new_goods",
+     "description": "Reject a waiting row with a reason (mistake, duplicate, goods sent back); stock does not change.",
+     "inputSchema": {"type": "object", "properties": {"new_goods_id": _INT, "note": _STR},
+                     "required": ["new_goods_id", "note"]}},
+]
+
+
+class ToolError(Exception):
+    pass
+
+
+def _text(obj):
+    return {"content": [{"type": "text", "text": json.dumps(obj, ensure_ascii=False, indent=1, default=str)}]}
+
+
+def _id(args, key, required=True):
+    v = args.get(key)
+    if v is None and not required:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ToolError(f"{key} must be an integer")
+    return v
+
+
+def _queue(request, who, args):
+    status = args.get("status") or "waiting"
+    if status not in ("waiting", "done", "rejected", "all"):
+        raise ToolError("status: waiting, done, rejected or all")
+    limit = max(1, min(int(args.get("limit") or 50), 500))
+    rows = NG.new_goods(request=request, status=status, warehouse_id=None, barcode=None, limit=limit, who=who)["rows"]
+    for r in rows:
+        r["photos"] = len(r["photos"])
+    return _text({"rows": rows})
+
+
+def _photo(request, args):
+    gid, seq = _id(args, "new_goods_id"), _id(args, "seq")
+    with request.app.state.db.connect() as c:
+        r = c.one(f"SELECT content_type, data FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s AND seq = %(q)s",
+                  {"g": gid, "q": seq})
+    if r is None:
+        raise ToolError(f"New goods {gid} has no photo {seq}")
+    return {"content": [{"type": "image", "mimeType": r.content_type,
+                         "data": base64.b64encode(bytes(r.data)).decode()}]}
+
+
+def _find(request, who, args):
+    text = (args.get("text") or "").strip()[:200]
+    if not text:
+        raise ToolError("text is empty")
+    rows = NG.similar(request=request, q=text, who=who)["rows"]
+    with request.app.state.db.connect() as c:
+        hit = known_item(c, text)
+    if hit is not None:
+        rows = [r for r in rows if r["item_id"] != hit.id]
+        rows.insert(0, {"item_id": hit.id, "sku": hit.sku, "name": hit.name, "exact": True})
+    return _text({"rows": rows})
+
+
+def _allowed(who, command):
+    if not who.roles & set(ROLES[command]):
+        raise ToolError(f"Your user may not {command} (roles: {', '.join(sorted(ROLES[command]))})")
+
+
+def _preview(request, args):
+    gid = _id(args, "new_goods_id")
+    with request.app.state.db.connect() as c:
+        g = c.one(f"SELECT g.id, g.status, g.warehouse_id, g.barcode, g.tag_code, g.qty, l.code AS place "
+                  f"FROM {S}.new_goods g LEFT JOIN {S}.location l ON l.id = g.location_id WHERE g.id = %(g)s", {"g": gid})
+        if g is None:
+            raise ToolError(f"New goods {gid} does not exist")
+        if g.status != "waiting":
+            raise ToolError(f"New goods {gid} is already {g.status}")
+        item_id = _id(args, "item_id", required=False)
+        if item_id is not None:
+            it = c.one(f"SELECT id, sku, name, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id})
+            if it is None:
+                raise ToolError(f"Item {item_id} does not exist")
+            item = {"item_id": it.id, "sku": it.sku, "name": it.name, "new": False, "active": bool(it.is_active)}
+        else:
+            if not args.get("sku") or not args.get("name"):
+                raise ToolError("Give item_id of an existing item, or sku and name of a new one")
+            taken = c.scalar(f"SELECT COUNT(*) FROM {S}.item WHERE sku = %(s)s", {"s": args["sku"].strip()})
+            item = {"sku": args["sku"].strip(), "name": args["name"].strip(), "uom": args.get("uom") or "ks",
+                    "category": args.get("category"), "tag_tracked": bool(args.get("tag_tracked")), "new": True,
+                    "sku_taken": bool(taken)}
+        ids = [g.id] + (_waiting_same(c, g.warehouse_id, g.barcode, g.id) if g.barcode else [])
+        p = {}
+        rows = c.all(f"SELECT g.id, g.qty, g.tag_code, l.code AS place FROM {S}.new_goods g LEFT JOIN {S}.location l "
+                     f"ON l.id = g.location_id WHERE g.id IN ({in_list('g', ids, p)}) ORDER BY g.id", p)
+    return _text({"preview": True, "item": item, "barcode_learned": g.barcode,
+                  "rows": [{"new_goods_id": r.id, "qty": r.qty, "tag_code": r.tag_code,
+                            "received_on": r.place, "photos_to_item": True} for r in rows],
+                  "note": "Nothing written. Call again with mode=apply to do it."})
+
+
+def _resolve(request, who, args):
+    _allowed(who, "resolve_new_goods")
+    if (args.get("mode") or "preview") != "apply":
+        return _preview(request, args)
+    kw = {"new_goods_id": _id(args, "new_goods_id"), "note": args.get("note")}
+    if args.get("item_id") is not None:
+        kw["item_id"] = _id(args, "item_id")
+    else:
+        kw.update(sku=(args.get("sku") or "").strip(), name=(args.get("name") or "").strip(),
+                  uom=args.get("uom") or "ks", category=args.get("category"), tag_tracked=bool(args.get("tag_tracked")))
+    return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), "resolve_new_goods", **kw))
+
+
+def _reject(request, who, args):
+    _allowed(who, "reject_new_goods")
+    return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), "reject_new_goods",
+                     new_goods_id=_id(args, "new_goods_id"), note=args.get("note") or ""))
+
+
+def _call(request, who, name, args):
+    if name == "new_goods_queue":
+        return _queue(request, who, args)
+    if name == "new_goods_photo":
+        return _photo(request, args)
+    if name == "find_items":
+        return _find(request, who, args)
+    if name == "resolve_new_goods":
+        return _resolve(request, who, args)
+    if name == "reject_new_goods":
+        return _reject(request, who, args)
+    raise ToolError(f"Unknown tool {name}")
+
+
+def _error(rid, code, message):
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+
+
+def _handle(request, who, msg):
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid request")
+    rid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+    if "id" not in msg:                                   # notifikácia (notifications/initialized …) — bez odpovede
+        return None
+    if method == "initialize":
+        result = {"protocolVersion": params.get("protocolVersion") or PROTOCOL, "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "stowmesh", "version": "1"}}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    elif method == "tools/call":
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            return _error(rid, -32602, "arguments must be an object")
+        try:
+            result = _call(request, who, params.get("name"), args)
+        except (ToolError, DomainError) as e:
+            result = {"content": [{"type": "text", "text": str(e)}], "isError": True}
+    else:
+        return _error(rid, -32601, f"Method not found: {method}")
+    return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+@router.post("/mcp", summary="MCP server (JSON-RPC 2.0): front nového tovaru pre asistenta AI")
+async def mcp(request: Request, who: Principal = Depends(staff)):
+    try:
+        body = json.loads(await request.body())
+    except ValueError:
+        return JSONResponse(_error(None, -32700, "Parse error"))
+    if isinstance(body, list):
+        replies = [r for r in [await run_in_threadpool(_handle, request, who, m) for m in body] if r is not None]
+        return JSONResponse(replies) if replies else Response(status_code=202)
+    reply = await run_in_threadpool(_handle, request, who, body)
+    return JSONResponse(reply) if reply is not None else Response(status_code=202)

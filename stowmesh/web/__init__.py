@@ -41,7 +41,7 @@ NAV = [   # (sekcia, [(cesta, text, ikona)])
     ("Prehľad", [("/web/", "Domov", "home"), ("/web/search", "Hľadať", "search")]),
     ("Sklad", [("/web/stock", "Stav skladu", "bar-chart"), ("/web/to-order", "Treba doobjednať", "alert-triangle"),
                ("/web/movements", "Pohyby", "clock"), ("/web/issues", "Výdaje", "file-text"),
-               ("/web/tag-returns", "Naskladnené späť", "rotate-ccw")]),
+               ("/web/tag-returns", "Naskladnené späť", "rotate-ccw"), ("/web/new-goods", "Nový tovar", "folder")]),
     ("Vychystávanie", [("/web/picking", "Tabuľa", "bar-chart"), ("/web/orders", "Výdajky", "inbox"),
                        ("/web/waves", "Vlny", "truck"), ("/web/pick-areas", "Celky", "map-pin")]),
     ("Kmeň", [("/web/items", "Artikle", "package"), ("/web/locations", "Lokácie", "map-pin"),
@@ -257,7 +257,7 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import master, orders, picking, reports, sso, tag_returns   # noqa: F401 — zaregistrujú svoje stránky na router
+    from . import master, new_goods, orders, picking, reports, sso, tag_returns   # noqa: F401 — zaregistrujú svoje stránky na router
     app.include_router(router)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

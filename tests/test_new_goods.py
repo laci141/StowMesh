@@ -1,6 +1,7 @@
 ﻿"""Nový tovar (Z86): skladník zachytí tovar, ktorý sklad nepozná (fotky, kód výrobcu, náš štítok, počet, miesto),
 kancelária ho spracuje — artikel, kód, fotky a s miestom príjem; bez miesta sa nenaskladní."""
 import base64
+import json
 from decimal import Decimal
 
 import pytest
@@ -176,6 +177,102 @@ def test_api_queue_photos_similar(ng):
     one = client.get(f"/v1/new-goods/{gid}", headers=ucto).json()
     assert (one["status"], one["sku"], one["receipt_no"]) == ("done", "KOTVA", r.json()["rows"][0]["receipt_no"])
     assert w.stock(w.a1, w.kotva) == (6, 0)
+
+
+def test_web_queue(ng):
+    """Web /web/new-goods: front s fotkou, priradenie podľa SKU, podobné podľa textu, nový artikel, zamietnutie."""
+    import re
+    from tests.test_web import Web
+    w = ng
+    web = Web(w)
+    cl = web.client()
+    assert web.login(cl, "web_kancel", "246810").status_code == 303
+    a = capture(w, qty=2, barcode="8590000000555", location_id=w.a2, photos=[photo()], note="vrecko skrutiek")
+    b = capture(w, qty=1, photos=[photo(JPG, "image/jpeg")])
+    c_ = capture(w, qty=1, photos=[photo()], note="omyl")
+    page = cl.get("/web/new-goods")
+    assert page.status_code == 200 and "8590000000555" in page.text and "vrecko skrutiek" in page.text
+    assert f"/web/new-goods/{a['new_goods_id']}/photos/1" in page.text and "Nový tovar" in page.text
+    pic = cl.get(f"/web/new-goods/{b['new_goods_id']}/photos/1")
+    assert pic.status_code == 200 and pic.content == JPG
+
+    def post(gid, **form):
+        html = cl.get("/web/new-goods").text
+        step = re.search(rf'name="step" value="([0-9a-f-]{{36}})">\s*<input type="hidden" name="new_goods_id" value="{gid}"',
+                         html).group(1)
+        return cl.post("/web/new-goods", data={"csrf": cl.cookies.get("sm_csrf"), "step": step, "new_goods_id": gid,
+                                                **form})
+    r = post(a["new_goods_id"], action="assign", code="NEEXISTUJE")
+    assert r.status_code == 409 and "nepoznám" in r.text
+    r = post(a["new_goods_id"], action="assign", code="kotva")
+    assert r.status_code == 303, re.findall(r'rose-700">\s*<div>(.*?)</div>', r.text, re.S)
+    assert (r.status_code, r.headers["location"]) == (303, "/web/new-goods?done=resolved")
+    assert row(w, a["new_goods_id"]).status == "done" and w.stock(w.a2, w.kotva)[0] >= 2
+    hits = cl.get("/web/new-goods", params={"for": b["new_goods_id"], "q": "kotva oceľová"}).text
+    assert "Kotva oceľová" in hits
+    r = post(b["new_goods_id"], action="create", sku="WEB-NEW", name="Nový z webu", uom="ks", category="")
+    assert r.status_code == 303 and row(w, b["new_goods_id"]).status == "done" and row(w, b["new_goods_id"]).receipt_id is None
+    r = post(c_["new_goods_id"], action="reject", note="Duplicita")
+    assert r.status_code == 303 and row(w, c_["new_goods_id"]).status == "rejected"
+    done = cl.get("/web/new-goods?status=done").text
+    assert "WEB-NEW" in done and "KOTVA" in done
+    assert web.client().get("/web/new-goods").status_code == 303           # bez prihlásenia
+
+
+def test_mcp(ng):
+    """MCP /mcp: zoznam nástrojov, front, fotka ako obrázok, hľadanie, preview nič nezapíše, apply spracuje, zamietnutie;
+    skladník bez roly office spracovať nesmie."""
+    w = ng
+    set_pin(w.db, "ucto", "123456")
+    set_pin(w.db, "jano", "123456")
+    client = TestClient(create_app(w.db))
+    register_device(w.db, "MCP-UCTO", "pc")
+    register_device(w.db, "MCP-JANO", "pc")
+    ucto = {"Authorization": f"Bearer {issue_token(w.db, 'MCP-UCTO', 'ucto')}"}
+    jano = {"Authorization": f"Bearer {issue_token(w.db, 'MCP-JANO', 'jano')}"}
+    n = iter(range(1, 100))
+
+    def call(method, params=None, who=ucto):
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": next(n), "method": method, "params": params or {}},
+                        headers=who)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def tool(name, who=ucto, **args):
+        res = call("tools/call", {"name": name, "arguments": args}, who)["result"]
+        return res, (json.loads(res["content"][0]["text"]) if res["content"][0]["type"] == "text"
+                     and not res.get("isError") else None)
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 401
+    assert call("initialize", {"protocolVersion": "2025-03-26"})["result"]["protocolVersion"] == "2025-03-26"
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                       headers=ucto).status_code == 202
+    names = {t["name"] for t in call("tools/list")["result"]["tools"]}
+    assert names == {"new_goods_queue", "new_goods_photo", "find_items", "resolve_new_goods", "reject_new_goods"}
+    assert call("nope")["error"]["code"] == -32601
+    g = capture(w, qty=4, barcode="8590000000666", location_id=w.a1, photos=[photo(JPG, "image/jpeg")],
+                note="krabica kotiev")
+    _, q = tool("new_goods_queue")
+    mine = next(r for r in q["rows"] if r["new_goods_id"] == g["new_goods_id"])
+    assert (mine["barcode"], mine["photos"], mine["location_code"]) == ("8590000000666", 1, "A-01")
+    res, _ = tool("new_goods_photo", new_goods_id=g["new_goods_id"], seq=1)
+    assert res["content"][0]["type"] == "image" and base64.b64decode(res["content"][0]["data"]) == JPG
+    assert tool("new_goods_photo", new_goods_id=g["new_goods_id"], seq=9)[0]["isError"]
+    _, found = tool("find_items", text="kotva")
+    assert found["rows"][0]["sku"] == "KOTVA" and found["rows"][0]["exact"]
+    _, pre = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], item_id=w.kotva)
+    assert pre["preview"] and pre["rows"][0]["received_on"] == "A-01" and pre["item"]["sku"] == "KOTVA"
+    assert row(w, g["new_goods_id"]).status == "waiting"                    # preview nič nezapísal
+    res, _ = tool("resolve_new_goods", who=jano, new_goods_id=g["new_goods_id"], item_id=w.kotva, mode="apply")
+    assert res["isError"] and "may not" in res["content"][0]["text"]
+    before = w.stock(w.a1, w.kotva)[0]
+    _, done = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], item_id=w.kotva, mode="apply")
+    assert done["item_id"] == w.kotva and done["rows"][0]["receipt_no"]
+    assert w.stock(w.a1, w.kotva)[0] == before + 4
+    res, _ = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], item_id=w.kotva, mode="apply")
+    assert res["isError"] and "spracovaný" in res["content"][0]["text"]
+    r2 = capture(w, qty=1, photos=[photo()])
+    _, rej = tool("reject_new_goods", new_goods_id=r2["new_goods_id"], note="omyl")
+    assert rej["status"] == "rejected"
 
 
 def test_upgrade_new_goods(ng):
