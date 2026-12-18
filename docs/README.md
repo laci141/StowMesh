@@ -3,6 +3,7 @@
 | Document | Contents |
 |---|---|
 | [behaviour.md](behaviour.md) | What Stowmesh is, concepts, every warehouse process, rules for all processes, settings |
+| [flows/](flows/README.md) | Flows of the scanner app as state diagrams (receiving, putaway, picking, counting, issue and loans, returns), checked against the code |
 | [data-model.md](data-model.md) | Tables by area, state machines, lock order, one pick step in SQL, indexes, design decisions |
 | [erp-protocol.md](erp-protocol.md) | Inbox and outbox messages, envelope, leases, ordering, partial receipts, what an adapter must do |
 | [http-api.md](http-api.md) | Tokens, PIN login, roles, commands with step ids, reads, errors |
