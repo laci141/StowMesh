@@ -13,6 +13,8 @@ class FakeServer {
   String? session;
   bool loggedOut = false;
   bool deviceRevoked = false; // a new connection code was issued: the old device token no longer works
+  /// field sessions: stock by location_id and pick rows by order_id are filtered exactly like the server
+  bool strictFilters = false;
   Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
   List<int> apk = utf8.encode('PK new app');
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
@@ -583,6 +585,7 @@ class FakeServer {
           if ((num.parse('${s['qty']}') > 0) &&
               (q['tag_code'] == null || s['location_code'] == q['tag_code']) &&
               (q['item_id'] == null || '${s['item_id']}' == q['item_id']) &&
+              (!strictFilters || q['location_id'] == null || '${s['location_id']}' == q['location_id']) &&
               (q['location_code'] == null || s['place_code'] == q['location_code']))
             s
       ];
@@ -729,11 +732,16 @@ class FakeServer {
         return _json(200, {'ended': true});
       case '/v1/work/pick':
         lastPickQuery = r.url.queryParameters;
+        final ofOrder = r.url.queryParameters['order_id'];
+        final rows = [
+          for (final x in pickRows)
+            if (!strictFilters || ofOrder == null || '${x['order_id']}' == ofOrder) x
+        ];
         return _json(200, {
-          'rows': pickRows,
+          'rows': rows,
           // like the server: places of the whole document when asked for one document
-          if (r.url.queryParameters.containsKey('order_id')) ...{
-            'places': {'done': placesDone, 'total': placesDone + pickRows.length},
+          if (ofOrder != null) ...{
+            'places': {'done': placesDone, 'total': placesDone + rows.length},
             'note': orderNotes[int.tryParse(r.url.queryParameters['order_id']!)],
             if (partsLeft != null) 'parts': partsLeft, // V-D4: the other parts of the order
             // like the server: the newest open parcel of the document goes on after a return to it
@@ -954,7 +962,7 @@ class FakeServer {
           final id = 50 + parcels.length;
           parcels[b['sscc'] as String] = {
             'parcel_id': id, 'sscc': b['sscc'], 'outbound_order_id': b['order_id'], 'status': 'open',
-            'customer': customers[b['order_id']],
+            'customer': customers[b['order_id']], 'erp_doc_no': docNos[b['order_id']], // like GET /v1/parcels
           };
           result = {'parcel_id': id};
         }

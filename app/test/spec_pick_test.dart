@@ -103,7 +103,7 @@ void main() {
     await firstRowPicked(tester, hub);
     await scan(tester, hub, 'B-05-01');
     await scan(tester, hub, '8580000000099'); // the last item, the count waits for Potvrdiť
-    await tester.binding.handlePopRoute(); // Robert: Back, "Neukladať" slipped, the next tap hit Potvrdiť
+    await tester.binding.handlePopRoute(); // the picker: Back, "Neukladať" slipped, the next tap hit Potvrdiť
     await tester.pumpAndSettle();
     await answer(tester, 'yes');
     expect(server.sent('pick'), hasLength(2));

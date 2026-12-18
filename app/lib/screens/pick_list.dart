@@ -258,10 +258,16 @@ class _PickListScreenState extends State<PickListScreen> with ScanListener {
             decoration: BoxDecoration(color: danger, borderRadius: BorderRadius.circular(4)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.priority_high, size: 18, color: Theme.of(context).colorScheme.onError),
-              Text(t('pick.urgent').toUpperCase(),
-                  style: TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1,
-                      color: Theme.of(context).colorScheme.onError)),
+              // the Zebra beside a big quantity ("10 ks") leaves ~110 dp: the word shrinks a little, not cut off
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(t('pick.urgent').toUpperCase(),
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1,
+                          color: Theme.of(context).colorScheme.onError)),
+                ),
+              ),
             ]),
           ),
         // Wrap, not Row: the marks go to the next line in a long language (pl, uk) instead of off the card

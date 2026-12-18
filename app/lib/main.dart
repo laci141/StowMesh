@@ -15,6 +15,7 @@ import 'sound.dart';
 import 'strings.dart';
 import 'theme/stow_theme.dart';
 import 'ui_log.dart';
+import 'widgets/work_steps.dart' show clearNotHere;
 
 /// Enter and space of the keypad belong to the work screen (its main button, see ScanListener.onKey), never to
 /// whatever button happens to have the focus: a held Enter once sent "Later" 60 times in 40 s (pilot 11.12.2026).
@@ -60,6 +61,11 @@ class StowmeshApp extends StatefulWidget {
 
 class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
   final _nav = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  late final _snackOff = _ClearSnacksOnPage(() {
+    _messenger.currentState?.clearSnackBars();
+    clearNotHere();
+  });
   late Stage _stage; // set in initState: a lazy first read in _stageChanged would already see the new stage
 
   Session get session => widget.session;
@@ -109,7 +115,8 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
           scanner: widget.scanner,
           child: MaterialApp(
             navigatorKey: _nav,
-            navigatorObservers: [uiLog.observer],
+            scaffoldMessengerKey: _messenger,
+            navigatorObservers: [uiLog.observer, _snackOff],
             shortcuts: padShortcuts,
             title: 'Stowmesh',
             debugShowCheckedModeBanner: false,
@@ -145,5 +152,23 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
         );
       },
     );
+  }
+}
+
+/// A warning of the list ("a parcel label — tap the order first") goes away with the list: left on the next screen,
+/// on the Zebra it covered "+" and the buttons of the order, and taps there did nothing (field tests #65, #70).
+class _ClearSnacksOnPage extends NavigatorObserver {
+  _ClearSnacksOnPage(this.clear);
+
+  final void Function() clear;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) clear();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) clear();
   }
 }

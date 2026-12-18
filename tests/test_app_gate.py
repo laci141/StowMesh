@@ -39,6 +39,16 @@ def test_the_gate_runs_every_simulator_and_each_exists():
         assert (ROOT / "app" / f).exists(), f
 
 
+def test_the_gate_replays_every_field_test_session():
+    """Každá skúška v poli má vzorovú reláciu (app/test/field_sessions) a je v tabuľke README; brána ich púšťa aj na Zebre."""
+    folder = ROOT / "app" / app_gate.FIELD_SESSIONS
+    sessions = sorted(p.name for p in folder.glob("*_test.dart"))
+    assert {"pilot65_picker_test.dart", "pilot67_picker_test.dart", "pilot70_picker_test.dart"} <= set(sessions)
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    for name in sessions:
+        assert f"`{name}`" in readme, name
+
+
 def test_seed_base_is_stable_per_commit_and_differs_between_commits():
     assert app_gate.seed_base("b3a4330") == app_gate.seed_base("b3a4330")
     assert app_gate.seed_base("b3a4330") != app_gate.seed_base("24a2c9c")

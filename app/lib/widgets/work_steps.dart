@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
@@ -387,16 +388,81 @@ String isoDate(DateTime d) =>
 final tagRe = RegExp(r'^TG[0-9]{10}$');
 
 /// A scan on a screen that takes none (a list, the menu): said at the bottom with a buzz, never lost in silence.
+/// Taps go through it: as a snack bar it covered the lower order cards on the Zebra for 5 s, and the next tap on the
+/// order did nothing (field test #70, 12:45). It goes away with the screen (another page opened or closed).
 void sayNotHere(BuildContext context, String text) {
   Sounds.buzz();
   uiLog.message('warn', text);
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      key: const Key('scan.not_here'),
-      content: Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-      duration: const Duration(seconds: 5),
-    ));
+  clearNotHere();
+  final overlay = Overlay.of(context, rootOverlay: true);
+  late final OverlayEntry entry;
+  entry = OverlayEntry(builder: (context) => _NotHere(text: text, onEnd: () => _remove(entry)));
+  _notHere = entry;
+  overlay.insert(entry);
+}
+
+OverlayEntry? _notHere;
+
+void _remove(OverlayEntry entry) {
+  if (_notHere == entry) _notHere = null;
+  if (entry.mounted) entry.remove();
+}
+
+/// Takes the warning of [sayNotHere] away (a new page or the way back to the one before).
+void clearNotHere() {
+  final e = _notHere;
+  if (e != null) _remove(e);
+}
+
+class _NotHere extends StatefulWidget {
+  const _NotHere({required this.text, required this.onEnd});
+
+  final String text;
+  final VoidCallback onEnd;
+
+  @override
+  State<_NotHere> createState() => _NotHereState();
+}
+
+class _NotHereState extends State<_NotHere> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 5), widget.onEnd);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Positioned(
+      left: 12,
+      right: 12,
+      bottom: 16,
+      child: IgnorePointer(
+        child: SafeArea(
+          child: Material(
+            key: const Key('scan.not_here'),
+            color: scheme.inverseSurface,
+            elevation: 6,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Text(widget.text,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: scheme.onInverseSurface)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 final _ssccRe = RegExp(r'^(?:00)?([0-9]{18})$');

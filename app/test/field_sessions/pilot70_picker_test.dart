@@ -1,0 +1,179 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../fake_server.dart';
+import 'field_session.dart';
+
+/// Field test #70 (18.12.2026, the picker on ZEBRA-01, 12:34–12:56, record 1218_1135 from 12:34): a priority order
+/// with a note, the whole line "nothing here" with a reason, a neighbouring place twice, more typed than the place
+/// has, "Not found" → "back, I keep looking", Later, then Back on the last item: "Neukladať" slipped, the next tap hit
+/// Confirm — the order was done and left with its parcel open (lost from the list: R2). The second order: Finish
+/// later, back to it, a new label while the old parcel was open, an item code of another item, the item scanned while
+/// the place was wanted, "Not found" without a reason. (The helper order of a colleague: spec_pick_test V-D5.)
+void main() {
+  Map<String, Object?> row(int task, int order, String doc, int item, String qty, {int priority = 50}) => {
+        'task_id': task, 'order_id': order, 'erp_doc_no': doc, 'item_id': item,
+        'sku': item == 40 ? 'BRZ-100' : 'FIL-200', 'item_name': item == 40 ? 'Brzdové platničky' : 'Olejový filter',
+        'uom': 'ks', 'location_id': item == 40 ? 101 : 102, 'place_code': item == 40 ? 'A-01-02' : 'B-05-01',
+        'location_code': item == 40 ? 'A-01-02' : 'B-05-01', 'qty_to_pick': qty, 'later_at': null,
+        'priority': priority,
+      };
+
+  FakeServer orders() => FakeServer()..strictFilters = true
+    ..askAfterPick = null
+    ..itemPlaces = {40: {101}, 41: {102}}
+    ..stock = [
+      FakeServer.stockRow(201, 40, 'A-01-02', 'A-01-02', '9.000'),
+      FakeServer.stockRow(202, 41, 'B-05-01', 'B-05-01', '1.000'),
+    ]
+    ..shortReasons = [
+      {'code': 'POSKODENE', 'name': 'Poškodené'},
+      {'code': 'WRONG', 'name': 'Zlý tovar na mieste'},
+    ]
+    ..orderNotes[3] = 'Poistky zabaliť zvlášť'
+    ..pickRows = [
+      row(7, 3, 'VY-R2', 40, '8.000', priority: 90),
+      row(8, 3, 'VY-R2', 41, '1.000', priority: 90),
+      row(9, 4, 'VY-R1', 40, '1.000'),
+      row(10, 4, 'VY-R1', 41, '2.000'),
+    ];
+
+  testWidgets('field test #70: priority order, nothing here with a reason, Back on the last item; finish later',
+      (tester) async {
+    final s = await FieldSession.start(tester, 'skúška #70', orders());
+    await s.tap('menu.pick');
+
+    await s.step('12:40', 'prioritná výdajka R2: poznámka, ROZUMIEM, štítok', () async {
+      expect(find.text('PRIORITA'), findsWidgets);
+      await s.tap('pick.order.3');
+      expect(find.text('Poistky zabaliť zvlášť'), findsWidgets);
+      await s.scan('000000000000000155');
+      expect(s.sent('open_parcel'), isEmpty, reason: 'a scan went past the note');
+      await s.tap('pick.note_ok');
+      await s.scan('000000000000000155');
+      expect(s.prompt, 'Naskenuj miesto A-01-02');
+    });
+
+    await s.step('12:41', '8 ks: „−“ až na 0 → NIČ TU NIE JE, dôvod Poškodené', () async {
+      await s.scan('A-01-02');
+      await s.scan('8580000000001');
+      for (var i = 0; i < 8; i++) {
+        await s.tapIcon(Icons.remove);
+      }
+      expect(s.qty(), '0');
+      await s.tap('pick.nothing_here');
+      await s.tap('pick.short_reason.POSKODENE');
+      expect(s.sent('pick_short').single, containsPair('short_reason', 'POSKODENE'));
+      expect(s.sent('pick'), isEmpty);
+      expect(s.prompt, 'Naskenuj miesto B-05-01');
+    });
+
+    await s.step('12:41', 'susedné miesto dvakrát', () async {
+      for (var i = 0; i < 2; i++) {
+        await s.scan('A-01-03');
+        expect(s.message, 'Na A-01-03 FIL-200 podľa evidencie nie je. Naskenuj B-05-01.');
+      }
+    });
+
+    await s.step('12:43', 'Nenašiel som → „Späť, hľadám ďalej“, potom Neskôr', () async {
+      await s.scan('B-05-01');
+      await s.scan('8580000000099');
+      await s.tap('pick.short');
+      await s.answer('no');
+      expect(s.sent('pick_short'), hasLength(1), reason: '"back, I keep looking" wrote a shortage');
+      await s.tap('pick.later');
+      expect(s.prompt, contains('B-05-01'), reason: 'the only place left is offered again');
+    });
+
+    await s.step('12:42', 'napísal 2 ks, miesto má na úlohu 1 → Potvrdiť', () async {
+      if (s.prompt.startsWith('Naskenuj miesto')) await s.scan('B-05-01');
+      await s.scan('8580000000099');
+      await tester.enterText(find.byKey(const Key('pick.qty')), '2');
+      await tester.pump();
+      await s.tap('pick.confirm');
+      expect(s.message, 'Z tohto miesta treba vziať najviac 1 ks');
+      expect(s.sent('pick'), isEmpty);
+      await s.tapIcon(Icons.remove);
+      expect(s.qty(), '1');
+    });
+
+    await s.step('12:44', 'Späť na poslednom kuse: „Neukladať“ sa nezarátal, ďalší ťuk trafil Potvrdiť 1 ks (R2)',
+        () async {
+      await s.back();
+      expect(find.text('Potvrdiť 1 ks pred prerušením?'), findsOneWidget);
+      await s.answer('yes');
+      expect(s.sent('pick'), hasLength(1));
+      expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget, reason: 'the done order left, parcel open');
+      expect(find.text('Uzavri balík …0155'), findsOneWidget);
+    });
+
+    await s.step('12:44', 'aj tak odišiel (Späť → Neskôr): výdajka ostane v zozname, kým balík neuzavrie', () async {
+      await s.back();
+      await s.answer('no');
+      expect(find.textContaining('hotová · uzavri balík …0155'), findsOneWidget);
+    });
+
+    await s.step('12:45', 'štítok v zozname, výdajka R1, štítok, 1 ks, Dokončiť neskôr', () async {
+      await s.scan('000000000000000155');
+      expect(s.snack, 'To je štítok balíka. Najprv ťukni na výdajku, štítok naskenuj až v nej');
+      await s.tap('pick.order.4');
+      await s.scan('000000000000000162');
+      await s.scan('A-01-02');
+      await s.scan('8580000000001');
+      await s.tap('pick.confirm');
+      await s.tap('pick.finish_later');
+      expect(find.textContaining('rozrobená · balík …0162'), findsOneWidget);
+    });
+
+    await s.step('12:50', 'späť na R1, nový štítok, kým je …0162 otvorený → Uzavrieť, nový balík', () async {
+      await s.tap('pick.order.4');
+      await s.scan('000000000000000186');
+      expect(find.text('Balík …0162 je ešte otvorený. Uzavrieť ho a pokračovať do nového?'), findsOneWidget);
+      await s.answer('yes');
+      expect(s.server.parcels['000000000000000162']!['status'], 'closed');
+      expect(s.server.parcels['000000000000000186']!['status'], 'open');
+      expect(s.prompt, 'Naskenuj miesto B-05-01');
+    });
+
+    await s.step('12:51', 'cudzí EAN a kód iného artikla, potom správny; 1 z 2 ks', () async {
+      await s.scan('B-05-01');
+      await s.scan('8591686075038');
+      expect(s.message, contains('8591686075038'));
+      await s.scan('BRZ-100');
+      expect(s.message, contains('BRZ-100'));
+      await s.scan('8580000000099');
+      await s.tapIcon(Icons.remove);
+      await s.tap('pick.confirm');
+      expect(s.sent('pick'), hasLength(3));
+    });
+
+    await s.step('12:53', 'artikel znova, keď sa čaká miesto (2×)', () async {
+      for (var i = 0; i < 2; i++) {
+        await s.scan('8580000000099');
+        expect(s.message, 'To je artikel. Najprv naskenuj miesto B-05-01, potom artikel');
+      }
+    });
+
+    await s.step('12:54', 'zvyšok: Nenašiel som, Nahlásiť, BEZ DÔVODU, Uzavrieť balík', () async {
+      await s.scan('B-05-01');
+      await s.scan('8580000000099');
+      await s.tap('pick.short');
+      await s.answer('yes');
+      await s.tap('pick.short_reason.none');
+      expect(s.sent('pick_short').last.containsKey('short_reason'), isFalse);
+      await s.tap('pick.close_parcel');
+      expect(s.server.parcels['000000000000000186']!['status'], 'closed');
+      expect(find.byKey(const Key('pick.order.4')), findsNothing);
+    });
+
+    await s.step('12:54', 'výdajka R2 je stále v zozname s otvoreným balíkom: ťuk, Uzavrieť balík', () async {
+      await s.tap('pick.order.3');
+      expect(find.text('Poistky zabaliť zvlášť'), findsWidgets, reason: 'the note is for packing too');
+      await s.tap('pick.note_ok');
+      await s.tap('pick.close_parcel');
+      expect(s.server.parcels['000000000000000155']!['status'], 'closed');
+    });
+
+    await s.nothingLost();
+  });
+}

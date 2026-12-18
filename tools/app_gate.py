@@ -5,7 +5,8 @@
     python -m tools.app_gate --verify X.apk # smie toto APK na zariadenie? (pečiatka, hash, main)
 
 Poradie: Flutter presne vo verzii z app/.flutter-version → pub get --enforce-lockfile → žiadny preskočený test →
-flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy a rozloženie čítačky) → simulátory chýb
+flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy, rozloženie čítačky a vzorové relácie zo skúšok
+v poli) → vzorové relácie ešte na obrazovke Zebry → simulátory chýb
 obsluhy (vychystávanie, inventúra, príjem, príjem bez dokladu) s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
 Zebry, semienka posunuté podľa commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
 STOWMESH_COMMIT. APK sa staví iba z čistého stromu app/, aby verzia v aplikácii zodpovedala commitu. Na zariadenie
@@ -38,6 +39,8 @@ SIMULATORS = (
     ("príjem bez dokladu", "test/receive_free_monkey_test.dart"),
     ("uloženie nálepiek", "test/tag_store_monkey_test.dart"),
 )
+# vzorové relácie zo skúšok v poli (app/test/field_sessions/README.md): na telefóne bežia v celej sade, tu ešte na Zebre
+FIELD_SESSIONS = "test/field_sessions"
 
 
 def git(*args):
@@ -132,6 +135,7 @@ def main(argv=None):
         step("závislosti z pubspec.lock", [FLUTTER, "pub", "get", "--enforce-lockfile"]),
         step("analyze", [FLUTTER, "analyze"]),
         step("testy aplikácie", [FLUTTER, "test"]),
+        step("vzorové relácie zo skúšok v poli, zebra", [FLUTTER, "test", FIELD_SESSIONS], {"MONKEY_SCREEN": "zebra"}),
     ]
     for name, test in SIMULATORS:
         for screen in SCREENS:
