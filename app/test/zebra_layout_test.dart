@@ -155,6 +155,7 @@ void main() {
           'issue_stock',
           'lend',
           'receive_return',
+          'finish_parcel_check',
         ];
       final session = newSession(server);
       await session.start();

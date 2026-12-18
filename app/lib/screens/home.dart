@@ -23,6 +23,7 @@ import 'receive.dart';
 import 'receive_free.dart';
 import 'returns.dart';
 import 'info.dart';
+import 'parcel_check.dart';
 import 'shelf_check.dart';
 import 'sound_settings.dart';
 import 'tag_store.dart';
@@ -72,6 +73,15 @@ final _entries = [
     (_) => const MergeScreen(),
     (s) => _rows(s, '/v1/work/merge'),
     'home.merge',
+  ),
+  _Entry(
+    'menu.pcheck',
+    StowActivity.pick,
+    Icons.fact_check_outlined,
+    'finish_parcel_check',
+    (_) => const ParcelCheckScreen(),
+    (s) => _rows(s, '/v1/work/parcel-checks'),
+    'home.pcheck',
   ),
   _Entry(
     'menu.putaway',

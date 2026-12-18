@@ -28,6 +28,9 @@ class FakeServer {
   Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
   final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
+  final parcelChecks = <Map<String, dynamic>>[]; // checks the office gave (GET /v1/work/parcel-checks, V-C1)
+  final parcelStock = <int, Map<int, num>>{}; // parcel id -> item id -> pieces in it (finish_parcel_check)
+  bool parcelCheckBlock = false; // the warehouse stops packing a parcel with a difference
   bool replanFirstPick = false; // first pick waits for a replan (202)
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
@@ -840,6 +843,8 @@ class FakeServer {
         });
       case '/v1/work/count':
         return _json(200, {'rows': countRows});
+      case '/v1/work/parcel-checks':
+        return _json(200, {'rows': parcelChecks});
     }
     return _json(404, {'error': 'not_found', 'message': path});
   }
@@ -861,6 +866,8 @@ class FakeServer {
     }
     Map<String, dynamic> result;
     switch (name) {
+      case 'finish_parcel_check':
+        result = _parcelCheck(b);
       case 'take_next_run':
         if ((runTaken || runWaiting) && pickRows.isNotEmpty) {
           result = {'run_id': 12, 'taken': !runTaken, 'method': 'cluster', 'tasks_left': pickRows.length};
@@ -1228,6 +1235,33 @@ class FakeServer {
       return http.Response('<html>Gateway error</html>', proxy); // the reverse proxy gave up, the step is written
     }
     return _json(200, result);
+  }
+
+  /// Like parcel_checks.finish_parcel_check: what is missing, extra, of another count, unknown codes.
+  Map<String, dynamic> _parcelCheck(Map<String, dynamic> b) {
+    final expected = parcelStock[b['parcel_id']] ?? const {};
+    final qtyMode = b['mode'] == 'qty';
+    final counted = <int, num>{
+      for (final c in (b['counts'] as List).cast<Map<String, dynamic>>())
+        c['item_id'] as int: qtyMode ? num.parse('${c['qty']}') : 1
+    };
+    Map<String, dynamic> head(int i) =>
+        {'item_id': i, 'sku': i == 40 ? 'BRZ-100' : 'FIL-200', 'name': i == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks'};
+    final missing = [for (final i in expected.keys) if (!counted.containsKey(i)) {...head(i), 'expected': '${expected[i]}'}];
+    final extra = [for (final i in counted.keys) if (!expected.containsKey(i)) {...head(i), 'counted': qtyMode ? '${counted[i]}' : null}];
+    final qty = [
+      for (final i in expected.keys)
+        if (qtyMode && counted.containsKey(i) && counted[i] != expected[i])
+          {...head(i), 'expected': '${expected[i]}', 'counted': '${counted[i]}'}
+    ];
+    final unknown = (b['codes'] as List? ?? const []).cast<String>();
+    final diff = missing.isNotEmpty || extra.isNotEmpty || qty.isNotEmpty || unknown.isNotEmpty;
+    parcelChecks.removeWhere((k) => k['check_id'] == b['check_id']);
+    return {
+      'check_id': b['check_id'] ?? 90, 'parcel_id': b['parcel_id'], 'mode': b['mode'], 'status': diff ? 'diff' : 'ok',
+      'blocked': diff && parcelCheckBlock, 'missing': missing, 'extra': extra, 'qty': qty, 'unknown': unknown,
+      'ok_items': expected.keys.where(counted.containsKey).length - qty.length,
+    };
   }
 
   Iterable<Map<String, dynamic>> sent(String command) => commands.where((c) => c['command'] == command);
