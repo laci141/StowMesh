@@ -67,10 +67,11 @@
 </section>
 
 {% set st = stats %}
-<div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
-    <section id="pickers" class="card">
+<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+    <section id="pickers" class="card min-w-0 md:col-span-2">
         <h2 class="mb-2 text-sm font-semibold text-text">Skladníci</h2>
         {% if not st.people %}<p class="text-xs text-text-mute">V tento deň nikto nevychystával.</p>{% else %}
+        <div class="overflow-x-auto">
         <table class="min-w-full text-sm">
             <thead class="text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kto') }}{{ ui.th('Teraz') }}{{ ui.th('Posledný sken') }}{{ ui.th('Riadky', True) }}{{ ui.th('Ks', True) }}{{ ui.th('Za hodinu', True, 'riadkov za hodinu od prvého po posledné vychystanie dňa') }}</tr></thead>
             <tbody class="divide-y divide-border">
@@ -86,9 +87,10 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% endif %}
     </section>
-    <section id="hours" class="card">
+    <section id="hours" class="card min-w-0">
         <h2 class="mb-2 text-sm font-semibold text-text">Deň po hodinách</h2>
         {% if not st.by_hour %}<p class="text-xs text-text-mute">Žiadne vychystanie.</p>{% endif %}
         {% for h in st.by_hour %}
@@ -100,7 +102,7 @@
         {% endfor %}
         {% if st.cut %}<p class="mt-1 text-xs text-text-mute">Iba prvých 50 000 vychystaní dňa.</p>{% endif %}
     </section>
-    <section id="due" class="card">
+    <section id="due" class="card min-w-0">
         <h2 class="mb-2 text-sm font-semibold text-text">Ostáva do termínu</h2>
         {% if not st.due %}<p class="text-xs text-text-mute">Žiadna nevychystaná výdajka s termínom.</p>{% endif %}
         {% for d in st.due %}
