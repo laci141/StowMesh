@@ -59,6 +59,10 @@ class FieldSession {
   }
 
   Future<void> tap(String key) async {
+    if (find.byKey(Key(key)).evaluate().isEmpty && find.byType(Scrollable).evaluate().isNotEmpty) {
+      // scrolled away (and not built) on the small screen: the person scrolls back up to it
+      await tester.scrollUntilVisible(find.byKey(Key(key)), -200, scrollable: find.byType(Scrollable).first);
+    }
     await tester.ensureVisible(find.byKey(Key(key)));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key(key)));
