@@ -230,7 +230,8 @@ void main() {
   });
 
   testWidgets('out of order: an item of another row at the scanned place is taken from there', (tester) async {
-    final (server, hub) = await openOrder(tester, twoRows());
+    final (server, hub) =
+        await openOrder(tester, twoRows()..stock.add(FakeServer.stockRow(204, 41, 'A-01-02', 'A-01-02', '2.000')));
     await scan(tester, hub, '000000000000000123');
     await scan(tester, hub, 'A-01-02');
     await scan(tester, hub, '8580000000099');                     // FIL-200 lies here too
@@ -244,5 +245,18 @@ void main() {
     expect(pick, containsPair('location_id', 101));               // the server moves the reservation here
     expect(server.sent('pick_later'), isEmpty);
     expect(prompt(tester), 'Naskenuj miesto A-01-02');
+  });
+
+  testWidgets('out of order: an item of another row that does not lie at the scanned place is refused at the scan',
+      (tester) async {
+    // pilot 18.12., Q4: B11999 scanned at 3BB04E1 went to Potvrdiť and was refused only by the server
+    final (server, hub) = await openOrder(tester, twoRows()..stock.removeWhere((s) => s['item_id'] == 41));
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000099');                     // FIL-200 is not at A-01-02
+    expect(find.text('Na A-01-02 FIL-200 podľa evidencie nie je. Naskenuj B-05-01.'), findsOneWidget);
+    expect(prompt(tester), 'Naskenuj miesto B-05-01');            // the row switched, its place is asked
+    expect(find.byKey(const Key('pick.confirm')), findsNothing);
+    expect(server.sent('pick'), isEmpty);
   });
 }

@@ -478,6 +478,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         _switchTo(other);
         row = other;
         text = t('pick.switched', {'sku': other.sku});
+        // the other row's item at a scanned place where it does not lie: said now, not at the confirmation
+        // (pilot 18.12., Q4: B11999 scanned at 3BB04E1, refused only after Potvrdiť with two messages)
+        final place = _scannedPlace, loc = _locationId;
+        if (place != null && loc != null && _tagCode == null && place != other.placeCode &&
+            place != other.locationCode && await _itemAt(other, loc) == false) {
+          if (!mounted) return;
+          setState(_resetPlace);
+          fail(t('pick.not_here', {'place': place, 'sku': other.sku, 'target': other.placeCode}));
+          return;
+        }
       }
       _manual = manual;
       _toQty(row);
