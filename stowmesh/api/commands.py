@@ -103,6 +103,9 @@ ROLES = {
     "assign_parcel_check": ("office", "supervisor"),          # V-C1: kontrola balíka
     "finish_parcel_check": FLOOR + ("office",),
     "resolve_parcel_check": ("office", "supervisor"),
+    "capture_new_goods": ("receiver", "supervisor", "office"),  # Z86: nový tovar do frontu
+    "resolve_new_goods": ("office",),                         # artikel, kód, fotky, príjem (save_item + learn_barcode)
+    "reject_new_goods": ("office", "supervisor"),
     # inventúra a signály
     "create_count": ("counter", "supervisor"),
     "count_scan": ("counter", "supervisor"),
@@ -183,6 +186,13 @@ class DifferenceCategory(BaseModel):
     category: str | None = None
 
 
+class Photo(BaseModel):
+    """Fotka nového tovaru (Z86): image/jpeg, image/png alebo image/webp v base64."""
+    model_config = ConfigDict(extra="forbid")
+    content_type: str
+    data_base64: str
+
+
 class CheckCount(BaseModel):
     """Čo skladník pri kontrole balíka naskenoval (V-C1); qty sa porovnáva iba v režime qty."""
     model_config = ConfigDict(extra="forbid")
@@ -253,6 +263,7 @@ PARAMS = {
     # správa (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "pick_area": str,                                         # V-D1, V-D3: celok vychystávania
+    "new_goods_id": INT, "photos": _list(list[Photo], 5),     # Z86: nový tovar
     "check_id": INT, "counts": _list(list[CheckCount]),       # V-C1: kontrola balíka
 }
 
@@ -261,7 +272,7 @@ PARAMS = {
 LOCAL_ONLY = {"now"}
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "free_receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "tagreturn": "zásoba", "holds": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
-        "dispatch": "expedícia", "shipments": "expedícia", "parcel_checks": "expedícia", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
+        "dispatch": "expedícia", "shipments": "expedícia", "parcel_checks": "expedícia", "new_goods": "príjem", "counting": "inventúra", "differences": "inventúra", "signals": "signály",
         "waves": "vlny a jazdy", "space": "priestor a trasa", "admin": "správa"}
 
 

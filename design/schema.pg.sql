@@ -980,6 +980,52 @@ CREATE INDEX parcel_check_parcel ON stowmesh.parcel_check (parcel_id);
 
 CREATE INDEX parcel_check_open ON stowmesh.parcel_check (warehouse_id, status) WHERE status IN ('assigned', 'diff');
 
+-- Z86: nový tovar — skladník zachytí tovar, ktorý sklad nepozná (fotky, čiarový kód výrobcu, náš štítok, počet,
+-- voliteľne miesto); zásoba sa nemení, kým ho kancelária nespracuje (artikel + kód + fotky, s miestom príjem).
+CREATE TABLE stowmesh.new_goods (
+    id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    warehouse_id SMALLINT NOT NULL,
+    status VARCHAR(10) DEFAULT 'waiting' NOT NULL CONSTRAINT new_goods_status_check CHECK (status IN ('waiting', 'done', 'rejected')),
+    barcode VARCHAR(64),
+    tag_code VARCHAR(20),
+    qty NUMERIC(12, 3) NOT NULL CONSTRAINT new_goods_qty_check CHECK (qty > 0 AND qty <= 1000000),
+    location_id BIGINT,
+    note VARCHAR(500),
+    created_by INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    item_id BIGINT,
+    receipt_id BIGINT,
+    resolved_by INTEGER,
+    resolved_at TIMESTAMP WITH TIME ZONE,
+    resolve_note VARCHAR(500),
+    CONSTRAINT new_goods_pkey PRIMARY KEY (id),
+    CONSTRAINT new_goods_ck1 CHECK (status = 'waiting' OR (resolved_by IS NOT NULL AND resolved_at IS NOT NULL)),
+    CONSTRAINT new_goods_ck2 CHECK (status <> 'done' OR item_id IS NOT NULL),
+    CONSTRAINT new_goods_ck3 CHECK (status <> 'rejected' OR resolve_note IS NOT NULL),
+    CONSTRAINT new_goods_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT new_goods_location_id_warehouse_id_fkey FOREIGN KEY(location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
+    CONSTRAINT new_goods_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
+    CONSTRAINT new_goods_receipt_id_fkey FOREIGN KEY(receipt_id) REFERENCES stowmesh.inbound_order (id),
+    CONSTRAINT new_goods_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT new_goods_resolved_by_fkey FOREIGN KEY(resolved_by) REFERENCES stowmesh.app_user (id)
+);
+
+CREATE INDEX new_goods_open ON stowmesh.new_goods (warehouse_id, status, barcode);
+
+CREATE TABLE stowmesh.new_goods_photo (
+    new_goods_id BIGINT NOT NULL,
+    seq SMALLINT NOT NULL,
+    content_type VARCHAR(20) NOT NULL,
+    data BYTEA NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    CONSTRAINT new_goods_photo_pkey PRIMARY KEY (new_goods_id, seq),
+    CONSTRAINT new_goods_photo_ck1 CHECK (seq BETWEEN 1 AND 5),
+    CONSTRAINT new_goods_photo_ck2 CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    CONSTRAINT new_goods_photo_ck3 CHECK (size_bytes BETWEEN 1 AND 5000000),
+    CONSTRAINT new_goods_photo_new_goods_id_fkey FOREIGN KEY(new_goods_id) REFERENCES stowmesh.new_goods (id)
+);
+
 -- Z35: dávka = riadok príjmu × časť príjmu; rezervuje sa až po potvrdení ERP (erp_confirmed_at).
 -- Dávka bez časti (počiatočný stav Z26, prebytok inventúry) potvrdenie nepotrebuje.
 CREATE TABLE stowmesh.lot (

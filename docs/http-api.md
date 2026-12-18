@@ -89,6 +89,7 @@ Commands by area (the generated description has the fields and roles of each):
 | Master data | `upsert_item`, `add_item_barcodes`, `save_item` (warehouse without an ERP, Z70), `learn_barcode` (unknown scanned barcode assigned to an item, Z75), `upsert_local_item`, `set_setting` |
 | ERP documents | `create_inbound_order`, `create_outbound_order`, `change_outbound_order`, `cancel_order`, `ack_receipt_part`, `reject_receipt_part`, `resend_receipt_part` |
 | Receiving | `receive`, `correct_receipt`, `close_receipt_part`, `close_receipt`, `receive_free` (without an ERP, Z71) |
+| New goods (Z86) | `capture_new_goods` (worker: photos, maker's barcode and/or our tag, quantity, optional location), `resolve_new_goods` (office: existing item or a new one; barcode and photos go to the item, with a location the goods are received), `reject_new_goods` |
 | Returns | `create_return`, `receive_return`, `cancel_return`, `upsert_return_reason` |
 | Stock | `putaway`, `tag_move`, `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `hold_stock`, `release_stock`, `upsert_hold_code` |
 | Issues and loans | `issue_stock` (optional `project`, Z74), `upsert_issue_reason`, `upsert_project`, `upsert_borrower`, `lend`, `return_loan`, `change_loan`, `lose_loan` |
@@ -133,6 +134,7 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/pick-rules`, `/v1/wave-templates`, `/v1/settings` | configuration |
 | `/v1/space/model`, `/v1/space/check`, `/v1/space/route` | spatial model, its checks, a route between places |
 | `/v1/reports/stock`, `/v1/reports/issues`, `/v1/reports/tag?code=` | reports (Z77, no prices since Z85): stock per item (`below_min=true` = what to reorder, `to_order`), issues of a period (issues, movements; quantity only per item) grouped by `project`, `category`, `reason` or `item`, and a tag with its stock and movements |
+| `/v1/new-goods?status=`, `/v1/new-goods/{id}`, `/v1/new-goods/{id}/photos/{seq}`, `/v1/new-goods/similar?q=` | new goods queue (Z86, staff only): waiting rows oldest first with photos and how many more rows wait with the same barcode; a photo; items similar to a text read from a photo (words in SKU or name, equal barcode, SKU or other code) |
 | `POST /v1/labels` | PDF of labels for an ordinary printer (Z76): `kind` = `tags` (codes of printed or imported tags; a used tag adds SKU, name and the first receipt date), `items` (`item_ids`; QR = SKU) or `locations` (`warehouse_id` + `codes`, or all active locations, optionally by `prefix`); sheet layout `cols` × `rows` on A4, `margin_mm`, `gap_mm`, `border`; `page_mm` changes the page size — for a label printer with a roll give the size of one label (e.g. `[62, 40]`) with `cols` = `rows` = 1, each label is one page; at most 1000 labels |
 
 The recount list and counting work are visible only to `counter` and `supervisor`; who did a movement (`user_id`,

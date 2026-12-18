@@ -1,0 +1,189 @@
+﻿"""Nový tovar (Z86): skladník zachytí tovar, ktorý sklad nepozná (fotky, kód výrobcu, náš štítok, počet, miesto),
+kancelária ho spracuje — artikel, kód, fotky a s miestom príjem; bez miesta sa nenaskladní."""
+import base64
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from stowmesh.api import create_app
+from stowmesh.api.auth import issue_token, register_device, set_pin
+from stowmesh.ddl import upgrade_new_goods
+from stowmesh.domain import DomainError, _insert
+
+S = "stowmesh"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+JPG = b"\xff\xd8\xff\xe0" + b"\x01" * 40
+
+
+def photo(data=PNG, ctype="image/png"):
+    return {"content_type": ctype, "data_base64": base64.b64encode(data).decode()}
+
+
+@pytest.fixture(scope="module")
+def ng(world):
+    w = world
+    with w.db.begin() as c:
+        w.own = _insert(c, "owner", dict(code="DIELNA", name="Dielňa"))
+        w.none = _insert(c, "erp_system", dict(code="VLASTNY", adapter="none", owner_id=w.own))
+    w.kotva = w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, sku="KOTVA", name="Kotva oceľová")["item_id"]
+    return w
+
+
+def capture(w, **kw):
+    kw.setdefault("warehouse_id", w.wh)
+    kw.setdefault("qty", 1)
+    return w.do("capture_new_goods", **kw)
+
+
+def resolve(w, gid, **kw):
+    return w.do("resolve_new_goods", ctx=w.clerk_ctx, new_goods_id=gid, **kw)
+
+
+def row(w, gid):
+    with w.db.connect() as c:
+        return c.one(f"SELECT * FROM {S}.new_goods WHERE id = %(g)s", {"g": gid})
+
+
+def test_capture_waits_then_new_item_with_place_is_received(ng):
+    w = ng
+    g = capture(w, qty=3, barcode="8595100133182", location_id=w.a1, photos=[photo(), photo(JPG, "image/jpeg")],
+                note="Den Braven Exteriér 13 kg")
+    assert (g["status"], g["photos"], g["same_barcode_waiting"]) == ("waiting", 2, 0)
+    with w.db.connect() as c:                                    # zachytenie zásobu nemení
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE location_id = %(l)s", {"l": w.a1}) == 0
+    second = capture(w, qty=2, barcode="8595100133182", location_id=w.a2)      # ten istý kód: bez fotky
+    assert second["same_barcode_waiting"] == 1
+    r = resolve(w, g["new_goods_id"], sku="DB-HYDRO-13", name="Den Braven hydroizolácia Exteriér 13 kg",
+                category="Chémia")
+    assert r["created"] and r["barcode_added"] and r["sku"] == "DB-HYDRO-13"
+    assert [x["new_goods_id"] for x in r["rows"]] == [g["new_goods_id"], second["new_goods_id"]]
+    it = r["item_id"]
+    assert (w.stock(w.a1, it), w.stock(w.a2, it)) == ((3, 0), (2, 0))
+    assert all(x["receipt_no"].startswith("PR") for x in r["rows"])
+    with w.db.connect() as c:
+        assert c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": it}) == ["8595100133182"]
+        assert c.column(f"SELECT seq FROM {S}.item_image WHERE item_id = %(i)s ORDER BY seq", {"i": it}) == [1, 2]
+    assert (row(w, second["new_goods_id"]).status, row(w, second["new_goods_id"]).item_id) == ("done", it)
+    with pytest.raises(DomainError) as e:                        # spracované sa druhýkrát nespracuje
+        resolve(w, g["new_goods_id"], item_id=it)
+    assert e.value.code == "bad_state"
+    with pytest.raises(DomainError) as e:                        # kód už sklad pozná: bežný príjem bez dokladu
+        capture(w, barcode="8595100133182", photos=[photo()])
+    assert e.value.code == "known_item" and e.value.data["sku"] == "DB-HYDRO-13"
+
+
+def test_without_place_nothing_is_received(ng):
+    w = ng
+    g = capture(w, qty=5, barcode="4006381333931", photos=[photo()])
+    r = resolve(w, g["new_goods_id"], item_id=w.kotva)
+    assert not r["created"] and r["rows"][0]["receipt_id"] is None
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE item_id = %(i)s", {"i": w.kotva}) == 0
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE item_id = %(i)s AND barcode = '4006381333931'",
+                        {"i": w.kotva}) == 1
+
+
+def test_our_tag_takes_the_goods(ng):
+    w = ng
+    tag = w.tags(1)[0]
+    g = capture(w, qty=4, barcode=tag.lower(), location_id=w.a3, photos=[photo()])  # štítok v poli kódu výrobcu
+    assert (g["barcode"], g["tag_code"]) == (None, tag)
+    with pytest.raises(DomainError) as e:
+        capture(w, tag_code=tag, photos=[photo()])
+    assert e.value.code == "tag_used"
+    r = resolve(w, g["new_goods_id"], item_id=w.kotva)
+    with w.db.connect() as c:
+        t = c.one(f"SELECT id, parent_id, tag_item_id FROM {S}.location WHERE code = %(c)s AND kind = 'tag'",
+                  {"c": tag})
+    assert (t.parent_id, t.tag_item_id) == (w.a3, w.kotva) and r["rows"][0]["tags"] == []
+    assert w.stock(t.id, w.kotva) == (4, 0)
+    with pytest.raises(DomainError) as e:                        # nálepka už v sklade je
+        capture(w, tag_code=tag, photos=[photo()])
+    assert e.value.code == "tag_used"
+
+
+def test_tracked_item_without_tag_gets_tag_per_piece(ng):
+    w = ng
+    g = capture(w, qty=2, location_id=w.a2, photos=[photo()])
+    r = resolve(w, g["new_goods_id"], sku="SENZOR-T", name="Tlakový senzor", tag_tracked=True)
+    assert len(r["rows"][0]["tags"]) == 2
+
+
+def test_capture_refusals_and_reject(ng):
+    w = ng
+    for kw, code in ((dict(), "photo_required"),                                   # bez fotky a bez čakajúceho kódu
+                     (dict(barcode="5900000000999"), "photo_required"),
+                     (dict(photos=[photo(b"GIF89a....", "image/png")]), "bad_payload"),
+                     (dict(photos=[photo()] * 6), "bad_payload"),
+                     (dict(photos=[photo()], qty=0), "bad_qty"),
+                     (dict(photos=[photo()], barcode="KOTVA"), "known_item"),          # SKU je známy artikel
+                     (dict(photos=[photo()], barcode="A-01"), "bad_payload"),          # kód miesta
+                     (dict(photos=[photo()], tag_code="TG0000000000"), "tag_not_printed")):
+        with pytest.raises(DomainError) as e:
+            capture(w, **kw)
+        assert e.value.code == code, kw
+    g = capture(w, photos=[photo()], note="omyl")
+    with pytest.raises(DomainError) as e:
+        w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"], note=" ")
+    assert e.value.code == "reason_required"
+    assert w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"],
+                note="Duplicita")["status"] == "rejected"
+    with pytest.raises(DomainError) as e:
+        resolve(w, g["new_goods_id"], item_id=w.kotva)
+    assert e.value.code == "bad_state"
+    with pytest.raises(DomainError) as e:                        # artikel z ERP sa kódom nenaučí
+        resolve(w, capture(w, barcode="5900000000777", photos=[photo()])["new_goods_id"], item_id=w.x)
+    assert e.value.code == "erp_owner"
+
+
+def test_api_queue_photos_similar(ng):
+    w = ng
+    for login in ("jano", "ucto"):
+        set_pin(w.db, login, "123456")
+    client = TestClient(create_app(w.db))
+    register_device(w.db, "PC-KANC", "pc")
+
+    def login(name, device):                                     # jedno zariadenie = jedna relácia
+        r = client.post("/v1/auth/login", json={"login": name, "pin": "123456"},
+                        headers={"Authorization": f"Bearer {issue_token(w.db, device)}"})
+        return {"Authorization": f"Bearer {r.json()['token']}"}
+    jano, ucto = login("jano", "RF-01"), login("ucto", "PC-KANC")
+    body = {"step_id": "5b0d7a52-8d1e-4f7a-9d55-0a4b1c2d3e4f", "warehouse_id": w.wh, "qty": "6",
+            "barcode": "8590000000444", "location_id": w.a1, "photos": [photo()]}
+    r = client.post("/v1/commands/capture_new_goods", json=body, headers=jano)
+    assert r.status_code == 200, r.text
+    gid = r.json()["new_goods_id"]
+    assert client.post("/v1/commands/resolve_new_goods", headers=jano, json={
+        "step_id": "6b0d7a52-8d1e-4f7a-9d55-0a4b1c2d3e4f", "new_goods_id": gid, "item_id": w.kotva}).status_code == 403
+    rows = client.get("/v1/new-goods", headers=ucto).json()["rows"]
+    mine = next(x for x in rows if x["new_goods_id"] == gid)
+    assert (mine["barcode"], Decimal(mine["qty"]), mine["location_code"], mine["created_by_name"]) == (
+        "8590000000444", 6, "A-01", "Jano")
+    assert mine["photos"] == [{"seq": 1, "content_type": "image/png", "size_bytes": len(PNG)}]
+    pic = client.get(f"/v1/new-goods/{gid}/photos/1", headers=ucto)
+    assert pic.status_code == 200 and pic.content == PNG and pic.headers["content-type"] == "image/png"
+    assert client.get(f"/v1/new-goods/{gid}/photos/2", headers=ucto).status_code == 404
+    assert client.get("/v1/new-goods", params={"barcode": "8590000000444"}, headers=jano).json()["rows"][0][
+        "new_goods_id"] == gid
+    hits = client.get("/v1/new-goods/similar", params={"q": "kotva"}, headers=ucto).json()["rows"]
+    assert [h["sku"] for h in hits] == ["KOTVA"]
+    hits = client.get("/v1/new-goods/similar", params={"q": "EAN 8595100133182 13 kg"}, headers=ucto).json()["rows"]
+    assert [h["sku"] for h in hits] == ["DB-HYDRO-13"]
+    r = client.post("/v1/commands/resolve_new_goods", headers=ucto, json={
+        "step_id": "7b0d7a52-8d1e-4f7a-9d55-0a4b1c2d3e4f", "new_goods_id": gid, "item_id": w.kotva})
+    assert r.status_code == 200, r.text
+    one = client.get(f"/v1/new-goods/{gid}", headers=ucto).json()
+    assert (one["status"], one["sku"], one["receipt_no"]) == ("done", "KOTVA", r.json()["rows"][0]["receipt_no"])
+    assert w.stock(w.a1, w.kotva) == (6, 0)
+
+
+def test_upgrade_new_goods(ng):
+    """Existujúca databáza dostane front príkazom upgrade-new-goods; opakovanie nič nemení."""
+    w = ng
+    with w.db.begin() as c:
+        c.execute(f"DROP TABLE {S}.new_goods_photo")
+        c.execute(f"DROP TABLE {S}.new_goods")
+    assert upgrade_new_goods(w.db) == ["new_goods", "new_goods_photo"]
+    assert upgrade_new_goods(w.db) == []
+    assert capture(w, photos=[photo()])["status"] == "waiting"

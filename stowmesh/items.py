@@ -179,6 +179,22 @@ def set_other_codes(c, item_id, other_codes):
         insert(c, "item_code", dict(item_id=item_id, kind=kind, code=code), returning=False)
 
 
+def image_bytes(data_base64, content_type):
+    """Fotka z base64: overí druh (podľa obsahu, nie iba hlavičky) a veľkosť; vráti (bajty, sha256)."""
+    try:
+        data = base64.b64decode(data_base64 or "", validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise DomainError("bad_payload", "Fotka nie je v base64") from None
+    magic = IMAGE_TYPES.get(content_type)
+    if magic is None:
+        raise DomainError("bad_payload", f"Fotka je {', '.join(IMAGE_TYPES)}")
+    if not data.startswith(magic) or (content_type == "image/webp" and data[8:12] != b"WEBP"):
+        raise DomainError("bad_payload", f"Obsah fotky nie je {content_type}")
+    if len(data) > IMAGE_MAX:
+        raise DomainError("bad_payload", f"Fotka má najviac {IMAGE_MAX // 1_000_000} MB")
+    return data, hashlib.sha256(data).hexdigest()
+
+
 def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content_type=None, seq=1):
     """Fotka artikla (V-K6: fotky v detaile tovaru na čítačke) podľa kódu v ERP; seq = poradie fotky
     (1 = hlavná). data_base64 None = fotku zmaž. Tá istá fotka znova nič nemení (adaptér môže posielať všetko)."""
@@ -196,18 +212,7 @@ def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content
         if old is not None:
             c.execute(f"DELETE FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s", p)
         return {"item_id": item_id, "seq": seq, "changed": old is not None}
-    try:
-        data = base64.b64decode(data_base64, validate=True)
-    except (binascii.Error, ValueError):
-        raise DomainError("bad_payload", "Fotka nie je v base64") from None
-    magic = IMAGE_TYPES.get(content_type)
-    if magic is None:
-        raise DomainError("bad_payload", f"Fotka je {', '.join(IMAGE_TYPES)}")
-    if not data.startswith(magic) or (content_type == "image/webp" and data[8:12] != b"WEBP"):
-        raise DomainError("bad_payload", f"Obsah fotky nie je {content_type}")
-    if len(data) > IMAGE_MAX:
-        raise DomainError("bad_payload", f"Fotka má najviac {IMAGE_MAX // 1_000_000} MB")
-    sha = hashlib.sha256(data).hexdigest()
+    data, sha = image_bytes(data_base64, content_type)
     if old == sha:
         return {"item_id": item_id, "seq": seq, "changed": False}
     if old is not None:

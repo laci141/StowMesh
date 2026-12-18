@@ -297,6 +297,26 @@ def upgrade_pick17(db):
     return done
 
 
+def upgrade_new_goods(db):
+    """Existujúca databáza: front nového tovaru (Z86). Opakovanie nič nemení. Vráti zoznam zmien."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        for table in ("new_goods", "new_goods_photo"):
+            if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                continue
+            c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+            if table == "new_goods":
+                c.execute(_statement(text, "CREATE INDEX new_goods_open "))
+            done.append(table)
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+    return done
+
+
 def install(db, roles=True):
     """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
 

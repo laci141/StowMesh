@@ -87,6 +87,7 @@ def main():
     sub.add_parser("upgrade-tag-return", help="existujúca databáza: vrátenie vydanej nálepky (Z82)")
     sub.add_parser("upgrade-prefs", help="existujúca databáza: vlastné nastavenia aplikácie človeka (zvuky)")
     sub.add_parser("upgrade-pick17", help="existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (balíky, kritické položky…)")
+    sub.add_parser("upgrade-new-goods", help="existujúca databáza: front nového tovaru (Z86)")
     e = sub.add_parser("email", help="e-mail používateľa pre jednotné prihlásenie do webu (docs/web-sso.md)")
     e.add_argument("login")
     e.add_argument("address", nargs="?", help="bez adresy sa e-mail zruší")
@@ -161,6 +162,10 @@ def main():
             from ..ddl import upgrade_pick17
             done = upgrade_pick17(db)
             print(f"doplnené: {', '.join(done)}" if done else "vychystávanie na čítačke (docs/decisions.md, kap. 6) je v schéme")
+        elif a.cmd == "upgrade-new-goods":
+            from ..ddl import upgrade_new_goods
+            done = upgrade_new_goods(db)
+            print(f"doplnené: {', '.join(done)}" if done else "front nového tovaru je v schéme")
         elif a.cmd == "email":
             try:
                 print(auth.set_email(db, a.login, a.address) or "e-mail zrušený")
