@@ -137,10 +137,12 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
                             f"AND COALESCE(pick_area, '') = %(a)s", {"o": order_id, "u": me, "a": area or ""}) \
                 if order_id in parts else None
             # otvorený balík výdajky (pri delenej balík mojej časti, V-D3): po návrate na doklad sa pokračuje doň
+            # časť, ktorú ešte nemám (celok B, pomoc), nemá balík: nie balík inej časti, ten čítačka odmietne
             own = "AND order_part_id = %(part)s" if mine is not None else ""
-            parcel = c.one(f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
-                           f"AND status = 'open' {own} ORDER BY id DESC {LIMIT[c.dialect]}",
-                           {"o": order_id, "limit": 1, "part": mine})
+            parcel = None if mine is None and pick_area is not None else c.one(
+                f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
+                f"AND status = 'open' {own} ORDER BY id DESC {LIMIT[c.dialect]}",
+                {"o": order_id, "limit": 1, "part": mine})
             out["parcel"] = None if parcel is None else {"parcel_id": parcel.id, "sscc": parcel.sscc}
             out["note"] = _notes(c, [order_id]).get(order_id)          # P1.2: ukáže sa pri otvorení výdajky
             # miesta celej výdajky (jazdy, časti): počítadlo nezačne od nuly po návrate na doklad

@@ -144,6 +144,9 @@ def test_v_d3_parcel_of_other_part_known_on_scan(two):
     oid = _order(w)
     sj, sf = _sscc(), _sscc()
     pj = w.do("open_parcel", order_id=oid, sscc=sj, close_open=False, pick_area="")["parcel_id"]
+    # pilot 18.12.: karta Celok B, ktorý ešte nemám, nesmie ponúknuť môj balík hlavného celku ako „pokračuj doň"
+    jb = jano.get("/v1/work/pick", headers=hj, params={"order_id": oid, "pick_area": "B"}).json()
+    assert jb["parcel"] is None and [r["pick_area"] for r in jb["rows"]] == ["B"]
     pf = w.do("open_parcel", ctx=w.fero_ctx, order_id=oid, sscc=sf, close_open=False, pick_area="B")["parcel_id"]
     got = jano.get(f"/v1/parcels/{sf}", headers=hj).json()
     assert (got["parcel_id"], got["pick_area"], got["part_picker_id"]) == (pf, "B", w.fero)
