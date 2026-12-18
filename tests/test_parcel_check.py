@@ -225,3 +225,11 @@ def test_k5_web(packed):
     assert r.status_code == 303
     assert 'value="1" selected' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
     w.set("parcel_check_block", "0")
+    # Z30: hranica otázky na zostatok (tá istá stránka); záporná hodnota sa odmietne
+    assert 'name="low_qty_confirm" value="3"' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
+    post = lambda v: c.post("/web/pick-areas", data={"csrf": c.cookies.get("sm_csrf"), "step": str(uuid.uuid4()),
+                                                     "warehouse": str(w.wh), "what": "low_qty", "low_qty_confirm": v})
+    assert post("1").status_code == 303
+    assert 'name="low_qty_confirm" value="1"' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
+    assert post("-1").status_code == 400
+    w.set("low_qty_confirm", "3")

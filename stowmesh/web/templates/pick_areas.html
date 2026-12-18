@@ -61,6 +61,20 @@
     {% else %}<p class="text-sm">{{ help_places }}</p>{% endif %}
 </section>
 
+<section id="low-qty" class="card mt-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">Otázka na zostatok</h2>
+    <p class="mb-3 text-xs text-text-mute">Keď po vychystaní ostane na mieste podľa systému najviac toľko kusov, čítačka sa opýta „Zostalo X ks?“. Keď miesto ostane prázdne, opýta sa vždy. 0 = pýtať sa iba pri prázdnom mieste.</p>
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="low_qty">
+        {% call ui.field('Pýtať sa pri zostatku do (ks)') %}<input name="low_qty_confirm" value="{{ low_qty_confirm }}" inputmode="numeric" class="input w-28">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+    </form>
+    {% else %}<p class="text-sm">{{ low_qty_confirm }}</p>{% endif %}
+</section>
+
 <section id="parcel-check" class="card mt-4">
     <h2 class="mb-2 text-sm font-semibold text-text">Kontrola balíka</h2>
     <p class="mb-3 text-xs text-text-mute">Keď kontrola balíka nájde rozdiel, zásoba ani ERP sa nemenia — kancelária dostane upozornenie na detaile výdajky. Ak je blokovanie zapnuté, balík s rozdielom sa nezabalí ani neodošle, kým rozdiel niekto nevyrieši alebo kým ďalšia kontrola neprejde bez rozdielu.</p>

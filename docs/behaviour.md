@@ -339,7 +339,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 |---|---|---|
 | `tags_enabled` | 0 | tags are used in this warehouse |
 | `surplus_pct`, `surplus_qty` | 100, 50 | a count surplus above this percent of expected (pieces at expected 0) is written on hold |
-| `low_qty_confirm` | 3 | at a remaining quantity ≤ N the scanner asks "X left?" |
+| `low_qty_confirm` | 3 | at a remaining quantity ≤ N the scanner asks "X left?" (web page Picking areas; 0 = ask only when the place is empty) |
 | `later_limit` | 3 | "later" from this many different people creates a recount |
 | `signal_half_life_days` | 14 | half-life of the suspicion score |
 | `recount_daily`, `recount_min_score` | 20, 1 | capacity and threshold of the daily recount list |
