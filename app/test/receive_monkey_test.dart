@@ -321,6 +321,66 @@ void main() {
   if (env.zebra) setUpAll(loadRealFonts);
   tearDownAll(() => _states.report(env));
 
+  const flowStates = ['place', 'item', 'qty', 'undo question', 'close question'];
+  Future<bool> tapIf(_Receiver o, String key) async {
+    if (!o.enabled(key)) return false;
+    await o.tap(key);
+    return true;
+  }
+
+  flowMatrix<_Receiver>(
+    flow: 'receiving',
+    zebra: env.zebra,
+    states: flowStates,
+    actions: {
+      ...Operator.commonFlowActions('/v1/inbound-orders/'),
+      'Cancel': (o) => tapIf(o, 'recv.cancel'),
+      'Take back the last scan': (o) => tapIf(o, 'recv.undo'),
+      'Close the receipt': (o) => tapIf(o, 'recv.close'),
+      'best before, then ESC': (o) async {
+        if (!await tapIf(o, 'recv.best_before')) return false;
+        await o.key(LogicalKeyboardKey.escape);
+        return true;
+      },
+      'answer yes': (o) => tapIf(o, 'ask.yes'),
+      'answer no': (o) => tapIf(o, 'ask.no'),
+      'scan while asked': (o) async {
+        if (!o.has('ask.yes')) return false;
+        await o.scanWhileModal(_codeOf[61]!, 'the question');
+        return true;
+      },
+    },
+    start: (tester) async {
+      final (server, hub) = await _open(tester);
+      return _Receiver(tester, server, hub, 0);
+    },
+    reach: (o, state) async {
+      if (state == 'close question') {
+        // closing asks about the difference once something came (with nothing received there is no Close)
+        await o.startAt(1);
+        await o.scan(_codeOf[61]!);
+        await o.type('2');
+        await o.enter();
+        await o.tap('recv.close');
+        return o.has('ask.yes');
+      }
+      await o.startAt(flowStates.indexOf(state));
+      return o.state.split('+').contains(state.endsWith('question') ? 'question' : state);
+    },
+    finish: (o) async {
+      // a step of the careless moment that waits for Retry is the operator's: sent first, as in the simulator
+      for (var i = 0; i < 5 && o.has('work.retry'); i++) {
+        await o.tap('work.retry');
+      }
+      o
+        ..closedCareless = !o.open
+        ..afterCareless = {for (final l in _came.keys) l: o.received(l)};
+      return o.finish();
+    },
+    checkWritten: (o) => o.checkWritten(),
+    checkMove: (o, before) => o.checkMove(before),
+  );
+
   for (final seed in env.seeds) {
     testWidgets('careless receiver, seed $seed${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);

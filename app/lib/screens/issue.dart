@@ -66,10 +66,18 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     }
   }
 
+  /// The reasons did not come (lost answer): without them nothing can be issued, so "Retry" loads them again.
+  @override
+  bool get canReload => _reasons == null && !busy;
+
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (_reasons == null) {
+      await _load();
+      if (_reasons != null && mounted) setState(() => error = null);
+    }
   }
 
   @override
@@ -174,6 +182,19 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     ok(t('iss.done', {'no': r!['issue_no']}));
   }
 
+  /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
+  /// (systematic flow test: system Back dropped them without a word).
+  Future<void> _leave() async {
+    if (_lines.isNotEmpty) {
+      final args = {'n': t.n('iss.lines', _lines.length)};
+      final drop = await askYesNo(t('iss.leave_q', args),
+          icon: Icons.delete_outline, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+      if (drop != true || !mounted) return;
+      setState(_lines.clear);
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   ScanBar _scanBar() => switch (_stage) {
         IssueStage.place => ScanBar(prompt: t('iss.scan_place'), kind: ScanKind.location),
         IssueStage.item => ScanBar(prompt: t('iss.scan_item'), kind: ScanKind.article),
@@ -187,7 +208,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     final muted = cs.onSurfaceVariant;
     final reasons = _reasons;
     final item = _item;
-    return WorkScaffold(
+    return PopScope(
+      canPop: _lines.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !blocked) _leave();
+      },
+      child: WorkScaffold(
       title: t('iss.title'),
       busy: busy,
       error: error,
@@ -305,6 +331,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
                       overflow: TextOverflow.ellipsis),
                 )
               : null),
+      ),
     );
   }
 }

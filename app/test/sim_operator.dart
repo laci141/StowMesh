@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
+import 'zebra_screen.dart';
 
 /// What the careless-operator simulators of counting and receiving share (count_monkey_test, receive_monkey_test;
 /// picking has its own, operator_monkey_test): the environment, the actions of a person at a reader, the network
@@ -337,5 +338,84 @@ class Operator {
     server.latency = latency;
     final steps = written(command, before);
     if (steps.length > 1) violation = 'overlapping actions wrote ${steps.length} steps of $command';
+  }
+
+  /// Actions every flow has (systematic flows, [flowMatrix]): the system Back, ESC of the Zebra, and the Wi-Fi
+  /// failing on the next step the careful operator does (each of these is a one-shot fault of the fake server).
+  static Map<String, Future<bool> Function(Operator)> commonFlowActions(String reloadPath) => {
+        'system Back': (o) async {
+          await o.back();
+          return true;
+        },
+        'ESC': (o) async {
+          await o.key(LogicalKeyboardKey.escape);
+          return true;
+        },
+        'Enter': (o) async {
+          await o.enter();
+          return true;
+        },
+        'next answer lost': (o) async {
+          o.log.add('network drop: the next answer is lost');
+          o.server.loseNextAnswer = true;
+          return true;
+        },
+        'next step lost on the way': (o) async {
+          o.log.add('the next step is lost on the way');
+          o.server.loseNextRequest = true;
+          return true;
+        },
+        'next answer a 500 page': (o) async {
+          o.log.add('the next answer is a 500 page');
+          o.server.failNext = (500, '<html><body>Internal Server Error</body></html>');
+          return true;
+        },
+        'Back, reload lost': (o) async {
+          await o.back();
+          o.log.add('the next reload ($reloadPath) is lost');
+          o.server.loseNextGet = reloadPath;
+          return true;
+        },
+      };
+}
+
+/// Systematic flows (Peter 18.12.2026 after test #70: the random simulator found the lost order in 2 runs of 300,
+/// the pickers at once): every action meets every state of a flow, each combination once. The flow is brought to
+/// the state ([reach]), the action is done (false = not offered there: skipped), the rules of one move are checked
+/// ([checkMove], an exception), and then the careful operator must finish the work ([finish]) — nothing started
+/// may get lost — and what was written must match the warehouse ([checkWritten]).
+void flowMatrix<T extends Operator>({
+  required String flow,
+  required bool zebra,
+  required List<String> states,
+  required Map<String, Future<bool> Function(T op)> actions,
+  required Future<T> Function(WidgetTester tester) start,
+  required Future<bool> Function(T op, String state) reach,
+  required Future<bool> Function(T op) finish,
+  required void Function(T op) checkWritten,
+  void Function(T op, int before)? checkMove,
+}) {
+  for (final state in states) {
+    for (final MapEntry(key: action, value: act) in actions.entries) {
+      testWidgets('flow $flow: $action in "$state"${zebra ? ' (Zebra)' : ''}', (tester) async {
+        if (zebra) useZebraScreen(tester, fontScale: 1.15);
+        final op = await start(tester);
+        expect(await reach(op, state), isTrue, reason: 'could not reach "$state"\n${op.report}');
+        final before = op.server.commands.length;
+        op.log.add('--- $action');
+        if (!await act(op)) {
+          markTestSkipped('"$action" is not offered in "$state"');
+          return;
+        }
+        expect(tester.takeException() ?? op.exception, isNull, reason: op.report);
+        checkMove?.call(op, before);
+        expect(op.violation, isNull, reason: op.report);
+        op.log.add('--- careful operator');
+        expect(await finish(op), isTrue, reason: 'stuck: "${op.prompt}"\n${op.report}');
+        expect(tester.takeException() ?? op.exception, isNull, reason: op.report);
+        checkWritten(op);
+        await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
+      });
+    }
   }
 }

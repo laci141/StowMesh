@@ -392,6 +392,52 @@ void main() {
   if (env.zebra) setUpAll(loadRealFonts);
   tearDownAll(() => _states.report(env));
 
+  const flowStates = ['list', 'place', 'item', 'qty', 'question'];
+  flowMatrix<_Counter>(
+    flow: 'counting',
+    zebra: env.zebra,
+    states: flowStates,
+    actions: {
+      ...Operator.commonFlowActions('/v1/work/count/'),
+      'Cancel': (o) async {
+        if (!o.enabled('count.cancel')) return false;
+        await o.tap('count.cancel');
+        return true;
+      },
+      'Place counted': (o) async {
+        if (!o.enabled('count.finish')) return false;
+        await o.tap('count.finish');
+        return true;
+      },
+      'answer yes': (o) async {
+        if (!o.has('ask.yes')) return false;
+        await o.tap('ask.yes');
+        return true;
+      },
+      'answer no': (o) async {
+        if (!o.has('ask.yes')) return false;
+        await o.tap('ask.no');
+        return true;
+      },
+      'scan while asked': (o) async {
+        if (!o.has('ask.yes')) return false;
+        await o.scanWhileModal(_code('i40'), 'the question');
+        return true;
+      },
+    },
+    start: (tester) async {
+      final (server, hub) = await _open(tester);
+      return _Counter(tester, server, hub, 0);
+    },
+    reach: (o, state) async {
+      await o.startAt(flowStates.indexOf(state));
+      return o.state.split('+').contains(state);
+    },
+    finish: (o) => o.finish(),
+    checkWritten: (o) => o.checkWritten(),
+    checkMove: (o, before) => o.checkMove(before),
+  );
+
   for (final seed in env.seeds) {
     final check = seed.isOdd;
     testWidgets('careless counter, seed $seed${check ? ' (check)' : ''}${env.zebra ? ' (Zebra)' : ''}', (tester) async {

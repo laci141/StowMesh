@@ -34,6 +34,26 @@ moves (a lost answer, a lost reload, a step lost on the way, a 500 page, slow Wi
 presses, the weighted choice and the table of states. The fake server (`fake_server.dart`) refuses in counting and
 receiving what the real one refuses (`stowmesh/counting.py`, `stowmesh/receipt.py`).
 
+## Systematic flows (every action in every state)
+
+Random moves can miss a combination, so `flowMatrix` (`sim_operator.dart`) also runs each action of a screen once in
+each of its states: reach the state the careful way, do the action, check, let the careful operator finish, check
+what the server wrote. The common actions are Back, system Back, ESC, Enter, a lost answer, a step lost on the way, a
+500 page and Back with a lost reload; each screen adds its own (Finish later, Not found, Later, answer yes / no, a scan
+while asked …). The invariant everywhere: nothing started is lost — a started piece, an open parcel, collected lines
+are kept, finished, or dropped only after a question, and every step is written once.
+
+| Flow | Where | States |
+|---|---|---|
+| picking | `operator_monkey_test.dart` (`flow: …`) | parcel, place, item, quantity, question, last item, done |
+| counting | `count_monkey_test.dart` | place, item, quantity, question |
+| receiving | `receive_monkey_test.dart` | place, item, quantity, close question |
+| issue without a document | `issue_flow_test.dart` | place, item, quantity, lines, question |
+
+The matrix of picking found R2 of test #70 on the old code at once (5 combinations); the issue matrix found that
+system Back dropped the collected lines without a word, and that a lost list of reasons left no Retry (both fixed).
+`MONKEY_SEEDS=0` runs only the matrices; the gate runs them on the phone and the Zebra screen.
+
 ## Last measured
 
 1000 seeds from base 555101 (commit 823aa5d) plus the regression seeds, Flutter 3.38.6: all runs passed.

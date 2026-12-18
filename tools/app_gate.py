@@ -41,6 +41,8 @@ SIMULATORS = (
 )
 # vzorové relácie zo skúšok v poli (app/test/field_sessions/README.md): na telefóne bežia v celej sade, tu ešte na Zebre
 FIELD_SESSIONS = "test/field_sessions"
+# systematické toky obrazoviek bez simulátora (každá akcia v každom stave): na telefóne v celej sade, tu ešte na Zebre
+FLOWS = ("test/issue_flow_test.dart",)
 
 
 def git(*args):
@@ -135,7 +137,8 @@ def main(argv=None):
         step("závislosti z pubspec.lock", [FLUTTER, "pub", "get", "--enforce-lockfile"]),
         step("analyze", [FLUTTER, "analyze"]),
         step("testy aplikácie", [FLUTTER, "test"]),
-        step("vzorové relácie zo skúšok v poli, zebra", [FLUTTER, "test", FIELD_SESSIONS], {"MONKEY_SCREEN": "zebra"}),
+        step("vzorové relácie zo skúšok v poli a toky, zebra", [FLUTTER, "test", FIELD_SESSIONS, *FLOWS],
+             {"MONKEY_SCREEN": "zebra"}),
     ]
     for name, test in SIMULATORS:
         for screen in SCREENS:

@@ -49,6 +49,14 @@ def test_the_gate_replays_every_field_test_session():
         assert f"`{name}`" in readme, name
 
 
+def test_the_gate_runs_the_flow_tests_on_zebra_too():
+    """Systematické toky mimo simulátorov existujú a sú v README simulátorov."""
+    readme = (ROOT / "app" / "test" / "README_sim.md").read_text(encoding="utf-8")
+    for f in app_gate.FLOWS:
+        assert (ROOT / "app" / f).exists(), f
+        assert f"`{Path(f).name}`" in readme, f
+
+
 def test_seed_base_is_stable_per_commit_and_differs_between_commits():
     assert app_gate.seed_base("b3a4330") == app_gate.seed_base("b3a4330")
     assert app_gate.seed_base("b3a4330") != app_gate.seed_base("24a2c9c")

@@ -84,6 +84,7 @@ class _Run {
   bool compound = false; // the last move was several actions (a refusal may be followed by a green banner)
   bool leftOrder = false; // the picker left the document screen at least once
   int shortAsked = 0; // times the question "not found?" came up
+  bool strictDone = false; // systematic flows: leaving a picked order with its parcel open fails at once
 
   String get prompt {
     final f = find.byType(ScanBar);
@@ -452,6 +453,11 @@ class _Run {
         // done = nothing to pick AND no parcel left open: test #70 R2 left the screen with the parcel open, and the
         // simulator called that a success — the order was gone from the list, the parcel could not be closed
         if (server.pickRows.isEmpty && !openParcelLeft) return true;
+        if (strictDone && server.pickRows.isEmpty) {
+          // the careful picker never says "later" to closing: a picked order left with its parcel open is R2
+          log.add('?? the order is picked and the app left it with its parcel open (test #70 R2)');
+          return false;
+        }
         await reopen();
         if (!onOrder) {
           log.add('?? cannot open the document again${openParcelLeft ? ' (its parcel is still open)' : ''}');
@@ -527,6 +533,182 @@ class _Run {
   }
 
   String get report => 'seed $seed\n  ${log.join('\n  ')}';
+
+  /// One move of the careful picker (what [finish] does in one turn), used right after a lost answer or a 500 page.
+  Future<void> careful() async {
+    final p = prompt;
+    if (has('ask.yes')) {
+      await answer();
+    } else if (has('work.retry')) {
+      await tap('work.retry');
+    } else if (enabled('pick.confirm')) {
+      await tap('pick.confirm');
+    } else if (p == 'Naskenuj štítok balíka') {
+      await scan(nextSscc());
+    } else if (p.startsWith('Pokračuj do balíka ') && openLabel != null) {
+      await scan(openLabel!);
+    } else if (askedPlace != null) {
+      await scan(askedPlace!);
+    } else if (p == 'Naskenuj artikel') {
+      await scan(_barcode[sku]!);
+    }
+  }
+}
+
+/// Systematic flow test (Peter 18.12. after test #70): the random picker found R2 only in 2 of 300 runs, the
+/// pickers found it at once. Here every action meets every state of picking, each combination once: the order is
+/// brought to the state, the action is done, and then the careful picker must finish the order — nothing started
+/// may get lost (an open parcel always has its order on the list), no step is written twice (one parcel, unless the
+/// action closed it), and what was written matches the warehouse ([_Run.checkWritten]).
+const _flowStates = ['parcel', 'place', 'item', 'qty', 'question', 'last item', 'done'];
+
+Future<bool> _reach(_Run run, String state) async {
+  if (state == 'parcel') return run.prompt == 'Naskenuj štítok balíka';
+  await run.startAt(const {'place': 1, 'item': 2}[state] ?? 3);
+  if (state == 'place' || state == 'item' || state == 'qty') return run.state == state;
+  await run.tap('pick.confirm');
+  if (state == 'question') return run.state == 'qty+question' || run.state.endsWith('+question');
+  if (run.has('ask.yes')) await run.answer();
+  await run.scan(run.askedPlace!);
+  await run.scan(_barcode[run.sku]!);
+  if (state == 'last item') return run.state == 'qty';
+  await run.tap('pick.confirm');
+  if (run.has('ask.yes')) await run.answer();
+  return run.state == 'done';
+}
+
+/// The actions: null = not possible in this state (the button is not there), else what was done.
+final _flowActions = <String, Future<bool> Function(_Run)>{
+  'system Back': (r) async {
+    await r.back();
+    return true;
+  },
+  'ESC': (r) async {
+    await r.key(LogicalKeyboardKey.escape);
+    return true;
+  },
+  'Finish later': (r) async {
+    if (!r.enabled('pick.finish_later')) return false;
+    await r.tap('pick.finish_later');
+    return true;
+  },
+  'Later': (r) async {
+    if (!r.enabled('pick.later')) return false;
+    await r.tap('pick.later');
+    return true;
+  },
+  'Not found → yes': (r) async {
+    if (!r.enabled('pick.short')) return false;
+    await r.tap('pick.short');
+    if (r.askedShort) {
+      r.shortAsked++;
+      await r.tap('ask.yes');
+    }
+    return true;
+  },
+  'Not found → keep looking': (r) async {
+    if (!r.enabled('pick.short')) return false;
+    await r.tap('pick.short');
+    if (r.askedShort) await r.tap('ask.no');
+    return true;
+  },
+  'Close now → yes': (r) async {
+    if (!r.enabled('pick.close_parcel_now')) return false;
+    await r.tap('pick.close_parcel_now');
+    await r.tap('ask.yes');
+    return true;
+  },
+  'Close now → no': (r) async {
+    if (!r.enabled('pick.close_parcel_now')) return false;
+    await r.tap('pick.close_parcel_now');
+    await r.tap('ask.no');
+    return true;
+  },
+  'tap beside the question': (r) async {
+    if (!r.has('ask.yes')) return false;
+    r.log.add('tap beside the question');
+    await r.tester.tapAt(const Offset(4, 4));
+    await r.settle();
+    if (!r.has('ask.yes')) r.violation = 'a tap beside closed the question unanswered';
+    return true;
+  },
+  'scan while asked': (r) async {
+    if (!r.has('ask.yes')) return false;
+    await r.scanWhileAsked();
+    return true;
+  },
+  'lost answer': (r) async {
+    r.log.add('network drop');
+    r.server.loseNextAnswer = true;
+    await r.careful();
+    return true;
+  },
+  '500 page': (r) async {
+    r.log.add('next answer is a 500 page');
+    r.server.failNext = (500, '<html><body>Internal Server Error</body></html>');
+    await r.careful();
+    return true;
+  },
+  'leave and open again': (r) async {
+    await r.back();
+    if (!r.onOrder) await r.reopen();
+    return true;
+  },
+  'leave, reload lost': (r) async {
+    await r.back();
+    r.server.loseNextGet = '/v1/work/pick';
+    if (!r.onOrder) await r.reopen();
+    return true;
+  },
+};
+
+void _flowMatrix(bool zebra) {
+  for (final state in _flowStates) {
+    for (final MapEntry(key: action, value: act) in _flowActions.entries) {
+      testWidgets('flow: $action in "$state"${zebra ? ' (Zebra)' : ''}', (tester) async {
+        if (zebra) useZebraScreen(tester, fontScale: 1.15);
+        final (server, hub) = await openOrder(tester, _warehouse());
+        hub.startKeyboard();
+        addTearDown(hub.dispose);
+        final run = _Run(tester, server, hub, 0)..strictDone = true;
+        expect(await _reach(run, state), isTrue, reason: 'could not reach "$state": ${run.state}\n${run.report}');
+        final refusedBefore = server.refused;
+        run.log.add('--- $action');
+        if (!await act(run)) {
+          markTestSkipped('"$action" is not offered in "$state"');
+          return;
+        }
+        expect(tester.takeException(), isNull, reason: run.report);
+        expect(run.violation, isNull, reason: run.report);
+        if (!run.onOrder && run.openParcelLeft) {
+          // test #70 R2: left with the parcel open — not when all is picked (the screen says close the parcel), and
+          // otherwise the order stays on the list to come back to it
+          expect(server.pickRows, isNotEmpty, reason: 'the order is picked and left with its parcel open\n${run.report}');
+          expect(find.byKey(const Key('pick.order.3')), findsOneWidget,
+              reason: 'left with an open parcel and the order is not on the list\n${run.report}');
+        }
+        if (server.refused > refusedBefore && run.onOrder && !action.contains('500') && !action.contains('lost')) {
+          expect(find.byKey(const Key('work.error')), findsOneWidget,
+              reason: 'the server refused (${server.lastRefusal}) without a red message\n${run.report}');
+        }
+        server
+          ..loseNextAnswer = false
+          ..loseNextGet = null
+          ..failNext = null;
+        run.log.add('--- careful picker');
+        expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
+        expect(tester.takeException(), isNull, reason: run.report);
+        run.checkWritten();
+        final opened = {
+          for (final c in server.commands)
+            if (c['command'] == 'open_parcel' && server.acceptedSteps.contains(c['step_id'])) c['step_id'],
+        }.length;
+        expect(opened, action == 'Close now → yes' ? lessThanOrEqualTo(2) : 1,
+            reason: '$opened parcels opened for one order\n${run.report}');
+        await tester.pump(const Duration(seconds: 20));
+      });
+    }
+  }
 }
 
 void main() {
@@ -548,6 +730,8 @@ void main() {
           reason: 'the careless picker spent too few moves in the state "$b": ${share(b)}');
     }
   });
+
+  _flowMatrix(zebra);
 
   for (final seed in seeds) {
     testWidgets('careless picker, seed $seed${zebra ? ' (Zebra)' : ''}', (tester) async {
