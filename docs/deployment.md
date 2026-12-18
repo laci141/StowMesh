@@ -107,7 +107,7 @@ Environment:
 
 | Variable | Meaning |
 |---|---|
-| `STOWMESH_DB_DIALECT` | `postgresql` or `mssql` |
+| `STOWMESH_DB_DIALECT` | `postgresql`, `mssql` or `mariadb` |
 | `STOWMESH_DB_HOST`, `STOWMESH_DB_PORT`, `STOWMESH_DB_USER`, `STOWMESH_DB_PASSWORD`, `STOWMESH_DB_NAME` | connection |
 | `STOWMESH_POOL_SIZE` | connections in the pool (20) |
 | `STOWMESH_SESSION_HOURS` | lifetime of a login session (24); at least one minute (`0.0167`) |

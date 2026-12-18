@@ -1,5 +1,4 @@
-# Celá sada testov na PostgreSQL 17 aj SQL Serveri 2022 (Linux) + umelý sklad zo seedu cez doménu;
-# MariaDB 10.11 zatiaľ pre testy ovládača (tests/test_db_mariadb.py).
+# Celá sada testov na PostgreSQL 17, SQL Serveri 2022 (Linux) a MariaDB 10.11 + umelý sklad zo seedu cez doménu.
 # Seed umelého skladu = číslo behu; neúspešný beh sa zopakuje lokálne:
 #   python tools/synth.py domain --size tiny --seed <číslo behu>
 name: tests

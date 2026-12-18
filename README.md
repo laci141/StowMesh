@@ -2,7 +2,7 @@
 
 An open-source warehouse management system (WMS). It keeps track of stock by location, lot, tag and parcel, guides
 warehouse workers on Android scanners, and exchanges documents with any ERP through an adapter. The same code runs on
-**PostgreSQL** and **Microsoft SQL Server**.
+**PostgreSQL**, **Microsoft SQL Server** and **MariaDB**.
 
 Licensed under the [Apache License 2.0](LICENSE): anyone may use, change and deploy it, including commercially.
 The goal is that a warehouse running Stowmesh never depends on a single person or vendor.
@@ -42,10 +42,12 @@ The scanner app: [`app/README.md`](app/README.md).
 
 ## Design in short
 
-- **Plain SQL, no ORM.** `stowmesh/db.py` is a thin layer over psycopg2 and pymssql with `%(name)s` parameters,
+- **Plain SQL, no ORM.** `stowmesh/db.py` is a thin layer over psycopg2, pymssql and PyMySQL with `%(name)s` parameters,
   a connection pool and retry of deadlocks. `STOWMESH_SQL_LOG=1` logs every statement.
-- **Two hand-written schemas**, `design/schema.pg.sql` and `design/schema.mssql.sql`.
-  `tests/test_schema_parity.py` checks that they match.
+- **Three hand-written schemas**, `design/schema.pg.sql`, `design/schema.mssql.sql` and `design/schema.mariadb.sql`.
+  `tests/test_schema_parity.py` checks that they match. Supported: PostgreSQL 15+, SQL Server 2017+, MariaDB 10.11+
+  (MySQL is not supported). MariaDB has no database roles, so the application enforces permissions there; triggers
+  keep the movement history immutable on all three.
 - **Rules live in the domain layer** (Python). The database enforces keys, uniqueness, checks, immutability of
   movements and permissions; an invariant checker verifies the rest. SQL Server must run with
   `READ_COMMITTED_SNAPSHOT ON` and `ALLOW_SNAPSHOT_ISOLATION ON`.
@@ -58,14 +60,14 @@ The scanner app: [`app/README.md`](app/README.md).
 | `stowmesh/` | Domain: `domain.py` (command entry point), `receipt.py`, `stockops.py`, `outbound.py`, `tasks.py`, `dispatch.py`, `orders.py`, `counting.py`, `signals.py`, `returns.py`, `issues.py`, `loans.py`, `waves.py`, `space.py`, `inbox.py`, `outbox.py`, `invariants.py` |
 | `stowmesh/api/` | HTTP API (FastAPI): `auth.py` tokens and PIN, `commands.py` role → command map, reads, `erp.py` inbox/outbox |
 | `app/` | Android scanner app (Flutter) |
-| `design/` | Database schemas for PostgreSQL and SQL Server |
+| `design/` | Database schemas for PostgreSQL, SQL Server and MariaDB |
 | `docs/` | Specification |
-| `tests/` | Pytest suite, run against both databases |
+| `tests/` | Pytest suite, run against all three databases |
 | `tools/` | Synthetic warehouse, demo warehouse, load test, pick simulation |
 
 ## Running the tests
 
-With Docker only (Python, PostgreSQL 17 and SQL Server 2022 in containers):
+With Docker only (Python, PostgreSQL 17, SQL Server 2022 and MariaDB 10.11 in containers):
 
 ```
 docker compose -f tools/linux/docker-compose.yml up --attach tests --abort-on-container-exit --exit-code-from tests
@@ -78,16 +80,19 @@ Locally, with the databases in Docker and Python in a virtual environment:
 docker run -d --name stowmesh-pg -e POSTGRES_PASSWORD=stowmesh -p 127.0.0.1:55432:5432 postgres:17-alpine
 docker run -d --name stowmesh-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Stowmesh_Test_2026 -e MSSQL_PID=Developer \
     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
+docker run -d --name stowmesh-mariadb -e MARIADB_ROOT_PASSWORD=stowmesh -p 127.0.0.1:53306:3306 mariadb:10.11 \
+    --character-set-server=utf8mb4 --collation-server=utf8mb4_bin
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests -q
 ```
 
-On Windows, `tools\test_dbs.cmd` starts both containers. Connection settings can be overridden with
-`STOWMESH_PG_HOST/PORT/PASSWORD` and `STOWMESH_MSSQL_HOST/PORT/PASSWORD` (defaults in `tests/dbs.py`;
+On Windows, `tools\test_dbs.cmd` starts all three containers. Connection settings can be overridden with
+`STOWMESH_PG_HOST/PORT/PASSWORD`, `STOWMESH_MSSQL_HOST/PORT/PASSWORD` and `STOWMESH_MARIADB_HOST/PORT/PASSWORD`
+(defaults in `tests/dbs.py`;
 the passwords are for local test containers only). `STOWMESH_ROUNDS` sets the number of rounds of the
 concurrency tests. The scanner app has its own tests: `flutter test` in `app/`.
 
-GitHub Actions (`.github/workflows/tests.yml`) runs the same suite on PostgreSQL and SQL Server for every push,
+GitHub Actions (`.github/workflows/tests.yml`) runs the same suite on PostgreSQL, SQL Server and MariaDB for every push,
 plus a tiny synthetic warehouse through the domain commands with the run number as its seed.
 
 ## Trying it

@@ -326,7 +326,7 @@ Barcodes are kept as they are (EAN: digits only).
 | Availability | backup and restore of the database is the operator's job, not part of the design |
 | Scanner resilience | scanners write online and see a failed write at once; a lost answer breaks nothing (B2) |
 | Integrity | every stock balance is explained by movements; an invariant checker verifies the rules the database cannot |
-| Operability | open source; PostgreSQL (no licences) or SQL Server; installation and updates without a vendor; built-in diagnostics of slow queries, locks and scanner errors |
+| Operability | open source; PostgreSQL or MariaDB (no licences) or SQL Server; installation and updates without a vendor; built-in diagnostics of slow queries, locks and scanner errors |
 | Security | roles and permissions per command; login on the device with name + PIN; audit of every change |
 | Devices | Android scanners and phones (native app); scanner as intent or keyboard; camera; ZPL printing |
 | Data | 10+ years of history; movements can be partitioned by month without changing the core |

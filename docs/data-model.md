@@ -14,7 +14,7 @@ status transitions, lock order — is kept by the **domain layer** (`stowmesh/do
 the single place through which data is written. An **invariant checker** (`stowmesh/invariants.py`) verifies the
 rules the database cannot enforce, also after hand-written SQL that bypassed the program.
 
-No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2 and pymssql, parameters
+No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2, pymssql and PyMySQL, parameters
 `%(name)s`). The few dialect differences (`now()`, row locks, returning ids) are visible in one place.
 `STOWMESH_SQL_LOG=1` logs every statement.
 
