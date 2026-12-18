@@ -35,6 +35,7 @@ const _regressionSeeds = <int>[
   739383, // 12.12.2026: S05 receiving into a receipt closed meanwhile: every receipt refused
   883029, // 16.12.2026: two loads on slow Wi-Fi, the first to end unblocked the screen; a late item answer switched
   //         the line under the next quantity (Zebra; WorkSteps.busy counts the work on the way)
+  5196, // 18.12.2026 (Zebra): the simulator took the second tap of a double tap, sent after an answer, as a press while busy
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
