@@ -83,6 +83,15 @@ def test_without_place_nothing_is_received(ng):
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE item_id = %(i)s", {"i": w.kotva}) == 0
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE item_id = %(i)s AND barcode = '4006381333931'",
                         {"i": w.kotva}) == 1
+    with w.db.connect() as c:
+        whs = c.scalar(f"SELECT COUNT(*) FROM {S}.warehouse")
+    g = w.do("capture_new_goods", qty=1, location_id=w.a1, photos=[photo()])      # sklad podľa miesta
+    assert row(w, g["new_goods_id"]).warehouse_id == w.wh
+    w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"], note="test")
+    if whs > 1:
+        with pytest.raises(DomainError) as e:
+            w.do("capture_new_goods", qty=1, photos=[photo()])
+        assert e.value.code == "location_required"
 
 
 def test_our_tag_takes_the_goods(ng):

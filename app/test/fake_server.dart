@@ -28,6 +28,7 @@ class FakeServer {
   Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
   final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
+  final newGoods = <Map<String, dynamic>>[]; // the new goods queue (Z86)
   final parcelChecks = <Map<String, dynamic>>[]; // checks the office gave (GET /v1/work/parcel-checks, V-C1)
   final parcelStock = <int, Map<int, num>>{}; // parcel id -> item id -> pieces in it (finish_parcel_check)
   bool parcelCheckBlock = false; // the warehouse stops packing a parcel with a difference
@@ -845,6 +846,9 @@ class FakeServer {
         return _json(200, {'rows': countRows});
       case '/v1/work/parcel-checks':
         return _json(200, {'rows': parcelChecks});
+      case '/v1/new-goods': // Z86: rows of the queue with this barcode
+        final bc = r.url.queryParameters['barcode'];
+        return _json(200, {'rows': [for (final g in newGoods) if (bc == null || g['barcode'] == bc) g]});
     }
     return _json(404, {'error': 'not_found', 'message': path});
   }
@@ -1085,6 +1089,14 @@ class FakeServer {
         result = _receiveReturn(b);
       case 'issue_stock' when (b['issue_lines'] as List).any((l) => l['location_id'] == 101 && l['item_id'] == 40):
         return _json(409, {'error': 'tag_required', 'message': 'Artikel je tu na nálepke — naskenuj nálepku (TG0000000026)'});
+      case 'capture_new_goods': // Z86, what new_goods.py refuses
+        final photos = (b['photos'] as List? ?? const []);
+        final waiting = newGoods.any((g) => b['barcode'] != null && g['barcode'] == b['barcode']);
+        if (photos.isEmpty && !waiting) return _refuse('photo_required', 'Odfoť tovar — bez fotky ho kancelária nespozná');
+        if (items.containsKey(b['barcode'])) return _refuse('known_item', 'Kód ${b['barcode']} už sklad pozná');
+        final id = 70 + newGoods.length;
+        newGoods.add({'new_goods_id': id, 'barcode': b['barcode'], 'tag_code': b['tag_code'], 'status': 'waiting'});
+        result = {'new_goods_id': id, 'status': 'waiting', 'photos': photos.length};
       case 'receive_free':
         final lines = (b['receipt_lines'] as List).cast<Map<String, dynamic>>();
         for (final l in lines) {                               // what free_receipt.py refuses

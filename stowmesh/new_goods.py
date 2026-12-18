@@ -56,12 +56,20 @@ def _waiting_same(c, warehouse_id, barcode, exclude=None):
                     {"w": warehouse_id, "b": barcode, "x": exclude})
 
 
-def capture_new_goods(c, ctx, *, warehouse_id, qty, barcode=None, tag_code=None, location_id=None, note=None,
+def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=None, location_id=None, note=None,
                       photos=None):
     """Skladník zachytí nový tovar: photos = [{content_type, data_base64}] (najviac 5), barcode = čiarový kód
     výrobcu, tag_code = náš štítok, location_id = miesto, kam tovar položil (pri spracovaní sa naň prijme).
     Fotka je povinná, iba ak ten istý čiarový kód už čaká vo fronte, netreba ju. Kód, ktorý sklad pozná, sa
-    odmietne (known_item) — taký tovar sa prijíma bežným príjmom bez dokladu. Zásoba sa nemení."""
+    odmietne (known_item) — taký tovar sa prijíma bežným príjmom bez dokladu. Zásoba sa nemení. Sklad = sklad miesta;
+    bez miesta warehouse_id, alebo jediný sklad."""
+    if warehouse_id is None and location_id is not None:
+        warehouse_id = location(c, location_id).warehouse_id
+    if warehouse_id is None:
+        whs = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
+        if len(whs) != 1:
+            raise DomainError("location_required", "Naskenuj miesto, kam si tovar položil — skladov je viac")
+        warehouse_id = whs[0]
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, f"Sklad {warehouse_id}")
     q = quantity(qty, what="Počet")
     if barcode is not None and _code_text(barcode) and not (tag_code and _code_text(tag_code)) \

@@ -1,0 +1,298 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../app_scope.dart';
+import '../scan.dart';
+import '../steps.dart';
+import '../theme/stow_theme.dart';
+import '../widgets/scan_bar.dart';
+import '../widgets/stow_ui.dart';
+import '../widgets/work_steps.dart';
+
+/// Takes a photo of the goods (camera, or [gallery]) as JPEG bytes; null = cancelled. Tests replace it.
+typedef TakeGoodsPhoto = Future<Uint8List?> Function({required bool gallery});
+
+TakeGoodsPhoto takeGoodsPhoto = _takeGoodsPhoto;
+
+Future<Uint8List?> _takeGoodsPhoto({required bool gallery}) async {
+  // small enough for the upload (5 photos in one step), sharp enough to read a label
+  final f = await ImagePicker().pickImage(
+    source: gallery ? ImageSource.gallery : ImageSource.camera,
+    maxWidth: 1600,
+    maxHeight: 1600,
+    imageQuality: 80,
+    requestFullMetadata: false,
+  );
+  return f == null ? null : await f.readAsBytes();
+}
+
+/// Content type by the first bytes (the server checks the same), null = not a photo the server takes.
+String? photoType(Uint8List b) {
+  if (b.length > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) return 'image/jpeg';
+  if (b.length > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47) return 'image/png';
+  if (b.length > 12 && ascii.decode(b.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
+      ascii.decode(b.sublist(8, 12), allowInvalid: true) == 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
+
+const maxGoodsPhotos = 5;
+
+/// New goods (Z86): goods the warehouse does not know yet. The worker photographs them, scans the maker's barcode
+/// and/or sticks our tag and scans it, optionally scans the place where he put them, types the count and saves the
+/// row into the queue. The office then assigns or creates the item; a row with a place is received there at once.
+/// A code the warehouse already knows is refused here (receive it without a document); the same code already
+/// waiting in the queue needs no photo.
+class NewGoodsScreen extends StatefulWidget {
+  const NewGoodsScreen({super.key});
+
+  @override
+  State<NewGoodsScreen> createState() => _NewGoodsScreenState();
+}
+
+class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, WorkSteps {
+  ({int id, String code})? _place;
+  String? _barcode;
+  String? _tag;
+  bool _sameWaiting = false;
+  final List<Uint8List> _photos = [];
+  final _qty = TextEditingController(text: '1');
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
+      withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+
+  @override
+  Future<void> retry() async {
+    final step = pending;
+    if (step != null) await _send(step);
+  }
+
+  @override
+  void onScan(Scan scan) {
+    if (blocked) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final code = scan.code.trim();
+    final upper = code.toUpperCase();
+    if (tagRe.hasMatch(upper)) {
+      setState(() => _tag = upper);
+      return ok();
+    }
+    guard(() => _scanCode(code, upper));
+  }
+
+  @override
+  void onKey(PadKey key) {
+    if (blocked) return;
+    qtyKey(key, _qty, () async => _save());
+  }
+
+  Future<void> _scanCode(String code, String upper) async {
+    final locs = await _get('/v1/locations', {'code': upper});
+    final place = locs['corrected_from'] == null
+        ? (locs['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull
+        : null;
+    if (place != null) {
+      setState(() => _place = (id: place['location_id'] as int, code: upper));
+      return ok();
+    }
+    if (isWebLink(code)) return fail(t('scan.web_link'));
+    final items = await _get('/v1/items', {'code': code});
+    final known = (items['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    if (known != null) return fail(t('ng.known', {'sku': known['sku'], 'name': known['name'] ?? ''}));
+    final waiting = await _get('/v1/new-goods', {'barcode': code});
+    setState(() {
+      _barcode = code;
+      _sameWaiting = (waiting['rows'] as List).isNotEmpty;
+    });
+    ok(_sameWaiting ? t('ng.waiting') : null);
+  }
+
+  Future<void> _shoot({required bool gallery}) async {
+    if (_photos.length >= maxGoodsPhotos) return fail(t('ng.max_photos', {'n': maxGoodsPhotos}));
+    final Uint8List? bytes;
+    try {
+      bytes = await takeGoodsPhoto(gallery: gallery);
+    } catch (e) {
+      return fail(e);
+    }
+    if (bytes == null || !mounted) return;
+    if (photoType(bytes) == null) return fail(t('ng.bad_photo'));
+    setState(() => _photos.add(bytes!));
+  }
+
+  Future<void> _save() async {
+    if (_photos.isEmpty && !_sameWaiting) return fail(t('ng.photo_needed'));
+    final q = parseQty(_qty.text);
+    if (q == null) return fail(t('pick.bad_qty'));
+    final note = _note.text.trim();
+    await _send(WorkStep('capture_new_goods', {
+      'qty': formatQty(q.toString()),
+      'barcode': ?_barcode,
+      'tag_code': ?_tag,
+      'location_id': ?_place?.id,
+      if (note.isNotEmpty) 'note': note,
+      'photos': [
+        for (final p in _photos) {'content_type': photoType(p), 'data_base64': base64Encode(p)},
+      ],
+    }));
+  }
+
+  Future<void> _send(WorkStep step) async {
+    Map<String, dynamic>? r;
+    await guard(() async => r = await run(step));
+    if (r == null || !mounted) return;
+    setState(() {
+      _place = null;
+      _barcode = null;
+      _tag = null;
+      _sameWaiting = false;
+      _photos.clear();
+      _qty.text = '1';
+      _note.clear();
+    });
+    ok(t('ng.done', {'id': r!['new_goods_id']}));
+  }
+
+  Widget _line(String key, IconData icon, Color color, String label, String? value, VoidCallback onClear) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(children: [
+      Icon(icon, color: value == null ? muted : color),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: TextStyle(fontSize: 13, color: muted)),
+          Text(value ?? t('ng.not_scanned'), key: Key('ng.$key'),
+              style: value == null ? TextStyle(fontSize: 16, color: muted) : monoStyle(context, 20, color)),
+        ]),
+      ),
+      if (value != null)
+        IconButton(
+          key: Key('ng.$key.clear'),
+          tooltip: t('ng.remove'),
+          onPressed: blocked ? null : onClear,
+          icon: const Icon(Icons.close),
+        ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final c = context.stowColors;
+    final empty = _photos.isEmpty && _barcode == null && _tag == null && _place == null;
+    return WorkScaffold(
+      title: t('ng.title'),
+      busy: busy,
+      error: error,
+      messages: messages(theme),
+      scanBar: ScanBar(prompt: t('ng.scan'), kind: ScanKind.article),
+      scanFirst: true,
+      body: ListView(
+        padding: const EdgeInsets.all(StowSizes.screenPadding),
+        children: [
+          if (empty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(t('ng.hint'), key: const Key('ng.hint'), style: TextStyle(fontSize: 15, color: muted)),
+            ),
+          TaskCard(padding: const EdgeInsets.all(14), children: [
+            FieldLabel(t('ng.photos', {'n': _photos.length, 'max': maxGoodsPhotos})),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final (i, p) in _photos.indexed)
+                Stack(children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.memory(p, key: Key('ng.photo.$i'), width: 96, height: 96, fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox(width: 96, height: 96)),
+                  ),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: IconButton.filledTonal(
+                      key: Key('ng.photo.$i.remove'),
+                      tooltip: t('ng.remove'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: blocked ? null : () => setState(() => _photos.removeAt(i)),
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ),
+                ]),
+            ]),
+            if (_photos.isEmpty && _sameWaiting)
+              Text(t('ng.waiting'), key: const Key('ng.same'), style: TextStyle(fontSize: 15, color: muted)),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('ng.take'),
+                  onPressed: blocked || _photos.length >= maxGoodsPhotos ? null : () => _shoot(gallery: false),
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: Text(t('ng.take')),
+                ),
+              ),
+              const SizedBox(width: StowSizes.gapSecondary),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('ng.gallery'),
+                  onPressed: blocked || _photos.length >= maxGoodsPhotos ? null : () => _shoot(gallery: true),
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: Text(t('ng.gallery')),
+                ),
+              ),
+            ]),
+          ]),
+          const SizedBox(height: 12),
+          TaskCard(padding: const EdgeInsets.all(14), children: [
+            _line('barcode', Icons.view_week, c.articleText, t('ng.barcode'), _barcode,
+                () => setState(() {
+                      _barcode = null;
+                      _sameWaiting = false;
+                    })),
+            const Divider(),
+            _line('tag', Icons.sell_outlined, c.locationText, t('ng.tag'), _tag, () => setState(() => _tag = null)),
+            const Divider(),
+            _line('place', Icons.shelves, c.locationText, t('ng.place'), _place?.code, () => setState(() => _place = null)),
+            Text(_place == null ? t('ng.no_place') : t('ng.with_place'), key: const Key('ng.place_hint'),
+                style: TextStyle(fontSize: 14, color: muted)),
+          ]),
+          const SizedBox(height: 12),
+          TaskCard(padding: const EdgeInsets.all(14), children: [
+            FieldLabel(t('ng.qty')),
+            const SizedBox(height: 6),
+            QtyField(controller: _qty, uom: '', fieldKey: const Key('ng.qty'), small: true),
+            const SizedBox(height: 8),
+            ScanThrough(
+              controller: _note,
+              child: TextField(
+                key: const Key('ng.note'),
+                controller: _note,
+                maxLength: 500,
+                decoration: InputDecoration(labelText: t('ng.note'), counterText: ''),
+              ),
+            ),
+          ]),
+        ],
+      ),
+      primary: FilledButton.icon(
+        key: const Key('ng.save'),
+        onPressed: blocked ? null : _save,
+        icon: const Icon(Icons.playlist_add),
+        label: Text(t('ng.save').toUpperCase(), overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}

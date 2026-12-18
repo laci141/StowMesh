@@ -16,6 +16,7 @@ import 'issue.dart';
 import 'loans.dart';
 import 'locations.dart';
 import 'merge.dart';
+import 'new_goods.dart';
 import 'my_run.dart';
 import 'pick_list.dart';
 import 'putaway.dart';
@@ -140,6 +141,8 @@ final _entries = [
   ),
   _Entry('menu.receive_free', StowActivity.receive, Icons.move_to_inbox_outlined, 'receive_free',
       (_) => const ReceiveFreeScreen()),
+  _Entry('menu.new_goods', StowActivity.receive, Icons.add_a_photo_outlined, 'capture_new_goods',
+      (_) => const NewGoodsScreen()), // Z86
   _Entry('menu.issue', StowActivity.issue, Icons.outbox_outlined, 'issue_stock', (_) => const IssueScreen()),
   _Entry('menu.info', StowActivity.shelf, Icons.info_outline, '', (_) => const InfoScreen()), // P3.2
   _Entry('menu.shelf', StowActivity.shelf, Icons.document_scanner_outlined, '', (_) => const ShelfCheckScreen()),
