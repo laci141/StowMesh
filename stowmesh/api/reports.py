@@ -1,8 +1,5 @@
-"""Z77: prehľady pre kanceláriu (GET /v1/reports/...): stav skladu s hodnotou, pod minimom (treba doobjednať),
-výdaje a ich náklady podľa projektu, kategórie, dôvodu alebo artikla, a história nálepky.
-
-Hodnota zásoby = množstvo × súčasná nákupná cena artikla; náklady výdajov = množstvo × cena uložená pri výdaji (Z74),
-takže sa neskoršou zmenou ceny nemenia. Sumy idú za menu zvlášť; výdaj bez ceny sa iba spočíta.
+"""Z77: prehľady pre kanceláriu (GET /v1/reports/...): stav skladu, pod minimom (treba doobjednať), výdaje podľa
+projektu, kategórie, dôvodu alebo artikla, a história nálepky. Z85: sklad ceny nevedie — prehľady sú v množstvách.
 """
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -24,13 +21,13 @@ def _stock_sql(warehouse_id):
     """Zásoba artikla v sklade (alebo spolu vo všetkých) — aj artikle bez zásoby (pre „pod minimom“)."""
     wh = "AND st.warehouse_id = %(w)s" if warehouse_id is not None else ""
     return f"""
-SELECT i.id AS item_id, i.sku, i.name, i.uom, i.category, i.min_qty, i.purchase_price, i.currency, i.is_active,
+SELECT i.id AS item_id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active,
        COALESCE(SUM(st.on_hand), 0) AS on_hand, COALESCE(SUM(st.available), 0) AS available,
        COALESCE(SUM(st.held), 0) AS held, COALESCE(SUM(st.allocated), 0) AS allocated
   FROM {S}.item i LEFT JOIN {S}.item_stock st ON st.item_id = i.id {wh}"""
 
 
-@router.get("/stock", summary="Stav skladu po artikloch: na sklade, voľné, blokované, minimum a hodnota")
+@router.get("/stock", summary="Stav skladu po artikloch: na sklade, voľné, blokované a minimum")
 def stock(request: Request, warehouse_id: int | None = None, category: str | None = None,
           below_min: bool = Query(False, description="Iba artikle s minimom, ktorých voľná zásoba je pod ním"),
           with_zero: bool = Query(False, description="Aj artikle bez zásoby"),
@@ -54,19 +51,14 @@ def stock(request: Request, warehouse_id: int | None = None, category: str | Non
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} * FROM ({_stock_sql(warehouse_id)}
  WHERE {' AND '.join(where)}
- GROUP BY i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.purchase_price, i.currency, i.is_active
+ GROUP BY i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active
  {('HAVING ' + ' AND '.join(having)) if having else ''}) x
  ORDER BY x.item_id {LIMIT[c.dialect]}""", p)
-    out, totals = [], {}
+    out = []
     for r in rows:
-        value = (r.on_hand * r.purchase_price).quantize(Decimal("0.01")) if r.purchase_price is not None else None
-        if value is not None:
-            totals[r.currency] = totals.get(r.currency, Decimal("0.00")) + value
         missing = max(r.min_qty - r.available, ZERO) if r.min_qty is not None else None
-        out.append({**row_out(r), "value": None if value is None else str(value),
-                    "to_order": None if missing is None else str(missing)})
-    return {"rows": out, "value_totals": {k: str(v) for k, v in sorted(totals.items())},
-            "next_after_id": rows[-1].item_id if len(rows) == limit else None}
+        out.append({**row_out(r), "to_order": None if missing is None else str(missing)})
+    return {"rows": out, "next_after_id": rows[-1].item_id if len(rows) == limit else None}
 
 
 GROUPS = {
@@ -77,7 +69,7 @@ GROUPS = {
 }
 
 
-@router.get("/issues", summary="Výdaje za obdobie podľa projektu, kategórie, dôvodu alebo artikla: množstvo a náklady")
+@router.get("/issues", summary="Výdaje za obdobie podľa projektu, kategórie, dôvodu alebo artikla: počty a množstvo")
 def issues(request: Request, group_by: Literal["project", "category", "reason", "item"] = "project",
            since: date | None = None, until: date | None = Query(None, description="Vrátane tohto dňa"),
            warehouse_id: int | None = None, project: str | None = None):
@@ -97,27 +89,21 @@ def issues(request: Request, group_by: Literal["project", "category", "reason", 
         p["pc"] = scanned_code(project)
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
-SELECT {key} AS grp, {label} AS name, m.currency, COUNT(*) AS movements, COUNT(DISTINCT m.issue_id) AS issues,
-       SUM(m.qty) AS qty, SUM(m.qty * m.unit_price) AS cost,
-       SUM(CASE WHEN m.unit_price IS NULL THEN 1 ELSE 0 END) AS without_price
+SELECT {key} AS grp, {label} AS name, COUNT(*) AS movements, COUNT(DISTINCT m.issue_id) AS issues,
+       SUM(m.qty) AS qty
   FROM {S}.stock_movement m
   JOIN {S}.item i ON i.id = m.item_id
   LEFT JOIN {S}.stock_issue si ON si.id = m.issue_id
   LEFT JOIN {S}.project p ON p.id = si.project_id
   LEFT JOIN {S}.issue_reason r ON r.code = m.reason_code
  WHERE {' AND '.join(where)}
- GROUP BY {key}, m.currency
- ORDER BY {key}, m.currency""", p)
-    groups = {}
-    for r in rows:
-        g = groups.setdefault(r.grp, {"key": r.grp or None, "name": r.name or None, "issues": 0, "movements": 0,
-                                      "without_price": 0, "cost": {}})
-        g["issues"] += r.issues
-        g["movements"] += r.movements
-        g["without_price"] += r.without_price
-        if r.currency is not None:
-            g["cost"][r.currency] = str(Decimal(r.cost).quantize(Decimal("0.01")))
-    return {"group_by": group_by, "rows": list(groups.values())}
+ GROUP BY {key}
+ ORDER BY {key}""", p)
+    # množstvo iba po artikloch — rôzne merné jednotky sa nesčítavajú
+    return {"group_by": group_by, "rows": [{"key": r.grp or None, "name": r.name or None, "issues": r.issues,
+                                            "movements": r.movements,
+                                            **({"qty": str(Decimal(r.qty))} if group_by == "item" else {})}
+                                           for r in rows]}
 
 
 @router.get("/tag", summary="Nálepka podľa kódu: čo na nej je, kde je, odkiaľ kód pochádza a jej pohyby")

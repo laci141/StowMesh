@@ -26,10 +26,8 @@ def rw(world):
 
     def save(**kw):
         return w.do("save_item", ctx=w.clerk_ctx, erp_system_id=none, **kw)["item_id"]
-    w.senzor = save(sku="SENZ", name="Senzor", category="Elektro", min_qty=5, purchase_price="200", currency="EUR",
-                    tag_tracked=True)
-    w.lano = save(sku="LANO", name="Lano 12 mm", category="Spojovací", min_qty=100, purchase_price="1.5",
-                  currency="EUR")
+    w.senzor = save(sku="SENZ", name="Senzor", category="Elektro", min_qty=5, tag_tracked=True)
+    w.lano = save(sku="LANO", name="Lano 12 mm", category="Spojovací", min_qty=100)
     w.vzorec = save(sku="VZ-1", name="=HYPERLINK(\"x\")", category="Spojovací")
     got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
         {"item_id": w.senzor, "qty": 3, "location_id": w.a1},
@@ -70,13 +68,11 @@ def test_pages_need_login(rw):
 
 def test_stock_page_and_csv(rw):
     r = ok(rw, "/web/stock")
-    assert "SENZ" in r.text and "LANO" in r.text and "400,00 EUR" in r.text      # 2 × 200 €
-    assert "75,00 EUR" in r.text and "475,00 EUR" in r.text                     # 50 × 1,5 €; súčet hodnoty
+    assert "SENZ" in r.text and "LANO" in r.text and "EUR" not in r.text and "Hodnota" not in r.text   # Z85
     rows = table(ok(rw, "/web/stock", category="Spojovací", format="csv"))
     assert rows[0][:3] == ["Kód", "Názov", "Kategória"]
     by = {x[0]: x for x in rows[1:]}
-    assert set(by) == {"LANO", "VZ-1"} and by["LANO"][4] == "50" and by["LANO"][10] == "1,5"
-    assert by["LANO"][12] == "75"
+    assert set(by) == {"LANO", "VZ-1"} and by["LANO"][4] == "50" and len(rows[0]) == 10
     assert by["VZ-1"][1] == "'=HYPERLINK(\"x\")"                                 # vzorec sa v Exceli nespustí
 
 
@@ -89,12 +85,12 @@ def test_to_order(rw):
 
 def test_issues_by_project_and_item(rw):
     r = ok(rw, "/web/issues", since="")
-    assert "HALA-1" in r.text and "1\u00a0925,00" in r.text                     # 200 + 1150 × 1,5
+    assert "HALA-1" in r.text and "Náklady" not in r.text
     assert "/web/movements?kind=issue" in r.text and "project=HALA-1" in r.text
     assert 'href="/web/issues?group=project&amp;since=&amp;format=csv"' in r.text   # CSV za to isté obdobie
     rows = table(ok(rw, "/web/issues", group="item", since="", format="csv"))
-    assert rows[0] == ["Artikel", "Názov", "Výdajov", "Pohybov", "Bez ceny", "Náklady EUR"]
-    assert {x[0]: x[5] for x in rows[1:]} == {"LANO": "1725", "SENZ": "200"}
+    assert rows[0] == ["Artikel", "Názov", "Výdajov", "Pohybov", "Množstvo"]
+    assert {x[0]: x[4] for x in rows[1:]} == {"LANO": "1150", "SENZ": "1"}
     assert "Za toto obdobie nie sú žiadne výdaje" in ok(rw, "/web/issues", since="2099-01-01").text
 
 

@@ -35,8 +35,6 @@
     </div>
     <div class="flex flex-wrap items-end gap-3">
         {% call ui.field('Minimum na sklade') %}<input name="min_qty" value="{{ form.min_qty or '' }}" inputmode="decimal" class="input">{% endcall %}
-        {% call ui.field('Nákupná cena') %}<input name="purchase_price" value="{{ form.purchase_price or '' }}" inputmode="decimal" class="input">{% endcall %}
-        {% call ui.field('Mena') %}<input name="currency" value="{{ form.currency or '' }}" maxlength="3" class="input">{% endcall %}
         {% call ui.field('Hmotnosť (kg)') %}<input name="weight_kg" value="{{ form.weight_kg or '' }}" inputmode="decimal" class="input">{% endcall %}
         {% call ui.field('Objem (l)') %}<input name="volume_l" value="{{ form.volume_l or '' }}" inputmode="decimal" class="input">{% endcall %}
     </div>

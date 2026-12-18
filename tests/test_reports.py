@@ -1,5 +1,5 @@
-"""Prehľady (Z77): stav skladu s hodnotou, pod minimom, výdaje a náklady podľa projektu/kategórie/dôvodu/artikla
-(cena z času výdaja, Z74) a história nálepky."""
+"""Prehľady (Z77): stav skladu, pod minimom, výdaje podľa projektu/kategórie/dôvodu/artikla a história nálepky.
+Z85: bez cien."""
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -27,11 +27,10 @@ def rp(world):
 
     def save(**kw):
         return w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, **kw)["item_id"]
-    w.senzor = save(sku="SENZ", name="Senzor", category="Elektro", min_qty=5, purchase_price="200", currency="EUR",
-                    tag_tracked=True)
-    w.lano = save(sku="LANO", name="Lano", category="Spojovací", min_qty=100, purchase_price="1.5", currency="EUR")
-    w.lepidlo = save(sku="LEP", name="Lepidlo", category="Chémia", min_qty=2)              # bez ceny, bez zásoby
-    w.skrutka = save(sku="SKR", name="Skrutka", category="Spojovací", purchase_price="0.1", currency="CZK")
+    w.senzor = save(sku="SENZ", name="Senzor", category="Elektro", min_qty=5, tag_tracked=True)
+    w.lano = save(sku="LANO", name="Lano", category="Spojovací", min_qty=100)
+    w.lepidlo = save(sku="LEP", name="Lepidlo", category="Chémia", min_qty=2)              # bez zásoby
+    w.skrutka = save(sku="SKR", name="Skrutka", category="Spojovací")
     got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
         {"item_id": w.senzor, "qty": 3, "location_id": w.a1},
         {"item_id": w.lano, "qty": 120, "location_id": w.a2},
@@ -45,8 +44,6 @@ def rp(world):
         w.tag_id = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(c)s", {"c": w.tag})
     issue(w.senzor, 1, w.tag_id, project="HALA-1")
     issue(w.lano, 30, w.a2, project="HALA-1")
-    w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, item_id=w.lano, sku="LANO", name="Lano",
-         category="Spojovací", min_qty=100, purchase_price="2", currency="EUR")         # neskoršia cena
     issue(w.lano, 10, w.a2, project="HALA-2")
     issue(w.skrutka, 100, w.a2, project="HALA-2")
     issue(w.lano, 5, w.a2, reason="SKODA")
@@ -69,14 +66,14 @@ def by_sku(rows):
     return {r["sku"]: r for r in rows}
 
 
-def test_stock_with_value(rp):
+def test_stock(rp):
     w = rp
     rows = by_sku(get(w, "/v1/reports/stock", warehouse_id=w.wh)["rows"])
     assert {"SENZ", "LANO", "SKR"} <= set(rows) and "LEP" not in rows                # bez zásoby iba s with_zero
-    assert (rows["SENZ"]["on_hand"], rows["SENZ"]["value"]) == ("2.000", "400.00")
-    assert (rows["LANO"]["on_hand"], rows["LANO"]["value"]) == ("75.000", "150.00")     # súčasná cena 2 €
+    assert (rows["SENZ"]["on_hand"], rows["LANO"]["on_hand"]) == ("2.000", "75.000")
+    assert "value" not in rows["SENZ"] and "purchase_price" not in rows["SENZ"]
     r = get(w, "/v1/reports/stock", warehouse_id=w.wh, category="Spojovací")
-    assert set(by_sku(r["rows"])) == {"LANO", "SKR"} and r["value_totals"] == {"CZK": "90.00", "EUR": "150.00"}
+    assert set(by_sku(r["rows"])) == {"LANO", "SKR"}
     assert "LEP" in by_sku(get(w, "/v1/reports/stock", with_zero=True)["rows"])
 
 
@@ -87,14 +84,16 @@ def test_below_min(rp):
     assert (rows["SENZ"]["to_order"], rows["LANO"]["to_order"], rows["LEP"]["to_order"]) == ("3.000", "25.000", "2.000")
 
 
-def test_issue_costs_by_project_and_category(rp):
+def test_issues_by_project_category_item(rp):
     w = rp
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="project")["rows"]}
-    assert rows["HALA-1"]["cost"] == {"EUR": "245.00"} and rows["HALA-1"]["name"] == "Hala Senec"   # 200 + 30 × 1,5
-    assert rows["HALA-2"]["cost"] == {"CZK": "10.00", "EUR": "20.00"} and rows["HALA-2"]["issues"] == 2
-    assert rows[None]["cost"] == {"EUR": "10.00"}                                       # výdaj bez projektu
+    assert (rows["HALA-1"]["issues"], rows["HALA-1"]["name"]) == (2, "Hala Senec") and "cost" not in rows["HALA-1"]
+    assert rows["HALA-2"]["issues"] == 2 and "qty" not in rows["HALA-2"]                 # rôzne jednotky sa nesčítavajú
+    assert rows[None]["movements"] == 1                                                 # výdaj bez projektu
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="category")["rows"]}
-    assert rows["Spojovací"]["cost"] == {"CZK": "10.00", "EUR": "75.00"}
+    assert rows["Spojovací"]["issues"] == 4
+    rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="item")["rows"]}
+    assert Decimal(rows["LANO"]["qty"]) == 45
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="reason", project="hala-1")["rows"]}
     assert list(rows) == ["PROJ"] and rows["PROJ"]["movements"] == 2
     tomorrow = date.today() + timedelta(days=2)
@@ -102,7 +101,7 @@ def test_issue_costs_by_project_and_category(rp):
 
 
 def test_issue_lines_feed(rp):
-    """Z78: výdaje po pohyboch pre iný systém — od najstaršieho, stránkovanie, projekt, nálepka a cena z výdaja;
+    """Z78: výdaje po pohyboch pre iný systém — od najstaršieho, stránkovanie, projekt a nálepka (Z85: bez ceny);
     adaptér iného systému ERP ich nevidí."""
     w = rp
     rows = get(w, "/v1/issue-lines")["rows"]
@@ -110,9 +109,8 @@ def test_issue_lines_feed(rp):
         ("SENZ", 1, "HALA-1"), ("LANO", 30, "HALA-1"), ("LANO", 10, "HALA-2"), ("SKR", 100, "HALA-2"), ("LANO", 5, None)]
     first = rows[0]
     assert (first["from_location_code"], first["from_location_kind"], first["tag_source"], first["erp_item_code"],
-            Decimal(first["unit_price"]), first["currency"], first["reason_code"]) == (
-        w.tag, "tag", None, "SENZ", 200, "EUR", "PROJ")
-    assert (rows[2]["from_location_kind"], Decimal(rows[2]["unit_price"])) == ("storage", 2)   # cena z času výdaja
+            first["reason_code"]) == (w.tag, "tag", None, "SENZ", "PROJ")
+    assert rows[2]["from_location_kind"] == "storage" and "unit_price" not in rows[2]
     page1 = get(w, "/v1/issue-lines", limit=2)
     assert len(page1["rows"]) == 2 and page1["next_after_id"] == rows[1]["movement_id"]
     rest = get(w, "/v1/issue-lines", after_id=page1["next_after_id"])

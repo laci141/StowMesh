@@ -3,7 +3,7 @@
 {% block title %}Výdaje · {{ app_name }}{% endblock %}
 {% block crumb %}Výdaje{% endblock %}
 {% block content %}
-{{ ui.header('Výdaje', 'Výdaje bez dokladu za obdobie. Náklady = množstvo × cena uložená pri výdaji, neskoršia zmena ceny ich nemení.', csv_url if rows else None) }}
+{{ ui.header('Výdaje', 'Výdaje bez dokladu za obdobie. Množstvo je pri zoskupení podľa artikla.', csv_url if rows else None) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     {% call ui.field('Podľa') %}
@@ -31,8 +31,7 @@
             <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
                 <tr>
                     {{ ui.th(groups[group]) }}{{ ui.th('Názov') }}{{ ui.th('Výdajov', True) }}{{ ui.th('Pohybov', True) }}
-                    {{ ui.th('Bez ceny', True, 'Pohyby, pri ktorých artikel nemal nákupnú cenu — v nákladoch nie sú') }}
-                    {% for cur in currencies %}{{ ui.th('Náklady ' ~ cur, True) }}{% endfor %}
+                    {% if group == 'item' %}{{ ui.th('Množstvo', True) }}{% endif %}
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">
@@ -44,17 +43,10 @@
                     <td class="px-3 py-2 text-text">{{ r.name or '' }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ r.issues|num }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ r.movements|num }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums {% if r.without_price %}text-danger{% else %}text-text-mute{% endif %}">{{ r.without_price|num }}</td>
-                    {% for cur in currencies %}<td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ r.cost.get(cur)|num(2) if r.cost.get(cur) else '—' }}</td>{% endfor %}
+                    {% if group == 'item' %}<td class="px-3 py-2 text-right tabular-nums">{{ r.qty|num }}</td>{% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
-            <tfoot class="bg-surface font-semibold">
-                <tr>
-                    <td class="px-3 py-2" colspan="5">Spolu</td>
-                    {% for cur in currencies %}<td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ totals[cur]|num(2) }}</td>{% endfor %}
-                </tr>
-            </tfoot>
         </table>
     </div>
 {% endif %}

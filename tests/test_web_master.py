@@ -45,7 +45,7 @@ def logged(w, login, pin):
 
 def item_row(w, sku):
     with w.db.connect() as c:
-        return c.one(f"SELECT id, sku, name, category, min_qty, purchase_price, currency, is_active FROM {S}.item "
+        return c.one(f"SELECT id, sku, name, category, min_qty, is_active FROM {S}.item "
                      "WHERE sku = %(s)s", {"s": sku})
 
 
@@ -53,12 +53,12 @@ def test_create_item_once(wm):
     assert "Nový artikel" in wm.c.get("/web/items").text
     page = wm.c.get("/web/items-new")
     form = {"csrf": csrf(wm.c), "step": step_of(page.text), "sku": "LANO-12", "name": "Lano 12 mm", "uom": "m",
-            "category": "Spojovací", "min_qty": "50", "purchase_price": "1,25", "currency": "eur",
-            "barcodes": "8590000000017"}
+            "category": "Spojovací", "min_qty": "50", "barcodes": "8590000000017"}
     r = wm.c.post("/web/items-new", data=form)
     it = item_row(wm, "LANO-12")
     assert r.status_code == 303 and r.headers["location"] == f"/web/item/{it.id}?done=item_created"
-    assert (it.category, float(it.min_qty), float(it.purchase_price), it.currency) == ("Spojovací", 50, 1.25, "EUR")
+    assert (it.category, float(it.min_qty)) == ("Spojovací", 50)
+    assert "purchase_price" not in page.text and "Nákupná cena" not in page.text     # Z85: sklad ceny nevedie
     r = wm.c.post("/web/items-new", data=form)                        # druhé odoslanie: nič nové
     assert r.headers["location"].startswith(f"/web/item/{it.id}")
     form["step"] = step_of(wm.c.get("/web/items-new").text)          # nový formulár s tým istým SKU
@@ -78,11 +78,11 @@ def test_edit_and_retire_item(wm):
             "min_qty": "x", "barcodes": "8590000000017", "is_active": "1"}
     r = wm.c.post(f"/web/item/{wm.lano}/edit", data=form)
     assert r.status_code == 400 and "nie je číslo" in r.text
-    form |= {"min_qty": "", "purchase_price": "", "is_active": ""}
+    form |= {"min_qty": "", "is_active": ""}
     r = wm.c.post(f"/web/item/{wm.lano}/edit", data=form)
     assert r.headers["location"] == f"/web/item/{wm.lano}?done=item_saved"
     it = item_row(wm, "LANO-12")
-    assert (it.name, it.min_qty, it.purchase_price, it.is_active) == ("Lano 12 mm modré", None, None, False)
+    assert (it.name, it.min_qty, it.is_active) == ("Lano 12 mm modré", None, False)
     assert "LANO-12" not in wm.c.get("/web/items").text                  # vyradený len s „aj vyradené“
     assert "LANO-12" in wm.c.get("/web/items?all=1").text
 

@@ -2,7 +2,6 @@
 roly, čítania (dôvody, výdaje, držitelia, výpožičky po termíne) a token adaptéra ERP bez prístupu."""
 import uuid
 from datetime import date, timedelta
-from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -116,11 +115,9 @@ def test_issue_over_http_and_erp_adapter_sees_nothing(h):
 
 def test_issue_to_project_with_the_app_payload(h):
     """Výdaj na projekt tak, ako ho posiela čítačka (app/lib/screens/issue.dart): dôvod povie, či projekt treba,
-    projekty na výber dá /v1/projects (iba aktívne), výdaj uloží projekt aj cenu artikla v čase výdaja (Z74)."""
+    projekty na výber dá /v1/projects (iba aktívne), výdaj uloží projekt; cenu nezapisuje (Z85)."""
     w = h.w
     w.do("opening", ctx=w.boss_ctx, location_id=h.shelf, item_id=w.x, qty=4, migration_id=2)
-    with w.db.begin() as c:
-        c.execute(f"UPDATE {S}.item SET purchase_price = 12.5, currency = 'EUR' WHERE id = %(i)s", {"i": w.x})
     assert h.cmd("ucto", "upsert_issue_reason", code="PROJ", name="Na projekt", project_required=True)[0] == 200
     assert h.cmd("ucto", "upsert_project", code="HALA-12", name="Hala Senec")[0] == 200
     assert h.cmd("ucto", "upsert_project", code="STARY", name="Uzavretý", is_active=False)[0] == 200
@@ -139,4 +136,4 @@ def test_issue_to_project_with_the_app_payload(h):
                      f"JOIN {S}.project p ON p.id = i.project_id JOIN {S}.stock_movement m ON m.issue_id = i.id "
                      "WHERE i.id = %(i)s", {"i": done["issue_id"]})          # pohyb na každý riadok zásoby
     assert sum(r.qty for r in rows) == 2
-    assert {(r.code, r.unit_price, r.currency) for r in rows} == {("HALA-12", Decimal("12.5"), "EUR")}
+    assert {(r.code, r.unit_price, r.currency) for r in rows} == {("HALA-12", None, None)}

@@ -69,10 +69,6 @@ def num(v, places=None):
     return s.replace(",", "\u00a0").replace(".", ",")
 
 
-def amount(totals):
-    return " · ".join(f"{num(v, 2)} {cur}" for cur, v in sorted(totals.items())) or "—"
-
-
 def when(v, tz, seconds=False):
     if v is None:
         return "—"
@@ -83,7 +79,7 @@ def when(v, tz, seconds=False):
     return v.astimezone(tz).strftime("%d.%m.%Y %H:%M:%S" if seconds else "%d.%m.%Y %H:%M")
 
 
-env.filters.update(num=num, amount=amount, when=when)
+env.filters.update(num=num, when=when)
 env.globals.update(kinds=KINDS)
 
 
@@ -168,14 +164,12 @@ def page(request, template, me, **ctx):
 # ------------------------------------------------------------------ stav skladu a treba doobjednať
 
 def _stock_all(request, **f):
-    rows, totals, after = [], {}, None
+    rows, after = [], None
     while True:
         r = api(RP.stock, request, after_id=after, **f)
         rows += r["rows"]
-        for cur, v in r["value_totals"].items():
-            totals[cur] = totals.get(cur, Decimal("0")) + Decimal(v)
         if r["next_after_id"] is None or len(rows) >= EXPORT_MAX:
-            return sorted(rows, key=lambda x: x["sku"]), totals, r["next_after_id"] is not None
+            return sorted(rows, key=lambda x: x["sku"]), r["next_after_id"] is not None
         after = r["next_after_id"]
 
 
@@ -186,21 +180,20 @@ def _stock_page(request, below_min, path, template_title, export_name):
     q = request.query_params
     f = dict(warehouse_id=_int(q.get("warehouse")), category=_text(q.get("category"), 100))
     with_zero = q.get("zero") == "1" and not below_min
-    rows, totals, cut = _stock_all(request, below_min=below_min, with_zero=with_zero, **f)
+    rows, cut = _stock_all(request, below_min=below_min, with_zero=with_zero, **f)
     if q.get("format") in EXPORTS:
         head = ["Kód", "Názov", "Kategória", "MJ", "Na sklade", "Voľné", "Blokované", "Rezervované", "Minimum",
-                "Doobjednať", "Nákupná cena", "Mena", "Hodnota"]
+                "Doobjednať"]
         return export_response(q.get("format"), export_name, head, [
             [r["sku"], r["name"], r["category"], r["uom"], _dec(r["on_hand"]), _dec(r["available"]), _dec(r["held"]),
-             _dec(r["allocated"]), _dec(r["min_qty"]), _dec(r["to_order"]), _dec(r["purchase_price"]), r["currency"],
-             _dec(r["value"])] for r in rows])
+             _dec(r["allocated"]), _dec(r["min_qty"]), _dec(r["to_order"])] for r in rows])
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL AND is_active = %(t)s "
                         "ORDER BY category", {"t": True})
     params = {"warehouse": f["warehouse_id"], "category": f["category"], "zero": "1" if with_zero else None}
     return page(request, "stock.html", me, title=template_title, below_min=below_min, rows=rows[:PAGE],
-                total=len(rows), cut=cut, totals=totals, whs=whs, cats=cats, f=params,
+                total=len(rows), cut=cut, whs=whs, cats=cats, f=params,
                 csv_url=query_url(path, params, format="csv"))
 
 
@@ -229,13 +222,11 @@ def issues_page(request: Request):
     wh, project = _int(q.get("warehouse")), _text(q.get("project"), 20)
     r = api(RP.issues, request, group_by=group, since=since, until=until, warehouse_id=wh, project=project)
     rows = sorted(r["rows"], key=lambda x: (x["key"] is None, x["key"] or ""))
-    currencies = sorted({cur for x in rows for cur in x["cost"]})
-    totals = {cur: sum((Decimal(x["cost"][cur]) for x in rows if cur in x["cost"]), Decimal("0")) for cur in currencies}
     if q.get("format") in EXPORTS:
-        head = [GROUP_LABELS[group], "Názov", "Výdajov", "Pohybov", "Bez ceny"] + [f"Náklady {c}" for c in currencies]
+        head = [GROUP_LABELS[group], "Názov", "Výdajov", "Pohybov"] + (["Množstvo"] if group == "item" else [])
         return export_response(q.get("format"), f"vydaje-{group}", head, [
-            [x["key"] or "(bez)", x["name"], _dec(x["issues"]), _dec(x["movements"]), _dec(x["without_price"])]
-            + [_dec(x["cost"].get(cur)) for cur in currencies] for x in rows])
+            [x["key"] or "(bez)", x["name"], _dec(x["issues"]), _dec(x["movements"])]
+            + ([_dec(x["qty"])] if group == "item" else []) for x in rows])
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         projects = c.all(f"SELECT code, name FROM {S}.project WHERE is_active = %(t)s ORDER BY code", {"t": True})
@@ -246,7 +237,7 @@ def issues_page(request: Request):
     key = group if group != "category" else None      # preklik na pohyby výdaja (kategóriu pohyby nefiltrujú)
     for x in rows:
         x["href"] = query_url("/web/movements", drill, **{key: x["key"]}) if key and x["key"] else None
-    return page(request, "issues.html", me, rows=rows, currencies=currencies, totals=totals, groups=GROUP_LABELS,
+    return page(request, "issues.html", me, rows=rows, groups=GROUP_LABELS,
                 group=group, whs=whs, projects=projects, f=params,
                 csv_url=query_url("/web/issues", params, format="csv"))
 
@@ -312,7 +303,7 @@ def _tag_moves(c, f, limit):
     return c.all(f"""
 SELECT {TOP[c.dialect]} t.id, t.moved_at AS occurred_at, t.warehouse_id, '{TAG_MOVE}' AS kind,
        (SELECT SUM(s.qty) FROM {S}.stock s WHERE s.location_id = t.tag_id) AS qty, NULL AS reason_code,
-       'scan' AS entry_method, NULL AS unit_price, NULL AS currency, i.id AS item_id, i.sku, i.name AS item_name, i.uom,
+       'scan' AS entry_method, i.id AS item_id, i.sku, i.name AS item_name, i.uom,
        tg.id AS from_id, tg.code AS from_code, pf.code AS from_parent, tg.id AS to_id, tg.code AS to_code,
        pt.code AS to_parent, u.login, u.display_name, NULL AS project
   FROM {S}.tag_move t
@@ -365,7 +356,7 @@ def _stock_moves(c, f, limit):
     _period(where, p, f, "m.occurred_at")
     return c.all(f"""
 SELECT {TOP[c.dialect]} m.id, m.occurred_at, m.warehouse_id, m.kind, m.qty, m.reason_code, m.entry_method,
-       m.unit_price, m.currency, i.id AS item_id, i.sku, i.name AS item_name, i.uom,
+       i.id AS item_id, i.sku, i.name AS item_name, i.uom,
        lf.id AS from_id, lf.code AS from_code, pf.code AS from_parent, lt.id AS to_id, lt.code AS to_code,
        pt.code AS to_parent, u.login, u.display_name, p.code AS project
   FROM {S}.stock_movement m
@@ -464,7 +455,7 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
     except ApiError:
         return page(request, "notfound.html", me, status=404, what=f"Artikel {item_id} neexistuje.")
     with request.app.state.db.connect() as c:
-        it = c.one(f"SELECT category, min_qty, purchase_price, currency, pack_qty, critical FROM {S}.item "
+        it = c.one(f"SELECT category, min_qty, pack_qty, critical FROM {S}.item "
                    "WHERE id = %(i)s", {"i": item_id})
         own = c.scalar(f"SELECT COUNT(*) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
                        "WHERE r.item_id = %(i)s AND e.adapter = %(n)s", {"i": item_id, "n": NO_ERP})

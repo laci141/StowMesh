@@ -1,6 +1,5 @@
 """Učenie EAN (Z75): neznámy čiarový kód zo skenu sa po potvrdení obsluhou priradí k artiklu — iba artiklu systému,
 ktorého doklady vznikajú v Stowmeshi (adaptér none alebo doc_source wms); kmeň z ERP posiela kódy sám."""
-from decimal import Decimal
 
 import pytest
 
@@ -128,8 +127,7 @@ def test_master_sync_keeps_learned_codes(lb):
 
     def item(**extra):
         r = accept(w.db, ctx, erp_system_id=w.att, doc_kind="item", action="upsert", erp_doc_id="PILNIK",
-                   erp_version=next(ver), payload={"sku": "PILNIK", "name": "Pilník", "purchase_price": "4.20",
-                                                   "currency": "EUR", **extra})
+                   erp_version=next(ver), payload={"sku": "PILNIK", "name": "Pilník", **extra})
         assert r["status"] == "applied", r
         return r
 
@@ -147,7 +145,6 @@ def test_master_sync_keeps_learned_codes(lb):
         assert found(w, "5900000000026") == [it], extra
     assert [(r.barcode, r.learned_by) for r in codes(it)] == [("5900000000026", w.worker)]
     with w.db.connect() as c:
-        assert c.scalar(f"SELECT purchase_price FROM {S}.item WHERE id = %(i)s", {"i": it}) == Decimal("4.2000")
         assert check(c).get("22_learned_barcode") is None
     # kancelária (save_item, kmeň v Stowmeshi) spravuje všetky kódy — aj zle naučený kód môže odobrať
     own = save(w, sku="PILA", name="Píla")

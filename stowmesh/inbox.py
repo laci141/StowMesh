@@ -281,8 +281,8 @@ def _item(db, ctx, m, p):
             name=_need(p, "name"), uom=p.get("uom", "ks"), weight_kg=p.get("weight_kg"), volume_l=p.get("volume_l"),
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
             barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None),
-            category=p.get("category"), min_qty=p.get("min_qty"), purchase_price=p.get("purchase_price"),
-            currency=p.get("currency"), names=p.get("names"), other_codes=p.get("other_codes"))
+            category=p.get("category"), min_qty=p.get("min_qty"), names=p.get("names"),
+            other_codes=p.get("other_codes"))
     return "applied", r, None
 
 

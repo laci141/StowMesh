@@ -75,7 +75,7 @@ def _items(c, f):
         where.append("i.is_active = %(t)s")
         p["t"] = True
     return c.all(f"""
-SELECT {TOP[c.dialect]} i.id, i.sku, i.name, i.category, i.uom, i.is_active, i.min_qty, i.purchase_price, i.currency,
+SELECT {TOP[c.dialect]} i.id, i.sku, i.name, i.category, i.uom, i.is_active, i.min_qty,
        (SELECT MIN(b.barcode) FROM {S}.item_barcode b WHERE b.item_id = i.id) AS barcode,
        (SELECT MIN(e.code) FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
          WHERE r.item_id = i.id) AS erp_code,
@@ -105,7 +105,7 @@ def items_page(request: Request):
 def _item_values(c, item_id):
     """Artikel na úpravu: (hodnoty formulára, systém vlastného kmeňa) alebo (None, None), keď ho mení ERP."""
     it = c.one(f"""
-SELECT i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.purchase_price, i.currency, i.weight_kg, i.volume_l,
+SELECT i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.weight_kg, i.volume_l,
        i.tag_tracked, i.fragile, i.is_active, r.erp_system_id
   FROM {S}.item i JOIN {S}.erp_item_ref r ON r.item_id = i.id JOIN {S}.erp_system e ON e.id = r.erp_system_id
  WHERE i.id = %(i)s AND e.adapter = %(n)s""", {"i": item_id, "n": NO_ERP})
@@ -114,8 +114,8 @@ SELECT i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.purchase_price, i.cu
     bc = c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode", {"i": item_id})
     num = lambda v: "" if v is None else format(Decimal(str(v)).normalize(), "f")   # noqa: E731
     return {"item_id": str(it.id), "erp": str(it.erp_system_id), "sku": it.sku, "name": it.name, "uom": it.uom,
-            "category": it.category or "", "min_qty": num(it.min_qty), "purchase_price": num(it.purchase_price),
-            "currency": it.currency or "", "weight_kg": num(it.weight_kg), "volume_l": num(it.volume_l),
+            "category": it.category or "", "min_qty": num(it.min_qty),
+            "weight_kg": num(it.weight_kg), "volume_l": num(it.volume_l),
             "barcodes": "\n".join(bc), "tag_tracked": "1" if it.tag_tracked else "",
             "fragile": "1" if it.fragile else "", "is_active": "1" if it.is_active else ""}
 
@@ -124,7 +124,7 @@ def _item_form(request, me, item_id=None, status=200, errors=None, form=None):
     with request.app.state.db.connect() as c:
         systems = own_systems(c)
         if form is None:
-            form = {"uom": "ks", "currency": "EUR", "is_active": "1"}
+            form = {"uom": "ks", "is_active": "1"}
             if item_id is not None:
                 form = _item_values(c, item_id)
                 if form is None:
@@ -164,10 +164,8 @@ def _save(request, me, form, item_id):
     if erp not in systems:
         errors.append("Vyberte kmeň skladu bez ERP — artikle z ERP sa tu nezakladajú.")
     min_qty = _number(form.get("min_qty"), "Minimum", errors)
-    price = _number(form.get("purchase_price"), "Nákupná cena", errors)
     weight = _number(form.get("weight_kg"), "Hmotnosť", errors)
     volume = _number(form.get("volume_l"), "Objem", errors)
-    currency = (form.get("currency") or "").strip().upper() or None
     if errors:
         return None, errors
     barcodes = [b.strip() for b in (form.get("barcodes") or "").replace(",", "\n").splitlines() if b.strip()]
@@ -175,8 +173,7 @@ def _save(request, me, form, item_id):
               item_id=item_id, uom=(form.get("uom") or "ks").strip()[:10] or "ks", weight_kg=weight, volume_l=volume,
               tag_tracked=form.get("tag_tracked") == "1", fragile=form.get("fragile") == "1",
               is_active=item_id is None or form.get("is_active") == "1", barcodes=barcodes,
-              category=(form.get("category") or "").strip() or None, min_qty=min_qty,
-              purchase_price=price, currency=currency if price is not None else None)
+              category=(form.get("category") or "").strip() or None, min_qty=min_qty)
     result, err = do(request, me, "save_item", form.get("step"), **kw)
     if err:
         return None, [err]

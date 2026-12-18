@@ -125,14 +125,14 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/parcels/{id or SSCC}`, `/v1/shipments/{id}` | parcel with contents; shipment |
 | `/v1/return-reasons`, `/v1/issue-reasons`, `/v1/issues`, `/v1/borrowers`, `/v1/loans?overdue=true` | code lists, issues, loans; an issue reason carries `project_required` |
 | `/v1/projects` | active projects (`code`, `name`) to choose from at an issue (Z74) |
-| `/v1/issue-lines?after_id=` | issue movements one by one, oldest first (Z78): issue, reason, `project` + `project_ref`, item with `erp_item_code`, `from_location_code` / `from_location_kind` / `tag_source`, quantity, `unit_price` + `currency`; filters `erp_system_id`, `warehouse_id`, `project`; an ERP adapter token sees only its own system |
+| `/v1/issue-lines?after_id=` | issue movements one by one, oldest first (Z78): issue, reason, `project` + `project_ref`, item with `erp_item_code`, `from_location_code` / `from_location_kind` / `tag_source`, quantity (no price, Z85); filters `erp_system_id`, `warehouse_id`, `project`; an ERP adapter token sees only its own system |
 | `/v1/work/pick`, `/v1/work/tasks/{id}` | what to pick (places of open tasks in walk order; with `order_id` also `places: {done, total}` of the whole document, so a progress counter goes on after coming back); one task and its current places |
 | `/v1/work/putaway`, `/v1/work/count`, `/v1/work/count/{id}` | what to put away; what to count |
 | `/v1/work/run`, `/v1/work/merge`, `/v1/runs`, `/v1/runs/{id}`, `/v1/runs/{id}/sort` | my run, merging, runs, sorting from a cart |
 | `/v1/waves`, `/v1/waves/{id}`, `POST /v1/waves/preview` | waves; how the rules would split the pool into runs |
 | `/v1/pick-rules`, `/v1/wave-templates`, `/v1/settings` | configuration |
 | `/v1/space/model`, `/v1/space/check`, `/v1/space/route` | spatial model, its checks, a route between places |
-| `/v1/reports/stock`, `/v1/reports/issues`, `/v1/reports/tag?code=` | reports (Z77): stock per item with value at the current purchase price (`below_min=true` = what to reorder, `to_order`), issues of a period with costs at the price stored at the issue grouped by `project`, `category`, `reason` or `item`, and a tag with its stock and movements |
+| `/v1/reports/stock`, `/v1/reports/issues`, `/v1/reports/tag?code=` | reports (Z77, no prices since Z85): stock per item (`below_min=true` = what to reorder, `to_order`), issues of a period (issues, movements; quantity only per item) grouped by `project`, `category`, `reason` or `item`, and a tag with its stock and movements |
 | `POST /v1/labels` | PDF of labels for an ordinary printer (Z76): `kind` = `tags` (codes of printed or imported tags; a used tag adds SKU, name and the first receipt date), `items` (`item_ids`; QR = SKU) or `locations` (`warehouse_id` + `codes`, or all active locations, optionally by `prefix`); sheet layout `cols` × `rows` on A4, `margin_mm`, `gap_mm`, `border`; `page_mm` changes the page size — for a label printer with a roll give the size of one label (e.g. `[62, 40]`) with `cols` = `rows` = 1, each label is one page; at most 1000 labels |
 
 The recount list and counting work are visible only to `counter` and `supervisor`; who did a movement (`user_id`,

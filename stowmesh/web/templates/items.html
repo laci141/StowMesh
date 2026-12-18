@@ -48,7 +48,7 @@
                 <tr>
                     <th class="px-3 py-2"></th>
                     {{ ui.th('SKU') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}{{ ui.th('Čiarový kód') }}{{ ui.th('Minimum', True) }}
-                    {{ ui.th('Nákupná cena', True) }}{{ ui.th('Kmeň') }}<th class="px-3 py-2"></th>
+                    {{ ui.th('Kmeň') }}<th class="px-3 py-2"></th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">
@@ -60,7 +60,6 @@
                     <td class="px-3 py-2 text-xs">{{ i.category or '—' }}</td>
                     <td class="px-3 py-2 font-mono text-xs">{{ i.barcode or '—' }}</td>
                     <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{% if i.min_qty is not none %}{{ i.min_qty|num }} <span class="text-xs text-text-mute">{{ i.uom }}</span>{% else %}—{% endif %}</td>
-                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{% if i.purchase_price is not none %}{{ i.purchase_price|num(2) }} {{ i.currency }}{% else %}—{% endif %}</td>
                     <td class="px-3 py-2 text-xs text-text-mute">{{ i.erp_code or '—' }}</td>
                     <td class="px-3 py-2 text-right">{% if i.own and can_create %}<a href="/web/item/{{ i.id }}/edit" class="text-sm text-primary hover:underline">Upraviť</a>{% endif %}</td>
                 </tr>

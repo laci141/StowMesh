@@ -199,7 +199,7 @@ ISSUE_LINES = f"""m.id AS movement_id, m.occurred_at, si.id AS issue_id, si.issu
        (SELECT MIN(r.erp_code) FROM {S}.erp_item_ref r
          WHERE r.item_id = m.item_id AND r.erp_system_id = si.erp_system_id) AS erp_item_code,
        lf.code AS from_location_code, lf.kind AS from_location_kind, ti.source AS tag_source,
-       m.qty, m.unit_price, m.currency, si.recipient, si.note"""
+       m.qty, si.recipient, si.note"""
 ISSUE_LINES_FROM = f"""FROM {S}.stock_movement m
   JOIN {S}.stock_issue si ON si.id = m.issue_id
   JOIN {S}.item i ON i.id = m.item_id

@@ -1,7 +1,5 @@
-"""Výdaj na projekt (Z74): číselník projektov, dôvod výdaja, ktorý projekt vyžaduje, a nákupná cena artikla zapísaná
-do každého pohybu výdaja v čase výdaja (náklady projektu sa zmenou ceny neskôr nezmenia)."""
+"""Výdaj na projekt (Z74): číselník projektov a dôvod výdaja, ktorý projekt vyžaduje. Z85: cena sa nezapisuje."""
 import json
-from decimal import Decimal
 
 import pytest
 
@@ -87,52 +85,28 @@ def test_reason_requires_project(pj):
     assert issue(w, it, 1, reason="PROJ2")["project"] is None
 
 
-def test_issue_keeps_price_of_its_time(pj):
+def test_issue_has_no_price(pj):
+    """Z85: sklad ceny nevedie — výdaj nezapíše cenu ani vtedy, keď v artikli ostala stará cena z čias Z74."""
     w = pj
-    it = save(w, sku="SENZOR", name="Tlakový senzor", purchase_price="200.50", currency="eur")
-    cheap = save(w, sku="SKRUTKA", name="Skrutka")                          # bez ceny
+    it = save(w, sku="SENZOR", name="Tlakový senzor")
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.item SET purchase_price = 200.5, currency = 'EUR' WHERE id = %(i)s", {"i": it})
     put(w, w.a2, it, 5)
-    put(w, w.a2, cheap, 100)
     w.do("upsert_project", ctx=w.clerk_ctx, code="HALA-30", name="Hala Trnava")
     first = issue(w, it, 2, loc=w.a2, project="HALA-30")
-    assert (Decimal(first["lines"][0]["unit_price"]), first["lines"][0]["currency"]) == (Decimal("200.5"), "EUR")
-    save(w, item_id=it, sku="SENZOR", name="Tlakový senzor", purchase_price=Decimal("215"), currency="EUR")
-    second = issue(w, it, 1, loc=w.a2, project="HALA-30")
-    none = issue(w, cheap, 10, loc=w.a2, project="HALA-30")
-    assert prices(w, first["issue_id"]) == [(2, Decimal("200.5"), "EUR")]   # zmena ceny staré výdaje nemení
-    assert prices(w, second["issue_id"]) == [(1, Decimal("215"), "EUR")]
-    assert prices(w, none["issue_id"]) == [(10, None, None)]
-    # náklady projektu = súčet pohybov výdaja × cena v čase výdaja
-    with w.db.connect() as c:
-        cost = c.scalar(f"SELECT SUM(m.qty * m.unit_price) FROM {S}.stock_movement m "
-                        f"JOIN {S}.stock_issue i ON i.id = m.issue_id JOIN {S}.project p ON p.id = i.project_id "
-                        "WHERE p.code = 'HALA-30'")
-    assert cost == Decimal("616")
-    # cena bez meny, záporná, priveľa desatinných miest; bez ceny = cena zmazaná
-    for kw in (dict(purchase_price=1), dict(currency="EUR"), dict(purchase_price=-1, currency="EUR"),
-               dict(purchase_price="1.00001", currency="EUR"), dict(purchase_price=1, currency="EURO"),
-               dict(purchase_price="abc", currency="EUR")):
-        with pytest.raises(DomainError) as e:
-            save(w, item_id=it, sku="SENZOR", name="Tlakový senzor", **kw)
-        assert e.value.code == "bad_payload", kw
-    save(w, item_id=it, sku="SENZOR", name="Tlakový senzor")
-    with w.db.connect() as c:
-        r = c.one(f"SELECT purchase_price, currency FROM {S}.item WHERE id = %(i)s", {"i": it})
-    assert (r.purchase_price, r.currency) == (None, None)
+    assert "unit_price" not in first["lines"][0]
+    assert prices(w, first["issue_id"]) == [(2, None, None)]
 
 
-def test_price_and_project_through_erp(pj):
+def test_project_through_erp(pj):
     w = pj
-    w.do("upsert_item", ctx=w.clerk_ctx, erp_system_id=w.erp, erp_code="P500", sku="P-500", name="Plachta",
-         purchase_price="12.3456", currency="CZK")
-    w.do("upsert_item", ctx=w.clerk_ctx, erp_system_id=w.erp, erp_code="P500", sku="P-500", name="Plachta 2")
+    w.do("upsert_item", ctx=w.clerk_ctx, erp_system_id=w.erp, erp_code="P500", sku="P-500", name="Plachta")
     with w.db.connect() as c:
-        it = c.one(f"SELECT id, purchase_price, currency FROM {S}.item WHERE sku = 'P-500'")
-    assert (it.purchase_price, it.currency) == (Decimal("12.3456"), "CZK")    # bez ceny v správe = nemeniť
+        it = c.one(f"SELECT id FROM {S}.item WHERE sku = 'P-500'")
     put(w, w.a3, it.id, 4)
     w.do("upsert_project", ctx=w.clerk_ctx, code="HALA-40", name="Hala Brno")
     r = issue(w, it.id, 3, loc=w.a3, project="HALA-40", reason="SAMPLE")
-    assert prices(w, r["issue_id"]) == [(3, Decimal("12.3456"), "CZK")]
+    assert prices(w, r["issue_id"]) == [(3, None, None)]
     with w.db.connect() as c:
         body = c.scalar(f"SELECT payload FROM {S}.outbox_message WHERE aggregate_kind = 'stock_issue' "
                         "AND aggregate_id = %(i)s", {"i": r["issue_id"]})

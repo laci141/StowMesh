@@ -243,8 +243,7 @@ def test_master_taken_over_by_stowmesh(ne):
     free(w, [{"item_id": iid, "qty": 5, "location_id": w.a3}], supplier="Würth")
     with w.db.begin() as c:
         c.execute(f"UPDATE {S}.erp_system SET adapter = 'none' WHERE id = %(e)s", {"e": src})
-    assert save(w, erp_system_id=src, item_id=iid, sku="ZK-1", name="Kotva oceľová", purchase_price=Decimal("2.5"),
-                currency="EUR")["created"] is False
+    assert save(w, erp_system_id=src, item_id=iid, sku="ZK-1", name="Kotva oceľová")["created"] is False
     new = save(w, erp_system_id=src, sku="ZK-2", name="Den Braven Exteriér 13 kg", barcodes=["8595100133182"])
     assert new["created"] and refs(w, new["item_id"]) == ["ZK-2"]
     r = msg(2, "Kotva zo zdroja")

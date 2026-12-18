@@ -214,8 +214,7 @@ PARAMS = {
     "hold_on_receipt": str, "erp_code": str, "sku": str, "name": str, "uom": str,
     "code": str, "condition": str, "orig_doc_no": str, "hold": str, "barcode": str,
     "weight_kg": QTY, "volume_l": QTY, "min_qty": QTY, "category": str,
-    "purchase_price": Annotated[Decimal, Field(allow_inf_nan=False, max_digits=14, decimal_places=4)],
-    "currency": str, "project": str, "project_required": bool, "external_ref": str,
+    "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "close_open": bool,
     # názvy v iných jazykoch a fotky artikla (V-K6)

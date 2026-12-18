@@ -16,9 +16,8 @@
     </form>
 </div>
 
-<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+<div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
     {% for label, value in [('Kategória', extra.category or '—'), ('Minimum', extra.min_qty|num ~ ' ' ~ item.uom if extra.min_qty is not none else '—'),
-                            ('Nákupná cena', (extra.purchase_price|num(2) ~ ' ' ~ extra.currency) if extra.purchase_price is not none else '—'),
                             ('Čiarové kódy', item.barcodes|join(', ') or '—')]
                             + ([('Ďalšie kódy', codes|join(', '))] if codes else []) %}
     <section class="card">

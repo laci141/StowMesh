@@ -143,15 +143,11 @@ def _reason(c, reason):
 def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_system_id=None, loan_id=None,
           project=None):
     """Jadro výdaja: want = {(lokácia, artikel, blokovanie): množstvo}; lokácie overuje volajúci.
-    loan_id = strata požičanej veci (Z64): výdaj z lokácie loan. Každý pohyb výdaja nesie nákupnú cenu artikla
-    platnú v tej chvíli (Z74) — náklady projektu sa zmenou ceny neskôr nezmenia."""
+    loan_id = strata požičanej veci (Z64): výdaj z lokácie loan. Z85: výdaj cenu nezapisuje (sklad ceny nevedie)."""
     reason = _reason(c, reason)
     reason_name = c.scalar(f"SELECT name FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason})
     proj = _project(c, project, reason)
     owner, erp = _owner_erp(c, sorted({i for _, i, _ in want}), erp_system_id)
-    p = {}
-    prices = {r.id: r for r in c.all(f"SELECT id, purchase_price, currency FROM {S}.item WHERE id IN "
-                                     f"({in_list('i', sorted({i for _, i, _ in want}), p)})", p)}
     codes = {}
     if erp is not None:
         for item in sorted({i for _, i, _ in want}):
@@ -195,11 +191,8 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
     for sid, loc, item, hold, t in takes:
         take_stock(c, sid, t)
         move(c, ctx, "issue", warehouse_id, item, rows[sid].lot_id, t, stock_from_id=sid, from_location_id=loc,
-             from_hold=hold, reason_code=reason, issue_id=iid, unit_price=prices[item].purchase_price,
-             currency=prices[item].currency, **({"loan_id": loan_id} if loan_id else {}))
-    out = [{"location_id": loc, "item_id": item, "hold": hold, "qty": q,
-            "unit_price": prices[item].purchase_price, "currency": prices[item].currency}
-           for (loc, item, hold), q in want.items()]
+             from_hold=hold, reason_code=reason, issue_id=iid, **({"loan_id": loan_id} if loan_id else {}))
+    out = [{"location_id": loc, "item_id": item, "hold": hold, "qty": q} for (loc, item, hold), q in want.items()]
     if erp is not None:
         per = {}
         for (_, item, _), q in want.items():
