@@ -22,7 +22,7 @@ import logging
 import uuid
 from datetime import datetime
 
-from .core import NOW, S, Ctx, DomainError, bad_text, emit, insert, lock, normalize_code
+from .core import NOW, S, Ctx, DomainError, bad_text, emit, insert, lock, normalize_code, own_master
 from .db import DatabaseError, IntegrityError, is_data_error
 from .domain import run
 
@@ -274,6 +274,9 @@ def _existing(db, table, m, ctx):
 
 
 def _item(db, ctx, m, p):
+    with db.connect() as c:
+        if own_master(c, m.erp_system_id):       # Z84: kmeň prevzal Stowmesh — zdroj ho už neprepíše
+            raise DomainError("erp_owner", "Artikle tohto systému vedie Stowmesh — správa item sa neuplatní")
     r = run(db, ctx, "upsert_item", erp_system_id=m.erp_system_id, erp_code=m.erp_doc_id, sku=_need(p, "sku"),
             name=_need(p, "name"), uom=p.get("uom", "ks"), weight_kg=p.get("weight_kg"), volume_l=p.get("volume_l"),
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),

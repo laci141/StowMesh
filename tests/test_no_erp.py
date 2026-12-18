@@ -223,3 +223,30 @@ def test_read_only_master_with_local_documents(ne):
         free(w, [{"item_id": iid, "qty": 1, "location_id": w.a3}])
     assert e.value.code == "erp_owner"
     assert free(w, [{"item_id": iid, "qty": 1, "location_id": w.a3}], erp_system_id=w.none)["erp_system_id"] == w.none
+
+
+def test_master_taken_over_by_stowmesh(ne):
+    """Z84: systém s kmeňom zo zdroja (doc_source wms) prejde na adaptér none — existujúce artikle, zásoba a doklady
+    ostanú, kancelária ich odteraz mení a zakladá v Stowmeshi a správa item zo zdroja sa odmietne."""
+    from stowmesh.inbox import accept
+    w = ne
+    with w.db.begin() as c:
+        src = _insert(c, "erp_system", dict(code="ZDROJ", adapter="dochadzka", doc_source="wms", owner_id=w.own))
+        u = _insert(c, "app_user", dict(login="zdroj-in", display_name="Zdroj"))
+        _insert(c, "user_role", dict(user_id=u, role="integration"), returning=False)
+    adapter = Ctx(user_id=u, device_id=w.device)
+
+    def msg(version, name):
+        return accept(w.db, adapter, erp_system_id=src, doc_kind="item", action="upsert", erp_doc_id="ZK-1",
+                      erp_version=version, payload={"sku": "ZK-1", "name": name})
+    iid = msg(1, "Kotva")["result"]["item_id"]
+    free(w, [{"item_id": iid, "qty": 5, "location_id": w.a3}], supplier="Würth")
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.erp_system SET adapter = 'none' WHERE id = %(e)s", {"e": src})
+    assert save(w, erp_system_id=src, item_id=iid, sku="ZK-1", name="Kotva oceľová", purchase_price=Decimal("2.5"),
+                currency="EUR")["created"] is False
+    new = save(w, erp_system_id=src, sku="ZK-2", name="Den Braven Exteriér 13 kg", barcodes=["8595100133182"])
+    assert new["created"] and refs(w, new["item_id"]) == ["ZK-2"]
+    r = msg(2, "Kotva zo zdroja")
+    assert r["status"] == "rejected" and r["result"]["error"] == "erp_owner"
+    assert item(w, iid).name == "Kotva oceľová" and w.stock(w.a3, iid) == (5, 0)
