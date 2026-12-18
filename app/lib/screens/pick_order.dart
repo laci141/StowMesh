@@ -193,6 +193,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   @override
   Future<void> onRejected(ApiException e) async {
+    _refusal = error;
     final data = e.data;
     final rest = e.code == 'over_pick' && data is Map ? data['rest'] : null;
     if (rest != null && _stage == PickStage.qty && mounted) {
@@ -529,7 +530,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // the same as "Not found" (V-M3): nothing is written off, the place gets a recount; the 0 is the answer
       final why = await _shortReason();
       if (why == null || !mounted) return;
-      await _send(WorkStep('pick_short', {
+      await _sendQuiet(WorkStep('pick_short', {
         'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
       }));
       return;
@@ -587,10 +588,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         if (_stage == PickStage.done && _hasParcel) return;
       }
     }
-    // the order is done, its parcel still open: close it now, or leave on purpose (the list keeps it, V-L3)
+    // the order is done, its parcel still open: close it now, or leave on purpose (the list keeps it, V-L3);
+    // careful: closing takes a tap, not the next Enter (gate seed 739983: Back, a label scanned, Enter closed it)
     if (_stage == PickStage.done && _hasParcel) {
       final close = await askYesNo(t('pick.done_leave_q', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
-          icon: Icons.inventory, detail: t('pick.done_leave_detail'), yes: t('pick.close_parcel'), no: t('pick.done_leave_no'));
+          icon: Icons.inventory, careful: true, detail: t('pick.done_leave_detail'), yes: t('pick.close_parcel'), no: t('pick.done_leave_no'));
       if (close == null || !mounted) return;
       if (close) return _closeParcel();
     }
@@ -629,10 +631,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (yes != true || !mounted) return;
     final why = await _shortReason();
     if (why == null || !mounted) return;
-    final step = WorkStep('pick_short', {
+    await _sendQuiet(WorkStep('pick_short', {
       'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
-    });
-    await _send(step);
+    }));
   }
 
   List<Map<String, dynamic>>? _shortReasons; // P4.2: the warehouse's list, read once; null = not read yet
@@ -642,11 +643,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// nothing, and a list that cannot be read neither — the reason is extra, the shortage goes as before.
   Future<String?> _shortReason() async {
     if (_shortReasons == null) {
+      // the screen waits for the list: a confirm tapped meanwhile wrote a pick of the task, the shortage after it
+      // was refused and the question of the pick got lost (gate seed 739732, slow Wi-Fi)
+      setState(() => busy = true);
       try {
         final r = await withSession(context, (s) => s.api!.get('/v1/short-reasons', token: s.token));
         _shortReasons = ((r['rows'] as List?) ?? const []).cast<Map<String, dynamic>>();
       } catch (_) {
         return '';
+      } finally {
+        if (mounted) setState(() => busy = false);
       }
     }
     if (_shortReasons!.isEmpty || !mounted) return '';
@@ -701,13 +707,20 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       return;
     }
     _putOff.add(row.taskId);
-    final step = WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId});
-    // "Later" says nothing itself: a red refusal shown before it (e.g. of a pick tapped just before) stays, or the
-    // person never learns the pick did not count (gate seed 209409: confirm, then Later 50 ms after the refusal)
-    final shown = error;
+    await _sendQuiet(WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId}));
+  }
+
+  /// "Later" and "Not found" say nothing themselves: a red refusal shown before them (e.g. of a pick tapped just
+  /// before) stays, or the person never learns the pick did not count (gate seeds 209409: confirm, then Later 50 ms
+  /// after the refusal; 739675: Not found, the refusal of the pick came while it was on the way).
+  Future<void> _sendQuiet(WorkStep step) async {
+    _refusal = error;
     await _send(step);
+    final shown = _refusal;
     if (mounted && shown != null && pending == null && error == null) setState(() => error = shown);
   }
+
+  String? _refusal; // the red text of the last refusal, kept over a quiet step (see [_sendQuiet])
 
   /// What happens after a successful step: questions from the server, then the next place.
   Future<void> _after(WorkStep step, Map<String, dynamic> r) async {

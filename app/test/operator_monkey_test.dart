@@ -41,6 +41,10 @@ const _regressionSeeds = <int>[
   896103, // 12.12.2026: "+" right after a refused pick hid the red refusal
   209409, // 16.12.2026: "Later" right after a refused pick hid the red refusal
   32876, // 16.12.2026: the simulator took the second tap of a double tap, sent after the answer, as a press while busy
+  739675, // 18.12.2026: "Not found" right after a refused pick hid the red refusal
+  739712, // 18.12.2026: the simulator blamed on Enter the "not found" of a tap before, still loading the reasons
+  739732, 739832, // 18.12.2026: a confirm while the reasons of "not found" loaded: the question of that pick got lost
+  739983, // 18.12.2026: Back on a done order asked "close the parcel?" and the next Enter closed it
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -208,6 +212,9 @@ class _Run {
     }
     log.add(hold ? 'hold Enter' : 'key Enter');
     final before = server.commands.length;
+    // a move before still waits for the server (e.g. "yes, not found" loading the reasons): the step it sends when
+    // the answer comes is not the Enter's (gate seed 739712)
+    final earlier = server.inFlight > 0;
     await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
     await tester.pump(const Duration(milliseconds: 400));
     for (var i = 0; hold && i < 15; i++) {
@@ -223,7 +230,7 @@ class _Run {
     final sent = [for (final c in server.commands.skip(before)) c['command'] as String];
     if (steps.length > 1) violation = 'one Enter sent ${steps.length} steps: $sent';
     const never = {'pick_later', 'pick_short', 'open_parcel', 'close_parcel'};
-    if (sent.any(never.contains)) violation = 'Enter acted as a focused button: $sent';
+    if (!earlier && sent.any(never.contains)) violation = 'Enter acted as a focused button: $sent';
   }
 
   String nextSscc() => (_sscc++).toString().padLeft(18, '0');

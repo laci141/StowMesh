@@ -593,9 +593,17 @@ class FakeServer {
   http.Response _json(int status, Object body) =>
       http.Response.bytes(utf8.encode(jsonEncode(body)), status, headers: {'content-type': 'application/json'});
 
+  int inFlight = 0; // requests asked and not answered yet (slow Wi-Fi)
+
   Future<http.Response> handle(http.Request r) async {
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
-    final res = await _handle(r);
+    inFlight++;
+    final http.Response res;
+    try {
+      res = await _handle(r);
+    } finally {
+      inFlight--;
+    }
     if (lose) {
       loseNextGet = null;
       throw http.ClientException('connection reset');
