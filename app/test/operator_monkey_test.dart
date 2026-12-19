@@ -11,6 +11,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
+import 'flow_skips.dart';
 import 'pick_test.dart' show openOrder;
 import 'zebra_screen.dart';
 
@@ -805,9 +806,10 @@ void _flowMatrix(bool zebra) {
         final refusedBefore = server.refused;
         run.log.add('--- $action');
         if (!await act(run)) {
-          markTestSkipped('"$action" is not offered in "$state"');
+          flowNotOffered('picking', state, action, zebra);
           return;
         }
+        flowOffered('picking', state, action, zebra);
         expect(tester.takeException(), isNull, reason: run.report);
         expect(run.violation, isNull, reason: run.report);
         if (!run.onOrder && run.openParcelLeft) {

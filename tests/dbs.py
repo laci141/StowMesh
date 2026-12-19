@@ -53,6 +53,15 @@ def immutable(c, table, enabled):
             c.execute(line.rstrip().rstrip(";"))
 
 
+def mssql_server():
+    """(major version, full version, server collation) of the SQL Server the suite runs on (review v17 N1)."""
+    with SERVERS[MS].connect(autocommit=True) as c:
+        r = c.one("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS major, "
+                  "CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(64)) AS version, "
+                  "CAST(SERVERPROPERTY('Collation') AS nvarchar(128)) AS collation")
+    return r.major, r.version, r.collation
+
+
 def fresh_db(dialect, db=DB):
     """Drops and recreates an empty database; returns a Database for it."""
     with SERVERS[dialect].connect(autocommit=True) as c:
@@ -69,3 +78,8 @@ def fresh_db(dialect, db=DB):
             c.execute(f"ALTER DATABASE {db} SET READ_COMMITTED_SNAPSHOT ON")
             c.execute(f"ALTER DATABASE {db} SET ALLOW_SNAPSHOT_ISOLATION ON")
     return SERVERS[dialect].with_db(db)
+
+
+if __name__ == "__main__":   # python -m tests.dbs: the SQL Server of the run, written to the CI log
+    major, version, collation = mssql_server()
+    print(f"SQL Server {version} (major {major}), collation {collation}")

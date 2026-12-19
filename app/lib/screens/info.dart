@@ -111,7 +111,7 @@ class _InfoScreenState extends State<InfoScreen> with ScanListener, WorkSteps {
   static num _free(Map<String, dynamic> s) =>
       s['hold_code'] != null || s['erp_pending'] == true ? 0 : _n(s['qty']) - _n(s['allocated_qty']);
 
-  static String _q(num v) => formatQty(v.toStringAsFixed(3));
+  static String _q(num v) => qtyText(v);
 
   @override
   Widget build(BuildContext context) {

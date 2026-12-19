@@ -1,0 +1,51 @@
+# The oldest supported SQL Server (2017) with a real server, not only the static check of tests/test_mssql2017.py
+# (review v17 N1): the SQL Server part of the full suite, Slovak_CI_AS collation as in the pilot, READ_COMMITTED_SNAPSHOT
+# per test database (tests/dbs.py). The version and collation of the server are written to the log first.
+name: sql-server-2017
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mssql2017-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mssql2017:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2017-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Stowmesh_Test_2026
+          MSSQL_PID: Developer
+          MSSQL_COLLATION: Slovak_CI_AS
+        ports: ["51433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P Stowmesh_Test_2026 -Q 'SELECT 1' || exit 1"
+          --health-interval 3s --health-retries 40
+    env:
+      STOWMESH_MSSQL_HOST: 127.0.0.1
+      STOWMESH_MSSQL_PORT: "51433"
+      STOWMESH_MSSQL_EXPECT_MAJOR: "14"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Version and collation of the server
+        run: python -m tests.dbs
+      - name: SQL Server part of the full suite on 2017
+        run: python -m pytest tests -q -p no:cacheprovider -k "mssql or test_mssql_server"

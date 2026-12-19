@@ -336,7 +336,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     await _send(WorkStep('lend', {
       'location_id': _place!.id,
       'item_id': _item!['item_id'],
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       if (who.id != null) 'borrower_id': who.id else ...{'ident': who.ident, 'name': who.name},
       if (_due != null) 'due_on': isoDate(_due!),
     }));
@@ -507,10 +507,10 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     final l = widget.loan;
     final name = '${_reasons?.where((r) => r['code'] == reason).firstOrNull?['name'] ?? reason}';
     final yes = await askYesNo(t('loan.lose_q', {
-      'qty': formatQty(q.toString()), 'uom': l['uom'] ?? '', 'sku': l['sku'], 'reason': name,
+      'qty': qtyText(q), 'uom': l['uom'] ?? '', 'sku': l['sku'], 'reason': name,
     }));
     if (yes != true || !mounted) return;
-    await _send(WorkStep('lose_loan', {'loan_id': l['loan_id'], 'qty': formatQty(q.toString()), 'reason': reason}));
+    await _send(WorkStep('lose_loan', {'loan_id': l['loan_id'], 'qty': qtyText(q), 'reason': reason}));
   }
 
   Future<void> _scanPlace(String code) async {
@@ -525,7 +525,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     }
     await _send(WorkStep('return_loan', {
       'loan_id': widget.loan['loan_id'],
-      'qty': formatQty(parseQty(_qty.text)!.toString()),
+      'qty': qtyText(parseQty(_qty.text)!),
       'location_id': loc['location_id'],
       'condition': _condition,
     }), code);

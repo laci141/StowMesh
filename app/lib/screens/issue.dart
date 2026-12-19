@@ -4,6 +4,7 @@ import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
+import '../widgets/line_draft.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
@@ -21,7 +22,7 @@ class IssueScreen extends StatefulWidget {
   State<IssueScreen> createState() => _IssueScreenState();
 }
 
-class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps {
+class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps, LineDraft {
   List<Map<String, dynamic>>? _reasons;
   String? _reason;
   List<Map<String, dynamic>> _projects = const [];
@@ -37,6 +38,59 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_reasons == null && !busy) _load();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _recipient.addListener(_recipientChanged);
+  }
+
+  String _kept = '';
+
+  void _recipientChanged() {
+    if (_recipient.text == _kept) return;
+    _kept = _recipient.text;
+    if (_lines.isNotEmpty) keepDraft();
+  }
+
+  @override
+  String get draftName => 'issue';
+
+  @override
+  Map<String, Object?>? draftNow() => _lines.isEmpty
+      ? null
+      : {
+          'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
+          'lines': [
+            for (final l in _lines)
+              {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
+                'qty': l.qty},
+          ],
+          'reason': _reason,
+          'project': _project,
+          'recipient': _recipient.text,
+        };
+
+  @override
+  void restoreDraft(Map<String, dynamic> d) {
+    final p = d['place'];
+    _place = p is Map ? (id: p['id'] as int, code: '${p['code']}', warehouseId: p['warehouse_id'] as int? ?? 1) : null;
+    _lines
+      ..clear()
+      ..addAll([
+        for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
+          (
+            locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
+            uom: '${l['uom'] ?? ''}', qty: '${l['qty']}',
+          ),
+      ]);
+    // a reason or project the server no longer offers is not restored
+    _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
+    _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
+    _recipient.text = '${d['recipient'] ?? ''}';
+    _item = null;
+    _stage = _place == null || tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
   }
 
   @override
@@ -58,6 +112,10 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
       setState(() {
         _reasons = (r['rows'] as List).cast<Map<String, dynamic>>();
         _projects = (p['rows'] as List).cast<Map<String, dynamic>>();
+      });
+      // kept lines come back with their reason and project, so only once these are known
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) offerDraft();
       });
     } catch (e) {
       fail(e);
@@ -131,19 +189,27 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     ok();
   }
 
-  void _add() {
+  Future<void> _add() async {
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    // one step takes at most 100 lines: the next one waits, the person may issue these first (review v17 S4)
+    if (_lines.length >= maxStepLines) {
+      final send = await askYesNo(t('lines.full_q', {'max': '$maxStepLines'}),
+          detail: t('lines.full_detail'), yes: t('lines.full_send'), no: t('lines.full_wait'));
+      if (send == true && mounted) await _issue(ask: false);
+      return;
+    }
     final item = _item!;
     setState(() {
       _lines.add((
         locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
-        uom: '${item['uom'] ?? ''}', qty: formatQty(q.toString()),
+        uom: '${item['uom'] ?? ''}', qty: qtyText(q),
       ));
       _item = null;
       // the next item is usually from the same place; after a tag, the next piece has its own tag
       _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
     });
+    keepDraft();
     ok();
   }
 
@@ -151,12 +217,14 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
 
   bool get _projectRequired => _reasons?.where((r) => r['code'] == _reason).firstOrNull?['project_required'] == true;
 
-  Future<void> _issue() async {
+  Future<void> _issue({bool ask = true}) async {
     if (_reason == null) return fail(t('iss.pick_reason'));
     if (_project == null && _projectRequired) return fail(t('iss.pick_project'));
     final reason = _project == null ? _reasonName : '$_reasonName · $_project';
-    final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}));
-    if (yes != true || !mounted) return;
+    if (ask) {
+      final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}));
+      if (yes != true || !mounted) return;
+    }
     final recipient = _recipient.text.trim();
     await _send(WorkStep('issue_stock', {
       'warehouse_id': _place!.warehouseId,
@@ -169,8 +237,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
+    dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
     await guard(() async => r = await run(step));
-    if (r == null || !mounted) return;
+    if (!mounted) return;
+    if (r == null) {
+      if (pending == null && _lines.isNotEmpty) keepDraft(); // refused: the lines are still only on the reader
+      return;
+    }
     setState(() {
       _lines.clear();
       _recipient.clear();
@@ -191,6 +264,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
           icon: Icons.delete_outline, careful: true, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
       if (drop != true || !mounted) return;
       setState(_lines.clear);
+      dropDraft();
     }
     if (mounted) Navigator.pop(context);
   }
@@ -257,7 +331,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
                   key: Key('iss.reason.${r['code']}'),
                   label: Text('${r['name']}', style: const TextStyle(fontSize: 16)),
                   selected: _reason == r['code'],
-                  onSelected: blocked ? null : (_) => setState(() => _reason = r['code'] as String),
+                  onSelected: blocked
+                      ? null
+                      : (_) {
+                          setState(() => _reason = r['code'] as String);
+                          if (_lines.isNotEmpty) keepDraft();
+                        },
                 ),
             ]),
           ],
@@ -271,7 +350,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
                   value: _project,
                   isExpanded: true,
                   isDense: true,
-                  onChanged: blocked ? null : (v) => setState(() => _project = v),
+                  onChanged: blocked
+                      ? null
+                      : (v) {
+                          setState(() => _project = v);
+                          if (_lines.isNotEmpty) keepDraft();
+                        },
                   items: [
                     DropdownMenuItem(value: null, child: Text(t('iss.no_project'))),
                     for (final p in _projects)
@@ -286,7 +370,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
             ),
           ],
           const SizedBox(height: 12),
-          if (_lines.isNotEmpty) ListHeader(t.n('iss.lines', _lines.length)),
+          if (_lines.isNotEmpty) ListHeader(linesOfMax(t, _lines.length)),
           for (final (i, l) in _lines.indexed)
             ListCard(
               key: Key('iss.line.$i'),
@@ -295,7 +379,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
                 IconButton(
                   key: Key('iss.remove.$i'),
                   tooltip: t('iss.remove'),
-                  onPressed: blocked ? null : () => setState(() => _lines.removeAt(i)),
+                  onPressed: blocked
+                      ? null
+                      : () {
+                          setState(() => _lines.removeAt(i));
+                          keepDraft();
+                        },
                   icon: const Icon(Icons.delete_outline),
                 ),
               ]),

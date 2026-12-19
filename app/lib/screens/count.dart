@@ -369,10 +369,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   Future<void> _enter(String mode) async {
     final x = _target!;
-    final q = num.tryParse(_qty.text.replaceAll(',', '.'));
-    if (q == null || q < 0) return fail(t('count.bad_qty'));
+    final q = parseQty(_qty.text, zero: true);
+    if (q == null) return fail(t('count.bad_qty'));
     final before = _entryOf(x);
-    final qty = formatQty(q.toString());
+    final qty = qtyText(q);
     _what = x.sku;
     await _send(WorkStep('count_scan', {
       'count_id': row.countId,

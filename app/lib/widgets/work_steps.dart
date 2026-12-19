@@ -334,7 +334,7 @@ class QtyField extends StatelessWidget {
     var q = (num.tryParse(controller.text.replaceAll(',', '.')) ?? 0) + d;
     if (max != null && q > max!) q = max!;
     if (q < min) q = min;
-    controller.text = formatQty(q.toString());
+    controller.text = qtyText(q);
   }
 
   @override
@@ -503,16 +503,27 @@ Widget checkLine(bool done, String text) => Builder(
       ),
     );
 
-/// Quantity from the field; null when it is not a number greater than zero.
-num? parseQty(String text) {
-  final q = num.tryParse(text.replaceAll(',', '.'));
-  return q == null || q <= 0 ? null : q;
+/// A stock quantity as the person writes it: digits, at most one decimal point or comma, at most 3 decimal places
+/// that are not zero (thousandths, like the server) — no exponent, no sign (review v17 S5).
+final _qtyText = RegExp(r'^(\d+)(?:[.,](\d*))?$');
+
+/// Quantity from the field; null when it is not a number greater than zero in thousandths. The text is checked before
+/// it becomes a number, so 0.00000000012 or 1e-10 is refused here instead of being rounded into another quantity.
+/// [zero]: 0 is a valid answer (a count that found nothing).
+num? parseQty(String text, {bool zero = false}) {
+  final m = _qtyText.firstMatch(text.trim());
+  if (m == null || (m.group(2) ?? '').replaceFirst(RegExp(r'0+$'), '').length > 3) return null;
+  final q = num.tryParse(text.trim().replaceAll(',', '.'));
+  return q == null || q < 0 || (q == 0 && !zero) ? null : q;
 }
 
-/// "2.000" -> "2", "1.500" -> "1.5".
+/// "2.000" -> "2", "1.500" -> "1.5"; a number with an exponent keeps its order ("1.2e-10" stays).
 String formatQty(String q) {
-  if (!q.contains('.')) return q;
+  if (!q.contains('.') || q.contains(RegExp('[eE]'))) return q;
   var s = q.replaceFirst(RegExp(r'0+$'), '');
   if (s.endsWith('.')) s = s.substring(0, s.length - 1);
   return s;
 }
+
+/// A quantity computed on the device (sum, difference) as the server writes it: at most thousandths.
+String qtyText(num q) => formatQty(q is int ? '$q' : q.toStringAsFixed(3));

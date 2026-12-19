@@ -87,7 +87,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (q > max) return fail(t('ts.ret_max', {'max': formatQty('${issued['qty']}'), 'uom': '${issued['uom'] ?? ''}'}));
     _pendingTag = {'code': issued['code'], 'tag_sku': issued['sku'], 'tag_item_name': issued['name']};
     await guard(() => _send(WorkStep('tag_return',
-        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': formatQty(q.toString())})));
+        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)})));
   }
 
   Future<void> _send(WorkStep step) async {

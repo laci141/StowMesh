@@ -15,7 +15,8 @@ final uiLog = UiLog();
 
 /// Record of how the app is used: screens, taps, scans, back, messages shown and every server call with its time.
 /// It shows where the work gets stuck (long pauses, wrong scans, going back, slow answers) and lets the work be
-/// replayed. Events wait in a file on the device and go to the server in batches — right after another server call
+/// replayed. Events wait in a file on the device (only after the server's yes, before it in memory) and go to the
+/// server in batches — right after another server call
 /// (the connection is open anyway), at the latest every [period] and when the app goes to the background.
 /// The server decides: without its consent (`ui_events` in /v1/auth/me) nothing is sent, and when it says no, the
 /// waiting events are deleted and nothing more is recorded. PIN and connect codes are never recorded.
@@ -43,6 +44,9 @@ class UiLog with WidgetsBindingObserver {
 
   final queue = <Map<String, Object?>>[];
   static const maxQueue = 20000; // a week without network on a busy reader; older events are dropped
+  // before the server said yes the events are only in memory and fewer (review v17 B3: no record on a shared
+  // reader without consent)
+  static const maxUnknown = 2000;
   static const batch = 300;
   static const gap = Duration(seconds: 2); // at least this long between two batches
   static const period = Duration(seconds: 60);
@@ -71,7 +75,8 @@ class UiLog with WidgetsBindingObserver {
     try {
       final d = dir ?? await getApplicationSupportDirectory();
       _file = File('${d.path}/ui_events.jsonl');
-      if (enabled == false) {
+      if (enabled != true) {
+        // switched off, or a file of an older app written before the server said yes
         if (_file!.existsSync()) await _file!.delete();
         return;
       }
@@ -128,7 +133,8 @@ class UiLog with WidgetsBindingObserver {
   }
 
   void _trim() {
-    if (queue.length > maxQueue) queue.removeRange(0, queue.length - maxQueue);
+    final max = enabled == true ? maxQueue : maxUnknown;
+    if (queue.length > max) queue.removeRange(0, queue.length - max);
   }
 
   static String? _clip(String? s, int n) => s == null || s.length <= n ? s : '${s.substring(0, n - 1)}…';
@@ -157,6 +163,7 @@ class UiLog with WidgetsBindingObserver {
   }
 
   void _append(Map<String, Object?> e) {
+    if (enabled != true) return; // on the device only with the server's yes
     final line = '${jsonEncode(e)}\n';
     _write((f) => f.writeAsString(line, mode: FileMode.append));
   }
@@ -177,12 +184,9 @@ class UiLog with WidgetsBindingObserver {
     if (enabled == on) return;
     enabled = on;
     _store?.write('ui_events', on ? '1' : '0');
-    if (!on) {
-      queue.clear();
-      _rewrite();
-    } else {
-      nudge();
-    }
+    if (!on) queue.clear();
+    _rewrite(); // yes: what waited in memory goes to the file; no: the file is deleted
+    if (on) nudge();
   }
 
   /// A server call just went through: send the waiting events now, while the connection is open.

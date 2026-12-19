@@ -138,7 +138,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (q == null) return fail(t('pick.bad_qty'));
     final note = _note.text.trim();
     await _send(WorkStep('capture_new_goods', {
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       'barcode': ?_barcode,
       'tag_code': ?_tag,
       'location_id': ?_place?.id,

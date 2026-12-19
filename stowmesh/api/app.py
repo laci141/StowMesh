@@ -54,6 +54,11 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
     return value
 
 
+def ui_events_days(days=None):
+    """Days the record of the app's controls is kept (review v17 B3): days, otherwise STOWMESH_UI_EVENTS_DAYS, otherwise 30."""
+    return _env_number("STOWMESH_UI_EVENTS_DAYS", days, ui_log.KEEP_DAYS, kind=int, upper=3650, least=1, zero=False)
+
+
 def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None,
                web_cookie_secure=None, lang=None):
     """docs=True: /docs, /redoc and /openapi.json (M22: off by default — the server is usually reachable from outside).
@@ -73,6 +78,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     tick_source = "STOWMESH_TICK_SECONDS" if tick_seconds is None else "tick_seconds"     # H4: varovanie menuje zdroj
     tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400, least=1)
     ui_events = _env_number("STOWMESH_UI_EVENTS", None if ui_events is None else int(ui_events), 0, kind=int, upper=1)
+    keep_days = ui_events_days()
     lang_raw = os.environ.get("STOWMESH_LANG", DEFAULT_LANG) if lang is None else lang
     lang = pick_language(lang_raw)
     if lang is None:
@@ -80,6 +86,10 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
 
     @asynccontextmanager
     async def lifespan(app):
+        try:
+            ui_log.purge(db, keep_days)       # the record also expires when it is switched off (review v17 B3)
+        except Exception:
+            log.exception("deleting the old record of the app's controls failed")
         sch = Scheduler(db, tick_seconds) if tick_seconds > 0 else None
         if sch:
             sch.start()
@@ -98,6 +108,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.state.session_hours = session_hours
     app.state.idle_minutes = idle_minutes
     app.state.ui_events = ui_events == 1
+    app.state.ui_events_days = keep_days
     app.state.lang = lang
     errors.install(app)
     app.add_middleware(errors.InputGuard)

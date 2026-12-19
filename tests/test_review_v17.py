@@ -4,15 +4,19 @@ regression tests. Every dialect of the world fixture.
 V1: an item message checked the newest applied version before the write; an older version that ran in between
     overwrote the item written by a newer one and ended as applied.
 """
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from pydantic import ValidationError
 
 from stowmesh import inbox
 from stowmesh.api.erp import InboxMessage
+from stowmesh.api.ui_events import purge
 from stowmesh.core import DomainError
 from stowmesh.ddl import upgrade_erp_versions
 from stowmesh.domain import _insert
 from tests.test_inbox import erp, outbox  # noqa: F401
+from tools import apk_identity
 
 S = "stowmesh"
 
@@ -225,3 +229,41 @@ def test_S2_identifiers_verbatim(lang):
     qty = Msg("Stock {id} does not have {qty} free", id=5, qty=Decimal("2.500"))
     want = "2.5" if lang == "en" else "2,5"
     assert want in tr(qty, lang) and want in tr(from_json(to_json(qty)), lang)
+
+
+SIGNED = """Verifies
+Verified using v2 scheme (APK Signature Scheme v2): true
+Number of signers: 1
+Signer #1 certificate DN: CN=Stowmesh
+Signer #1 certificate SHA-256 digest: 2A6DAC6D48CD2B4941EAD081710C983079DBE5FB9AA8804E078C2FBA5B1101B1
+"""
+GOOD = "2a6dac6d48cd2b4941ead081710c983079dbe5fb9aa8804e078c2fba5b1101b1"
+
+
+def test_B1_signer_and_identity_of_the_apk():
+    assert apk_identity.parse_signer(SIGNED) == GOOD
+    assert apk_identity.parse_signer(SIGNED.replace("Verifies", "DOES NOT VERIFY")) is None
+    assert apk_identity.parse_signer(SIGNED + "Signer #2 certificate SHA-256 digest: " + "0" * 64) is None
+    assert apk_identity.parse_badging("package: name='org.stowmesh.scanner' versionCode='37' versionName='0.2.0' "
+                                      "platformBuildVersionName='15'") == ("org.stowmesh.scanner", 37, "0.2.0")
+    ok = {"signer_sha256": GOOD, "package": "org.stowmesh.scanner", "version_code": 37, "version_name": "0.2.0"}
+    assert apk_identity.problems(ok, GOOD, "0.2.0+37") == []
+    debug = {**ok, "signer_sha256": "f" * 64}
+    assert "debug or foreign key" in apk_identity.problems(debug, GOOD, "0.2.0+37")[0]
+    assert apk_identity.problems(ok, None, "0.2.0+37")[0].startswith("no approved signer")
+    assert "pubspec.yaml says 0.2.0+38" in apk_identity.problems(ok, GOOD, "0.2.0+38")[0]
+    assert apk_identity.problems({**ok, "package": "com.other"}, GOOD)
+
+
+def test_B3_purge_deletes_only_the_old_record(world):
+    now = datetime.now(timezone.utc)
+    with world.db.begin() as c:
+        for seq, age in ((0, 31), (1, 29), (2, 1)):
+            _insert(c, "ui_event", dict(device_id=world.device, run_id="b3b3b3b3", seq=seq, clock_skew_ms=0,
+                                        kind="tap", occurred_at=now - timedelta(days=age), payload="{}"),
+                    returning=False)
+    assert purge(world.db, 30) == 1
+    with world.db.connect() as c:
+        assert c.column(f"SELECT seq FROM {S}.ui_event WHERE run_id = 'b3b3b3b3' ORDER BY seq") == [1, 2]
+    assert purge(world.db, 2) == 1
+    assert purge(world.db, 2) == 0

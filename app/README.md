@@ -62,7 +62,8 @@ On the server, register the device and print its connection code:
 python -m stowmesh.api device RF-07 --server https://wms.example.com
 ```
 
-Use HTTPS: the device token and the PINs travel with every request. An address typed without a scheme means
+Use HTTPS: the device token travels with the login and the update checks, the PIN with the login, and the session
+token with every request after it. An address typed without a scheme means
 `https://`. The released app refuses plain `http://` unless the host was allowed when the APK was built (see Build);
 when an `http://` address is typed, the connect screen warns about it.
 

@@ -16,6 +16,16 @@ val keyFile = listOfNotNull(
     File(System.getProperty("user.home"), ".stowmesh/key.properties"),
 ).firstOrNull { it.exists() }
 val keyProperties = Properties().apply { keyFile?.let { f -> FileInputStream(f).use { load(it) } } }
+// A release APK without the production key only on purpose (review v17 B1): STOWMESH_TEST_SIGNING=1 (or
+// -PstowmeshTestSigning=1) signs it with the debug key for a test; such an APK never passes tools/app_gate.py.
+val testSigning = System.getenv("STOWMESH_TEST_SIGNING") == "1" || project.findProperty("stowmeshTestSigning") == "1"
+gradle.taskGraph.whenReady {
+    if (keyFile == null && !testSigning && allTasks.any { it.name.contains("Release") }) {
+        throw GradleException("Stowmesh: no key.properties - a release APK needs the production key " +
+            "(STOWMESH_KEY_PROPERTIES, android/key.properties or ~/.stowmesh/key.properties); " +
+            "for a test build set STOWMESH_TEST_SIGNING=1")
+    }
+}
 
 // Plain http is refused (token and PIN would travel readable). Hosts allowed to use it are named at build time:
 // STOWMESH_HTTP_HOSTS="10.0.0.5,wms.local" (or -PstowmeshHttpHosts=...); "*" = any host, for demo/test builds only.
@@ -88,7 +98,7 @@ android {
             signingConfig = if (keyFile != null) {
                 signingConfigs.getByName("release")
             } else {
-                logger.warn("Stowmesh: no key.properties — the release APK is signed with the DEBUG key (tests only)")
+                if (testSigning) logger.warn("Stowmesh: STOWMESH_TEST_SIGNING - the release APK is signed with the DEBUG key (tests only)")
                 signingConfigs.getByName("debug")
             }
         }

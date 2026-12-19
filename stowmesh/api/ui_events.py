@@ -51,6 +51,26 @@ def ui_events_enabled(request: Request) -> bool:
     return bool(getattr(request.app.state, "ui_events", False))
 
 
+KEEP_DAYS = 30              # STOWMESH_UI_EVENTS_DAYS: stored events older than this are deleted (review v17 B3)
+PURGE_EVERY = timedelta(hours=1)
+
+
+def purge(db, days=KEEP_DAYS):
+    """Deletes the record older than [days] (by occurred_at); returns how many rows. Runs at the start of the API, at
+    most hourly with a batch, and from cron: python -m stowmesh.api purge-ui-events."""
+    with db.begin() as c:
+        return c.execute(f"DELETE FROM {S}.ui_event WHERE occurred_at < %(t)s",
+                         {"t": datetime.now(timezone.utc) - timedelta(days=days)})
+
+
+def _purge_due(request):
+    st = request.app.state
+    now = datetime.now(timezone.utc)
+    if now - getattr(st, "ui_events_purged", datetime.min.replace(tzinfo=timezone.utc)) >= PURGE_EVERY:
+        st.ui_events_purged = now
+        purge(st.db, getattr(st, "ui_events_days", KEEP_DAYS))
+
+
 def _ms(dt):
     return int(dt.timestamp() * 1000)
 
@@ -87,6 +107,7 @@ def hide_secret(screen, kind, d):
 def ui_events(body: UiEventBatch, request: Request, who: Principal = Depends(principal)):
     if who.erp_system_id is not None:
         raise ApiError(403, "erp_adapter", "An ERP adapter token does not send a record of the app's controls")
+    _purge_due(request)
     if not ui_events_enabled(request):
         return {"accepted": 0, "enabled": False}
     now = datetime.now(timezone.utc)

@@ -226,7 +226,10 @@ class Session extends ChangeNotifier {
       throw ApiException(403, 'device_token_required', 'This is not a device token');
     }
     api = client;
-    if (deviceToken.trim() != _deviceToken) unsent = null; // a new registration: nothing kept from the old one
+    if (deviceToken.trim() != _deviceToken) {
+      unsent = null; // a new registration: nothing kept from the old one
+      await _dropDrafts();
+    }
     _deviceToken = deviceToken.trim();
     await store.write('server', client.baseUrl);
     await store.write('device_token', _deviceToken);
@@ -235,10 +238,61 @@ class Session extends ChangeNotifier {
     _set(Stage.loggedOut);
   }
 
+  /// Lines collected on a screen and not sent yet (review v17 S3): kept on the device for each server, person and
+  /// screen at every change, so a forced logout or a restart does not lose them; another person never sees them.
+  String? _draftKey(String screen) {
+    final server = api?.baseUrl, who = user?.id;
+    return server == null || who == null ? null : 'draft|$server|$who|$screen';
+  }
+
+  Future<void> _drafts = Future.value(); // writes one after another: the list of keys is read and written
+
+  Future<Map<String, dynamic>?> readDraft(String screen) async {
+    final k = _draftKey(screen);
+    if (k == null) return null;
+    await _drafts;
+    try {
+      final j = jsonDecode(await store.read(k) ?? 'null');
+      return j is Map<String, dynamic> ? j : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// [draft] null = nothing kept any more (sent, or dropped by the person).
+  Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
+    final k = _draftKey(screen);
+    if (k == null) return Future.value();
+    return _drafts = _drafts.then((_) async {
+      final keys = await _draftKeys();
+      draft == null ? keys.remove(k) : keys.add(k);
+      await store.write(k, draft == null ? null : jsonEncode(draft));
+      await store.write('draft_keys', jsonEncode(keys.toList()));
+    });
+  }
+
+  Future<Set<String>> _draftKeys() async {
+    try {
+      final j = jsonDecode(await store.read('draft_keys') ?? '[]');
+      return j is List ? {for (final k in j) '$k'} : {};
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// A new registration of the device: drafts of the old one are dropped.
+  Future<void> _dropDrafts() => _drafts = _drafts.then((_) async {
+        for (final k in await _draftKeys()) {
+          await store.write(k, null);
+        }
+        await store.write('draft_keys', null);
+      });
+
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
   Future<void> disconnect({String? why}) async {
     final t = _sessionToken, client = api;
     unsent = null; // a kept step belongs to this device registration
+    await _dropDrafts();
     await _dropSession();
     // end the session on the server too, but do not wait for it: without network the device would hang for the
     // whole timeout (the session then expires on the server by itself)

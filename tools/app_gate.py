@@ -4,7 +4,9 @@
     python -m tools.app_gate --no-apk       # check only (during development)
     python -m tools.app_gate --verify X.apk # may this APK go to the device? (stamp, hash, main)
 
-Order: Flutter exactly at the version from app/.flutter-version → pub get --enforce-lockfile → no skipped test →
+Order: Flutter exactly at the version from app/.flutter-version → pub get --enforce-lockfile → no skipped test (a
+systematic flow skips only the combinations declared in app/test/flow_skips.txt; any other action not offered fails
+its test on both screens, tools/flow_skips.py writes the list) →
 every action of the field-test records has a step in a model session (tools/session_coverage.py; where the private
 records are, STOWMESH_FIELD_RECORDS) → flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
 sessions) → the sample sessions again on the Zebra screen → operator error
@@ -25,7 +27,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools import session_coverage
+from tools import apk_identity, session_coverage
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
@@ -113,6 +115,11 @@ def verify(apk):
     if subprocess.run(["git", "merge-base", "--is-ancestor", stamp.get("commit", "-"), "origin/main"],
                       cwd=ROOT, capture_output=True).returncode != 0:
         problems.append(f"commit {stamp.get('commit')} is not on origin/main")
+    # review v17 B1: the certificate of the very file, against the approved signer kept apart from the updates
+    ident = apk_identity.identity(apk)
+    problems += apk_identity.problems(ident, apk_identity.approved_signer(), stamp.get("version"))
+    if ident.get("signer_sha256") != stamp.get("signer_sha256"):
+        problems.append("the signer of the APK is not the one in the gate stamp")
     return "; ".join(problems) or None
 
 
@@ -138,6 +145,9 @@ def main(argv=None):
         sys.exit(2)
     if skips := skipped_tests():
         closed("skipped tests: " + ", ".join(skips))
+    if not (APP / "test" / "flow_skips.txt").is_file():
+        closed("app/test/flow_skips.txt is missing — the flows cannot tell a declared skip from a lost action "
+               "(python -m tools.flow_skips)")
     records = Path(os.environ.get("STOWMESH_FIELD_RECORDS", ROOT.parent / "Stowmesh-private/build/pilot/sessions"))
     if records.is_dir():  # the field-test records are private: checked where they are
         print(f"\n== every action of the field-test records has a model step ({records})", flush=True)
@@ -166,8 +176,13 @@ def main(argv=None):
     if after := git("status", "--porcelain", "--", "app"):
         closed("testy zmenili strom app/ (pubspec.lock?) — APK by nezodpovedalo commitu:\n" + after)
     done.append(step("APK", [FLUTTER, "build", "apk", "--release", f"--dart-define=STOWMESH_COMMIT={commit}"]))
+    version = apk_identity.pubspec_version(APP)
+    ident = apk_identity.identity(APK)
+    if why := apk_identity.problems(ident, apk_identity.approved_signer(), version):
+        closed("APK identity: " + "; ".join(why))
     data = APK.read_bytes()
-    stamp = {"commit": commit, "apk": str(APK.relative_to(ROOT)), "size": len(data),
+    stamp = {"commit": commit, "apk": str(APK.relative_to(ROOT)), "size": len(data), "version": version,
+             "signer_sha256": ident["signer_sha256"], "package": ident["package"],
              "sha256": hashlib.sha256(data).hexdigest(), "flutter": have,
              "pubspec_lock_sha256": sha256(APP / "pubspec.lock"), "monkey_seeds": a.seeds,
              "monkey_seed_base": base, "monkey_screens": list(SCREENS),
@@ -175,7 +190,8 @@ def main(argv=None):
              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     STAMP.parent.mkdir(exist_ok=True)
     STAMP.write_text(json.dumps(stamp, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nGATE OPEN: APK {commit}, {len(data)} B, SHA-256 {stamp['sha256']}\n→ {STAMP}")
+    print(f"\nGATE OPEN: APK {commit} {version}, {len(data)} B, SHA-256 {stamp['sha256']}, "
+          f"signer {ident['signer_sha256']}\n→ {STAMP}")
 
 
 if __name__ == "__main__":

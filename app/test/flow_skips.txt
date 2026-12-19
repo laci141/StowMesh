@@ -1,0 +1,455 @@
+# Not offered in a systematic flow (python -m tools.flow_skips; review v17 S6): flow | state | action [| zebra]
+cart run | cart | Take
+cart run | cart | Take | zebra
+cart run | item | Take
+cart run | item | Take | zebra
+cart run | parcel | Take
+cart run | parcel | Take | zebra
+cart run | sort item | Take
+cart run | sort item | Take | zebra
+cart run | stop | Take
+cart run | stop | Take | zebra
+counting | item | Cancel
+counting | item | Cancel | zebra
+counting | item | answer no
+counting | item | answer no | zebra
+counting | item | answer yes
+counting | item | answer yes | zebra
+counting | item | scan while asked
+counting | item | scan while asked | zebra
+counting | list | Cancel
+counting | list | Cancel | zebra
+counting | list | Place counted
+counting | list | Place counted | zebra
+counting | list | answer no
+counting | list | answer no | zebra
+counting | list | answer yes
+counting | list | answer yes | zebra
+counting | list | scan while asked
+counting | list | scan while asked | zebra
+counting | place | Cancel
+counting | place | Cancel | zebra
+counting | place | Place counted
+counting | place | Place counted | zebra
+counting | place | answer no
+counting | place | answer no | zebra
+counting | place | answer yes
+counting | place | answer yes | zebra
+counting | place | scan while asked
+counting | place | scan while asked | zebra
+counting | qty | Place counted
+counting | qty | Place counted | zebra
+counting | qty | answer no
+counting | qty | answer no | zebra
+counting | qty | answer yes
+counting | qty | answer yes | zebra
+counting | qty | scan while asked
+counting | qty | scan while asked | zebra
+counting | question | Cancel
+counting | question | Cancel | zebra
+issue | item | Issue without a reason
+issue | item | Issue without a reason | zebra
+issue | item | Remove the line
+issue | item | Remove the line | zebra
+issue | item | answer no
+issue | item | answer no | zebra
+issue | item | scan while asked
+issue | item | scan while asked | zebra
+issue | lines | Remove the line | zebra
+issue | lines | answer no
+issue | lines | answer no | zebra
+issue | lines | scan while asked
+issue | lines | scan while asked | zebra
+issue | place | Issue without a reason
+issue | place | Issue without a reason | zebra
+issue | place | Other place
+issue | place | Other place | zebra
+issue | place | Remove the line
+issue | place | Remove the line | zebra
+issue | place | answer no
+issue | place | answer no | zebra
+issue | place | scan while asked
+issue | place | scan while asked | zebra
+issue | qty | Issue without a reason
+issue | qty | Issue without a reason | zebra
+issue | qty | Remove the line
+issue | qty | Remove the line | zebra
+issue | qty | answer no
+issue | qty | answer no | zebra
+issue | qty | scan while asked
+issue | qty | scan while asked | zebra
+issue | question | Issue without a reason
+issue | question | Issue without a reason | zebra
+issue | question | Remove the line | zebra
+lend | borrower | Done
+lend | borrower | Done | zebra
+lend | borrower | Lend
+lend | borrower | Lend | zebra
+lend | borrower | Other place
+lend | borrower | Other place | zebra
+lend | borrower | type 0, Enter
+lend | borrower | type 0, Enter | zebra
+lend | item | Lend
+lend | item | Lend | zebra
+lend | item | type 0, Enter
+lend | item | type 0, Enter | zebra
+lend | name | Done
+lend | name | Done | zebra
+lend | name | Lend
+lend | name | Lend | zebra
+lend | name | Other place
+lend | name | Other place | zebra
+lend | name | type 0, Enter
+lend | name | type 0, Enter | zebra
+lend | place | Lend
+lend | place | Lend | zebra
+lend | place | Other place
+lend | place | Other place | zebra
+lend | place | type 0, Enter
+lend | place | type 0, Enter | zebra
+lend | qty | Done
+lend | qty | Done | zebra
+merge | order | Other order
+merge | order | Other order | zebra
+merge | parcel | tap the waiting order
+merge | parcel | tap the waiting order | zebra
+merge | place | Other order
+merge | place | Other order | zebra
+merge | place | tap the waiting order
+merge | place | tap the waiting order | zebra
+new goods | barcode | answer no
+new goods | barcode | answer no | zebra
+new goods | barcode | answer yes
+new goods | barcode | answer yes | zebra
+new goods | barcode | scan while asked
+new goods | barcode | scan while asked | zebra
+new goods | empty | Clear the barcode
+new goods | empty | Clear the barcode | zebra
+new goods | empty | Remove the photo
+new goods | empty | Remove the photo | zebra
+new goods | empty | answer no
+new goods | empty | answer no | zebra
+new goods | empty | answer yes
+new goods | empty | answer yes | zebra
+new goods | empty | scan while asked
+new goods | empty | scan while asked | zebra
+new goods | filled | answer no
+new goods | filled | answer no | zebra
+new goods | filled | answer yes
+new goods | filled | answer yes | zebra
+new goods | filled | scan while asked
+new goods | filled | scan while asked | zebra
+new goods | photo | Clear the barcode
+new goods | photo | Clear the barcode | zebra
+new goods | photo | answer no
+new goods | photo | answer no | zebra
+new goods | photo | answer yes
+new goods | photo | answer yes | zebra
+new goods | photo | scan while asked
+new goods | photo | scan while asked | zebra
+new goods | question | Clear the barcode
+new goods | question | Clear the barcode | zebra
+new goods | question | Remove the photo
+new goods | question | Remove the photo | zebra
+new goods | question | Save
+new goods | question | Save | zebra
+new goods | question | Take a photo
+new goods | question | Take a photo | zebra
+parcel check | items | Minus
+parcel check | items | Minus | zebra
+parcel check | items | Next parcel
+parcel check | items | Next parcel | zebra
+parcel check | items | answer no
+parcel check | items | answer no | zebra
+parcel check | items | scan while asked
+parcel check | items | scan while asked | zebra
+parcel check | label | Another parcel
+parcel check | label | Another parcel | zebra
+parcel check | label | Finish
+parcel check | label | Finish | zebra
+parcel check | label | Minus
+parcel check | label | Minus | zebra
+parcel check | label | Next parcel
+parcel check | label | Next parcel | zebra
+parcel check | label | Remove the goods
+parcel check | label | Remove the goods | zebra
+parcel check | label | answer no
+parcel check | label | answer no | zebra
+parcel check | label | scan an unknown code
+parcel check | label | scan an unknown code | zebra
+parcel check | label | scan while asked
+parcel check | label | scan while asked | zebra
+parcel check | parcel | Minus
+parcel check | parcel | Minus | zebra
+parcel check | parcel | Next parcel
+parcel check | parcel | Next parcel | zebra
+parcel check | parcel | Remove the goods
+parcel check | parcel | Remove the goods | zebra
+parcel check | parcel | answer no
+parcel check | parcel | answer no | zebra
+parcel check | parcel | scan while asked
+parcel check | parcel | scan while asked | zebra
+parcel check | question | Minus
+parcel check | question | Minus | zebra
+parcel check | question | Next parcel
+parcel check | question | Next parcel | zebra
+parcel check | question | Remove the goods
+parcel check | question | Remove the goods | zebra
+parcel check | result | Another parcel
+parcel check | result | Another parcel | zebra
+parcel check | result | Finish
+parcel check | result | Finish | zebra
+parcel check | result | Minus
+parcel check | result | Minus | zebra
+parcel check | result | Remove the goods
+parcel check | result | Remove the goods | zebra
+parcel check | result | answer no
+parcel check | result | answer no | zebra
+parcel check | result | scan an unknown code
+parcel check | result | scan an unknown code | zebra
+parcel check | result | scan while asked
+parcel check | result | scan while asked | zebra
+picking | done | Close now → no
+picking | done | Close now → no | zebra
+picking | done | Close now → yes
+picking | done | Close now → yes | zebra
+picking | done | Finish later
+picking | done | Finish later | zebra
+picking | done | Later
+picking | done | Later | zebra
+picking | done | Not found → keep looking
+picking | done | Not found → keep looking | zebra
+picking | done | Not found → yes
+picking | done | Not found → yes | zebra
+picking | done | scan while asked
+picking | done | scan while asked | zebra
+picking | done | tap beside the question
+picking | done | tap beside the question | zebra
+picking | item | scan while asked
+picking | item | scan while asked | zebra
+picking | item | tap beside the question
+picking | item | tap beside the question | zebra
+picking | last item | scan while asked
+picking | last item | scan while asked | zebra
+picking | last item | tap beside the question
+picking | last item | tap beside the question | zebra
+picking | parcel | Close now → no
+picking | parcel | Close now → no | zebra
+picking | parcel | Close now → yes
+picking | parcel | Close now → yes | zebra
+picking | parcel | Finish later
+picking | parcel | Finish later | zebra
+picking | parcel | Later
+picking | parcel | Later | zebra
+picking | parcel | Not found → keep looking
+picking | parcel | Not found → keep looking | zebra
+picking | parcel | Not found → yes
+picking | parcel | Not found → yes | zebra
+picking | parcel | scan while asked
+picking | parcel | scan while asked | zebra
+picking | parcel | tap beside the question
+picking | parcel | tap beside the question | zebra
+picking | place | scan while asked
+picking | place | scan while asked | zebra
+picking | place | tap beside the question
+picking | place | tap beside the question | zebra
+picking | qty | scan while asked
+picking | qty | scan while asked | zebra
+picking | qty | tap beside the question
+picking | qty | tap beside the question | zebra
+putaway | place | Cancel
+putaway | place | Cancel | zebra
+putaway | place | Confirm
+putaway | place | Confirm | zebra
+putaway | place | Whole tag
+putaway | place | Whole tag | zebra
+putaway | place | scan a new tag before the place
+putaway | place | scan a new tag before the place | zebra
+putaway | place | scan a tag of another item
+putaway | place | scan a tag of another item | zebra
+putaway | place | scan goods not on the ramp
+putaway | place | scan goods not on the ramp | zebra
+putaway | place | scan the same place as the source
+putaway | place | scan the same place as the source | zebra
+putaway | place | type a smaller quantity, Enter
+putaway | place | type a smaller quantity, Enter | zebra
+putaway | qty | Close the place
+putaway | qty | Close the place | zebra
+putaway | qty | Whole tag
+putaway | qty | Whole tag | zebra
+putaway | qty | scan a new tag before the place
+putaway | qty | scan a new tag before the place | zebra
+putaway | qty | scan goods not on the ramp
+putaway | qty | scan goods not on the ramp | zebra
+putaway | source | Cancel
+putaway | source | Cancel | zebra
+putaway | source | Close the place
+putaway | source | Close the place | zebra
+putaway | source | Confirm
+putaway | source | Confirm | zebra
+putaway | source | Whole tag
+putaway | source | Whole tag | zebra
+putaway | source | scan a new tag before the place
+putaway | source | scan a new tag before the place | zebra
+putaway | source | scan a tag of another item
+putaway | source | scan a tag of another item | zebra
+putaway | source | scan the same place as the source
+putaway | source | scan the same place as the source | zebra
+putaway | source | type a smaller quantity, Enter
+putaway | source | type a smaller quantity, Enter | zebra
+putaway | tag | Close the place
+putaway | tag | Close the place | zebra
+putaway | tag | scan a new tag before the place
+putaway | tag | scan a new tag before the place | zebra
+putaway | tag | scan goods not on the ramp
+putaway | tag | scan goods not on the ramp | zebra
+putaway | target | Close the place
+putaway | target | Close the place | zebra
+putaway | target | Confirm
+putaway | target | Confirm | zebra
+putaway | target | Whole tag
+putaway | target | Whole tag | zebra
+putaway | target | scan goods not on the ramp
+putaway | target | scan goods not on the ramp | zebra
+putaway | target | type a smaller quantity, Enter
+putaway | target | type a smaller quantity, Enter | zebra
+receive without a document | item | Add
+receive without a document | item | Add | zebra
+receive without a document | item | Receive
+receive without a document | item | Receive | zebra
+receive without a document | item | Remove the line
+receive without a document | item | Remove the line | zebra
+receive without a document | item | answer no
+receive without a document | item | answer no | zebra
+receive without a document | item | answer yes
+receive without a document | item | answer yes | zebra
+receive without a document | item | scan while asked
+receive without a document | item | scan while asked | zebra
+receive without a document | lines | Add
+receive without a document | lines | Add | zebra
+receive without a document | lines | answer no
+receive without a document | lines | answer no | zebra
+receive without a document | lines | answer yes
+receive without a document | lines | answer yes | zebra
+receive without a document | lines | scan while asked
+receive without a document | lines | scan while asked | zebra
+receive without a document | place | Add
+receive without a document | place | Add | zebra
+receive without a document | place | Other place
+receive without a document | place | Other place | zebra
+receive without a document | place | Receive
+receive without a document | place | Receive | zebra
+receive without a document | place | Remove the line
+receive without a document | place | Remove the line | zebra
+receive without a document | place | answer no
+receive without a document | place | answer no | zebra
+receive without a document | place | answer yes
+receive without a document | place | answer yes | zebra
+receive without a document | place | scan while asked
+receive without a document | place | scan while asked | zebra
+receive without a document | qty | Receive
+receive without a document | qty | Receive | zebra
+receive without a document | qty | Remove the line
+receive without a document | qty | Remove the line | zebra
+receive without a document | qty | answer no
+receive without a document | qty | answer no | zebra
+receive without a document | qty | answer yes
+receive without a document | qty | answer yes | zebra
+receive without a document | qty | scan while asked
+receive without a document | qty | scan while asked | zebra
+receive without a document | question | Add
+receive without a document | question | Add | zebra
+receive without a document | question | Other place
+receive without a document | question | Other place | zebra
+receive without a document | question | Receive
+receive without a document | question | Receive | zebra
+receive without a document | question | Remove the line
+receive without a document | question | Remove the line | zebra
+receive without a document | question | scan a tag
+receive without a document | question | scan a tag | zebra
+receive without a document | question | scan a web link
+receive without a document | question | scan a web link | zebra
+receive without a document | question | scan an unknown code
+receive without a document | question | scan an unknown code | zebra
+receive without a document | question | scan another item
+receive without a document | question | scan another item | zebra
+receive without a document | question | scan another place
+receive without a document | question | scan another place | zebra
+receiving | close question | Cancel
+receiving | close question | Cancel | zebra
+receiving | close question | best before, then ESC
+receiving | close question | best before, then ESC | zebra
+receiving | item | Cancel
+receiving | item | Cancel | zebra
+receiving | item | Take back the last scan
+receiving | item | Take back the last scan | zebra
+receiving | item | answer no
+receiving | item | answer no | zebra
+receiving | item | answer yes
+receiving | item | answer yes | zebra
+receiving | item | best before, then ESC
+receiving | item | best before, then ESC | zebra
+receiving | item | scan while asked
+receiving | item | scan while asked | zebra
+receiving | place | Cancel
+receiving | place | Cancel | zebra
+receiving | place | Take back the last scan
+receiving | place | Take back the last scan | zebra
+receiving | place | answer no
+receiving | place | answer no | zebra
+receiving | place | answer yes
+receiving | place | answer yes | zebra
+receiving | place | best before, then ESC
+receiving | place | best before, then ESC | zebra
+receiving | place | scan while asked
+receiving | place | scan while asked | zebra
+receiving | qty | Close the receipt
+receiving | qty | Close the receipt | zebra
+receiving | qty | Take back the last scan
+receiving | qty | Take back the last scan | zebra
+receiving | qty | answer no
+receiving | qty | answer no | zebra
+receiving | qty | answer yes
+receiving | qty | answer yes | zebra
+receiving | qty | scan while asked
+receiving | qty | scan while asked | zebra
+receiving | undo question | Cancel
+receiving | undo question | Cancel | zebra
+receiving | undo question | best before, then ESC
+receiving | undo question | best before, then ESC | zebra
+return | item | Confirm
+return | item | Confirm | zebra
+return | item | choose damaged
+return | item | choose damaged | zebra
+return | item | type 0, Enter
+return | item | type 0, Enter | zebra
+return | place | Confirm
+return | place | Confirm | zebra
+return | place | choose damaged
+return | place | choose damaged | zebra
+return | place | type 0, Enter
+return | place | type 0, Enter | zebra
+shelf check | codes | Clear
+shelf check | codes | Clear | zebra
+shelf check | place | Clear
+shelf check | place | Clear | zebra
+shelf check | place | Other place
+shelf check | place | Other place | zebra
+shelf check | place | scan a tag
+shelf check | place | scan a tag | zebra
+shelf check | place | scan another place
+shelf check | place | scan another place | zebra
+shelf check | place | scan goods recorded elsewhere
+shelf check | place | scan goods recorded elsewhere | zebra
+tag store | place | Do not put back
+tag store | place | Do not put back | zebra
+tag store | place | Put back
+tag store | place | Put back | zebra
+tag store | place | type a smaller quantity, Enter
+tag store | place | type a smaller quantity, Enter | zebra
+tag store | tags | Do not put back
+tag store | tags | Do not put back | zebra
+tag store | tags | Put back
+tag store | tags | Put back | zebra
+tag store | tags | type a smaller quantity, Enter
+tag store | tags | type a smaller quantity, Enter | zebra

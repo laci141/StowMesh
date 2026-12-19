@@ -302,7 +302,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   Future<void> _receive() => _send(WorkStep('receive_return', {
         'order_id': widget.orderId,
         'item_id': _item!['item_id'],
-        'qty': formatQty(parseQty(_qty.text)!.toString()),
+        'qty': qtyText(parseQty(_qty.text)!),
         'location_id': _places[_condition]!.id,
         'reason': _reason,
         'condition': _condition,

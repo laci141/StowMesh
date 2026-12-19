@@ -244,7 +244,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (q == null) return fail(t('pick.bad_qty'));
     await _send(WorkStep('putaway', {
       'stock_id': row.stockId,
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       'to_location_id': _targetId,
       'tag_code': ?_newTag,
       'entry_method': _manual ? 'manual' : 'scan',

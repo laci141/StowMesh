@@ -589,7 +589,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (row.critical) {
       // V-P2: 8 packs instead of 8 pieces is the costly mistake; another question than the usual ones,
       // and Enter does not answer it (careful) — the count was just typed with that very key
-      final qty = formatQty(q.toString());
+      final qty = qtyText(q);
       final pieces = await askYesNo(
         t('pick.critical_q', {'qty': qty, 'uom': row.uom}),
         icon: Icons.inventory_2,
@@ -602,7 +602,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
     final step = WorkStep('pick', {
       'task_id': row.taskId,
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       'parcel_id': _parcelId,
       if (_tagCode != null) 'tag_code': _tagCode else 'location_id': _locationId,
       'entry_method': _manual ? 'manual' : 'scan',
@@ -661,11 +661,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final whole = (q / pack + 1e-9).floor();
     final rest = q - whole * pack;
     final args = {
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       'uom': row.uom,
-      'pack': formatQty(pack.toString()),
+      'pack': qtyText(pack),
       'packs': '$whole',
-      'rest': formatQty(rest.toStringAsFixed(3)),
+      'rest': qtyText(rest),
     };
     if (whole == 0) return t('pick.pack_less', args);
     return t(rest.abs() < 0.0005 ? 'pick.pack_eq' : 'pick.pack_eq_rest', args);
@@ -875,7 +875,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         uom: row.uom,
         placeCode: row.placeCode,
         locationCode: row.locationCode,
-        qty: formatQty(left.toStringAsFixed(3)),
+        qty: qtyText(left),
         later: row.later,
         itemId: row.itemId,
         locationId: row.locationId,

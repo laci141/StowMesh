@@ -304,7 +304,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
     await _send(WorkStep('receive', {
       'inbound_line_id': l.id,
-      'qty': formatQty(q.toString()),
+      'qty': qtyText(q),
       'location_id': _damaged ? _quarId : _rampId,
       if (_damaged) 'condition': 'damaged',
       'tag_code': ?_tag,
@@ -365,9 +365,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         _last = (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
           'qty': qty, 'uom': l.uom, 'sku': l.sku,
-          'total': formatQty(total.toString()), 'expected': formatQty(l.expected.toString()),
+          'total': qtyText(total), 'expected': qtyText(l.expected),
         });
-        if (total > l.expected) text = '$text ${t('recv.over', {'n': formatQty((total - l.expected).toString())})}';
+        if (total > l.expected) text = '$text ${t('recv.over', {'n': qtyText((total - l.expected))})}';
         if (step.args['condition'] == 'damaged') text = '$text ${t('recv.damaged_to', {'place': _quarCode})}';
         await _reloadThen(text, l.id, total);
       case 'correct_receipt':
@@ -521,13 +521,13 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
             !l.usable ? Icons.block : (current ? Icons.arrow_circle_right : (done ? Icons.check_circle : Icons.radio_button_unchecked)),
             size: 28,
             color: !l.usable ? c.error : (done ? c.done : muted)),
-        trailing: CountOf(value: formatQty(l.received.toString()), of: '${formatQty(l.expected.toString())} ${l.uom}'),
+        trailing: CountOf(value: qtyText(l.received), of: '${qtyText(l.expected)} ${l.uom}'),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(l.sku, style: monoStyle(context, 18, context.stowColors.articleText)),
           Text(l.itemName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15)),
           if (!l.usable) Text(l.errorText ?? l.status, style: TextStyle(fontSize: 14, color: c.error)),
           if (l.usable && over > 0)
-            Text(t('recv.over_short', {'n': formatQty(over.toString())}),
+            Text(t('recv.over_short', {'n': qtyText(over)}),
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.warn)),
         ]),
       ),
@@ -549,7 +549,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       ]),
       const SizedBox(height: 6),
       Text(t('recv.so_far', {
-        'received': formatQty(l.received.toString()), 'expected': formatQty(l.expected.toString()), 'uom': l.uom,
+        'received': qtyText(l.received), 'expected': qtyText(l.expected), 'uom': l.uom,
       }), style: const TextStyle(fontSize: 16)),
       if (_tag != null) checkLine(true, t('put.new_tag', {'tag': _tag})),
       const SizedBox(height: 12),

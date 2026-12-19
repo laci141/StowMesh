@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
+import 'flow_skips.dart';
 import 'zebra_screen.dart';
 
 /// What the careless-operator simulators of counting and receiving share (count_monkey_test, receive_monkey_test;
@@ -443,9 +444,10 @@ void flowMatrix<T extends Operator>({
         final before = op.server.commands.length;
         op.log.add('--- $action');
         if (!await act(op)) {
-          markTestSkipped('"$action" is not offered in "$state"');
+          flowNotOffered(flow, state, action, zebra);
           return;
         }
+        flowOffered(flow, state, action, zebra);
         expect(tester.takeException() ?? op.exception, isNull, reason: op.report);
         checkMove?.call(op, before);
         expect(op.violation, isNull, reason: op.report);

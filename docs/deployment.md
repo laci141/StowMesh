@@ -115,7 +115,8 @@ Environment:
 | `STOWMESH_IDLE_MINUTES` | a session ends after this many minutes without a request (30); `0` = only `STOWMESH_SESSION_HOURS` |
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
 | `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off, otherwise at least `1` |
-| `STOWMESH_UI_EVENTS` | `1` records how the scanner app is used (screens, scans, taps, errors, server times) in `ui_event`; `0` (default) records nothing. Tell the people using the devices before turning it on |
+| `STOWMESH_UI_EVENTS` | `1` records how the scanner app is used (screens, scans, taps, errors, server times) in `ui_event`; `0` (default) records nothing. Tell the people using the devices before turning it on. The app keeps events on the device only after the server said yes; until then they stay in memory and are dropped on a "no" |
+| `STOWMESH_UI_EVENTS_DAYS` | Days the stored `ui_event` rows are kept (default 30). Older rows are deleted at the start of the API, at most hourly with a batch and by `python -m stowmesh.api purge-ui-events` (run it from cron when the record is switched off, devices then send nothing). Exports of the record are not covered: whoever exports keeps the same period |
 
 ```
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)

@@ -6,6 +6,7 @@ Connection to the database from environment variables:
     STOWMESH_TICK_SECONDS (60; the scheduler in the API process, 0 = off),
     STOWMESH_IDLE_MINUTES (30; a session without a request expires after longer, 0 = only STOWMESH_SESSION_HOURS),
     STOWMESH_UI_EVENTS (0; 1 = records the controls of the app, ui_event — people must know about it),
+    STOWMESH_UI_EVENTS_DAYS (30; the record older than this is deleted — at start, hourly, purge-ui-events),
     STOWMESH_WEB_PREFIX (the web behind a proxy under a sub-path, e.g. /stowmesh; empty = the web at /web/)
 
     python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # behind a reverse proxy with TLS
@@ -21,6 +22,7 @@ Connection to the database from environment variables:
     python -m stowmesh.api badge jano --clear                 # cancels the card
     python -m stowmesh.api revoke RF-07                       # a lost device: invalidates the tokens
     python -m stowmesh.api upgrade-roles                      # an older database: new roles (e.g. locations)
+    python -m stowmesh.api purge-ui-events                    # from cron: deletes the old record of the app's controls
 """
 import argparse
 import getpass
@@ -91,6 +93,8 @@ def main():
     sub.add_parser("upgrade-short-release", help="an existing database: releasing an order shortened (Z87)")
     sub.add_parser("upgrade-labels", help="an existing database: printing labels from the server (Z88)")
     sub.add_parser("upgrade-erp-versions", help="an existing database: versions of ERP messages (review v17)")
+    pu = sub.add_parser("purge-ui-events", help="deletes the record of the app's controls older than the kept days")
+    pu.add_argument("--days", type=int, default=None, help="otherwise STOWMESH_UI_EVENTS_DAYS, otherwise 30")
     e = sub.add_parser("email", help="the user's e-mail for single sign-on to the web (docs/web-sso.md)")
     e.add_argument("login")
     e.add_argument("address", nargs="?", help="without an address the e-mail is cancelled")
@@ -181,6 +185,10 @@ def main():
             from ..ddl import upgrade_erp_versions
             done = upgrade_erp_versions(db)
             print(f"added: {', '.join(done)}" if done else "versions of ERP messages are in the schema")
+        elif a.cmd == "purge-ui-events":
+            from .app import ui_events_days
+            from .ui_events import purge
+            print(f"deleted events: {purge(db, ui_events_days(a.days))}")
         elif a.cmd == "email":
             try:
                 print(auth.set_email(db, a.login, a.address) or "e-mail cancelled")

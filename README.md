@@ -51,7 +51,8 @@ The scanner app: [`app/README.md`](app/README.md).
   a connection pool and retry of deadlocks. `STOWMESH_SQL_LOG=1` logs every statement.
 - **Three hand-written schemas**, `design/schema.pg.sql`, `design/schema.mssql.sql` and `design/schema.mariadb.sql`.
   `tests/test_schema_parity.py` checks that they match. Supported: PostgreSQL 15+, SQL Server 2017+, MariaDB 10.11+
-  (MySQL is not supported). MariaDB has no database roles, so the application enforces permissions there; triggers
+  (MySQL is not supported). CI runs the full suite on SQL Server 2022 and its SQL Server part on a real 2017 server
+  (`.github/workflows/mssql2017.yml`, version and collation in the log). MariaDB has no database roles, so the application enforces permissions there; triggers
   keep the movement history immutable on all three.
 - **Rules live in the domain layer** (Python). The database enforces keys, uniqueness, checks, immutability of
   movements and permissions; an invariant checker verifies the rest. SQL Server must run with

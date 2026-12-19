@@ -1,0 +1,55 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app_scope.dart';
+import '../strings.dart';
+import 'work_steps.dart';
+
+/// At most this many lines in one step of a receipt or issue: the request model of the API (stowmesh/api/commands.py,
+/// review v17 S4).
+const maxStepLines = 100;
+
+/// "12 lines"; near the limit "95 lines of 100" — the person sees the end coming.
+String linesOfMax(T t, int n) => n >= maxStepLines - 10
+    ? t('lines.of_max', {'lines': t.n('iss.lines', n), 'max': '$maxStepLines'})
+    : t.n('iss.lines', n);
+
+/// Lines collected on a screen before one step sends them all (receipt without a document, issue): kept on the device
+/// at every change and offered back when the same person opens the screen again — after a forced logout, the idle
+/// limit or a restart of the app (review v17 S3).
+mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
+  /// Which screen ('receive_free', 'issue').
+  String get draftName;
+
+  /// What to keep now; null when there is nothing (no lines).
+  Map<String, Object?>? draftNow();
+
+  void restoreDraft(Map<String, dynamic> draft);
+
+  bool _offered = false;
+
+  /// After every change of the lines or the fields.
+  void keepDraft() => unawaited(App.of(context).session.saveDraft(draftName, draftNow()));
+
+  /// Sent, or dropped by the person.
+  void dropDraft() => unawaited(App.of(context).session.saveDraft(draftName, null));
+
+  /// Once, when the screen opens: the kept lines of this person, restored or dropped by their answer.
+  Future<void> offerDraft() async {
+    if (_offered) return;
+    _offered = true;
+    final d = await App.of(context).session.readDraft(draftName);
+    final n = d?['lines'] is List ? (d!['lines'] as List).length : 0;
+    if (d == null || !mounted) return;
+    if (n == 0) return dropDraft();
+    final back = await askYesNo(t('draft.restore_q', {'n': t.n('iss.lines', n)}),
+        icon: Icons.restore, detail: t('draft.restore_detail'), yes: t('draft.restore'), no: t('draft.drop'));
+    if (!mounted) return;
+    if (back == true) {
+      setState(() => restoreDraft(d));
+    } else {
+      dropDraft();
+    }
+  }
+}

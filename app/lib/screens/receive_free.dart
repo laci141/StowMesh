@@ -4,6 +4,7 @@ import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
+import '../widgets/line_draft.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
@@ -25,7 +26,7 @@ class ReceiveFreeScreen extends StatefulWidget {
   State<ReceiveFreeScreen> createState() => _ReceiveFreeScreenState();
 }
 
-class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener, WorkSteps {
+class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener, WorkSteps, LineDraft {
   FreeStage _stage = FreeStage.place;
   ({int id, String code, int warehouseId})? _place;
   Map<String, dynamic>? _item;
@@ -35,6 +36,60 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   final _qty = TextEditingController();
   final _supplier = TextEditingController();
   final _note = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _supplier.addListener(_fieldsChanged);
+    _note.addListener(_fieldsChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => offerDraft());
+  }
+
+  String _kept = '';
+
+  void _fieldsChanged() {
+    final now = '${_supplier.text}\u0000${_note.text}';
+    if (now == _kept) return;
+    _kept = now;
+    if (_lines.isNotEmpty) keepDraft();
+  }
+
+  @override
+  String get draftName => 'receive_free';
+
+  @override
+  Map<String, Object?>? draftNow() => _lines.isEmpty
+      ? null
+      : {
+          'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
+          'lines': [
+            for (final l in _lines)
+              {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
+                'qty': l.qty, 'per_piece': l.perPiece, 'tag': l.tag},
+          ],
+          'supplier': _supplier.text,
+          'note': _note.text,
+        };
+
+  @override
+  void restoreDraft(Map<String, dynamic> d) {
+    final p = d['place'];
+    _place = p is Map ? (id: p['id'] as int, code: '${p['code']}', warehouseId: p['warehouse_id'] as int? ?? 1) : null;
+    _lines
+      ..clear()
+      ..addAll([
+        for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
+          (
+            locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
+            uom: '${l['uom'] ?? ''}', qty: '${l['qty']}', perPiece: l['per_piece'] == true, tag: l['tag'] as String?,
+          ),
+      ]);
+    _supplier.text = '${d['supplier'] ?? ''}';
+    _note.text = '${d['note'] ?? ''}';
+    _item = null;
+    _tag = null;
+    _stage = _place == null ? FreeStage.place : FreeStage.item;
+  }
 
   @override
   void dispose() {
@@ -114,26 +169,36 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     ok();
   }
 
-  void _add() {
+  Future<void> _add() async {
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     if (_perPiece && q != q.roundToDouble()) return fail(t('rcf.whole'));
+    // one step takes at most 100 lines: the next one waits, the person may send these first (review v17 S4)
+    if (_lines.length >= maxStepLines) {
+      final send = await askYesNo(t('lines.full_q', {'max': '$maxStepLines'}),
+          detail: t('lines.full_detail'), yes: t('lines.full_send'), no: t('lines.full_wait'));
+      if (send == true && mounted) await _receive(ask: false);
+      return;
+    }
     final item = _item!;
     setState(() {
       _lines.add((
         locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
-        uom: '${item['uom'] ?? ''}', qty: formatQty(q.toString()), perPiece: _perPiece, tag: _tag,
+        uom: '${item['uom'] ?? ''}', qty: qtyText(q), perPiece: _perPiece, tag: _tag,
       ));
       _item = null;
       _tag = null;
       _stage = FreeStage.item; // the next item usually goes to the same place
     });
+    keepDraft();
     ok();
   }
 
-  Future<void> _receive() async {
-    final yes = await askYesNo(t('rcf.send_q', {'n': t.n('iss.lines', _lines.length)}));
-    if (yes != true || !mounted) return;
+  Future<void> _receive({bool ask = true}) async {
+    if (ask) {
+      final yes = await askYesNo(t('rcf.send_q', {'n': t.n('iss.lines', _lines.length)}));
+      if (yes != true || !mounted) return;
+    }
     final supplier = _supplier.text.trim(), note = _note.text.trim();
     await _send(WorkStep('receive_free', {
       'warehouse_id': _place!.warehouseId,
@@ -148,8 +213,13 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
+    dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
     await guard(() async => r = await run(step));
-    if (r == null || !mounted) return;
+    if (!mounted) return;
+    if (r == null) {
+      if (pending == null && _lines.isNotEmpty) keepDraft(); // refused: the lines are still only on the reader
+      return;
+    }
     setState(() {
       _lines.clear();
       _supplier.clear();
@@ -170,6 +240,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
         careful: true, detail: t('rcf.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
     if (drop != true || !mounted) return;
     setState(_lines.clear);
+    dropDraft();
     Navigator.pop(context);
   }
 
@@ -231,7 +302,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
                   key: const Key('rcf.how'), style: TextStyle(fontSize: 15, color: muted)),
             ]),
           const SizedBox(height: 12),
-          if (_lines.isNotEmpty) ListHeader(t.n('iss.lines', _lines.length)),
+          if (_lines.isNotEmpty) ListHeader(linesOfMax(t, _lines.length)),
           for (final (i, l) in _lines.indexed)
             ListCard(
               key: Key('rcf.line.$i'),
@@ -240,7 +311,12 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
                 IconButton(
                   key: Key('rcf.remove.$i'),
                   tooltip: t('iss.remove'),
-                  onPressed: blocked ? null : () => setState(() => _lines.removeAt(i)),
+                  onPressed: blocked
+                      ? null
+                      : () {
+                          setState(() => _lines.removeAt(i));
+                          keepDraft();
+                        },
                   icon: const Icon(Icons.delete_outline),
                 ),
               ]),

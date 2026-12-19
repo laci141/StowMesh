@@ -14,10 +14,14 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 
 | Token | Created by | May do |
 |---|---|---|
-| **Device token** | `python -m stowmesh.api device RF-07 --kind scanner` (printed once) | only log a person in (`POST /v1/auth/login`) |
+| **Device token** | `python -m stowmesh.api device RF-07 --kind scanner` (printed once) | no warehouse command: log a person in (`POST /v1/auth/login`), check the connection before a login (`GET /v1/auth/me` answers the device without a person), ask for and download an app update (`/v1/app/…`), send the record of the app use when it is on |
 | **Session token** | `POST /v1/auth/login {"login": "…", "pin": "…"}` or `{"badge": "…", "pin": "…"}` (scanned personal card instead of the login) with a device token | everything the person's roles allow, on that device; expires after `STOWMESH_SESSION_HOURS` (24) |
 | **Service token** | `python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1` | an account without a PIN (adapter, office integration); with `--erp` it is bound to one ERP system |
 
+- **Phases of the scanner** (review v17 B4): the connection code (QR) carries the server and the device token once;
+  the app keeps the device token. The PIN travels only in `POST /v1/auth/login`; every later request carries the
+  session token, never the PIN. A logout, an expired session or a new PIN ends the session token, the device token
+  stays; `revoke` ends both and the device must be connected again with a new code.
 - Logging in ends any open session on the device. `POST /v1/auth/logout` ends the session; `GET /v1/auth/me` says who
   you are and which commands you may call.
 - `PUT /v1/auth/me/lang {"lang": "de"}` sets the language of the logged-in person (ISO 639 code, 2–3 lowercase

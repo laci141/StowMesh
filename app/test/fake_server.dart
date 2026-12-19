@@ -1384,6 +1384,14 @@ class FakeServer {
   Future<http.Response> _command(String name, http.Request r) async {
     final b = jsonDecode(r.body) as Map<String, dynamic>;
     final step = b['step_id'] as String;
+    // the request model of the real API (stowmesh/api/commands.py): at most 100 lines (review v17 S4)
+    for (final f in const ['receipt_lines', 'issue_lines']) {
+      if (b[f] is List && (b[f] as List).length > 100) {
+        refused++;
+        return _json(422, {'error': 'invalid_request', 'message': 'Invalid request',
+          'fields': [{'field': f, 'message': 'List should have at most 100 items'}]});
+      }
+    }
     commands.add({'command': name, ...b});
     final done = _steps[step];
     if (done != null) {
