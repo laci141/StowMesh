@@ -1,0 +1,11 @@
+{
+  "kind": "item",
+  "name": "Item 50 × 25 mm",
+  "size_mm": [50, 25],
+  "blocks": [
+    {"type": "code", "at": [1.5, 2], "symbology": "qr", "data": "{item.sku}", "width": 21},
+    {"type": "text", "at": [24, 2], "text": "{item.sku}", "height": 4, "bold": true, "width": 24.5},
+    {"type": "text", "at": [24, 7.5], "text": "{item.name}", "height": 2.6, "lines": 3, "width": 24.5},
+    {"type": "text", "at": [24, 19], "text": "{item.barcode}", "height": 2.4, "width": 24.5}
+  ]
+}

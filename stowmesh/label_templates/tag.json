@@ -1,0 +1,12 @@
+{
+  "kind": "tag",
+  "name": "Tag 50 × 25 mm",
+  "size_mm": [50, 25],
+  "blocks": [
+    {"type": "code", "at": [1.5, 2], "symbology": "qr", "data": "{tag.code}", "width": 21},
+    {"type": "text", "at": [24, 2], "text": "{tag.code}", "height": 4, "bold": true, "width": 24.5},
+    {"type": "text", "at": [24, 7.5], "text": "{item.sku}", "height": 3, "width": 24.5, "if": "item.sku"},
+    {"type": "text", "at": [24, 11.5], "text": "{item.name}", "height": 2.4, "lines": 2, "width": 24.5, "if": "item.sku"},
+    {"type": "text", "at": [24, 19.5], "text": "{tag.received|date}", "height": 2.4, "width": 24.5}
+  ]
+}

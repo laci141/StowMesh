@@ -1,0 +1,10 @@
+{
+  "kind": "location",
+  "name": "Location 100 × 50 mm",
+  "size_mm": [100, 50],
+  "blocks": [
+    {"type": "code", "at": [3, 3], "symbology": "qr", "data": "{location.code}", "width": 44},
+    {"type": "text", "at": [50, 12], "text": "{location.code}", "height": 14, "bold": true, "width": 47},
+    {"type": "text", "at": [50, 30], "text": "{location.zone}", "height": 4, "width": 47}
+  ]
+}

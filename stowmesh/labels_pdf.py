@@ -197,6 +197,77 @@ def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0)
     return _document(pages, enc.names, pw * PT, ph * PT)
 
 
+def render_layouts(layouts):
+    """Z88: labels laid out from templates (label_layout.Layout), one label per page of its own size — the preview of what
+    the thermal printer prints, or a print on a label printer driven by PDF."""
+    from .label_layout import Bars, Box, Matrix, Rule, Text
+    layouts = list(layouts)
+    if not layouts:
+        raise ValueError(Msg("No label to print"))
+    if len(layouts) > MAX_LABELS:
+        raise ValueError(Msg("At most {n} labels at once", n=MAX_LABELS))
+    enc, pages = _Enc(), []
+    pw, ph = layouts[0].width, layouts[0].height
+    for lay in layouts:
+        H = lay.height
+        ops = ["0 g 0 G"]
+
+        def X(v):
+            return v * PT
+
+        def Y(v):
+            return (H - v) * PT
+
+        for it in lay.items:
+            if isinstance(it, Box):
+                if it.fill:
+                    ops.append(f"{X(it.x):.3f} {Y(it.y + it.h):.3f} {X(it.w):.3f} {X(it.h):.3f} re f")
+                else:
+                    t = it.thickness
+                    ops.append(f"{X(t):.3f} w {X(it.x + t / 2):.3f} {Y(it.y + it.h - t / 2):.3f} "
+                               f"{X(max(it.w - t, 0)):.3f} {X(max(it.h - t, 0)):.3f} re S")
+            elif isinstance(it, Rule):
+                ops.append(f"{X(it.thickness):.3f} w 0 J {X(it.x):.3f} {Y(it.y):.3f} m {X(it.x2):.3f} {Y(it.y2):.3f} l S")
+            elif isinstance(it, Text):
+                size = it.size * PT
+                tw = sum(enc.width(ch, size, it.bold) for ch in it.text)
+                tx = X(it.x) + {"left": 0, "center": (X(it.width) - tw) / 2, "right": X(it.width) - tw}[it.align]
+                ty = Y(it.y) - size * 0.8
+                color = "1 g " if it.invert else ""
+                ops.append(f"{color}BT /F{2 if it.bold else 1} {size:.2f} Tf {tx:.3f} {ty:.3f} Td "
+                           + enc.pdf_string(it.text).decode("latin-1") + " Tj ET" + (" 0 g" if it.invert else ""))
+            elif isinstance(it, Bars):
+                x, rects = it.x, []
+                for i, wd in enumerate(it.widths):
+                    if i % 2 == 0:
+                        rects.append(f"{X(x):.3f} {Y(it.y + it.height):.3f} {X(wd * it.module):.3f} {X(it.height):.3f} re")
+                    x += wd * it.module
+                ops += rects + ["f"]
+                if it.human:
+                    size = 2.5 * PT
+                    tw = sum(enc.width(ch, size, False) for ch in it.data)
+                    cx = X(it.x) + (X(x - it.x) - tw) / 2
+                    ops.append(f"BT /F1 {size:.2f} Tf {cx:.3f} {Y(it.y + it.height) - size:.3f} Td "
+                               + enc.pdf_string(it.data).decode("latin-1") + " Tj ET")
+            elif isinstance(it, Matrix):
+                m, rects = it.module, []
+                for r, row in enumerate(it.rows):
+                    c = 0
+                    while c < len(row):
+                        if row[c]:
+                            s = c
+                            while c < len(row) and row[c]:
+                                c += 1
+                            rects.append(f"{X(it.x + s * m):.3f} {Y(it.y + (r + 1) * m):.3f} {X((c - s) * m):.3f} "
+                                         f"{X(m):.3f} re")
+                        else:
+                            c += 1
+                if rects:
+                    ops += rects + ["f"]
+        pages.append(("\n".join(ops) + "\n").encode("latin-1"))
+    return _document(pages, enc.names, pw * PT, ph * PT)
+
+
 def _document(contents, glyphs, w, h):
     """Builds a PDF 1.4: catalogue, pages, two Helvetica fonts with the same encoding, page content compressed (Flate)."""
     diff = (b" /Differences [128 " + b" ".join(b"/" + g.encode() for g in glyphs) + b"]") if glyphs else b""

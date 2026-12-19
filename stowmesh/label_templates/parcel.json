@@ -1,0 +1,35 @@
+{
+  "kind": "parcel",
+  "name": "Parcel 100 × 150 mm",
+  "size_mm": [100, 150],
+  "blocks": [
+    {"type": "group", "at": [4, 3], "note": "header: sender and date, big order number on the right", "blocks": [
+      {"type": "text", "at": [0, 0], "text": "{warehouse.name}", "height": 4.5, "bold": true, "width": 60},
+      {"type": "text", "at": [0, 6], "text": "{now|date}", "height": 3, "width": 60}
+    ]},
+    {"type": "text", "at": [66, 1], "text": "{order.short_no}", "height": 20, "width": 30, "align": "right", "bold": true},
+    {"type": "line", "at": [0, 23], "to": [100, 23], "thickness": 0.5},
+    {"type": "group", "at": [4, 25], "note": "address", "blocks": [
+      {"type": "text", "at": [0, 0], "text": "To", "height": 2.6},
+      {"type": "text", "at": [0, 3.5], "text": "{ship_to.name}", "height": 5.5, "bold": true, "lines": 2, "width": 92},
+      {"type": "text", "at": [0, 16.5], "text": "{ship_to.street}\n{ship_to.zip} {ship_to.city}\n{ship_to.country}", "height": 4.5, "lines": 3, "width": 92}
+    ]},
+    {"type": "line", "at": [0, 60], "to": [100, 60], "thickness": 0.3},
+    {"type": "group", "at": [4, 62], "note": "order", "blocks": [
+      {"type": "text", "at": [0, 0], "text": "Order", "height": 2.6},
+      {"type": "text", "at": [0, 3.5], "text": "{order.doc_no}", "height": 5, "bold": true, "width": 55},
+      {"type": "text", "at": [58, 0], "text": "Customer", "height": 2.6},
+      {"type": "text", "at": [58, 3.5], "text": "{order.customer}", "height": 4, "width": 34},
+      {"type": "text", "at": [0, 11], "text": "Weight", "height": 2.6},
+      {"type": "text", "at": [0, 14.5], "text": "{order.weight_kg|num:1} kg", "height": 4, "width": 26, "if": "order.weight_kg"},
+      {"type": "text", "at": [28, 11], "text": "Parcel", "height": 2.6},
+      {"type": "text", "at": [28, 14.5], "text": "{parcel.no} / {parcel.count}", "height": 4, "width": 26, "if": "parcel.count"},
+      {"type": "text", "at": [58, 11], "text": "Carrier", "height": 2.6},
+      {"type": "text", "at": [58, 14.5], "text": "{order.carrier}", "height": 4, "width": 34},
+      {"type": "text", "at": [0, 22], "text": "Note: {order.note}", "height": 3.2, "lines": 3, "width": 92, "if": "order.note"}
+    ]},
+    {"type": "code", "at": [4, 96], "symbology": "gs1-datamatrix", "data": "{parcel.gs1}", "width": 22},
+    {"type": "text", "at": [62, 98], "text": "{order.areas}", "height": 14, "width": 34, "align": "center", "bold": true, "invert": true, "if": "order.areas"},
+    {"type": "code", "at": [4, 124], "symbology": "gs1-128", "data": "{parcel.gs1}", "width": 92, "height": 16, "human": true}
+  ]
+}
