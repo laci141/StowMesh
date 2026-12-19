@@ -91,4 +91,24 @@
     </form>
     {% else %}<p class="text-sm">{{ _("block packing and shipping") if parcel_check_block == '1' else _("only notify the office") }}</p>{% endif %}
 </section>
+
+<section id="short-release" class="card mt-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("An order lacking goods") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("When goods for an order are missing, it can be released shortened: the picker picks what there is and the missing pieces go to the ERP as undelivered. Goods that come later do not go to it.") }}</p>
+    {% set hours = short_release not in ('now', 'wait') %}
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="short_release">
+        {% call ui.field(_("Release the order")) %}<select name="short_mode" class="input">
+            <option value="now"{% if short_release == 'now' %} selected{% endif %}>{{ _("shortened at once") }}</option>
+            <option value="hours"{% if hours %} selected{% endif %}>{{ _("shortened after a wait (hours)") }}</option>
+            <option value="wait"{% if short_release == 'wait' %} selected{% endif %}>{{ _("wait for the goods") }}</option>
+        </select>{% endcall %}
+        {% call ui.field(_("Hours")) %}<input name="short_hours" value="{{ short_release if hours else '' }}" inputmode="numeric" class="input w-28">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
+    </form>
+    {% else %}<p class="text-sm">{{ _("shortened at once") if short_release == 'now' else _("wait for the goods") if short_release == 'wait' else short_release ~ ' h' }}</p>{% endif %}
+</section>
 {% endblock %}

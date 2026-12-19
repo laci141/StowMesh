@@ -51,6 +51,8 @@ class World:
             _insert(c, "hold_code", dict(code="QC", name="Kontrola kvality"), returning=False)
             # single-count scenarios (Z4–Z33); the count check (Z81) is tested in tests/test_count_check.py
             _insert(c, "setting", dict(warehouse_id=self.wh, name="count_check", value="0"), returning=False)
+            # a short order waits for goods (docs/behaviour.md 3.3); releasing it shortened (Z87) in tests/test_short_release.py
+            _insert(c, "setting", dict(warehouse_id=self.wh, name="short_release", value="wait"), returning=False)
         self.ctx = Ctx(user_id=self.worker, device_id=self.device)
         self.boss_ctx = Ctx(user_id=self.boss)
         self.clerk_ctx = Ctx(user_id=self.clerk)

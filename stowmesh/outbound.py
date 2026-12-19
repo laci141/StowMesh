@@ -365,15 +365,17 @@ INTERNAL = ("refill_order",)         # re-allocation after a step and in the sch
 
 def release(c, ctx, *, order_id):
     """Releases one order = a wave with this order (docs/behaviour.md 3.5, manual release): runs by the rules."""
-    from .waves import release_orders
+    from .waves import release_orders, short_ok
     order = lock(c, "outbound_order", order_id, Msg("Order"))
-    if order.status != "allocated":
+    if order.status != "allocated" and not (order.status == "short" and short_ok(c, order.warehouse_id) is not None):
         raise DomainError("bad_state", "Only an allocated order can be released (it is {status})", status=order.status)
     if order.wave_id is not None:
         raise DomainError("bad_state", "Order {doc} is in wave {wave} — release the wave", doc=order.erp_doc_no,
                           wave=order.wave_id)
     res = release_orders(c, ctx, order.warehouse_id, [order.id])
-    return {"order_id": order.id, "status": "released", "wave_id": res["wave_id"], "runs": res["runs"]}
+    status = c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": order.id})
+    return {"order_id": order.id, "status": status, "wave_id": res["wave_id"], "runs": res["runs"],
+            "shortened": res["shortened"].get(order.id, [])}
 
 
 def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None, close_open=None,

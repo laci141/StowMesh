@@ -34,7 +34,7 @@ CREATE TABLE stowmesh.setting (
     'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
-                                          'pick_help_places', 'parcel_check_block')),
+                                          'pick_help_places', 'parcel_check_block', 'short_release')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -2040,6 +2040,7 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   ('outbound_order', 'short', 'allocated'),
   ('outbound_order', 'allocated', 'short'),
   ('outbound_order', 'allocated', 'released'),
+  ('outbound_order', 'short', 'released'),
   ('outbound_order', 'released', 'allocated'),
   ('outbound_order', 'released', 'picking'),
   ('outbound_order', 'picking', 'picked'),

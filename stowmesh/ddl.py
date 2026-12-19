@@ -317,6 +317,23 @@ def upgrade_new_goods(db):
     return done
 
 
+def upgrade_short_release(db):
+    """An existing database: releasing an order shortened (Z87) — the setting short_release and the transition
+    outbound_order short -> released. Repeating changes nothing. Returns a list of changes."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "short_release"):
+            done.append("setting.short_release")
+        p = {"e": "outbound_order", "f": "short", "t": "released"}
+        if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "
+                        "WHERE entity = %(e)s AND from_status = %(f)s AND to_status = %(t)s", p):
+            c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
+                      "VALUES (%(e)s, %(f)s, %(t)s)", p)
+            done.append("outbound_order: short -> released")
+    return done
+
+
 def install(db, roles=True):
     """Creates the schema in an empty database (tables, immutability, views, grants, state transitions).
 

@@ -233,3 +233,14 @@ def test_k5_web(packed):
     assert 'name="low_qty_confirm" value="1"' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
     assert post("-1").status_code == 400
     w.set("low_qty_confirm", "3")
+    # Z87: an order lacking goods (same page): shortened at once, after N hours, or wait
+    short = lambda mode, h="": c.post("/web/pick-areas", data={"csrf": c.cookies.get("sm_csrf"), "step": str(uuid.uuid4()),
+                                                               "warehouse": str(w.wh), "what": "short_release",
+                                                               "short_mode": mode, "short_hours": h})
+    assert 'id="short-release"' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
+    assert short("hours", "4").status_code == 303
+    assert 'name="short_hours" value="4"' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
+    assert short("hours", "0").status_code == 400
+    assert short("now").status_code == 303
+    assert 'value="now" selected' in c.get(f"/web/pick-areas?warehouse={w.wh}").text
+    w.set("short_release", "wait")

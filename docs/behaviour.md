@@ -108,6 +108,13 @@ Each process: trigger → steps → result → rules.
   missing the item. For an item with rivals
   the new version takes at most the free goods of the item (including those it releases) minus what the rivals
   still need; the rest stays free for them. A released order's new version may reuse its own goods.
+- **Nothing guarantees the goods will ever come**, so by default a short order does not wait (setting `short_release`,
+  Z87). `now` (default): the office may release it at once and the pool takes it like an allocated order. At release
+  the missing rest of every line is written as undelivered (the release result lists it under `shortened`), the
+  picker picks what is allocated and `pick.confirmed` reports the rest to the ERP as short; goods that arrive later
+  do not go to it. An order with nothing allocated is done at once. `N` (hours): the automatic pool (continuous
+  release, wave templates) takes a short order only N hours after it became short; the office may release it
+  earlier. `wait`: the order waits for goods as described above and shows under "Goods missing" on the web.
 - Every allocation has an age and a holder; cancelling the order in the ERP releases allocations at once.
 - Free quantity is **never copied** to the item or location card.
 
@@ -352,6 +359,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `hold_erp_codes` | (none) | hold codes, comma separated, whose hold and release go to the ERP as `stock.hold_changed` |
 | `loan_days` | 0 | default loan period in days (0 = no due date) |
 | `count_check` | 1 | counting with a check: decide items not entered, count differing totals once more (Z81) |
+| `short_release` | now | an order lacking goods: `now` = released shortened, the rest undelivered; `N` = the automatic pool waits N hours (1–720); `wait` = waits for goods (Z87) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |
 | `pick_release` | manual | manual, or continuous ("next work" builds a run) |

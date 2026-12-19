@@ -249,8 +249,9 @@ def _areas_page(request, me, status=200, errors=None, wh=None):
         help_places = setting(c, wh, "pick_help_places") if wh is not None else None
         check_block = setting(c, wh, "parcel_check_block") if wh is not None else None
         low_qty = setting(c, wh, "low_qty_confirm") if wh is not None else None
+        short_release = setting(c, wh, "short_release") if wh is not None else None
     return render(request, "pick_areas.html", status, me=me, whs=whs, wh=wh, zones=zones, help_places=help_places,
-                  parcel_check_block=check_block, low_qty_confirm=low_qty,
+                  parcel_check_block=check_block, low_qty_confirm=low_qty, short_release=short_release,
                   errors=errors or [], step=str(uuid.uuid4()), can_area=can(me, "set_pick_area"),
                   can_setting=can(me, "set_setting"), saved=request.query_params.get("done") == "saved")
 
@@ -274,6 +275,10 @@ def _areas_save(request, me, form):
     elif form.get("what") == "low_qty":                                # Z30: question about the remainder at ≤ N pcs
         _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="low_qty_confirm",
                     value=(form.get("low_qty_confirm") or "").strip())
+    elif form.get("what") == "short_release":                          # Z87: an order lacking goods
+        mode = form.get("short_mode") or ""
+        _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="short_release",
+                    value=(form.get("short_hours") or "").strip() if mode == "hours" else mode)
     else:
         _, err = do(request, me, "set_pick_area", form.get("step"), warehouse_id=wh,
                     zone_code=form.get("zone") or "", pick_area=form.get("pick_area") or "")

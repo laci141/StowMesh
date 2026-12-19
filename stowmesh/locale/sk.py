@@ -1229,6 +1229,13 @@ MESSAGES = {
     "A parcel with a difference": "Balík s rozdielom",
     "only notify the office": "iba upozorniť kanceláriu",
     "block packing and shipping": "blokovať zabalenie a odoslanie",
+    "An order lacking goods": "Výdajka, na ktorú chýba tovar",
+    "When goods for an order are missing, it can be released shortened: the picker picks what there is and the missing pieces go to the ERP as undelivered. Goods that come later do not go to it.": "Keď na výdajku chýba tovar, dá sa pustiť skrátená: skladník vychystá, čo je, a chýbajúce kusy idú do ERP ako nedodané. Tovar, ktorý príde neskôr, už na ňu nejde.",
+    "Release the order": "Pustiť výdajku",
+    "shortened at once": "skrátenú hneď",
+    "shortened after a wait (hours)": "skrátenú po čakaní (hodiny)",
+    "wait for the goods": "čakať na tovar",
+    "Hours": "Hodiny",
     "Area of zone {z}": "Celok zóny {z}",
     # stowmesh/web/templates/short_reasons.html
     "The scanner offers them when a picker did not find the goods or there is less in the place (damaged, wrong goods …). A reason is extra and optional — the scanner always writes the kind of shortage. A switched-off reason is no longer offered; it stays in old orders.": "Čítačka ich ponúkne, keď skladník tovar nenašiel alebo ho je na mieste menej (poškodené, zlý tovar …). Dôvod je navyše a nepovinný — spôsob manka zapíše čítačka vždy. Vypnutý dôvod sa už neponúka; v starých výdajkách ostane.",

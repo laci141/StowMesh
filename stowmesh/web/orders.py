@@ -122,7 +122,9 @@ async def posted(request, multi=()):
 def _orders(c, view, f, limit=None):
     p, where = {"limit": limit or LIST_MAX}, []
     if view == "pool":
-        where.append("o.status = 'allocated' AND o.wave_id IS NULL")
+        where.append(f"(o.status = 'allocated' OR (o.status = 'short' AND NOT EXISTS (SELECT 1 FROM {S}.setting st "  # Z87
+                     "WHERE st.warehouse_id = o.warehouse_id AND st.name = 'short_release' AND st.value = 'wait'))) "
+                     "AND o.wave_id IS NULL")
     elif view == "new":
         where.append("o.status IN ('new', 'short')")
     elif view == "done":

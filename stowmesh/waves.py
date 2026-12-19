@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from . import pickrules, route, shipments
 from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
                    new_status, normalize_code, one, quantity, sets, set_status, setting, update)
+from .db import Row
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
 
@@ -57,6 +58,12 @@ def _choice(*opts):
     return check
 
 
+def _short_release(v):
+    if v in ("now", "wait"):
+        return v
+    return _int_range(1, 720)(v)
+
+
 def _group_key(v):
     fields = [x.strip() for x in v.split(",") if x.strip()]
     if not fields or any(f not in pickrules.GROUP_FIELDS and not (f.startswith("attrs.") and len(f) > 6)
@@ -73,6 +80,7 @@ SETTINGS = {
     "return_damaged_hold": lambda v: v, "receipt_damaged_hold": lambda v: v, "issue_unannounced": _choice("0", "1"),
     "loan_days": _int_range(0, 3650), "count_check": _choice("0", "1"),
     "pick_help_places": _int_range(0, 100000), "parcel_check_block": _choice("0", "1"),
+    "short_release": _short_release,
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
@@ -542,8 +550,9 @@ def preview(c, wh, *, template_code=None, rules=None):
     template_code limits the pool to the orders of that template. With given rules a comparison with the valid ones is
     added: current (summary of the valid ones) and diff (given − valid)."""
     now = db_now(c)
-    ids = c.column(f"SELECT id FROM {S}.outbound_order WHERE warehouse_id = %(w)s AND status = 'allocated' "
-                   "AND wave_id IS NULL ORDER BY id", {"w": wh})
+    cond, p = releasable(c, wh, pool=True, now=now)
+    ids = c.column(f"SELECT o.id FROM {S}.outbound_order o WHERE o.warehouse_id = %(w)s AND {cond} "
+                   "AND o.wave_id IS NULL ORDER BY o.id", {"w": wh, **p})
     facts = pickrules.order_facts(c, ids) if ids else {}
     m = route.model(c, wh)
     active = pickrules.active(c, wh)
@@ -609,15 +618,36 @@ def plan(c, wh, rule_list, ids, facts, now, by_order, m):
 
 # ------------------------------------------------------------------ vlny
 
+def short_ok(c, wh):
+    """Z87 (setting short_release): may an order lacking goods (short) be released shortened? None = no (wait),
+    0 = at once, N = the automatic pool takes it N hours after it became short (a manual release at once)."""
+    v = setting(c, wh, "short_release")
+    return None if v == "wait" else 0 if v == "now" else int(v)
+
+
+def releasable(c, wh, *, pool, now=None):
+    """SQL condition (on outbound_order o) and parameters: orders that may be released. pool=True: the automatic
+    pool (continuous, templates) — a short order only after short_release hours."""
+    rule = short_ok(c, wh)
+    if rule is None:
+        return "o.status = 'allocated'", {}
+    if rule == 0 or not pool:
+        return "o.status IN ('allocated', 'short')", {}
+    return (f"(o.status = 'allocated' OR (o.status = 'short' AND NOT EXISTS (SELECT 1 FROM {S}.status_history h "
+            "WHERE h.entity = 'outbound_order' AND h.entity_id = o.id AND h.to_status = 'short' "
+            "AND h.changed_at > %(short_since)s)))", {"short_since": (now or db_now(c)) - timedelta(hours=rule)})
+
+
 def _pool(c, wh, template=None, rules=None, now=None):
-    """Orders in the pool (allocated, without a wave) that the rules send to the template (None = without a template)."""
-    ids = c.column(f"SELECT id FROM {S}.outbound_order WHERE warehouse_id = %(w)s AND status = 'allocated' "
-                   "AND wave_id IS NULL ORDER BY id", {"w": wh})
+    """Orders in the pool (allocated, or short by Z87, without a wave) that the rules send to the template (None = without a template)."""
+    now = now or db_now(c)
+    cond, p = releasable(c, wh, pool=True, now=now)
+    ids = c.column(f"SELECT o.id FROM {S}.outbound_order o WHERE o.warehouse_id = %(w)s AND {cond} "
+                   "AND o.wave_id IS NULL ORDER BY o.id", {"w": wh, **p})
     if not ids:
         return [], {}
     facts = pickrules.order_facts(c, ids)
     rules = pickrules.active(c, wh) if rules is None else rules
-    now = now or db_now(c)
     code = template.code if template is not None else None
     out = [o for o in ids if pickrules.choose(rules, facts[o], now)["params"].get("wave") == code]
     return out, facts
@@ -627,7 +657,8 @@ def _new_wave(c, ctx, wh, order_ids, *, template=None, mode="manual", cutoff=Non
     """pool=True: the orders were chosen from the pool without a lock — when one of them changed meanwhile (another
     picker took it, it was cancelled), the transaction is repeated with a new pool (M10), not an error."""
     orders = lock_ids(c, "outbound_order", order_ids)
-    bad = [o.erp_doc_no for o in orders.values() if o.warehouse_id != wh or o.status != "allocated"
+    ok = ("allocated", "short") if short_ok(c, wh) is not None else ("allocated",)     # Z87
+    bad = [o.erp_doc_no for o in orders.values() if o.warehouse_id != wh or o.status not in ok
            or o.wave_id is not None]
     if pool and (bad or len(orders) != len(set(order_ids))):
         raise Retry()
@@ -644,10 +675,14 @@ def _new_wave(c, ctx, wh, order_ids, *, template=None, mode="manual", cutoff=Non
 
 
 def _release(c, ctx, wave_id, orders):
-    """Releases an open wave (orders locked by the caller): orders released, runs, wave released."""
-    ok = [o for o in sorted(orders.values(), key=lambda o: o.id) if o.status == "allocated"]
+    """Releases an open wave (orders locked by the caller): orders released, runs, wave released.
+    Z87: a short order (setting short_release not wait) is released shortened — the missing rest of its lines is written
+    as undelivered at once (Z36); an order with nothing allocated is done at once (pick.confirmed, all undelivered)."""
+    states = ("allocated", "short") if orders and short_ok(c, next(iter(orders.values())).warehouse_id) is not None \
+        else ("allocated",)
+    ok = [o for o in sorted(orders.values(), key=lambda o: o.id) if o.status in states]
     for o in orders.values():
-        if o.status != "allocated":
+        if o.status not in states:
             c.execute(f"UPDATE {S}.outbound_order SET wave_id = NULL WHERE id = %(o)s", {"o": o.id})
     if not ok:
         raise DomainError("empty_wave", "There is no allocated order in the wave")
@@ -660,11 +695,42 @@ def _release(c, ctx, wave_id, orders):
     if w.status != "open":
         raise DomainError("bad_state", "Wave {no} is {status}", no=w.wave_no, status=w.status)
     for o in ok:
-        set_status(c, ctx, "outbound_order", o.id, "allocated", "released")
-    created = build_runs(c, ctx, w, ok)
+        set_status(c, ctx, "outbound_order", o.id, o.status, "released")
+    shortened, done = _shorten(c, ctx, [o for o in ok if o.status == "short"])
+    created = build_runs(c, ctx, w, [o for o in ok if o.id not in done]) if len(done) < len(ok) else []
+    for o in ok:
+        if o.id in done:
+            _order_done(c, ctx, o.id)
     set_status(c, ctx, "wave", w.id, "open", "released", extra={"released_at": DBNOW, "released_by": ctx.user_id})
     return {"wave_id": w.id, "wave_no": w.wave_no, "status": "released", "orders": [o.id for o in ok],
-            "skipped": sorted(o.id for o in orders.values() if o.status != "allocated"), "runs": created}
+            "skipped": sorted(o.id for o in orders.values() if o.status not in states), "runs": created,
+            "shortened": shortened}
+
+
+def _shorten(c, ctx, orders):
+    """Z87: released short orders — the uncovered rest of every line is undelivered (outbound._settle_line, Z36).
+    Returns ({order_id: [{erp_line_id, erp_item_code, short}]}, {order_id with nothing left to pick})."""
+    from .outbound import _settle_line
+    shortened, done = {}, set()
+    for o in orders:
+        rel = Row({**o, "status": "released"})
+        for ln in c.all(f"SELECT id, erp_line_id, erp_item_code, qty_short FROM {S}.outbound_line "
+                        "WHERE order_id = %(o)s AND status IN ('open', 'short', 'allocated') ORDER BY line_no", {"o": o.id}):
+            _settle_line(c, ctx, rel, ln.id)
+            now = c.scalar(f"SELECT qty_short FROM {S}.outbound_line WHERE id = %(id)s", {"id": ln.id})
+            if now > ln.qty_short:
+                shortened.setdefault(o.id, []).append({"erp_line_id": ln.erp_line_id,
+                                                       "erp_item_code": ln.erp_item_code, "short": now - ln.qty_short})
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.outbound_line WHERE order_id = %(o)s AND qty_allocated > 0",
+                        {"o": o.id}):
+            done.add(o.id)
+    return shortened, done
+
+
+def _order_done(c, ctx, order_id):
+    """Z87: a released order with nothing allocated is done at once (pick.confirmed with every line undelivered)."""
+    from .outbound import _order_progress
+    _order_progress(c, ctx, c.one(f"SELECT * FROM {S}.outbound_order WHERE id = %(o)s", {"o": order_id}))
 
 
 def release_orders(c, ctx, wh, order_ids, *, template=None, mode="manual", cutoff=None, pool=False):

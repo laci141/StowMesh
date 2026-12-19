@@ -88,6 +88,7 @@ def main():
     sub.add_parser("upgrade-prefs", help="an existing database: a person's own settings of the app (sounds)")
     sub.add_parser("upgrade-pick17", help="an existing database: picking on the scanner (docs/decisions.md, ch. 6) (parcels, critical items…)")
     sub.add_parser("upgrade-new-goods", help="an existing database: the queue of new goods (Z86)")
+    sub.add_parser("upgrade-short-release", help="an existing database: releasing an order shortened (Z87)")
     e = sub.add_parser("email", help="the user's e-mail for single sign-on to the web (docs/web-sso.md)")
     e.add_argument("login")
     e.add_argument("address", nargs="?", help="without an address the e-mail is cancelled")
@@ -166,6 +167,10 @@ def main():
             from ..ddl import upgrade_new_goods
             done = upgrade_new_goods(db)
             print(f"added: {', '.join(done)}" if done else "the queue of new goods is in the schema")
+        elif a.cmd == "upgrade-short-release":
+            from ..ddl import upgrade_short_release
+            done = upgrade_short_release(db)
+            print(f"added: {', '.join(done)}" if done else "releasing an order shortened is in the schema")
         elif a.cmd == "email":
             try:
                 print(auth.set_email(db, a.login, a.address) or "e-mail cancelled")

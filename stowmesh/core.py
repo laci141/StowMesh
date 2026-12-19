@@ -45,6 +45,7 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "pick_help_places": "15",       # V-D5: an order in progress with at least this many places gets help (0 = no)
     "count_check": "1",             # Z81: count with checks — decide missing items, recount mismatches blind
     "parcel_check_block": "0",      # V-C1: a parcel with a check difference is not packed or shipped until resolved
+    "short_release": "now",         # Z87: an order lacking goods is released shortened: now / wait / N hours
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
