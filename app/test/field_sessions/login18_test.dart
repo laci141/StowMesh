@@ -1,16 +1,15 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/connect_link.dart';
 import 'package:stowmesh_scanner/scan.dart';
-import 'package:stowmesh_scanner/update.dart';
 
 import '../fake_server.dart';
 import 'field_session.dart';
 
-/// The manager's two sign-ins on 18.12.2026 (records 1218_0925 and 1218_1502), the parts that are not picking:
-/// 09:25 the session had ended overnight — the login screen offered the new version, "Update", then the PIN typed on
+/// The manager's sign-ins on 18.12.2026 (records 1218_0527, 1218_0925 and 1218_1502), the parts that are not picking:
+/// 05:44 the old device token void after a test sheet printed overnight — the new QR code by the camera, "Update" on
+/// the login screen twice, the PIN mistyped and typed again, menu tiles touched while scrolling, at 07:57 the session
+/// ended, "Update", name and PIN, at 08:16 "Next parcel" after the parcel check; 09:25 the session had ended overnight — the login screen offered the new version, "Update", then the PIN typed on
 /// the keypad, the parcel check with nothing waiting and the pick list refreshed; 15:02 the preparation of a test had
 /// printed a new connection sheet — the PIN was refused, the app asked for the new QR code, read by the camera, the PIN
 /// again, "Update" on the menu, then My history, Move and Loans opened and left. The PIN itself is not in the record
@@ -31,27 +30,6 @@ void main() {
     await s.tap('login.button');
   }
 
-  /// "Update": downloaded whole, checked and handed to Android (the installation itself is the system's).
-  Future<List<String>> update(FieldSession s) async {
-    final asked = <String>[];
-    final dir = Directory.systemTemp.createTempSync('stowmesh_field_update');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    updateDir = () async => dir;
-    updateNotice = (text, pct) async {};
-    installAllowed = ({bool ask = false}) async => true;
-    installApk = (path, sha) async {
-      asked.add(sha);
-      return 'aborted';
-    };
-    await s.tester.tap(find.byKey(const Key('update.button')));
-    for (var i = 0; i < 100 && asked.isEmpty; i++) { // file I/O runs outside the fake clock
-      await s.tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await s.tester.pump();
-    }
-    await s.tester.pumpAndSettle();
-    return asked;
-  }
-
   testWidgets('18.12. 09:25: session ended overnight — update on the login screen, PIN on the keypad, empty parcel '
       'check, pick list refreshed', (tester) async {
     final s = await FieldSession.start(tester, 'sign-ins 18.12. 09:25', pilot());
@@ -65,7 +43,7 @@ void main() {
 
     await s.step('09:25', 'AKTUALIZOVAŤ on the login screen', () async {
       expect(find.byKey(const Key('update.button')), findsOneWidget, reason: 'the new version is not offered');
-      expect(await update(s), ['abc123'], reason: 'the update was not downloaded and checked');
+      expect(await s.update(), ['abc123'], reason: 'the update was not downloaded and checked');
     });
 
     await s.step('09:26', 'PIN on the keypad, PRIHLÁSIŤ', () async {
@@ -125,7 +103,7 @@ void main() {
       await s.tap('home.menu');
       await s.tap('home.check_update');
       await tester.pumpAndSettle(const Duration(seconds: 10));
-      expect(await update(s), ['def456']);
+      expect(await s.update(), ['def456']);
     });
 
     for (final (at, key, name) in [
@@ -141,6 +119,120 @@ void main() {
         expect(find.byKey(Key(key)), findsOneWidget, reason: 'back from $name did not return to the menu');
       });
     }
+    expect(s.server.refused, 0, reason: 'the server refused a step: ${s.server.lastRefusal}');
+  });
+
+  testWidgets('18.12. 05:27: the old device token void — new QR by the camera, update twice, PIN mistyped, menu tiles '
+      'while scrolling, session ended, update, name and PIN, the parcel check goes on to the next parcel',
+      (tester) async {
+    final s = await FieldSession.start(tester, 'sign-ins 18.12. 05:27', pilot());
+
+    await s.step('05:44', 'the device token void (a test sheet printed overnight): NASKENOVAŤ QR KÓD with the camera '
+        '→ login', () async {
+      s.server.session = null;
+      s.server.deviceRevoked = true;
+      await s.tap('menu.pick');
+      await pinLogin(s, '1234');
+      expect(find.byKey(const Key('connect.revoked')), findsOneWidget);
+      s.server.deviceRevoked = false;
+      s.server.appOffer = {'version': '9.0.0+1', 'sha256': 'abc777', 'size': s.server.apk.length};
+      s.hub.add(Scan(const ConnectLink('https://10.0.0.5', deviceToken).format(), ScanSource.camera));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('login.button')), findsOneWidget, reason: 'the new code did not connect');
+    });
+
+    await s.step('05:44-05:45', 'AKTUALIZOVAŤ on the login screen, the app restarted, AKTUALIZOVAŤ again', () async {
+      expect(find.byKey(const Key('update.button')), findsOneWidget, reason: 'the new version is not offered');
+      expect(await s.update(), ['abc777']);
+      expect(await s.update(), ['abc777'], reason: 'the second AKTUALIZOVAŤ did nothing');
+    });
+
+    await s.step('05:45', 'PIN with a digit taken back, refused; PIN again → the menu', () async {
+      await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+      await s.tap('login.pin');
+      for (final k in ['1', '2', 'back', '4', '5', '6']) {
+        await s.tap('login.key.$k');
+      }
+      await s.tap('login.button');
+      expect(find.byKey(const Key('login.error')), findsOneWidget, reason: 'a wrong PIN said nothing');
+      await s.tap('login.key.clear');
+      for (final k in ['1', '2', '3', '4']) {
+        await s.tap('login.key.$k');
+      }
+      await s.tap('login.button');
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget);
+    });
+
+    await s.step('05:46-05:53', 'Vychystávanie, back; AKTUALIZOVAŤ on the menu twice', () async {
+      await s.tap('menu.pick');
+      expect(find.byKey(const Key('menu.pick')), findsNothing);
+      await s.back();
+      s.server.appOffer = {'version': '9.0.0+2', 'sha256': 'abc778', 'size': s.server.apk.length};
+      await s.tap('home.menu');
+      await s.tap('home.check_update');
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      expect(await s.update(), ['abc778']);
+      expect(await s.update(), ['abc778']);
+    });
+
+    Future<void> scrollMenu() async {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'a scroll opened a screen');
+    }
+
+    await s.step('06:59', 'tiles touched while scrolling the menu (Príjem, Výpožičky)', scrollMenu);
+
+    await s.step('07:20-07:21', 'tiles touched while scrolling (Inventúra, Výdaj bez dokladu, Výpožičky, Vratky), '
+        'AKTUALIZOVAŤ', () async {
+      await scrollMenu();
+      s.server.appOffer = {'version': '9.0.0+3', 'sha256': 'abc779', 'size': s.server.apk.length};
+      await s.tap('home.menu');
+      await s.tap('home.check_update');
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      expect(await s.update(), ['abc779']);
+    });
+
+    await s.step('07:57', 'the session ended on the menu → login; AKTUALIZOVAŤ there', () async {
+      s.server.session = null;
+      await s.tap('menu.pick');
+      expect(find.byKey(const Key('login.button')), findsOneWidget);
+      expect(await s.update(), ['abc779']);
+    });
+
+    await s.step('08:09', 'name and PIN on the keypad → the menu; tiles touched (Presun, Výpožičky), AKTUALIZOVAŤ',
+        () async {
+      await s.tap('login.login');
+      await pinLogin(s, '1234');
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget);
+      await scrollMenu();
+      s.server.appOffer = {'version': '9.0.0+4', 'sha256': 'abc780', 'size': s.server.apk.length};
+      await s.tap('home.menu');
+      await s.tap('home.check_update');
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      expect(await s.update(), ['abc780']);
+    });
+
+    // 08:14–08:16 the parcel check of …0040 itself: paper18_test (it needs the parcel picked there)
+    await s.step('08:14-08:16', 'Zaskladnenie touched; Kontrola balíka: a checked parcel, ĎALŠÍ BALÍK, back', () async {
+      await scrollMenu();
+      s.server.parcels['000000000000000040'] = {
+        'parcel_id': 60, 'sscc': '000000000000000040', 'outbound_order_id': 3, 'status': 'closed', 'units': 1,
+        'erp_doc_no': 'VY-Q1',
+      };
+      s.server.parcelStock[60] = {40: 1};
+      await s.tap('menu.pcheck');
+      await s.scan('000000000000000040');
+      await s.scan('8580000000001');
+      await s.tap('pcheck.finish');
+      expect(find.byKey(const Key('pcheck.clean')), findsOneWidget);
+      await s.tap('pcheck.next');
+      expect(find.byKey(const Key('pcheck.clean')), findsNothing, reason: 'ĎALŠÍ BALÍK did not start a new check');
+      await s.back();
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget);
+    });
     expect(s.server.refused, 0, reason: 'the server refused a step: ${s.server.lastRefusal}');
   });
 }

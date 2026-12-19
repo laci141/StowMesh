@@ -511,11 +511,13 @@ class FakeServer {
 
   /// V-B3 like outbound._one_open: null = the rule does not apply / the other parcels were closed,
   /// else the refusal parcel_still_open.
-  http.Response? _oneOpen(Object? orderId, bool? closeOpen, Object? keep) {
+  http.Response? _oneOpen(Object? orderId, bool? closeOpen, Object? keep, {String? area}) {
     if (closeOpen == null) return null;
     final still = [
       for (final p in parcels.values)
-        if (p['outbound_order_id'] == orderId && p['status'] == 'open' && p['parcel_id'] != keep) p
+        if (p['outbound_order_id'] == orderId && p['status'] == 'open' && p['parcel_id'] != keep &&
+            (area == null || (p['pick_area'] ?? '') == area))
+          p
     ];
     if (still.isNotEmpty && !closeOpen) {
       return _refuse('parcel_still_open', 'Balík ${still.first['sscc']} je ešte otvorený',
@@ -743,9 +745,12 @@ class FakeServer {
       case '/v1/work/pick':
         lastPickQuery = r.url.queryParameters;
         final ofOrder = r.url.queryParameters['order_id'];
+        final ofArea = r.url.queryParameters['pick_area'];
         final rows = [
           for (final x in pickRows)
-            if (!strictFilters || ofOrder == null || '${x['order_id']}' == ofOrder) x
+            if (!strictFilters || ofOrder == null || '${x['order_id']}' == ofOrder)
+              // a part of the order (V-D2): only the rows of its area, when the rows say their area
+              if (!strictFilters || ofArea == null || !x.containsKey('pick_area') || (x['pick_area'] ?? '') == ofArea) x
         ];
         return _json(200, {
           'rows': rows,
@@ -961,7 +966,8 @@ class FakeServer {
           refused++;
           return _json(409, {'error': 'duplicate_sscc', 'message': 'Balík s kódom ${b['sscc']} už existuje'});
         }
-        final still = _oneOpen(b['order_id'], b['close_open'] as bool?, null);
+        final area = b['pick_area'] as String?; // a part of the order: one open parcel per part (V-D3)
+        final still = _oneOpen(b['order_id'], b['close_open'] as bool?, null, area: area);
         if (still != null) return still;
         if (old != null) {
           old['outbound_order_id'] = b['order_id'];
@@ -973,6 +979,11 @@ class FakeServer {
           parcels[b['sscc'] as String] = {
             'parcel_id': id, 'sscc': b['sscc'], 'outbound_order_id': b['order_id'], 'status': 'open',
             'customer': customers[b['order_id']], 'erp_doc_no': docNos[b['order_id']], // like GET /v1/parcels
+            if (area != null) ...{
+              'order_part_id': 800 + area.codeUnits.fold(0, (a, c) => a + c),
+              'pick_area': area.isEmpty ? null : area,
+              'part_picker_id': userId,
+            },
           };
           result = {'parcel_id': id};
         }

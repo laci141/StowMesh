@@ -34,7 +34,67 @@ void main() {
 
   testWidgets('field test #67: four orders, a part not found, Close to interrupt, closed labels', (tester) async {
     final s = await FieldSession.start(tester, 'skúška #67', orders());
-    await s.tap('menu.pick');
+
+    Future<void> scrollMenu() async {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'a scroll opened a screen');
+    }
+
+    await s.step('11:59-12:01', 'the manager: the session ended, AKTUALIZOVAŤ twice on the login screen, name and PIN '
+        'on the keypad; tiles touched while scrolling (Príjem, Presun), Vychystávanie', () async {
+      s.server.session = null;
+      s.server.appOffer = {'version': '9.0.0+1', 'sha256': 'abc167', 'size': s.server.apk.length};
+      await s.tap('menu.pick');
+      expect(await s.update(), ['abc167']);
+      expect(await s.update(), ['abc167']);
+      s.server.appOffer = null;
+      await s.tap('login.login');
+      await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+      await s.tap('login.pin');
+      for (final d in '1234'.split('')) {
+        await s.tap('login.key.$d');
+      }
+      await s.tap('login.button');
+      await scrollMenu();
+      await s.tap('menu.pick');
+      expect(find.byKey(const Key('menu.pick')), findsNothing);
+    });
+
+    await s.step('12:10', 'the session ended on the pick list → login; the system Back there', () async {
+      s.server.session = null;
+      await s.tester.drag(find.byType(Scrollable).first, const Offset(0, 500)); // pull to refresh: a server call
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('login.button')), findsOneWidget, reason: 'an ended session did not ask for the PIN');
+      await s.back();
+    });
+
+    await s.step('12:18-12:23', 'back to the menu, Vychystávanie; the app started again → the login, the PIN on the '
+        'reader\'s keys', () async {
+      if (find.byKey(const Key('login.button')).evaluate().isEmpty) {
+        // Back left the login screen: whatever is shown asks the server again, which sends to the login
+        while (find.byKey(const Key('menu.pick')).evaluate().isEmpty &&
+            find.byKey(const Key('login.button')).evaluate().isEmpty) {
+          await s.back();
+        }
+        if (find.byKey(const Key('menu.pick')).evaluate().isNotEmpty) await s.tap('menu.pick');
+      }
+      expect(find.byKey(const Key('login.button')), findsOneWidget, reason: 'the pick list opened without a session');
+      expect(s.server.commands, isEmpty, reason: 'something was written without a session');
+      // the name typed on the reader's keys into the focused field: no tap in the record
+      await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+      await s.keysPin('1234');
+      expect(find.byKey(const Key('login.button')), findsNothing, reason: 'the PIN on the reader\'s keys did not log in');
+    });
+
+    await s.step('12:23-12:26', 'the picker: tiles touched while scrolling (Inventúra, Vratky, Presun, Príjem), '
+        'Vychystávanie', () async {
+      if (find.byKey(const Key('menu.pick')).evaluate().isEmpty) await s.back();
+      await scrollMenu();
+      await s.tap('menu.pick');
+    });
 
     await s.step('12:27', 'label on the list, then issue 037 and its label', () async {
       await s.scan('000000000000000070');
@@ -50,22 +110,28 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('12:29', '„+“ and „−“ round and round (24 taps), finally 3 pcs, Potvrdiť, question: Nie', () async {
+    // the record: 24 taps of „+“ and „−“ in six runs, then POTVRDIŤ 1 ks and „Áno, sedí to“ (earlier written here as
+    // 3 pcs and „Nie“ — found by tools/session_coverage.py)
+    await s.step('12:29', '„+“ and „−“ round and round, finally 1 pc, Potvrdiť, question: Áno', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       expect(s.qty(), '4');
-      for (final i in [Icons.remove, Icons.add, Icons.add, Icons.remove, Icons.remove, Icons.add]) {
-        await s.tapIcon(i);
+      for (final (icon, n) in [
+        (Icons.remove, 4), (Icons.add, 3), (Icons.remove, 4), (Icons.add, 2), (Icons.remove, 1),
+      ]) {
+        for (var i = 0; i < n; i++) {
+          await s.tapIcon(icon);
+        }
       }
-      expect(s.qty(), '3');
+      expect(s.qty(), '1');
       await s.tap('pick.confirm');
-      await s.answer('no');
-      expect(s.sent('pick').single, containsPair('qty', '3'));
+      await s.answer('yes');
+      expect(s.sent('pick').single, containsPair('qty', '1'));
       expect(s.sent('answer_check'), hasLength(1));
     });
 
     await s.step('12:33', 'rest of the line: Nenašiel som, Nahlásiť', () async {
-      expect(s.prompt, 'Naskenuj miesto A-01-02', reason: '1 piece is still left at the place');
+      expect(s.prompt, 'Naskenuj miesto A-01-02', reason: '3 pieces are still left at the place');
       await s.tap('pick.short');
       await s.answer('yes');
       expect(s.sent('pick_short'), hasLength(1));
@@ -161,6 +227,13 @@ void main() {
       await s.answer('yes');
       await s.tap('pick.close_parcel');
       expect(s.server.parcels['000000000000000100']!['status'], 'closed');
+    });
+
+    await s.step('13:08', 'Späť in the top bar → the pick list', () async {
+      // here the order is finished; on the reader it was not (the label refused), Späť left it to the list
+      if (find.byKey(const Key('pick.finish_later')).evaluate().isNotEmpty) await s.tapIcon(Icons.arrow_back);
+      expect(find.byKey(const Key('pick.finish_later')), findsNothing);
+      expect(s.server.parcels.values.where((p) => p['status'] == 'open'), isEmpty, reason: 'a parcel was left open');
     });
 
     await s.nothingLost();

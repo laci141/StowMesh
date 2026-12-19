@@ -21,6 +21,7 @@ WINDOW_BEFORE, WINDOW_AFTER = 3, 1
 
 LINE = re.compile(r"^(\d\d):(\d\d) (.{14}) (tap|scan|back)\b ?(\S*)")
 STEP = re.compile(r"""\bstep\(\s*'(\d\d):(\d\d)(?:\s*[-–]\s*(\d\d):(\d\d))?'""")
+TUPLE = re.compile(r"\(\s*'(\d\d):(\d\d)'\s*,([^()]*)\)")
 RECORD_ID = re.compile(r"\b(\d{4}_\d{4})\b")
 SKIP = re.compile(r"//\s*not in the model:\s*(\d\d):(\d\d)(?:\s*-\s*(\d\d):(\d\d))?")
 LITERAL = re.compile(r"'([a-z_]+(?:\.[A-Za-z0-9_$\{\}\[\]]+)+)'")
@@ -85,8 +86,11 @@ def read_record(path):
 
 
 def _block(src, start):
-    """The text of the {...} block that starts at or after start."""
-    i = src.index("{", start)
+    """The text of the {...} block that starts at or after start (or of an `=> …;` body)."""
+    i = src.find("{", start)
+    arrow = src.find("=>", start)
+    if i < 0 or 0 <= arrow < i and ";" in src[arrow:i]:
+        return src[arrow:src.find(";", arrow) + 1]
     depth = 0
     for j in range(i, len(src)):
         depth += {"{": 1, "}": -1}.get(src[j], 0)
@@ -103,17 +107,23 @@ def _keys(text, helpers, seen=()):
     return keys
 
 
-def read_model(path):
-    """(record ids, steps, skipped minutes) of one model session."""
+def _helpers(src):
+    return {m.group(1): _block(src, m.end()) for m in LOCAL_FN.finditer(src)}
+
+
+def read_model(path, shared=None):
+    """(record ids, steps, skipped minutes) of one model session; shared = helpers of FieldSession (s.update())."""
     src = path.read_text(encoding="utf-8")
     head = src[:src.find("void main")] if "void main" in src else src
-    helpers = {m.group(1): _block(src, m.end()) for m in LOCAL_FN.finditer(src)}
+    helpers = {**(shared or {}), **_helpers(src)}
     steps = []
     for m in STEP.finditer(src):
         open_paren = src.index("(", m.start())
         body = _block(src, open_paren)
         until = _minute(m.group(3), m.group(4)) if m.group(3) else -1
         steps.append(Step(_minute(m.group(1), m.group(2)), _keys(body, helpers), until))
+    for m in TUPLE.finditer(src):  # steps in a loop: for (final (at, key, name) in [('15:09', 'menu.history', …), …])
+        steps.append(Step(_minute(m.group(1), m.group(2)), _keys(m.group(3), helpers)))
     skipped = set()
     for m in SKIP.finditer(src):
         a = _minute(m.group(1), m.group(2))
@@ -138,7 +148,9 @@ def gaps(actions, steps, skipped):
 
 def check(records_dir, models_dir=ROOT / "app" / "test" / "field_sessions"):
     """{record id: [(action, why)]} for every record; a record no model session names is one gap."""
-    models = [read_model(p) for p in sorted(Path(models_dir).glob("*_test.dart"))]
+    common = Path(models_dir) / "field_session.dart"
+    shared = _helpers(common.read_text(encoding="utf-8")) if common.exists() else {}
+    models = [read_model(p, shared) for p in sorted(Path(models_dir).glob("*_test.dart"))]
     report = {}
     for rec in sorted(Path(records_dir).glob("*.short")):
         rid = rec.name[:9]

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fake_server.dart';
@@ -35,10 +36,28 @@ void main() {
         'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02',
         'location_code': 'A-01-02', 'qty_to_pick': '1.000', 'later_at': null,
       },
+      {
+        'task_id': 10, 'order_id': 5, 'erp_doc_no': 'VY-003', 'item_id': 40, 'sku': 'BRZ-100',
+        'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02',
+        'location_code': 'A-01-02', 'qty_to_pick': '1.000', 'later_at': null,
+      },
+      {
+        'task_id': 11, 'order_id': 5, 'erp_doc_no': 'VY-003', 'item_id': 41, 'sku': 'FIL-200',
+        'item_name': 'Olejový filter', 'uom': 'ks', 'location_id': 102, 'place_code': 'B-05-01',
+        'location_code': 'B-05-01', 'qty_to_pick': '1.000', 'later_at': null,
+      },
     ];
 
   testWidgets('field test #65: the first picking with parcels, every mistake of the record', (tester) async {
     final s = await FieldSession.start(tester, 'skúška #65', orders());
+
+    await s.step('13:56', 'Moja jazda, Inventúra touched while scrolling the menu', () async {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'a scroll opened a screen');
+    });
 
     await s.step('13:58', 'parcel label scanned on the menu', () async {
       await s.scan(label);
@@ -82,6 +101,12 @@ void main() {
       await s.answer('yes');
       expect(s.sent('pick').single, containsPair('qty', '1'));
       expect(s.sent('answer_check'), hasLength(1));
+      expect(s.prompt, 'Naskenuj miesto B-05-01');
+    });
+
+    await s.step('14:02-14:06', 'Neskôr on the line (four times that hour): the last line stays the one to do', () async {
+      await s.tap('pick.later');
+      expect(s.sent('pick_later'), hasLength(1));
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
@@ -129,9 +154,54 @@ void main() {
       expect(find.byKey(const Key('pick.order.4')), findsOneWidget);
     });
 
-    await s.step('14:29', 'second issue: a new label, Neskôr, Nenašiel som', () async {
+    await s.step('14:10-14:12', 'one more issue: "−" to 0, "+" twice, 1 typed on the keys, Enter, the question by '
+        'Enter; the next line Potvrdiť, Áno',
+        () async {
+      await s.tap('pick.order.5');
+      await s.scan('000000000000000789');
+      await s.scan('A-01-02');
+      await s.scan('8580000000001');
+      await s.tapIcon(Icons.remove);
+      expect(find.byKey(const Key('pick.confirm')), findsNothing, reason: 'Confirm 0 is no step');
+      await s.tapIcon(Icons.add);
+      await s.tapIcon(Icons.add);
+      expect(s.qty(), '1', reason: '+ went over what the task asks');
+      final picks = s.sent('pick').length, answers = s.sent('answer_check').length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.pump(const Duration(milliseconds: 600)); // a hand, not a scanner: a pause before Enter
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(s.sent('pick'), hasLength(picks + 1));
+      expect(s.sent('pick').last, containsPair('qty', '1'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(s.sent('answer_check'), hasLength(answers + 1), reason: 'Enter did not answer the question');
+      expect(s.sent('answer_check').last, containsPair('ok', true));
+      await s.scan('B-05-01');
+      await s.scan('8580000000099');
+      await s.tap('pick.confirm');
+      await s.answer('yes');
+      expect(s.sent('answer_check'), hasLength(answers + 2));
+      await s.tap('pick.close_parcel');
+      expect(find.byKey(const Key('pick.order.5')), findsNothing);
+    });
+
+    await s.step('14:25-14:27', 'second issue: a new label, Späť to the list, rows touched, a label on the list, the '
+        'issue again', () async {
       await s.tap('pick.order.4');
       await s.scan(label2);
+      expect(s.sent('open_parcel'), hasLength(3));
+      await s.tapIcon(Icons.arrow_back);
+      expect(find.byKey(const Key('pick.order.4')), findsOneWidget);
+      await s.scan('000000000000000230');
+      expect(s.snack, 'To je štítok balíka. Najprv ťukni na výdajku, štítok naskenuj až v nej');
+      await s.tap('pick.order.4');
+    });
+
+    // not in the model: 14:29 pick.new_parcel is gone; Uzavrieť balík in the middle asks "full?" (V-B4)
+    await s.step('14:29', 'the open parcel scanned again, Neskôr, Nenašiel som', () async {
+      if (find.byKey(const Key('pick.later')).evaluate().isEmpty) await s.scan(label2);
+      expect(s.sent('open_parcel'), hasLength(3), reason: 'the open parcel was opened once more');
       await s.tap('pick.later');
       await s.tap('pick.short');
       await s.answer('yes');

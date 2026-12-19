@@ -18,15 +18,27 @@ enum PickStage { parcel, place, item, qty, done }
 
 /// The server refused the place of a pick (goods not there, quarantine, tag needed…): scan the place again.
 const _placeRefused = {
-  'insufficient_stock', 'not_pickable', 'unknown_tag', 'wrong_item', 'empty_tag', 'tag_required', 'wrong_location',
+  'insufficient_stock',
+  'not_pickable',
+  'unknown_tag',
+  'wrong_item',
+  'empty_tag',
+  'tag_required',
+  'wrong_location',
 };
 
 /// Picking one order step by step: parcel label, then for every place in the walk order the place (or its tag),
 /// the item and the quantity. Each step goes to the server with its own step id; a step that did not get an
 /// answer is sent again with the same id, so it is never written twice.
 class PickOrderScreen extends StatefulWidget {
-  const PickOrderScreen(
-      {super.key, required this.orderId, required this.docNo, this.runId, this.customer, this.pickArea});
+  const PickOrderScreen({
+    super.key,
+    required this.orderId,
+    required this.docNo,
+    this.runId,
+    this.customer,
+    this.pickArea,
+  });
 
   final int orderId;
   final String? pickArea; // a part of the order (V-D2, V-D5): '' = the main area, null = the whole order
@@ -79,12 +91,17 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final first = _rows == null;
     try {
       final r = await withSession(
-          context,
-          (s) => s.api!.get('/v1/work/pick', token: s.token, query: {
-                'order_id': widget.orderId,
-                if (widget.runId != null) 'run_id': widget.runId,
-                if (widget.pickArea != null) 'pick_area': widget.pickArea,
-              }));
+        context,
+        (s) => s.api!.get(
+          '/v1/work/pick',
+          token: s.token,
+          query: {
+            'order_id': widget.orderId,
+            if (widget.runId != null) 'run_id': widget.runId,
+            if (widget.pickArea != null) 'pick_area': widget.pickArea,
+          },
+        ),
+      );
       if (!mounted) return false;
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
@@ -276,9 +293,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       fail(t('pick.parcel_shipped', {'sscc': _end(code)}));
     } else if (found['outbound_order_id'] != widget.orderId) {
       final order = found['customer'] ?? found['erp_doc_no'];
-      fail(order == null
-          ? t('pick.parcel_other')
-          : t('pick.parcel_of', {'sscc': _end(code), 'order': '$order'}));
+      fail(order == null ? t('pick.parcel_other') : t('pick.parcel_of', {'sscc': _end(code), 'order': '$order'}));
     } else if (_otherPart(found)) {
       fail(t('err.parcel_other_part')); // V-D3: refused on the label, not only at the first item
     } else if (status == 'open') {
@@ -299,18 +314,25 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _openNew(String code) async {
     final open = _openSscc;
     if (open != null) {
-      final yes = await askYesNo(t('pick.still_open_q', {'sscc': _end(open)}),
-          icon: Icons.inventory, careful: true, detail: t('pick.still_open_detail', {'sscc': _end(open)}),
-          yes: t('pick.still_open_yes'), no: t('pick.still_open_no', {'sscc': _end(open)}));
+      final yes = await askYesNo(
+        t('pick.still_open_q', {'sscc': _end(open)}),
+        icon: Icons.inventory,
+        careful: true,
+        detail: t('pick.still_open_detail', {'sscc': _end(open)}),
+        yes: t('pick.still_open_yes'),
+        no: t('pick.still_open_no', {'sscc': _end(open)}),
+      );
       if (yes != true || !mounted) return;
     }
-    await _send(WorkStep('open_parcel', {
-      'order_id': widget.orderId,
-      'sscc': code,
-      // one open parcel per document (V-B3); a run's slot is led by the run screen as before
-      if (widget.runId == null) 'close_open': open != null,
-      if (widget.pickArea != null) 'pick_area': widget.pickArea, // the parcel of my part (V-D3)
-    }));
+    await _send(
+      WorkStep('open_parcel', {
+        'order_id': widget.orderId,
+        'sscc': code,
+        // one open parcel per document (V-B3); a run's slot is led by the run screen as before
+        if (widget.runId == null) 'close_open': open != null,
+        if (widget.pickArea != null) 'pick_area': widget.pickArea, // the parcel of my part (V-D3)
+      }),
+    );
   }
 
   /// The order at a glance (V-O1…V-O3): progress, what is missing where, its parcels; a closed parcel can be
@@ -318,9 +340,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _overview() async {
     if (blocked) return;
     final r = await Navigator.push<Reopen>(
-        context,
-        stowRoute(context,
-            (_) => PickOverviewScreen(orderId: widget.orderId, title: widget.customer ?? widget.docNo)));
+      context,
+      stowRoute(context, (_) => PickOverviewScreen(orderId: widget.orderId, title: widget.customer ?? widget.docNo)),
+    );
     if (r == null || !mounted) return;
     if (r.sscc == _sscc && _parcelId != null) return; // already the one picked into
     await _reopen(r.parcelId, r.sscc);
@@ -329,11 +351,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// A closed parcel of this document, closed by mistake: open it again and go on into it (V-B6).
   Future<void> _reopen(int parcelId, String code) async {
     final open = _openSscc ?? (_parcelId != null ? _sscc : null);
-    final yes = await askYesNo(t('pick.reopen_q', {'sscc': _end(code)}),
-        icon: Icons.inventory,
-        detail: open == null ? null : t('pick.reopen_detail', {'sscc': _end(open)}),
-        yes: t('pick.reopen_yes'),
-        no: t('pick.reopen_no'));
+    final yes = await askYesNo(
+      t('pick.reopen_q', {'sscc': _end(code)}),
+      icon: Icons.inventory,
+      detail: open == null ? null : t('pick.reopen_detail', {'sscc': _end(open)}),
+      yes: t('pick.reopen_yes'),
+      no: t('pick.reopen_no'),
+    );
     if (yes != true || !mounted) return;
     _reopening = code;
     await _send(WorkStep('reopen_parcel', {'parcel_id': parcelId, 'close_open': true}));
@@ -393,9 +417,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (!at(row) && other == null && await _itemAt(row, place['location_id'] as int) == false) {
       if (!mounted) return;
       final kept = _stage != PickStage.place ? (_tagCode ?? _scannedPlace) : null; // the place scanned before stays
-      fail(kept == null
-          ? t('pick.not_here', {'place': found, 'sku': row.sku, 'target': row.placeCode})
-          : t('pick.not_here_kept', {'place': found, 'sku': row.sku, 'target': kept}));
+      fail(
+        kept == null
+            ? t('pick.not_here', {'place': found, 'sku': row.sku, 'target': row.placeCode})
+            : t('pick.not_here_kept', {'place': found, 'sku': row.sku, 'target': kept}),
+      );
       return;
     }
     if (!mounted) return;
@@ -421,9 +447,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<bool?> _itemAt(PickRow row, int locationId) async {
     try {
       final r = await withSession(
-          context,
-          (s) => s.api!.get('/v1/stock',
-              token: s.token, query: {'item_id': row.itemId, 'location_id': locationId, 'limit': 50}));
+        context,
+        (s) => s.api!.get(
+          '/v1/stock',
+          token: s.token,
+          query: {'item_id': row.itemId, 'location_id': locationId, 'limit': 50},
+        ),
+      );
       // on hand and not held is enough: a piece reserved for another order the server may still swap
       return (r['rows'] as List).any((x) => (x as Map)['hold_code'] == null && (num.tryParse('${x['qty']}') ?? 0) > 0);
     } on ApiException catch (e) {
@@ -434,9 +464,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// Back to the place of the task after another place was scanned (paper test 16.12.: no way back but ESC on a Zebra).
   void _backToPlace() => setState(() {
-        info = null;
-        _resetPlace();
-      });
+    info = null;
+    _resetPlace();
+  });
 
   /// The picker takes another row of the document first: it goes to the top, the rest keeps the walk order.
   /// No "later" is sent, so skipping a row is not a sign of a missing piece.
@@ -472,7 +502,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         // An item of another row: prefer the row at the scanned place, else the first row with that item
         // (then it is the same item from another place, which the server checks).
         final match = _rows!.where((x) => ids.contains(x.itemId));
-        final other = match.where((x) => x.placeCode == _scannedPlace || x.locationCode == _scannedPlace).firstOrNull ??
+        final other =
+            match.where((x) => x.placeCode == _scannedPlace || x.locationCode == _scannedPlace).firstOrNull ??
             match.firstOrNull;
         if (other == null) {
           fail(ids.isEmpty && isWebLink(code) ? t('scan.web_link') : t('pick.wrong_item', {'code': code}));
@@ -484,8 +515,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         // the other row's item at a scanned place where it does not lie: said now, not at the confirmation
         // (pilot 18.12., Q4: B11999 scanned at 3BB04E1, refused only after Confirm with two messages)
         final place = _scannedPlace, loc = _locationId;
-        if (place != null && loc != null && _tagCode == null && place != other.placeCode &&
-            place != other.locationCode && await _itemAt(other, loc) == false) {
+        if (place != null &&
+            loc != null &&
+            _tagCode == null &&
+            place != other.placeCode &&
+            place != other.locationCode &&
+            await _itemAt(other, loc) == false) {
           if (!mounted) return;
           setState(_resetPlace);
           fail(t('pick.not_here', {'place': place, 'sku': other.sku, 'target': other.placeCode}));
@@ -530,9 +565,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // the same as "Not found" (V-M3): nothing is written off, the place gets a recount; the 0 is the answer
       final why = await _shortReason();
       if (why == null || !mounted) return;
-      await _sendQuiet(WorkStep('pick_short', {
-        'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
-      }));
+      await _sendQuiet(
+        WorkStep('pick_short', {
+          'task_id': row.taskId,
+          'location_id': row.locationId,
+          'reason': 'not_found',
+          if (why.isNotEmpty) 'short_reason': why,
+        }),
+      );
       return;
     }
     final q = parseQty(_qty.text);
@@ -550,12 +590,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // V-P2: 8 packs instead of 8 pieces is the costly mistake; another question than the usual ones,
       // and Enter does not answer it (careful) — the count was just typed with that very key
       final qty = formatQty(q.toString());
-      final pieces = await askYesNo(t('pick.critical_q', {'qty': qty, 'uom': row.uom}),
-          icon: Icons.inventory_2,
-          careful: true,
-          detail: _packText(row, q),
-          yes: t('pick.critical_yes', {'qty': qty, 'uom': row.uom}),
-          no: t('pick.critical_fix'));
+      final pieces = await askYesNo(
+        t('pick.critical_q', {'qty': qty, 'uom': row.uom}),
+        icon: Icons.inventory_2,
+        careful: true,
+        detail: _packText(row, q),
+        yes: t('pick.critical_yes', {'qty': qty, 'uom': row.uom}),
+        no: t('pick.critical_fix'),
+      );
       if (pieces != true || !mounted) return;
     }
     final step = WorkStep('pick', {
@@ -577,8 +619,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (_unsaved) {
       final row = _current!;
       final args = {'qty': _qty.text, 'uom': row.uom, 'sku': row.sku};
-      final answer = await askYesNo(t('pick.leave_q', args),
-          icon: Icons.pause, detail: t('pick.leave_detail', args), yes: t('pick.leave_yes', args), no: t('pick.leave_no'));
+      final answer = await askYesNo(
+        t('pick.leave_q', args),
+        icon: Icons.pause,
+        detail: t('pick.leave_detail', args),
+        yes: t('pick.leave_yes', args),
+        no: t('pick.leave_no'),
+      );
       if (answer == null || !mounted) return;
       if (answer) {
         await _confirm();
@@ -591,8 +638,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     // the order is done, its parcel still open: close it now, or leave on purpose (the list keeps it, V-L3);
     // careful: closing takes a tap, not the next Enter (gate seed 739983: Back, a label scanned, Enter closed it)
     if (_stage == PickStage.done && _hasParcel) {
-      final close = await askYesNo(t('pick.done_leave_q', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
-          icon: Icons.inventory, careful: true, detail: t('pick.done_leave_detail'), yes: t('pick.close_parcel'), no: t('pick.done_leave_no'));
+      final close = await askYesNo(
+        t('pick.done_leave_q', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
+        icon: Icons.inventory,
+        careful: true,
+        detail: t('pick.done_leave_detail'),
+        yes: t('pick.close_parcel'),
+        no: t('pick.done_leave_no'),
+      );
       if (close == null || !mounted) return;
       if (close) return _closeParcel();
     }
@@ -608,7 +661,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final whole = (q / pack + 1e-9).floor();
     final rest = q - whole * pack;
     final args = {
-      'qty': formatQty(q.toString()), 'uom': row.uom, 'pack': formatQty(pack.toString()), 'packs': '$whole',
+      'qty': formatQty(q.toString()),
+      'uom': row.uom,
+      'pack': formatQty(pack.toString()),
+      'packs': '$whole',
       'rest': formatQty(rest.toStringAsFixed(3)),
     };
     if (whole == 0) return t('pick.pack_less', args);
@@ -626,14 +682,24 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   Future<void> _short() async {
     final row = _current!;
-    final yes = await askYesNo(t('pick.short_q', {'sku': row.sku, 'place': row.placeCode}),
-        careful: true, detail: t('pick.short_detail'), yes: t('pick.short_yes'), no: t('pick.short_no'));
+    final yes = await askYesNo(
+      t('pick.short_q', {'sku': row.sku, 'place': row.placeCode}),
+      careful: true,
+      detail: t('pick.short_detail'),
+      yes: t('pick.short_yes'),
+      no: t('pick.short_no'),
+    );
     if (yes != true || !mounted) return;
     final why = await _shortReason();
     if (why == null || !mounted) return;
-    await _sendQuiet(WorkStep('pick_short', {
-      'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found', if (why.isNotEmpty) 'short_reason': why,
-    }));
+    await _sendQuiet(
+      WorkStep('pick_short', {
+        'task_id': row.taskId,
+        'location_id': row.locationId,
+        'reason': 'not_found',
+        if (why.isNotEmpty) 'short_reason': why,
+      }),
+    );
   }
 
   List<Map<String, dynamic>>? _shortReasons; // P4.2: the warehouse's list, read once; null = not read yet
@@ -658,44 +724,59 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (_shortReasons!.isEmpty || !mounted) return '';
     Sounds.cue(Cue.attention);
     final answer = await showModalBottomSheet<Object>(
-        context: context,
-        isDismissible: false,
-        enableDrag: false,
-        isScrollControlled: true,
-        builder: (ctx) => PadAnswer(
-              child: SafeArea(
-                top: false,
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const SizedBox(height: 16),
-                  Text(t('pick.short_reason_q'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
-                  const SizedBox(height: 8),
-                  Flexible(
-                    child: Builder(
-                      builder: (inPanel) => ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 4, 20, 20), children: [
-                        FilledButton.icon(
-                          key: const Key('pick.short_reason.none'),
-                          style: StowTheme.answerYes(),
-                          onPressed: () => PadAnswer.yes(inPanel),
-                          icon: const Icon(Icons.check),
-                          label: Text(t('pick.short_reason_none').toUpperCase()),
-                        ),
-                        for (final r in _shortReasons!) ...[
-                          const SizedBox(height: 10),
-                          OutlinedButton(
-                            key: Key('pick.short_reason.${r['code']}'),
-                            style: OutlinedButton.styleFrom(
-                                minimumSize: const Size.fromHeight(56), textStyle: const TextStyle(fontSize: 19)),
-                            onPressed: () => Navigator.pop(ctx, r['code'] as String),
-                            child: Text('${r['name']}', textAlign: TextAlign.center),
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      builder: (ctx) => PadAnswer(
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 16),
+              Text(t('pick.short_reason_q'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Flexible(
+                child: Builder(
+                  builder: (inPanel) => ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                    children: [
+                      FilledButton.icon(
+                        key: const Key('pick.short_reason.none'),
+                        style: StowTheme.answerYes(),
+                        onPressed: () => PadAnswer.yes(inPanel),
+                        icon: const Icon(Icons.check),
+                        label: Text(t('pick.short_reason_none').toUpperCase()),
+                      ),
+                      for (final r in _shortReasons!) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          key: Key('pick.short_reason.${r['code']}'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(56),
+                            textStyle: const TextStyle(fontSize: 19),
                           ),
-                        ],
-                      ]),
-                    ),
+                          onPressed: () => Navigator.pop(ctx, r['code'] as String),
+                          child: Text('${r['name']}', textAlign: TextAlign.center),
+                        ),
+                      ],
+                    ],
                   ),
-                ]),
+                ),
               ),
-            ));
-    return answer == true ? '' : answer is String ? answer : null;
+            ],
+          ),
+        ),
+      ),
+    );
+    return answer == true
+        ? ''
+        : answer is String
+        ? answer
+        : null;
   }
 
   /// "Later" goes round the rest once; when every row left was put off already, it says so instead of another round
@@ -778,7 +859,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       return;
     }
     if (step.command != 'pick' && step.command != 'pick_short') return;
-    final left = step.command == 'pick_short' ? 0 : (num.tryParse(row.qty) ?? 0) - (num.tryParse('${step.args['qty']}') ?? 0);
+    final left = step.command == 'pick_short'
+        ? 0
+        : (num.tryParse(row.qty) ?? 0) - (num.tryParse('${step.args['qty']}') ?? 0);
     if (left > 0.0005) {
       _rows![i] = PickRow(
         taskId: row.taskId,
@@ -812,8 +895,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         : t('ask.remaining', {'place': place, 'qty': formatQty('${ask['qty']}'), 'uom': row.uom, 'sku': row.sku});
     final yes = await askYesNo(text, yes: t('ask.ok_yes'), no: t('ask.ok_no'));
     if (yes == null || !mounted) return;
-    await guard(() => run(WorkStep('answer_check',
-        {'location_id': ask['location_id'], 'item_id': ask['item_id'], 'question': question, 'ok': yes})));
+    await guard(
+      () => run(
+        WorkStep('answer_check', {
+          'location_id': ask['location_id'],
+          'item_id': ask['item_id'],
+          'question': question,
+          'ok': yes,
+        }),
+      ),
+    );
   }
 
   /// Closes the current parcel: at the end of the document back to the list, otherwise the next parcel.
@@ -824,12 +915,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (id == null) return;
     // V-B4: closing in the middle means "the parcel is full"; breaking off is "Finish later"
     if (ask &&
-        await askYesNo(t('pick.close_parcel_q', {'sscc': _end(_sscc ?? '')}),
-                icon: Icons.inventory,
-                careful: true,
-                detail: t('pick.close_parcel_detail'),
-                yes: t('pick.close_parcel_yes'),
-                no: t('pick.close_parcel_no')) !=
+        await askYesNo(
+              t('pick.close_parcel_q', {'sscc': _end(_sscc ?? '')}),
+              icon: Icons.inventory,
+              careful: true,
+              detail: t('pick.close_parcel_detail'),
+              yes: t('pick.close_parcel_yes'),
+              no: t('pick.close_parcel_no'),
+            ) !=
             true) {
       return;
     }
@@ -840,12 +933,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// A refusal shown in red stays: "+" pressed right after a step must not hide why the step did not go
   /// (simulator, seed 896103); the next parcel scanned clears it.
   void _newParcel() => setState(() {
-        _parcelId = null;
-        _sscc = null;
-        _openId = null;
-        _openSscc = null;
-        _stage = _current == null ? PickStage.done : PickStage.parcel;
-      });
+    _parcelId = null;
+    _sscc = null;
+    _openId = null;
+    _openSscc = null;
+    _stage = _current == null ? PickStage.done : PickStage.parcel;
+  });
 
   String _prompt() {
     final row = _current;
@@ -860,19 +953,24 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   Widget? _scanBar(PickRow? row) => switch (_stage) {
-        PickStage.parcel => ScanBar(
-            prompt: _prompt(),
-            kind: ScanKind.package,
-            title: t('pick.parcel_label'),
-            hint: t('pick.sscc_hint'),
-            keyboardType: TextInputType.number),
-        PickStage.place => ScanBar(prompt: _prompt(), kind: ScanKind.location, target: row?.placeCode),
-        // the code is on the card under the name, not twice (paper test 16.12.: "code of the item twice, name small")
-        PickStage.item => ScanBar(prompt: _prompt(), kind: ScanKind.article, title: ''),
-        PickStage.qty => ScanBar(
-            prompt: _prompt(), kind: ScanKind.count, label: t('scan.l.check'), title: t('pick.and_confirm')),
-        PickStage.done => null,
-      };
+    PickStage.parcel => ScanBar(
+      prompt: _prompt(),
+      kind: ScanKind.package,
+      title: t('pick.parcel_label'),
+      hint: t('pick.sscc_hint'),
+      keyboardType: TextInputType.number,
+    ),
+    PickStage.place => ScanBar(prompt: _prompt(), kind: ScanKind.location, target: row?.placeCode),
+    // the code is on the card under the name, not twice (paper test 16.12.: "code of the item twice, name small")
+    PickStage.item => ScanBar(prompt: _prompt(), kind: ScanKind.article, title: ''),
+    PickStage.qty => ScanBar(
+      prompt: _prompt(),
+      kind: ScanKind.count,
+      label: t('scan.l.check'),
+      title: t('pick.and_confirm'),
+    ),
+    PickStage.done => null,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -889,47 +987,47 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         if (!didPop && !blocked) _leave();
       },
       child: WorkScaffold(
-      // the customer is what the picker knows the order by; the number stays for the office (paper test 16.12.)
-      title: widget.customer == null ? t('pick.title') : '${t('pick.title')} · ${widget.docNo}',
-      docNo: widget.customer ?? widget.docNo,
-      onDocTap: _overview,
-      busy: busy,
-      error: error,
-      progress: HeaderProgress(done: _total - left, total: _total, label: t('pick.places_done')),
-      strip: Column(mainAxisSize: MainAxisSize.min, children: [
-        SegmentBar(done: _total - left, total: _total),
-        if (_stage != PickStage.done) _parcelStrip(),
-      ]),
-      messages: messages(theme),
-      scanBar: _scanBar(row),
-      body: ListView(
-        padding: EdgeInsets.all(isCompact(context) ? 6 : StowSizes.screenPadding),
-        children: [
-          if (working) _task(row),
-          if (_stage == PickStage.done && rows != null) _done(),
+        // the customer is what the picker knows the order by; the number stays for the office (paper test 16.12.)
+        title: widget.customer == null ? t('pick.title') : '${t('pick.title')} · ${widget.docNo}',
+        docNo: widget.customer ?? widget.docNo,
+        onDocTap: _overview,
+        busy: busy,
+        error: error,
+        progress: HeaderProgress(done: _total - left, total: _total, label: t('pick.places_done')),
+        strip: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SegmentBar(done: _total - left, total: _total),
+            if (_stage != PickStage.done) _parcelStrip(),
+          ],
+        ),
+        messages: messages(theme),
+        scanBar: _scanBar(row),
+        body: ListView(
+          padding: EdgeInsets.all(isCompact(context) ? 6 : StowSizes.screenPadding),
+          children: [if (working) _task(row), if (_stage == PickStage.done && rows != null) _done()],
+        ),
+        secondary: [
+          // also in the quantity step on a reader (V-M5: test #67 had no way to say "not here" there)
+          if (working && _stage != PickStage.parcel) ...[
+            OutlinedButton.icon(
+              key: const Key('pick.short'),
+              style: _slim,
+              onPressed: blocked ? null : _short,
+              icon: const Icon(Icons.search_off),
+              label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.short'), maxLines: 1)),
+            ),
+            OutlinedButton.icon(
+              key: const Key('pick.later'),
+              style: _slim,
+              onPressed: blocked ? null : _later,
+              icon: const Icon(Icons.schedule),
+              label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.later_btn'), maxLines: 1)),
+            ),
+          ],
         ],
-      ),
-      secondary: [
-        // also in the quantity step on a reader (V-M5: test #67 had no way to say "not here" there)
-        if (working && _stage != PickStage.parcel) ...[
-          OutlinedButton.icon(
-            key: const Key('pick.short'),
-            style: _slim,
-            onPressed: blocked ? null : _short,
-            icon: const Icon(Icons.search_off),
-            label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.short'), maxLines: 1)),
-          ),
-          OutlinedButton.icon(
-            key: const Key('pick.later'),
-            style: _slim,
-            onPressed: blocked ? null : _later,
-            icon: const Icon(Icons.schedule),
-            label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('pick.later_btn'), maxLines: 1)),
-          ),
-        ],
-      ],
-      primary: switch (_stage) {
-        PickStage.qty when row != null => ListenableBuilder(
+        primary: switch (_stage) {
+          PickStage.qty when row != null => ListenableBuilder(
             listenable: _qty,
             builder: (_, _) => _zero
                 ? FilledButton.icon(
@@ -943,25 +1041,28 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                     key: const Key('pick.confirm'),
                     onPressed: blocked ? null : _confirm,
                     icon: const Icon(Icons.check),
-                    label: Text(t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),
-                        overflow: TextOverflow.ellipsis),
+                    label: Text(
+                      t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
           ),
-        PickStage.done when rows != null => _parcelId != null || _openId != null
-            ? FilledButton.icon(
-                key: const Key('pick.close_parcel'),
-                onPressed: busy ? null : _closeParcel,
-                icon: const Icon(Icons.inventory),
-                label: Text(t('pick.close_parcel').toUpperCase()),
-              )
-            : FilledButton.icon(
-                key: const Key('pick.to_list'),
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.list),
-                label: Text(t(widget.runId == null ? 'pick.to_list' : 'run.back')),
-              ),
-        _ => null,
-      },
+          PickStage.done when rows != null =>
+            _parcelId != null || _openId != null
+                ? FilledButton.icon(
+                    key: const Key('pick.close_parcel'),
+                    onPressed: busy ? null : _closeParcel,
+                    icon: const Icon(Icons.inventory),
+                    label: Text(t('pick.close_parcel').toUpperCase()),
+                  )
+                : FilledButton.icon(
+                    key: const Key('pick.to_list'),
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.list),
+                    label: Text(t(widget.runId == null ? 'pick.to_list' : 'run.back')),
+                  ),
+          _ => null,
+        },
       ),
     );
   }
@@ -971,7 +1072,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ? OutlinedButton.styleFrom(
           minimumSize: const Size(0, 38),
           visualDensity: VisualDensity.compact,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap)
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        )
       : null;
 
   /// Current parcel, or none yet; Finish later / Close.
@@ -981,8 +1083,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (_sscc == null) {
       return InfoStrip(
         icon: Icons.inventory_2_outlined,
-        child: Text(t('pick.no_parcel'),
-            key: const Key('pick.parcel'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: muted)),
+        child: Text(
+          t('pick.no_parcel'),
+          key: const Key('pick.parcel'),
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: muted),
+        ),
       );
     }
     // paper test 16.12.: the parcel is not what the picker looks at while picking — one thin line, the end of the label
@@ -999,46 +1104,60 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       color: cs.surfaceContainerLowest,
       child: Container(
         padding: EdgeInsets.fromLTRB(small ? 10 : 16, 3, small ? 8 : 12, 3),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant))),
-        child: Row(children: [
-          Icon(Icons.inventory_2, size: 20, color: c.package),
-          const SizedBox(width: 8),
-          // the end of the label is always whole (Zebra ×1.15 squeezed it to "…0…"); the buttons give way
-          Text.rich(
-              TextSpan(children: [
-                if (!small) TextSpan(text: '${t('pick.l.parcel')} ', style: TextStyle(fontSize: 14, color: muted)),
-                TextSpan(text: _end(_sscc!), style: monoStyle(context, 15)),
-              ]),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.inventory_2, size: 20, color: c.package),
+            const SizedBox(width: 8),
+            // the end of the label is always whole (Zebra ×1.15 squeezed it to "…0…"); the buttons give way
+            Text.rich(
+              TextSpan(
+                children: [
+                  if (!small)
+                    TextSpan(
+                      text: '${t('pick.l.parcel')} ',
+                      style: TextStyle(fontSize: 14, color: muted),
+                    ),
+                  TextSpan(text: _end(_sscc!), style: monoStyle(context, 15)),
+                ],
+              ),
               key: const Key('pick.parcel'),
               maxLines: 1,
-              softWrap: false),
-          const SizedBox(width: 8),
-          // V-B1: interrupting is not closing (test #67: "Close" was used to break off) — the parcel stays
-          // open, the document stays mine, back to the list; the label is scanned again on the return (V-B2).
-          // A long language shrinks the words instead of running off the narrow strip.
-          Expanded(
-            child: OutlinedButton(
-              key: const Key('pick.finish_later'),
-              style: button,
-              onPressed: blocked ? null : _leave,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.pause, size: 18),
-                  const SizedBox(width: 4),
-                  Text(t('pick.finish_later')),
-                ]),
+              softWrap: false,
+            ),
+            const SizedBox(width: 8),
+            // V-B1: interrupting is not closing (test #67: "Close" was used to break off) — the parcel stays
+            // open, the document stays mine, back to the list; the label is scanned again on the return (V-B2).
+            // A long language shrinks the words instead of running off the narrow strip.
+            Expanded(
+              child: OutlinedButton(
+                key: const Key('pick.finish_later'),
+                style: button,
+                onPressed: blocked ? null : _leave,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.pause, size: 18),
+                      const SizedBox(width: 4),
+                      Text(t('pick.finish_later')),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-          SizedBox(width: small ? 20 : 16),
-          OutlinedButton(
-            key: const Key('pick.close_parcel_now'),
-            style: button,
-            onPressed: blocked ? null : () => _closeParcel(ask: true),
-            child: Text(t('pick.close_btn')),
-          ),
-        ]),
+            SizedBox(width: small ? 20 : 16),
+            OutlinedButton(
+              key: const Key('pick.close_parcel_now'),
+              style: button,
+              onPressed: blocked ? null : () => _closeParcel(ask: true),
+              child: Text(t('pick.close_btn')),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1046,20 +1165,22 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// V-K6: a tap on the item's name shows its photos, English name, code and EANs — nothing is added to
   /// the main screen for it.
   Widget _itemTap(PickRow row, Widget name) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: row.itemId == 0 || blocked
-            ? null
-            : () => Navigator.push(
-                context, stowRoute(context, (_) => ItemDetailScreen(itemId: row.itemId, name: row.itemName))),
-        child: name,
-      );
+    behavior: HitTestBehavior.opaque,
+    onTap: row.itemId == 0 || blocked
+        ? null
+        : () => Navigator.push(
+            context,
+            stowRoute(context, (_) => ItemDetailScreen(itemId: row.itemId, name: row.itemName)),
+          ),
+    child: name,
+  );
 
   Widget _task(PickRow row) {
     final c = context.stowColors;
     final placeDone = _stage == PickStage.item || _stage == PickStage.qty;
     final itemDone = _stage == PickStage.qty;
-    final otherPlace = placeDone && _scannedPlace != null && _scannedPlace != row.placeCode &&
-        _scannedPlace != row.locationCode;
+    final otherPlace =
+        placeDone && _scannedPlace != null && _scannedPlace != row.placeCode && _scannedPlace != row.locationCode;
     final placeMark = !placeDone
         ? (_stage == PickStage.place ? StepMark.current : StepMark.todo)
         : (otherPlace ? StepMark.warn : StepMark.done);
@@ -1070,99 +1191,144 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       PickStage.item => c.articleText,
       _ => null,
     };
-    final steps = StepBar(current: current, steps: [
-      (t('pick.l.parcel'), _parcelId == null ? StepMark.current : StepMark.done),
-      (t('pick.l.place'), placeMark),
-      (t('pick.l.item'), itemMark),
-      (t('pick.l.qty'), _stage == PickStage.qty ? StepMark.current : StepMark.todo),
-    ]);
+    final steps = StepBar(
+      current: current,
+      steps: [
+        (t('pick.l.parcel'), _parcelId == null ? StepMark.current : StepMark.done),
+        (t('pick.l.place'), placeMark),
+        (t('pick.l.item'), itemMark),
+        (t('pick.l.qty'), _stage == PickStage.qty ? StepMark.current : StepMark.todo),
+      ],
+    );
     // a reader's small screen: the scan bar says what to do, so no step bar; smaller codes
     final small = isCompact(context);
     // paper test 16.12.: what is to be done now is the biggest thing on the card; a step done shrinks to one thin line
     // with a tick, and the item is known by its NAME (the code under it, once).
-    final placeCodes = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(row.placeCode, key: const Key('pick.place'),
-          style: context.stowText.locationHero.copyWith(color: c.locationText)),
-      if (row.locationCode != row.placeCode) Text(row.locationCode, style: monoStyle(context, 18, c.locationText)),
-    ]);
+    final placeCodes = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          row.placeCode,
+          key: const Key('pick.place'),
+          style: context.stowText.locationHero.copyWith(color: c.locationText),
+        ),
+        if (row.locationCode != row.placeCode) Text(row.locationCode, style: monoStyle(context, 18, c.locationText)),
+      ],
+    );
     final mark = small ? 20.0 : 24.0;
-    // another place than the task's: the way back is on the same line (paper test 16.12.: only ESC on a Zebra led back)
-    final placeLine = Row(children: [
-      Icon(otherPlace ? Icons.warning : Icons.check_circle, size: mark, color: otherPlace ? c.warn : c.done),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(_tagCode ?? _scannedPlace ?? row.placeCode,
+    // another place than the task's: a way back (paper test 16.12.: only ESC on a Zebra led back). On a Zebra it has a
+    // line of its own — next to the scanned code it overflowed the card.
+    final backTo = otherPlace
+        ? OutlinedButton.icon(
+            key: const Key('pick.back_to'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: small ? VisualDensity.standard : VisualDensity.compact,
+            ),
+            onPressed: blocked ? null : _backToPlace,
+            icon: const Icon(Icons.undo, size: 20),
+            label: Text(t('pick.back_to', {'place': row.placeCode}), overflow: TextOverflow.ellipsis),
+          )
+        : null;
+    final placeRow = Row(
+      children: [
+        Icon(otherPlace ? Icons.warning : Icons.check_circle, size: mark, color: otherPlace ? c.warn : c.done),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            _tagCode ?? _scannedPlace ?? row.placeCode,
             key: otherPlace ? const Key('pick.place_other') : const Key('pick.place'),
             overflow: TextOverflow.ellipsis,
-            style: monoStyle(context, small ? 17 : 20, c.locationText)),
-      ),
-      if (otherPlace)
-        OutlinedButton.icon(
-          key: const Key('pick.back_to'),
-          style: OutlinedButton.styleFrom(
-            minimumSize: Size(0, small ? 36 : 44),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            visualDensity: VisualDensity.compact,
+            style: monoStyle(context, small ? 17 : 20, c.locationText),
           ),
-          onPressed: blocked ? null : _backToPlace,
-          icon: const Icon(Icons.undo, size: 20),
-          label: Text(t('pick.back_to', {'place': row.placeCode})),
         ),
-    ]);
+        if (backTo != null && !small) backTo,
+      ],
+    );
+    final placeLine = backTo != null && small
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [placeRow, const SizedBox(height: 4), backTo],
+          )
+        : placeRow;
     if (_stage == PickStage.qty) {
-      return TaskCard(children: [
-        placeLine,
-        SizedBox(height: small ? 2 : 6),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.check_circle, size: mark, color: c.done),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _itemTap(row, Text(row.itemName,
-                  key: const Key('pick.item_name'),
-                  // one line on a reader: the item is already scanned, and Not found/Later (V-M5) need the room
-                  maxLines: small ? 1 : 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800))),
-              Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, small ? 14 : 16, c.articleText)),
-            ]),
+      return TaskCard(
+        children: [
+          placeLine,
+          SizedBox(height: small ? 2 : 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.check_circle, size: mark, color: c.done),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _itemTap(
+                      row,
+                      Text(
+                        row.itemName,
+                        key: const Key('pick.item_name'),
+                        // one line on a reader: the item is already scanned, and Not found/Later (V-M5) need the room
+                        maxLines: small ? 1 : 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Text(
+                      row.sku,
+                      key: const Key('pick.sku'),
+                      style: monoStyle(context, small ? 14 : 16, c.articleText),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ]),
-        Divider(height: small ? 8 : 28),
-        if (!small) ...[
-          FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
-          const SizedBox(height: 8),
-        ],
-        // "−" goes down to 0 = nothing there (V-M2)
-        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small, min: 0, max: _most(row)),
-        if ((row.packQty ?? 0) > 1)
-          ListenableBuilder(
-            listenable: _qty,
-            builder: (_, _) {
-              final text = _packText(row, parseQty(_qty.text));
-              return text == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: EdgeInsets.only(top: small ? 2 : 8),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(text,
+          Divider(height: small ? 8 : 28),
+          if (!small) ...[FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center), const SizedBox(height: 8)],
+          // "−" goes down to 0 = nothing there (V-M2)
+          QtyField(
+            controller: _qty,
+            uom: row.uom,
+            fieldKey: const Key('pick.qty'),
+            small: small,
+            min: 0,
+            max: _most(row),
+          ),
+          if ((row.packQty ?? 0) > 1)
+            ListenableBuilder(
+              listenable: _qty,
+              builder: (_, _) {
+                final text = _packText(row, parseQty(_qty.text));
+                return text == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: EdgeInsets.only(top: small ? 2 : 8),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            text,
                             key: const Key('pick.pack'),
                             maxLines: 1,
-                            style: TextStyle(fontSize: small ? 15 : 18, fontWeight: FontWeight.w700, color: c.warn)),
-                      ),
-                    );
-            },
-          ),
-        if (!small) ...[
-          const SizedBox(height: 16),
-          steps,
-          if (_rows!.length > 1) ...[
-            const SizedBox(height: 8),
-            Text(t('pick.left', {'n': _rows!.length}), style: Theme.of(context).textTheme.bodySmall),
+                            style: TextStyle(fontSize: small ? 15 : 18, fontWeight: FontWeight.w700, color: c.warn),
+                          ),
+                        ),
+                      );
+              },
+            ),
+          if (!small) ...[
+            const SizedBox(height: 16),
+            steps,
+            if (_rows!.length > 1) ...[
+              const SizedBox(height: 8),
+              Text(t('pick.left', {'n': _rows!.length}), style: Theme.of(context).textTheme.bodySmall),
+            ],
           ],
         ],
-      ]);
+      );
     }
     final left = [
       if (_rows!.length > 1) ...[
@@ -1173,118 +1339,161 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (_stage == PickStage.parcel) {
       // paper test 16.12.: while the parcel label is to be scanned, nothing else is shown — a visible place code
       // made a new picker scan the place instead of the parcel; place and item appear only at their own step
-      return TaskCard(children: [
-        ScanFocus(
-          active: true,
-          color: c.package,
-          child: Row(children: [
-            Icon(Icons.inventory_2, size: small ? 40 : 56, color: c.package),
-            SizedBox(width: small ? 10 : 14),
-            Expanded(
-              child: Text(_openSscc == null ? t('pick.parcel_now') : t('pick.parcel_back', {'sscc': _end(_openSscc!)}),
-                  key: const Key('pick.parcel_now'),
-                  style: TextStyle(fontSize: small ? 19 : 24, height: 1.2, fontWeight: FontWeight.w800)),
+      return TaskCard(
+        children: [
+          ScanFocus(
+            active: true,
+            color: c.package,
+            child: Row(
+              children: [
+                Icon(Icons.inventory_2, size: small ? 40 : 56, color: c.package),
+                SizedBox(width: small ? 10 : 14),
+                Expanded(
+                  child: Text(
+                    _openSscc == null ? t('pick.parcel_now') : t('pick.parcel_back', {'sscc': _end(_openSscc!)}),
+                    key: const Key('pick.parcel_now'),
+                    style: TextStyle(fontSize: small ? 19 : 24, height: 1.2, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
             ),
-          ]),
-        ),
-        if (!small) ...[
-          const SizedBox(height: 14),
-          steps,
+          ),
+          if (!small) ...[const SizedBox(height: 14), steps],
+          ...left,
         ],
-        ...left,
-      ]);
+      );
     }
     final itemNow = _stage == PickStage.item;
-    final qtyText = Text.rich(TextSpan(children: [
-      TextSpan(text: row.qty, style: context.stowText.countHero),
-      TextSpan(text: ' ${row.uom}', style: context.stowText.countUnit),
-    ]), key: const Key('pick.qty_to_pick'));
+    final qtyText = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: row.qty, style: context.stowText.countHero),
+          TextSpan(text: ' ${row.uom}', style: context.stowText.countUnit),
+        ],
+      ),
+      key: const Key('pick.qty_to_pick'),
+    );
     if (itemNow) {
       // The item is what gets scanned now: its code and its whole name are the big things,
       // across the full width; the quantity (the next step) sits small below.
-      return TaskCard(children: [
-        placeLine,
+      return TaskCard(
+        children: [
+          placeLine,
+          SizedBox(height: small ? 4 : 10),
+          ScanFocus(
+            active: true,
+            color: c.article,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FieldLabel(t('pick.l.item'), color: c.articleText),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    row.sku,
+                    key: const Key('pick.sku'),
+                    style: monoStyle(context, small ? 30 : 38, c.articleText).copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                SizedBox(height: small ? 2 : 6),
+                _itemTap(
+                  row,
+                  Text(
+                    row.itemName,
+                    key: const Key('pick.item_name'),
+                    maxLines: small ? 4 : 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                ..._lineNote(row, small),
+                SizedBox(height: small ? 4 : 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    FieldLabel(t('pick.l.qty')),
+                    const SizedBox(width: 10),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: row.qty,
+                            style: TextStyle(fontSize: small ? 24 : 30, fontWeight: FontWeight.w900),
+                          ),
+                          TextSpan(
+                            text: ' ${row.uom}',
+                            style: TextStyle(fontSize: small ? 16 : 19, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                      key: const Key('pick.qty_to_pick'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (!small) ...[const SizedBox(height: 14), steps],
+          ...left,
+        ],
+      );
+    }
+    final itemText = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _itemTap(
+          row,
+          Text(
+            row.itemName,
+            key: const Key('pick.item_name'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, 17 * (small ? 0.85 : 1), c.articleText)),
+        ..._lineNote(row, small),
+      ],
+    );
+    return TaskCard(
+      children: [
+        if (placeDone)
+          placeLine
+        else
+          ScanFocus(
+            active: _stage == PickStage.place,
+            color: c.location,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FieldLabel(t('pick.l.place'), color: _stage == PickStage.place ? c.locationText : null),
+                placeCodes,
+              ],
+            ),
+          ),
         SizedBox(height: small ? 4 : 10),
         ScanFocus(
-          active: true,
+          active: false,
           color: c.article,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FieldLabel(t('pick.l.item'), color: c.articleText),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(row.sku,
-                  key: const Key('pick.sku'),
-                  style: monoStyle(context, small ? 30 : 38, c.articleText).copyWith(fontWeight: FontWeight.w800)),
-            ),
-            SizedBox(height: small ? 2 : 6),
-            _itemTap(row, Text(row.itemName,
-                key: const Key('pick.item_name'),
-                maxLines: small ? 4 : 6,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: small ? 24 : 30, height: 1.15, fontWeight: FontWeight.w900))),
-            ..._lineNote(row, small),
-            SizedBox(height: small ? 4 : 10),
-            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FieldLabel(t('pick.l.qty')),
-              const SizedBox(width: 10),
-              Text.rich(TextSpan(children: [
-                TextSpan(text: row.qty, style: TextStyle(fontSize: small ? 24 : 30, fontWeight: FontWeight.w900)),
-                TextSpan(text: ' ${row.uom}', style: TextStyle(fontSize: small ? 16 : 19, fontWeight: FontWeight.w700)),
-              ]), key: const Key('pick.qty_to_pick')),
-            ]),
-          ]),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [FieldLabel(t('pick.l.item')), itemText],
+                ),
+              ),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [FieldLabel(t('pick.l.qty')), qtyText]),
+            ],
+          ),
         ),
-        if (!small) ...[
-          const SizedBox(height: 14),
-          steps,
-        ],
+        if (!small) ...[const SizedBox(height: 14), steps],
         ...left,
-      ]);
-    }
-    final itemText = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _itemTap(row, Text(row.itemName,
-          key: const Key('pick.item_name'),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 21 * (small ? 0.8 : 1), height: 1.15, fontWeight: FontWeight.w700))),
-      const SizedBox(height: 2),
-      Text(row.sku, key: const Key('pick.sku'), style: monoStyle(context, 17 * (small ? 0.85 : 1), c.articleText)),
-      ..._lineNote(row, small),
-    ]);
-    return TaskCard(children: [
-      if (placeDone)
-        placeLine
-      else
-        ScanFocus(
-          active: _stage == PickStage.place,
-          color: c.location,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FieldLabel(t('pick.l.place'), color: _stage == PickStage.place ? c.locationText : null),
-            placeCodes,
-          ]),
-        ),
-      SizedBox(height: small ? 4 : 10),
-      ScanFocus(
-        active: false,
-        color: c.article,
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FieldLabel(t('pick.l.item')),
-            itemText,
-          ])),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            FieldLabel(t('pick.l.qty')),
-            qtyText,
-          ]),
-        ]),
-      ),
-      if (!small) ...[
-        const SizedBox(height: 14),
-        steps,
       ],
-      ...left,
-    ]);
+    );
   }
 
   /// The order's note in a panel at the bottom (P1.2): it can be long, so it scrolls; one answer, "Understood"
@@ -1292,40 +1501,44 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _showNote(String note) {
     Sounds.cue(Cue.attention);
     return showModalBottomSheet<bool>(
-        context: context,
-        isDismissible: false,
-        enableDrag: false,
-        isScrollControlled: true,
-        builder: (ctx) => PadAnswer(
-              child: SafeArea(
-                top: false,
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const SizedBox(height: 16),
-                  const Icon(Icons.sticky_note_2, size: 44),
-                  Text(t('pick.note_title'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
-                  const SizedBox(height: 8),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Text(note,
-                          key: const Key('pick.note'), style: const TextStyle(fontSize: 19, height: 1.3)),
-                    ),
-                  ),
-                  Builder(
-                    builder: (inPanel) => Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                      child: FilledButton.icon(
-                        key: const Key('pick.note_ok'),
-                        style: StowTheme.answerYes(),
-                        onPressed: () => PadAnswer.yes(inPanel),
-                        icon: const Icon(Icons.check),
-                        label: Text(t('pick.note_ok').toUpperCase()),
-                      ),
-                    ),
-                  ),
-                ]),
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      builder: (ctx) => PadAnswer(
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 16),
+              const Icon(Icons.sticky_note_2, size: 44),
+              Text(t('pick.note_title'), textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(note, key: const Key('pick.note'), style: const TextStyle(fontSize: 19, height: 1.3)),
+                ),
               ),
-            ));
+              Builder(
+                builder: (inPanel) => Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  child: FilledButton.icon(
+                    key: const Key('pick.note_ok'),
+                    style: StowTheme.answerYes(),
+                    onPressed: () => PadAnswer.yes(inPanel),
+                    icon: const Icon(Icons.check),
+                    label: Text(t('pick.note_ok').toUpperCase()),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// The ERP's note on the line (P1.4), under the item; nothing when the line has none.
@@ -1335,22 +1548,30 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final c = context.stowColors;
     return [
       SizedBox(height: small ? 2 : 6),
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(Icons.sticky_note_2, size: small ? 18 : 22, color: c.warn),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(note,
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.sticky_note_2, size: small ? 18 : 22, color: c.warn),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              note,
               key: const Key('pick.line_note'),
               maxLines: small ? 2 : 4,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: small ? 15 : 18, height: 1.2, fontWeight: FontWeight.w700)),
-        ),
-      ]),
+              style: TextStyle(fontSize: small ? 15 : 18, height: 1.2, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     ];
   }
 
   String _who(Map<String, dynamic> part) {
-    final names = [for (final w in (part['pickers'] as List? ?? const [])) if (w != null) '$w'];
+    final names = [
+      for (final w in (part['pickers'] as List? ?? const []))
+        if (w != null) '$w',
+    ];
     return names.isEmpty ? t('pick.part_nobody') : names.join(', ');
   }
 
@@ -1361,43 +1582,58 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       color: c.doneBlock,
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(children: [
-          const Icon(Icons.check_circle, size: 96, color: Colors.white),
-          const SizedBox(height: 8),
-          Text(t('common.done'),
-              style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 2)),
-          const SizedBox(height: 8),
-          Text(t(_partsLeft.isEmpty ? 'pick.done' : 'pick.part_done', {'no': widget.docNo}),
+        child: Column(
+          children: [
+            const Icon(Icons.check_circle, size: 96, color: Colors.white),
+            const SizedBox(height: 8),
+            Text(
+              t('common.done'),
+              style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 2),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t(_partsLeft.isEmpty ? 'pick.done' : 'pick.part_done', {'no': widget.docNo}),
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
-          const SizedBox(height: 8),
-          Text(t('pick.stats', {'places': _total, 'parcels': _parcels + (_parcelId == null ? 0 : 1)}),
-              style: const TextStyle(fontSize: 17, color: Colors.white)),
-          // test #70: the end must say what is left to do — the parcel is still open
-          if (_hasParcel) ...[
-            const SizedBox(height: 12),
-            Text(t('pick.done_close', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t('pick.stats', {'places': _total, 'parcels': _parcels + (_parcelId == null ? 0 : 1)}),
+              style: const TextStyle(fontSize: 17, color: Colors.white),
+            ),
+            // test #70: the end must say what is left to do — the parcel is still open
+            if (_hasParcel) ...[
+              const SizedBox(height: 12),
+              Text(
+                t('pick.done_close', {'sscc': _end(_sscc ?? _openSscc ?? '')}),
                 key: const Key('pick.done_close'),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-          ],
-          // V-D4: my part is done, the order is not — what is left in the other parts and who picks it
-          if (_partsLeft.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(t('pick.parts_left'),
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white)),
-            for (final p in _partsLeft)
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
+              ),
+            ],
+            // V-D4: my part is done, the order is not — what is left in the other parts and who picks it
+            if (_partsLeft.isNotEmpty) ...[
+              const SizedBox(height: 12),
               Text(
+                t('pick.parts_left'),
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+              for (final p in _partsLeft)
+                Text(
                   t('pick.part_left', {
-                    'area': p['pick_area'] == null ? t('pick.area_main') : t('pick.area', {'area': '${p['pick_area']}'}),
+                    'area': p['pick_area'] == null
+                        ? t('pick.area_main')
+                        : t('pick.area', {'area': '${p['pick_area']}'}),
                     'who': _who(p),
                     'n': p['places_left'],
                   }),
                   key: Key('pick.part_left.${p['pick_area'] ?? ''}'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 17, color: Colors.white)),
+                  style: const TextStyle(fontSize: 17, color: Colors.white),
+                ),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }

@@ -43,6 +43,9 @@ void main() {
       await s.scan('8580000000001');
     });
     // not in the model: 12:30 a menu tile tapped by mistake
+    for (final (at, key) in [('12:20', 'pick.close_parcel')]) {
+      await s.step(at, key, () async => s.tap(key));
+    }
   });
 }
 """
@@ -65,10 +68,15 @@ def test_keys_match_with_wildcards():
 
 
 def test_reports_only_what_the_model_left_out(tmp_path):
-    report = check(*_dirs(tmp_path))
+    report = check(*_dirs(tmp_path, model=MODEL.replace("('12:20', 'pick.close_parcel')", "('12:21', 'x.y')")))
     found = [(a.line[:5], why) for a, why in report["1219_1200"]]
-    assert found == [("12:20", "no step near it taps pick.close_parcel"),  # the step taps another key
+    assert found == [("12:20", "no step near it taps pick.close_parcel"),  # the steps near tap other keys
                      ("12:56", "no step near this minute")]                # past the span 12:40-12:50 + 3
+
+
+def test_steps_in_a_loop_count(tmp_path):
+    found = [(a.line[:5], why) for a, why in check(*_dirs(tmp_path))["1219_1200"]]
+    assert found == [("12:56", "no step near this minute")]
 
 
 def test_a_record_no_model_names_is_a_gap(tmp_path):
@@ -79,8 +87,23 @@ def test_a_record_no_model_names_is_a_gap(tmp_path):
     assert "1 records, 1 actions without a step" in out.getvalue()
 
 
+def test_helpers_of_the_session_class_count(tmp_path):
+    """s.keysPin() in field_session.dart taps the PIN keys; an `=>` method before it does not break the reading."""
+    rec, mod = _dirs(tmp_path, model=MODEL.replace("await pinLogin(s);", "await s.keysPin('1234');"))
+    assert ("12:03", "no step near it taps login.key") in [(a.line[:5], w) for a, w in check(rec, mod)["1219_1200"]]
+    (mod / "field_session.dart").write_text("""\
+class FieldSession {
+  String get prompt => promptOf(tester);
+  Future<void> keysPin(String pin) async {
+    await tap('login.key.$d');
+  }
+}
+""", encoding="utf-8")
+    assert [(a.line[:5], w) for a, w in check(rec, mod)["1219_1200"]] == [("12:56", "no step near this minute")]
+
+
 def test_all_covered_passes(tmp_path):
-    model = MODEL.replace("'pick.new_parcel'", "'pick.close_parcel'").replace("12:40-12:50", "12:40-12:56")
+    model = MODEL.replace("12:40-12:50", "12:40-12:56")
     out = io.StringIO()
     assert main([str(p) for p in _dirs(tmp_path, model=model)], out) == 0
     assert "0 actions without a step" in out.getvalue()

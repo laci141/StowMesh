@@ -38,12 +38,23 @@ void main() {
   testWidgets('paper test 16.12.: a run, three orders with parcels, counting with a check, language', (tester) async {
     final s = await FieldSession.start(tester, 'papierový test 16.12.', sheet());
 
-    await s.step('18:59', 'My run: take the next run, back to the menu, Picking', () async {
+    await s.step('18:59', 'My run: take the next run', () async {
       await s.tap('menu.run');
       await s.tap('run.take');
       expect(s.sent('take_next_run'), hasLength(1));
-      await s.back();
-      await s.tap('menu.pick'); // 19:03–19:06 the tile took a dozen taps before it opened
+    });
+
+    await s.step('19:03-19:06', 'Späť to the menu; Picking, Tag store, My run touched a dozen times while scrolling, '
+        'then Picking', () async {
+      await s.tapIcon(Icons.arrow_back);
+      for (var i = 0; i < 3; i++) {
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'a scroll opened a screen');
+      await s.tap('menu.pick');
       expect(find.byKey(const Key('pick.order.3')), findsOneWidget, reason: 'one tap on Picking did not open it');
     });
 
@@ -169,7 +180,7 @@ void main() {
       expect(s.message, 'Miesto A-01-02 je spočítané');
     });
 
-    await s.step('19:35', 'language SK → English → Slovenčina', () async {
+    await s.step('19:35', 'language SK → English → Slovenčina; logged out, name and PIN on the keypad again', () async {
       await s.back();
       await s.tap('lang.button');
       await s.tap('lang.en');
@@ -177,6 +188,17 @@ void main() {
       await s.tap('lang.button');
       await s.tap('lang.sk');
       expect(find.text('Vychystávanie'), findsOneWidget);
+      await s.tap('home.menu');
+      await s.tap('home.logout');
+      expect(find.byKey(const Key('login.button')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+      await s.tap('login.pin');
+      for (final d in '1234'.split('')) {
+        await s.tap('login.key.$d');
+      }
+      await s.tap('login.button');
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget);
+      expect(find.text('Vychystávanie'), findsOneWidget, reason: 'the language changed with the new login');
     });
   });
 }

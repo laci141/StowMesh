@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/connect_link.dart';
 import 'package:stowmesh_scanner/scan.dart';
-import 'package:stowmesh_scanner/update.dart';
 
 import '../fake_server.dart';
 import 'field_session.dart';
@@ -51,27 +48,6 @@ void main() {
       row(31, 6, 'VY-Q4', 40, '1.000'),
     ];
 
-  /// "Update": downloaded whole, checked and handed to Android (the installation itself is the system's).
-  Future<List<String>> update(FieldSession s) async {
-    final asked = <String>[];
-    final dir = Directory.systemTemp.createTempSync('stowmesh_field_update');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    updateDir = () async => dir;
-    updateNotice = (text, pct) async {};
-    installAllowed = ({bool ask = false}) async => true;
-    installApk = (path, sha) async {
-      asked.add(sha);
-      return 'aborted';
-    };
-    await s.tester.tap(find.byKey(const Key('update.button')));
-    for (var i = 0; i < 100 && asked.isEmpty; i++) { // file I/O runs outside the fake clock
-      await s.tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await s.tester.pump();
-    }
-    await s.tester.pumpAndSettle();
-    return asked;
-  }
-
   Future<void> pinLogin(FieldSession s) async {
     await s.tester.enterText(find.byKey(const Key('login.login')), 'jano');
     await s.tap('login.pin');
@@ -108,12 +84,12 @@ void main() {
       s.hub.add(Scan(link, ScanSource.camera));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('login.button')), findsOneWidget, reason: 'the new code did not connect');
-      expect(await update(s), ['abc123']);
+      expect(await s.update(), ['abc123']);
       await pinLogin(s);
       expect(find.byKey(const Key('menu.pick')), findsOneWidget);
     });
 
-    await s.step('11:39', 'priority Q2: ROZUMIEM, label, location, item — 16 minutes later back → Neukladať', () async {
+    await s.step('11:39', 'priority Q2: ROZUMIEM, label, location, item', () async {
       s.server.appOffer = null;
       await s.tap('menu.pick');
       await s.tap('pick.order.4');
@@ -121,20 +97,20 @@ void main() {
       await s.scan('000000000000000033');
       await s.scan('B-05-01');
       await s.scan('8580000000099');
+    });
+
+    await s.step('11:57', '16 minutes later back → Neukladať; back to the menu, AKTUALIZOVAŤ on the menu', () async {
       await tester.pump(const Duration(minutes: 16));
       await s.back();
       await s.answer('no');
       expect(s.sent('pick'), isEmpty, reason: '"Neukladať" picked');
       expect(find.byKey(const Key('pick.order.4')), findsOneWidget, reason: 'back did not return to the list');
-    });
-
-    await s.step('11:57', 'back to the menu, AKTUALIZOVAŤ on the menu', () async {
       await s.back();
       s.server.appOffer = {'version': '9.0.0+2', 'sha256': 'def456', 'size': s.server.apk.length};
       await s.tap('home.menu');
       await s.tap('home.check_update');
       await tester.pumpAndSettle(const Duration(seconds: 10));
-      expect(await update(s), ['def456']);
+      expect(await s.update(), ['def456']);
       s.server.appOffer = null;
     });
 
@@ -233,6 +209,18 @@ void main() {
       expect(find.byKey(const Key('menu.info')), findsOneWidget);
       expect(s.server.commands.where((c) => c['command'] != 'pick' && c['command'] != 'pick_short' &&
           !'${c['command']}'.contains('parcel') && c['command'] != 'answer_check'), isEmpty, reason: 'Info wrote');
+    });
+
+    await s.step('12:06', '⋮ opened and closed; tiles touched while scrolling (Výpožičky, Výdaj bez dokladu)', () async {
+      await s.tap('home.menu');
+      expect(find.byKey(const Key('home.check_update')), findsOneWidget, reason: '⋮ did not open');
+      await s.back();
+      expect(find.byKey(const Key('home.check_update')), findsNothing, reason: '⋮ did not close');
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'a scroll opened a screen');
     });
 
     await s.step('12:07', 'Q3: the label of the Q1 parcel twice → refused, a new label, place, item, POTVRDIŤ, '

@@ -1,12 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/update.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
 import '../fake_server.dart';
@@ -99,6 +101,40 @@ class FieldSession {
   String? get snack {
     final f = find.descendant(of: find.byKey(const Key('scan.not_here')), matching: find.byType(Text));
     return f.evaluate().isEmpty ? null : tester.widget<Text>(f.first).data;
+  }
+
+  /// The PIN typed on the reader's own keys (no tap on the screen keypad in the record), then PRIHLÁSIŤ. The keys
+  /// go both ways on the reader: as key events (the scanner listens to them) and as text into the field.
+  Future<void> keysPin(String pin) async {
+    await tap('login.pin');
+    for (final d in pin.split('')) {
+      await tester.sendKeyEvent(LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + int.parse(d)));
+    }
+    await tester.enterText(find.byKey(const Key('login.pin')), pin);
+    await tester.pumpAndSettle();
+    await tap('login.button');
+  }
+
+  /// "Update": downloaded whole, checked and handed to Android (the installation itself is the system's); the
+  /// checksums of what was handed over.
+  Future<List<String>> update() async {
+    final asked = <String>[];
+    final dir = Directory.systemTemp.createTempSync('stowmesh_field_update');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    updateDir = () async => dir;
+    updateNotice = (text, pct) async {};
+    installAllowed = ({bool ask = false}) async => true;
+    installApk = (path, sha) async {
+      asked.add(sha);
+      return 'aborted';
+    };
+    await tester.tap(find.byKey(const Key('update.button')));
+    for (var i = 0; i < 100 && asked.isEmpty; i++) { // file I/O runs outside the fake clock
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    return asked;
   }
 
   /// Commands of [name] the reader sent (each step once: a repeat of the same step id is not counted).

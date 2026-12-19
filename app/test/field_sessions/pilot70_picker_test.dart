@@ -4,12 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import '../fake_server.dart';
 import 'field_session.dart';
 
-/// Field test #70 (18.12.2026, the picker on ZEBRA-01, 12:34–12:56, record 1218_1135 from 12:34): a priority order
-/// with a note, the whole line "nothing here" with a reason, a neighbouring place twice, more typed than the place
+/// Field test #70 (18.12.2026, the picker on ZEBRA-01, 12:34–12:56, record 1218_1135 from 12:34): the session ended,
+/// "Update", the PIN typed on the reader's keys under a wrong name refused twice, then a priority order with a note, the whole line "nothing here" with a reason, a neighbouring place twice, more typed than the place
 /// has, "Not found" → "back, I keep looking", Later, then Back on the last item: "Don't save" slipped, the next tap hit
 /// Confirm — the order was done and left with its parcel open (lost from the list: R2). The second order: Finish
 /// later, back to it, a new label while the old parcel was open, an item code of another item, the item scanned while
-/// the place was wanted, "Not found" without a reason. (The helper order of a colleague: spec_pick_test V-D5.)
+/// the place was wanted, "Not found" without a reason; between them a colleague's order helped on (its help card:
+/// spec_pick_test V-D5).
 void main() {
   Map<String, Object?> row(int task, int order, String doc, int item, String qty, {int priority = 50}) => {
         'task_id': task, 'order_id': order, 'erp_doc_no': doc, 'item_id': item,
@@ -36,11 +37,33 @@ void main() {
       row(8, 3, 'VY-R2', 41, '1.000', priority: 90),
       row(9, 4, 'VY-R1', 40, '1.000'),
       row(10, 4, 'VY-R1', 41, '2.000'),
+      row(11, 5, 'VY-H1', 40, '1.000'), // a colleague's order helped on (the help card itself: spec_pick_test V-D5)
+      row(12, 5, 'VY-H1', 41, '1.000'),
     ];
 
   testWidgets('field test #70: priority order, nothing here with a reason, Back on the last item; finish later',
       (tester) async {
     final s = await FieldSession.start(tester, 'skúška #70', orders());
+
+    await s.step('12:34-12:36', 'the session ended → login; AKTUALIZOVAŤ; the PIN on the reader\'s keys under a '
+        'wrong name refused twice; the name corrected, the PIN → the menu', () async {
+      s.server.session = null;
+      s.server.appOffer = {'version': '9.0.0+1', 'sha256': 'abc170', 'size': s.server.apk.length};
+      await s.tap('menu.pick');
+      expect(find.byKey(const Key('login.button')), findsOneWidget);
+      expect(await s.update(), ['abc170']);
+      s.server.appOffer = null;
+      await tester.enterText(find.byKey(const Key('login.login')), 'peter');
+      for (var i = 0; i < 2; i++) {
+        await s.keysPin('1234');
+        expect(find.byKey(const Key('login.error')), findsOneWidget, reason: 'a wrong name said nothing');
+        expect(s.server.logins.last['pin'], '1234', reason: 'the reader\'s keys did not type the PIN');
+      }
+      await s.tap('login.login');
+      await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+      await s.keysPin('1234');
+      expect(find.byKey(const Key('menu.pick')), findsOneWidget, reason: 'the right name and PIN did not log in');
+    });
     await s.tap('menu.pick');
 
     await s.step('12:40', 'priority issue R2: note, ROZUMIEM, label', () async {
@@ -97,6 +120,8 @@ void main() {
       expect(s.qty(), '1');
     });
 
+    // not in the model: 12:44 ask.no.zone — logged beside „Neukladať“ just before the tap on Potvrdiť (R2); the person
+    // ended with Potvrdiť, which is what the step does
     await s.step('12:44', 'Späť on the last piece: „Neukladať“ did not register, the next tap hit Potvrdiť 1 ks (R2)',
         () async {
       await s.back();
@@ -125,6 +150,26 @@ void main() {
       expect(find.textContaining('rozrobená · balík …0162'), findsOneWidget);
     });
 
+    await s.step('12:47-12:50', 'the colleague\'s order: new label …0179, place, item, Potvrdiť, „Áno, sedí to“; place, '
+        'another item → said so, the right one, Potvrdiť, Uzavrieť balík', () async {
+      s.server.askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
+      await s.tap('pick.order.5');
+      await s.scan('000000000000000179');
+      await s.scan('A-01-02');
+      await s.scan('8580000000001');
+      await s.tap('pick.confirm');
+      await s.answer('yes');
+      s.server.askAfterPick = null;
+      await s.scan('B-05-01');
+      await s.scan('8580000000001');
+      expect(s.message, contains('8580000000001'), reason: 'another item was not named');
+      await s.scan('8580000000099');
+      await s.tap('pick.confirm');
+      await s.tap('pick.close_parcel');
+      expect(s.server.parcels['000000000000000179']!['status'], 'closed');
+      expect(find.byKey(const Key('pick.order.5')), findsNothing);
+    });
+
     await s.step('12:50', 'back to R1, a new label while …0162 is open → Uzavrieť, new parcel', () async {
       await s.tap('pick.order.4');
       await s.scan('000000000000000186');
@@ -144,7 +189,7 @@ void main() {
       await s.scan('8580000000099');
       await s.tapIcon(Icons.remove);
       await s.tap('pick.confirm');
-      expect(s.sent('pick'), hasLength(3));
+      expect(s.sent('pick'), hasLength(5), reason: 'R2 1 pc, R1 1 pc, the colleague\'s order 2, now 1 of 2');
     });
 
     await s.step('12:53', 'item again while a location is expected (2×)', () async {
