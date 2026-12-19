@@ -90,11 +90,13 @@ def _leases(leases):
 
 
 def ack(db, erp_system_id, leases):
-    """leases = [{id, lease_token}] from fetch. Confirms only messages whose lease the adapter holds (lease_lost = no)."""
+    """leases = [{id, lease_token}] from fetch. Confirms only messages whose lease the adapter holds (lease_lost = no).
+    Every distinct id is in exactly one list; `resolved` = closed by the office or by settle, the ERP does not get it
+    any more and must not repeat the confirmation (review v17 S1)."""
     want = _leases(leases)
     ids = sorted(want)
     if not ids:
-        return {"acked": [], "already": [], "unknown": [], "rejected": [], "lease_lost": []}
+        return {"acked": [], "already": [], "unknown": [], "rejected": [], "resolved": [], "lease_lost": []}
     p = {"e": erp_system_id}
     with db.begin() as c:
         rows = {r.id: r for r in c.all(f"SELECT id, status, lease_token FROM {S}.outbox_message "
@@ -109,6 +111,7 @@ def ack(db, erp_system_id, leases):
     return {"acked": todo, "already": [i for i in ids if i in rows and rows[i].status == "acked"],
             "unknown": [i for i in ids if i not in rows],
             "rejected": [i for i in ids if i in rows and rows[i].status == "rejected"],
+            "resolved": [i for i in ids if i in rows and rows[i].status == "resolved"],
             "lease_lost": [i for i in live if i not in todo]}
 
 

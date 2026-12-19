@@ -91,7 +91,9 @@ Every fetched message has:
   them (state `sent`). If they are not confirmed within the lease, they are given out again. Two adapters never get
   the same message (PostgreSQL `FOR UPDATE SKIP LOCKED`, SQL Server `UPDLOCK, READPAST`).
 - `POST /v1/outbox/ack {"messages": [{"id": 1, "lease_token": "…"}]}` — the ERP processed them. A message whose lease
-  was taken over by another fetch is returned in `lease_lost` and not confirmed.
+  was taken over by another fetch is returned in `lease_lost` and not confirmed. Every id sent is returned in exactly
+  one of `acked`, `already` (confirmed before), `rejected`, `resolved` (closed by the office or by settle meanwhile —
+  final, do not confirm it again), `unknown` or `lease_lost`.
 - `POST /v1/outbox/{id}/nack {"lease_token": "…", "error": "…", "retry": true}` — try later with growing back-off;
   after 10 attempts the message is `dead`. With `"retry": false` the ERP refuses the message: `rejected`.
 

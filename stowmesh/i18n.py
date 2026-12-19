@@ -3,12 +3,14 @@
 A message is an English template with named fields, e.g. Msg("Location {code} is not active", code=loc.code).
 str(msg) is the English text (logs, command line, MCP, tests); tr(msg, "sk") renders it from the catalog
 stowmesh/locale/<lang>.py (English template -> translated template with the same fields). A field may itself be
-a Msg; it is translated too. Numbers in the text are written for people: 1.000 -> 1, 2.500 -> 2.5 (2,5 in
-languages with a decimal comma). A template without a translation is shown in English.
+a Msg; it is translated too. Number fields (Decimal, float) are written for people: 1.000 -> 1, 2.500 -> 2.5 (2,5
+in languages with a decimal comma); text fields stay exactly as they are. A template without a translation is shown
+in English.
 """
 import importlib
 import pkgutil
 import re
+from decimal import Decimal
 
 DEFAULT_LANG = "en"
 DECIMAL_POINT = {"en"}                 # every other language of the catalogs writes a decimal comma
@@ -79,11 +81,21 @@ def accept_language(header):
 CONTEXT = "\x04"     # "line\x04Cancelled": the same English text with another translation (gettext's msgctxt)
 
 
+def _field(v, lang):
+    """Only a number field is written as a quantity; a text field (location code 01.020, SKU, document number) stays
+    exactly as it is (review v17 S2)."""
+    if isinstance(v, Msg):
+        return tr(v, lang)
+    if isinstance(v, (Decimal, float)):
+        return human_numbers(str(v), lang)
+    return v
+
+
 def _render(template, params, lang):
     text = (catalog(lang).get(template, template) if lang != DEFAULT_LANG else template).rpartition(CONTEXT)[2]
     if params:
-        text = text.format(**{k: tr(v, lang) if isinstance(v, Msg) else v for k, v in params.items()})
-    return human_numbers(text, lang)
+        text = text.format(**{k: _field(v, lang) for k, v in params.items()})
+    return text
 
 
 class Msg(str):
@@ -110,13 +122,22 @@ def to_json(msg):
 
 
 def _plain(v):
+    if isinstance(v, Decimal):
+        return {"n": str(v)}           # stays a quantity after a restore, not a text
     return v if v is None or isinstance(v, (str, int, float, bool)) else str(v)
+
+
+def _unplain(v):
+    if isinstance(v, dict) and "t" in v:
+        return from_json(v)
+    if isinstance(v, dict) and "n" in v:
+        return Decimal(v["n"])
+    return v
 
 
 def from_json(obj):
     """The Msg saved by to_json."""
-    params = {k: from_json(v) if isinstance(v, dict) and "t" in v else v for k, v in (obj.get("p") or {}).items()}
-    return Msg(obj["t"], **params)
+    return Msg(obj["t"], **{k: _unplain(v) for k, v in (obj.get("p") or {}).items()})
 
 
 def localize(result, lang):

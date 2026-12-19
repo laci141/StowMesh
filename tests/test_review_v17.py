@@ -11,6 +11,7 @@ from stowmesh import inbox
 from stowmesh.api.erp import InboxMessage
 from stowmesh.core import DomainError
 from stowmesh.ddl import upgrade_erp_versions
+from stowmesh.domain import _insert
 from tests.test_inbox import erp, outbox  # noqa: F401
 
 S = "stowmesh"
@@ -189,3 +190,38 @@ def test_V4_expiry_uses_warehouse_calendar(world, zone):
 
 def test_upgrade_erp_versions(world):
     assert upgrade_erp_versions(world.db) == []
+
+
+# S1 — a late ack of a message the office (or the ERP by settle) closed meanwhile was in none of the lists
+@pytest.mark.parametrize("how", ["resolve", "settle"])
+def test_S1_late_ack_has_exactly_one_result(world, how):
+    from stowmesh import outbox as ob
+    from tests.test_outbox import put
+    w = world
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": w.erp})
+        sysid = _insert(c, "erp_system", dict(code=f"V17S1{how[:3]}", adapter="test", owner_id=owner))
+    mid, = put(w, sysid, ("pick.confirmed", 17))
+    msg, = ob.fetch(w.db, sysid)["messages"]
+    ob.nack(w.db, sysid, mid, "manual", lease_token=msg["lease_token"], retry=False)
+    if how == "resolve":
+        ob.resolve(w.db, mid, "posted manually", user_id=w.clerk_ctx.user_id)
+    else:
+        ob.settle(w.db, sysid, mid, "settled in the ERP", user_id=w.clerk_ctx.user_id)
+    res = ob.ack(w.db, sysid, [{"id": mid, "lease_token": msg["lease_token"]}, {"id": 999999, "lease_token": "x"}])
+    assert res["resolved"] == [mid], res
+    assert sorted(i for ids in res.values() for i in ids) == sorted([mid, 999999]), res
+
+
+# S2 — number formatting ran over the whole text and turned the location code 01.020 into 01.02 / 01,02
+@pytest.mark.parametrize("lang", ["en", "sk"])
+def test_S2_identifiers_verbatim(lang):
+    from decimal import Decimal
+    from stowmesh.i18n import Msg, from_json, to_json, tr
+    loc = Msg("Tag {code} is on an inactive location", code="01.020")
+    assert "01.020" in tr(loc, lang) and "01.020" in tr(from_json(to_json(loc)), lang)
+    sku = Msg("Item {sku} is not in the order", sku="10.500")
+    assert "10.500" in tr(sku, lang)
+    qty = Msg("Stock {id} does not have {qty} free", id=5, qty=Decimal("2.500"))
+    want = "2.5" if lang == "en" else "2,5"
+    assert want in tr(qty, lang) and want in tr(from_json(to_json(qty)), lang)
