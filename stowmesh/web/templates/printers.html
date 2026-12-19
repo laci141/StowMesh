@@ -50,7 +50,7 @@
         <input type="hidden" name="what" value="printer">
         {% call ui.field(_("Code")) %}<input name="code" value="{{ edit.code if edit else '' }}" maxlength="20" class="input w-32 font-mono" {% if edit %}readonly{% endif %}>{% endcall %}
         {% call ui.field(_("Name")) %}<input name="name" value="{{ edit.name if edit else '' }}" maxlength="200" class="input">{% endcall %}
-        {% call ui.field(_("Address (IP or host, :port)")) %}<input name="address" value="{{ edit.address if edit else '' }}" maxlength="200" placeholder="192.168.1.50:9100" class="input font-mono">{% endcall %}
+        {% call ui.field(_("Address (IP or host, :port)")) %}<input name="address" value="{{ edit.address if edit else '' }}" maxlength="200" placeholder="zebra-01:9100" class="input font-mono">{% endcall %}
         {% call ui.field("dpi") %}<select name="dpi" class="input">
             {% for d in (203, 300, 600) %}<option value="{{ d }}" {% if (edit.dpi if edit else 203) == d %}selected{% endif %}>{{ d }}</option>{% endfor %}
         </select>{% endcall %}
