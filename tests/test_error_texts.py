@@ -17,7 +17,8 @@ ANY_CALL = re.compile(r'(?<!class )(?:DomainError|ApiError)\(')
 BODY = re.compile(r'_body\(\s*"([a-z_]+)"')
 # codes built at run time: returns.py raises f"{table}_required" for these tables, admin.py the codes of _conflicts
 BUILT = {"returns.py": {"warehouse_required", "erp_system_required"}, "admin.py": {"bad_code", "duplicate", "code_taken"}}
-OFFICE_ONLY = {"bad_printer", "no_printer", "sscc_exhausted"}     # Z88: printing is from the office, never the scanner
+OFFICE_ONLY = {"bad_printer", "no_printer", "sscc_exhausted",     # Z88: printing is from the office, never the scanner
+               "no_carrier", "bad_carrier", "bad_tracking"}     # Z89: carriers, the office for now
 
 
 def server_codes():

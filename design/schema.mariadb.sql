@@ -1015,6 +1015,7 @@ CREATE TABLE stowmesh.parcel (
     status VARCHAR(20) DEFAULT 'open' NOT NULL,
     cancel_reason VARCHAR(500),
     tracking_no VARCHAR(64),
+    carrier_code VARCHAR(20),
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     closed_at DATETIME(6),
     shipped_at DATETIME(6),
@@ -1167,7 +1168,7 @@ CREATE TABLE stowmesh.print_job (
     created_by INTEGER NOT NULL,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     sent_at DATETIME(6),
-    CONSTRAINT print_job_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag')),
+    CONSTRAINT print_job_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag', 'carrier')),
     CONSTRAINT print_job_label_count_check CHECK (label_count BETWEEN 1 AND 1000),
     CONSTRAINT print_job_status_check CHECK (status IN ('queued', 'sending', 'sent', 'failed')),
     CONSTRAINT print_job_pkey PRIMARY KEY (id),
@@ -1193,6 +1194,54 @@ CREATE TABLE stowmesh.parcel_label (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX parcel_label_order ON stowmesh.parcel_label (outbound_order_id);
+
+-- Z89: carriers of a warehouse (stowmesh/carriers.py): adapter = the connection (manual, test, later dpd_sk ...), config =
+-- its JSON without secrets (a secret is read from the environment variable named in *_env), rules = JSON list of
+-- "match" objects - the first active carrier by priority with a holding rule takes an order the ERP sent no carrier for
+CREATE TABLE stowmesh.carrier (
+    warehouse_id SMALLINT NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    adapter VARCHAR(20) NOT NULL,
+    config LONGTEXT NOT NULL,
+    rules LONGTEXT NOT NULL,
+    priority SMALLINT DEFAULT '100' NOT NULL,
+    label_on VARCHAR(10) DEFAULT 'pack' NOT NULL,
+    printer_id INTEGER,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    CONSTRAINT carrier_label_on_check CHECK (label_on IN ('pack', 'manual')),
+    CONSTRAINT carrier_pkey PRIMARY KEY (warehouse_id, code),
+    CONSTRAINT carrier_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT carrier_printer_id_fkey FOREIGN KEY(printer_id) REFERENCES stowmesh.printer (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- Z89: a call to a carrier made in the step's transaction and done after the commit (create = shipment with tracking
+-- numbers and labels, cancel, close_day = handover list); a failed one stays failed and the scheduler tries again
+CREATE TABLE stowmesh.carrier_request (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    warehouse_id SMALLINT NOT NULL,
+    carrier_code VARCHAR(20) NOT NULL,
+    action VARCHAR(10) NOT NULL,
+    outbound_order_id BIGINT,
+    parcels LONGTEXT NOT NULL,
+    status VARCHAR(10) DEFAULT 'queued' NOT NULL,
+    tries SMALLINT DEFAULT '0' NOT NULL,
+    error VARCHAR(500),
+    result LONGTEXT,
+    created_by INTEGER NOT NULL,
+    created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    done_at DATETIME(6),
+    CONSTRAINT carrier_request_action_check CHECK (action IN ('create', 'cancel', 'close_day')),
+    CONSTRAINT carrier_request_status_check CHECK (status IN ('queued', 'sending', 'done', 'failed')),
+    CONSTRAINT carrier_request_pkey PRIMARY KEY (id),
+    CONSTRAINT carrier_request_carrier_fkey FOREIGN KEY(warehouse_id, carrier_code) REFERENCES stowmesh.carrier (warehouse_id, code),
+    CONSTRAINT carrier_request_outbound_order_id_warehouse_id_fkey FOREIGN KEY(outbound_order_id, warehouse_id) REFERENCES stowmesh.outbound_order (id, warehouse_id),
+    CONSTRAINT carrier_request_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX carrier_request_status ON stowmesh.carrier_request (status, id);
+
+CREATE INDEX carrier_request_order ON stowmesh.carrier_request (outbound_order_id);
 
 -- Z35: lot = receipt line × receipt part; it is allocated only after ERP confirms (erp_confirmed_at).
 -- A lot without a part (opening stock Z26, counting surplus) needs no confirmation.

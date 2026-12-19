@@ -154,7 +154,10 @@ def pack_order(c, ctx, *, order_id):
           "parcels": [{"sscc": p.sscc, "units": p.units, "weight_kg": p.weight_kg, "lines": content.get(p.parcel_id, []),
                        **({"shared": True} if p.shipment_id is not None else {})}
                       for p in closed]})
-    return {"order_id": order.id, "status": "confirmed", "parcels": len(closed)}
+    from .carriers import on_pack                                       # Z89: shipment at the carrier
+    rid = on_pack(c, ctx, order, closed)
+    return {"order_id": order.id, "status": "confirmed", "parcels": len(closed),
+            **({"carrier_request_id": rid} if rid else {})}
 
 
 def ship_order(c, ctx, *, order_id, tracking=None):

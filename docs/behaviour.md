@@ -182,7 +182,11 @@ goods**.
 - Picked and packed → **confirmed** to the ERP (per line and parcel, in the same transaction as the state change) →
   **shipped** when the carrier takes it (`ship_order` or a whole shipment with `ship_shipment`).
 - Rows never move between tables; history is the same rows in state "shipped".
-- Carriers: `carrier_code` and `tracking_no` only; carrier labels are outside the core for now.
+- Carriers (Z89): a warehouse has carriers with a connection (adapter), rules that choose one for an order the ERP
+  sent no carrier for, and the printer of their labels. Packing gives the parcels the carrier and, for a carrier
+  with labels, creates the shipment after the commit: tracking numbers to the parcels, the carrier's labels to the
+  printer; a carrier that is down does not roll back packing and the scheduler tries again. Without a connection the
+  number is scanned from a label printed elsewhere (`set_parcel_tracking`).
 
 ### 3.8 Customer returns
 

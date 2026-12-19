@@ -340,12 +340,14 @@ HAS_SEQUENCE = {
     MY: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %(t)s",
 }
 LABEL_TABLES = (("printer", ()), ("label_template", ()), ("print_job", ("print_job_status", "print_job_order")),
-                ("parcel_label", ("parcel_label_order",)))
+                ("parcel_label", ("parcel_label_order",)), ("carrier", ()),
+                ("carrier_request", ("carrier_request_status", "carrier_request_order")))
 
 
 def upgrade_labels(db):
     """An existing database: printing labels from the server (Z88) — tables printer, label_template, print_job,
-    parcel_label, the sequence sscc_seq and the settings sscc_prefix, release_labels, label_printer.
+    parcel_label, the sequence sscc_seq and the settings sscc_prefix, release_labels, label_printer; carriers (Z89) —
+    tables carrier, carrier_request, parcel.carrier_code and the print job kind carrier.
     Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -370,6 +372,11 @@ def upgrade_labels(db):
         for name in ("sscc_prefix", "release_labels", "label_printer"):
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
+        if _widen_check(c, db.dialect, text, "print_job", "print_job_kind_check", "kind", "carrier"):
+            done.append("print_job.kind")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "carrier_code"}):
+            c.execute(f"ALTER TABLE stowmesh.parcel ADD carrier_code {'NVARCHAR(20) NULL' if db.dialect == MS else 'VARCHAR(20)'}")
+            done.append("parcel.carrier_code")
     return done
 
 

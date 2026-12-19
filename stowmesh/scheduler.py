@@ -48,6 +48,11 @@ def tick_all(db, ctx):
         retry_failed(db)
     except Exception:
         log.exception("scheduler: print jobs")
+    try:                                                    # Z89: calls to carriers that failed again
+        from .carriers import retry_failed as retry_carriers
+        retry_carriers(db)
+    except Exception:
+        log.exception("scheduler: carriers")
     return out
 
 

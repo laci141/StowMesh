@@ -147,6 +147,12 @@ ROLES = {
     "print_parcel_labels": ("office", "supervisor", "packer", "picker"),
     "print_labels": ("office", "supervisor", "receiver", "packer"),
     "reprint_job": ("office", "supervisor", "packer"),
+    # carriers (Z89)
+    "upsert_carrier": ("office", "supervisor", "admin"),
+    "request_carrier_labels": ("office", "supervisor", "packer"),
+    "set_parcel_tracking": ("office", "supervisor", "packer"),
+    "cancel_carrier_shipment": ("office", "supervisor"),
+    "close_carrier_day": ("office", "supervisor", "packer"),
 }
 
 # quantity and measure: finite, at most 3 decimal places like the columns NUMERIC(…, 3) (K1); range and sign
@@ -274,6 +280,7 @@ PARAMS = {
     "check_id": INT, "counts": _list(list[CheckCount]),       # V-C1: parcel check
     "address": str, "dpi": INT, "printer_code": str, "body": str | dict, "job_id": INT,   # Z88: printing
     "item_ids": _list(list[INT]),
+    "adapter": str, "config": dict, "label_on": str, "tracking_no": str,   # Z89: carriers
 }
 
 # U13: parameters only for tests in the process (scheduler time) — over HTTP a future time would return runs in progress
@@ -282,7 +289,7 @@ LOCAL_ONLY = {"now"}
 
 AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
         "dispatch": "dispatch", "shipments": "dispatch", "parcel_checks": "dispatch", "new_goods": "receiving", "counting": "counting", "differences": "counting", "signals": "signals",
-        "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing"}
+        "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing", "carriers": "dispatch"}
 
 
 def allowed_commands(roles):

@@ -27,7 +27,8 @@ SLOVAK = re.compile("[áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔ
 # helpers whose last argument names a row for "... does not exist": a Msg, so that it is translated
 NAMED_ROW = {"one": 3, "lock": 3, "cart_run": 3}
 # codes that the scanner app never meets (integration or web only)
-NOT_IN_APP = {"too_large", "bad_printer", "no_printer", "sscc_exhausted"}   # Z88: printing is from the office
+NOT_IN_APP = {"too_large", "bad_printer", "no_printer", "sscc_exhausted",   # Z88: printing is from the office
+              "no_carrier", "bad_carrier", "bad_tracking"}                    # Z89: carriers, the office for now
 
 
 def _sources():
