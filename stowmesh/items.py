@@ -30,14 +30,16 @@ def _category(v):
 
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
-                names=None, pack_qty=None, critical=None, other_codes=None):
+                names=None, pack_qty=None, critical=None, other_codes=None, erp_version=None):
     """An item by its code in the ERP (erp_item_ref); without a binding it is looked up by the SKU of the ERP owner, otherwise created.
     names = names in other languages {"en": "Brake pads"} — the whole list (None = do not change; V-K6).
     Owner = the owner of the ERP system. barcodes = the whole list of barcodes (None = do not change).
     fragile = fragile goods (route order "fragile last", docs/behaviour.md 3.5; None = do not change).
     category, min_qty = category and minimum quantity for the "below minimum" overview (Z70; None = do not change).
     pack_qty, critical = pieces in a pack and a critical item (V-P1/V-P2; None = do not change, otherwise set_item_handling).
-    other_codes = further codes with a kind {"oe": ["1K0615301AA"], "plu": ["4711"]} — the whole list (None = do not change; P3.3)."""
+    other_codes = further codes with a kind {"oe": ["1K0615301AA"], "plu": ["4711"]} — the whole list (None = do not change; P3.3).
+    erp_version = version of the item message (inbox): kept on the binding and compared under the lock of the item, so an
+    older version that overtook a newer one changes nothing and returns stale (review v17 V1); None = a change outside the inbox."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "An item needs a code in the ERP, an SKU and a name")
@@ -72,6 +74,11 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         item_id = insert(c, "item", dict(owner_id=owner, **vals))
     else:
         lock(c, "item", item_id, Msg("Item"))
+        if ref and erp_version is not None:
+            applied = c.scalar(f"SELECT erp_version FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s "
+                               "AND erp_code = %(c)s AND item_id = %(i)s", {"e": erp_system_id, "c": code, "i": item_id})
+            if applied is not None and applied > erp_version:
+                return {"item_id": item_id, "created": False, "stale": True, "current_version": applied}
         clash = c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s AND id <> %(i)s",
                          {"o": owner, "s": sku, "i": item_id})
         if clash is not None:
@@ -80,8 +87,11 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         c.execute(f"UPDATE {S}.item SET {', '.join(f'{k} = %({k})s' for k in vals)}, "
                   f"updated_at = {NOW[c.dialect]} WHERE id = %(i)s", p)
     if not ref:
-        insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id),
-               returning=False)
+        insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id,
+                                       erp_version=erp_version), returning=False)
+    elif erp_version is not None:
+        c.execute(f"UPDATE {S}.erp_item_ref SET erp_version = %(v)s WHERE erp_system_id = %(e)s AND erp_code = %(c)s "
+                  "AND item_id = %(i)s", {"v": erp_version, "e": erp_system_id, "c": code, "i": item_id})
     remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: always — it is idempotent
     skipped = set_barcodes(c, item_id, barcodes) if barcodes is not None else []
     if names is not None:

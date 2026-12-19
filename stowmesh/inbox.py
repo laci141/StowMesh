@@ -283,8 +283,8 @@ def _item(db, ctx, m, p):
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
             barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None),
             category=p.get("category"), min_qty=p.get("min_qty"), names=p.get("names"),
-            other_codes=p.get("other_codes"))
-    return "applied", r, None
+            other_codes=p.get("other_codes"), erp_version=m.erp_version)
+    return ("superseded" if r.get("stale") else "applied"), r, None
 
 
 def _inbound(db, ctx, m, p):

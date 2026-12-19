@@ -90,6 +90,7 @@ def main():
     sub.add_parser("upgrade-new-goods", help="an existing database: the queue of new goods (Z86)")
     sub.add_parser("upgrade-short-release", help="an existing database: releasing an order shortened (Z87)")
     sub.add_parser("upgrade-labels", help="an existing database: printing labels from the server (Z88)")
+    sub.add_parser("upgrade-erp-versions", help="an existing database: versions of ERP messages (review v17)")
     e = sub.add_parser("email", help="the user's e-mail for single sign-on to the web (docs/web-sso.md)")
     e.add_argument("login")
     e.add_argument("address", nargs="?", help="without an address the e-mail is cancelled")
@@ -176,6 +177,10 @@ def main():
             from ..ddl import upgrade_labels
             done = upgrade_labels(db)
             print(f"added: {', '.join(done)}" if done else "printing labels is in the schema")
+        elif a.cmd == "upgrade-erp-versions":
+            from ..ddl import upgrade_erp_versions
+            done = upgrade_erp_versions(db)
+            print(f"added: {', '.join(done)}" if done else "versions of ERP messages are in the schema")
         elif a.cmd == "email":
             try:
                 print(auth.set_email(db, a.login, a.address) or "e-mail cancelled")

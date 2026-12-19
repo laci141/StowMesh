@@ -590,6 +590,7 @@ CREATE TABLE stowmesh.erp_item_ref (
     owner_id SMALLINT NOT NULL,
     erp_code NVARCHAR(64) NOT NULL,
     item_id BIGINT NOT NULL,
+    erp_version INTEGER NULL,
     CONSTRAINT erp_item_ref_pkey PRIMARY KEY (erp_system_id, erp_code, item_id),
     CONSTRAINT erp_item_ref_erp_system_id_owner_id_fkey FOREIGN KEY(erp_system_id, owner_id) REFERENCES stowmesh.erp_system (id, owner_id),
     CONSTRAINT erp_item_ref_item_id_owner_id_fkey FOREIGN KEY(item_id, owner_id) REFERENCES stowmesh.item (id, owner_id)

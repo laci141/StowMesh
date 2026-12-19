@@ -380,6 +380,17 @@ def upgrade_labels(db):
     return done
 
 
+def upgrade_erp_versions(db):
+    """An existing database: the applied version of an item message on its binding erp_item_ref (review v17 V1).
+    Repeating changes nothing. Returns a list of changes."""
+    done = []
+    with db.begin() as c:
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "erp_item_ref", "c": "erp_version"}):
+            c.execute(f"ALTER TABLE stowmesh.erp_item_ref ADD erp_version {'INTEGER NULL' if db.dialect == MS else 'INTEGER'}")
+            done.append("erp_item_ref.erp_version")
+    return done
+
+
 def install(db, roles=True):
     """Creates the schema in an empty database (tables, immutability, views, grants, state transitions).
 
