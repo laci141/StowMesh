@@ -305,6 +305,7 @@ const Map<String, String> es = {
   'home.unsent_refused': 'El servidor no aceptó el último paso antes de cerrar la sesión: {error}',
   'home.unsent_unknown': 'No se pudo comprobar el último paso antes de cerrar la sesión — compruébalo',
   'home.unsent_other': 'Puede que el último paso de la persona anterior no se haya registrado — que lo compruebe',
+  'home.unsent_retry': 'Enviar de nuevo',
   'err.network': 'Servidor no disponible. Comprobar el Wi-Fi y la dirección del servidor.',
   'err.insecure_http': 'Esta aplicación no puede usar una conexión sin cifrar (http). Introduzca la dirección del servidor con https.',
   'err.bad_login': 'Nombre o PIN incorrecto',

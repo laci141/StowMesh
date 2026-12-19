@@ -182,6 +182,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
   final _update = GlobalKey<UpdateBannerState>();
   final Map<String, int> _waiting = {};
   bool _loaded = false;
+  bool _retrying = false;
 
   /// A scan on the menu does nothing — said so (pilot 16.12.: a parcel label scanned here, no answer).
   @override
@@ -278,11 +279,29 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 key: const Key('home.notice'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
+          // the kept step with its own id (review v17 V5); a new step would write it twice if the first one passed
+          if (code == 'unsent_unknown' && s.unsent != null)
+            TextButton(
+              key: const Key('home.notice_retry'),
+              style: TextButton.styleFrom(foregroundColor: fg),
+              onPressed: _retrying
+                  ? null
+                  : () async {
+                      setState(() => _retrying = true);
+                      await s.retryUnsent();
+                      if (mounted) setState(() => _retrying = false);
+                    },
+              child: Text(t('home.unsent_retry'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+          // closing it is the person's decision that the step is settled: the kept step is dropped too
           IconButton(
             key: const Key('home.notice_close'),
             color: fg,
             icon: const Icon(Icons.close),
-            onPressed: () => setState(() => s.notice = null),
+            onPressed: () => setState(() {
+              s.notice = null;
+              s.unsent = null;
+            }),
           ),
         ]),
       ),

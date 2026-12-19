@@ -305,6 +305,7 @@ const Map<String, String> ro = {
   'home.unsent_refused': 'Serverul nu a acceptat ultimul pas dinaintea deconectării: {error}',
   'home.unsent_unknown': 'Ultimul pas dinaintea deconectării nu a putut fi verificat — verifică-l',
   'home.unsent_other': 'Ultimul pas al persoanei anterioare poate nu a trecut — să-l verifice',
+  'home.unsent_retry': 'Trimite din nou',
   'err.network': 'Serverul nu răspunde. Verifică Wi-Fi-ul și adresa serverului.',
   'err.insecure_http': 'Această aplicație nu poate folosi o conexiune necriptată (http). Introduceți adresa serverului cu https.',
   'err.bad_login': 'Nume sau PIN greșit',

@@ -305,6 +305,7 @@ const Map<String, String> nl = {
   'home.unsent_refused': 'De server heeft de laatste stap voor het afmelden niet aangenomen: {error}',
   'home.unsent_unknown': 'De laatste stap voor het afmelden kon niet worden gecontroleerd — controleer hem',
   'home.unsent_other': 'De laatste stap van de vorige persoon is misschien niet doorgekomen — laat hem die controleren',
+  'home.unsent_retry': 'Opnieuw versturen',
   'err.network': 'Server niet bereikbaar. Controleer de wifi en het serveradres.',
   'err.insecure_http': 'Deze app mag geen onversleutelde verbinding (http) gebruiken. Voer het serveradres met https in.',
   'err.bad_login': 'Verkeerde naam of PIN',

@@ -24,9 +24,15 @@ class ApiException implements Exception {
 
   /// No answer from the server itself (network, a proxy's 502/503/504, or a 5xx page that is not an answer of
   /// the API — the server may have died after writing, review v16 A9): the step may already be written, so it is
-  /// sent again with the same id, never as a new step.
+  /// sent again with the same id, never as a new step. A success status with a body that is not a readable JSON
+  /// object is no answer either (an empty or cut 200 from a proxy after the write, review v17 V6).
   bool get isUnanswered =>
-      isNetwork || status == 502 || status == 503 || status == 504 || (status >= 500 && code.startsWith('http_'));
+      isNetwork ||
+      status == 502 ||
+      status == 503 ||
+      status == 504 ||
+      (status >= 500 && code.startsWith('http_')) ||
+      (status >= 200 && status < 300);
 
   @override
   String toString() => 'ApiException($status $code: $message)';

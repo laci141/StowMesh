@@ -21,12 +21,24 @@ class WorkStep {
       : id = newStepId(),
         at = DateTime.now().toUtc();
 
+  WorkStep._(this.command, this.args, this.id, this.at);
+
   final String command;
   final Map<String, Object?> args;
   final String id;
   final DateTime at; // when the person did it, not when it reached the server
 
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
+
+  /// Kept on the device for a step whose result is not known (review v17 V5): the same id after a restart.
+  Map<String, Object?> toJson() => {'command': command, 'args': args, 'id': id, 'at': at.toIso8601String()};
+
+  static WorkStep? fromJson(Object? j) {
+    if (j is! Map || j['command'] is! String || j['id'] is! String || j['args'] is! Map) return null;
+    final at = DateTime.tryParse('${j['at']}');
+    if (at == null) return null;
+    return WorkStep._(j['command'] as String, Map<String, Object?>.from(j['args'] as Map), j['id'] as String, at);
+  }
 }
 
 /// Sends the step. When the server answers "waiting for a replan" (202), it processes the replan requests

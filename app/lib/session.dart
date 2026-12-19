@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -101,8 +102,33 @@ class Session extends ChangeNotifier {
   Set<String> roles = {};
   Set<String> commands = {};
 
-  /// The step on the way or waiting for "Retry" (set by the work screens).
-  UnsentStep? unsent;
+  /// The step on the way or waiting for "Retry" (set by the work screens). It is kept on the device too, bound to
+  /// the server and the person, so a restart of the app does not lose its id while its result is unknown (review
+  /// v17 V5).
+  UnsentStep? get unsent => _unsent;
+  set unsent(UnsentStep? u) {
+    _unsent = u;
+    final server = api?.baseUrl;
+    unawaited(store.write(
+        'unsent_step',
+        u == null || server == null
+            ? null
+            : jsonEncode({'server': server, 'user_id': u.userId, 'step': u.step.toJson()})));
+  }
+
+  UnsentStep? _unsent;
+
+  /// The kept step of this server from before a restart (none for another server or a broken record).
+  Future<UnsentStep?> _readUnsent(String server) async {
+    try {
+      final j = jsonDecode(await store.read('unsent_step') ?? 'null');
+      if (j is! Map || j['server'] != server) return null;
+      final step = WorkStep.fromJson(j['step']);
+      return step == null ? null : UnsentStep(step, j['user_id'] as int?);
+    } on FormatException {
+      return null;
+    }
+  }
 
   /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
   String? loggedOutWhy;
@@ -159,10 +185,12 @@ class Session extends ChangeNotifier {
       return;
     }
     api = _clientFactory(server);
+    _unsent = await _readUnsent(api!.baseUrl);
     if (_sessionToken != null) {
       try {
         await _loadMe();
         touch();
+        _keptAfterRestart();
         _set(Stage.loggedIn);
         return;
       } on ApiException catch (e) {
@@ -198,6 +226,7 @@ class Session extends ChangeNotifier {
       throw ApiException(403, 'device_token_required', 'This is not a device token');
     }
     api = client;
+    if (deviceToken.trim() != _deviceToken) unsent = null; // a new registration: nothing kept from the old one
     _deviceToken = deviceToken.trim();
     await store.write('server', client.baseUrl);
     await store.write('device_token', _deviceToken);
@@ -209,6 +238,7 @@ class Session extends ChangeNotifier {
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
   Future<void> disconnect({String? why}) async {
     final t = _sessionToken, client = api;
+    unsent = null; // a kept step belongs to this device registration
     await _dropSession();
     // end the session on the server too, but do not wait for it: without network the device would hang for the
     // whole timeout (the session then expires on the server by itself)
@@ -247,19 +277,46 @@ class Session extends ChangeNotifier {
   }
 
   /// The step kept from before the logout: again with its id for the same person, never under another name.
+  /// While its result is unknown (another outage) the step stays kept with the same id and the home screen offers
+  /// to send it again (review v17 V5).
   Future<void> _sendUnsent() async {
     final u = unsent;
-    unsent = null;
     if (u == null) return;
     if (u.userId != user?.id) {
+      unsent = null;
       notice = ('unsent_other', null);
       return;
     }
     try {
       await runStep(this, u.step);
+      unsent = null;
       notice = ('unsent_ok', null);
     } on ApiException catch (e) {
-      notice = e.isUnanswered ? ('unsent_unknown', null) : ('unsent_refused', e);
+      if (e.isUnanswered || e.status == 401) {
+        notice = ('unsent_unknown', null);
+      } else {
+        unsent = null;
+        notice = ('unsent_refused', e);
+      }
+    }
+  }
+
+  /// "Send again" on the home screen: the kept step with its own id.
+  Future<void> retryUnsent() async {
+    await _sendUnsent();
+    notifyListeners();
+  }
+
+  /// The app started with the person still logged in and a kept step: its result is unknown — the home screen offers
+  /// to send it again (never on its own); a step of another person is dropped with a warning.
+  void _keptAfterRestart() {
+    final u = _unsent;
+    if (u == null) return;
+    if (u.userId == user?.id) {
+      notice = ('unsent_unknown', null);
+    } else {
+      unsent = null;
+      notice = ('unsent_other', null);
     }
   }
 

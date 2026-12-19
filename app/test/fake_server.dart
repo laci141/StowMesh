@@ -42,6 +42,7 @@ class FakeServer {
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
   int? proxyNextAnswer; // the next command is done, but the proxy answers with this status (502/504)
+  String proxyBody = '<html>Gateway error</html>'; // what the proxy sends then (e.g. '' with 200, review v17 V6)
   String? loseNextGet; // the next GET whose path starts with this is answered, but the answer is lost (Wi-Fi)
   bool loseNextRequest = false; // the next command is lost on the way: the server never sees it
   (int, String)? failNext; // the next request gets this status and raw body (e.g. 500 with an HTML page)
@@ -1860,7 +1861,7 @@ class FakeServer {
     final proxy = proxyNextAnswer;
     if (proxy != null) {
       proxyNextAnswer = null;
-      return http.Response('<html>Gateway error</html>', proxy); // the reverse proxy gave up, the step is written
+      return http.Response(proxyBody, proxy); // the reverse proxy gave up, the step is written
     }
     return _json(200, result);
   }

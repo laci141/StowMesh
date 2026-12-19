@@ -305,6 +305,7 @@ const Map<String, String> de = {
   'home.unsent_refused': 'Der Server hat den letzten Schritt vor der Abmeldung nicht angenommen: {error}',
   'home.unsent_unknown': 'Der letzte Schritt vor der Abmeldung konnte nicht geprüft werden — bitte prüfen',
   'home.unsent_other': 'Der letzte Schritt der vorherigen Person ist evtl. nicht durchgegangen — sie soll ihn prüfen',
+  'home.unsent_retry': 'Erneut senden',
   'err.network': 'Server nicht erreichbar. WLAN und Serveradresse prüfen.',
   'err.insecure_http': 'Diese App darf keine unverschlüsselte Verbindung (http) verwenden. Serveradresse mit https eingeben.',
   'err.bad_login': 'Falscher Name oder PIN',

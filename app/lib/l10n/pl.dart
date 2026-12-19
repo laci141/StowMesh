@@ -305,6 +305,7 @@ const Map<String, String> pl = {
   'home.unsent_refused': 'Serwer nie przyjął ostatniego kroku przed wylogowaniem: {error}',
   'home.unsent_unknown': 'Nie udało się sprawdzić ostatniego kroku przed wylogowaniem — sprawdź go',
   'home.unsent_other': 'Ostatni krok poprzedniej osoby mógł nie przejść — niech go sprawdzi',
+  'home.unsent_retry': 'Wyślij ponownie',
   'err.network': 'Serwer niedostępny. Sprawdź Wi-Fi i adres serwera.',
   'err.insecure_http': 'Ta aplikacja nie może używać połączenia nieszyfrowanego (http). Wpisz adres serwera z https.',
   'err.bad_login': 'Zła nazwa lub PIN',

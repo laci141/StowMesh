@@ -305,6 +305,7 @@ const Map<String, String> sk = {
   'home.unsent_refused': 'Posledný krok pred odhlásením server nevzal: {error}',
   'home.unsent_unknown': 'Posledný krok pred odhlásením sa nepodarilo overiť — skontroluj ho',
   'home.unsent_other': 'Posledný krok predchádzajúceho človeka nemusel prejsť — nech ho skontroluje',
+  'home.unsent_retry': 'Poslať znova',
   'err.network': 'Server nie je dostupný. Skontrolujte Wi-Fi a adresu servera.',
   'err.insecure_http': 'Táto aplikácia nesmie použiť nešifrované spojenie (http). Zadajte adresu servera s https.',
   'err.bad_login': 'Nesprávne meno alebo PIN',

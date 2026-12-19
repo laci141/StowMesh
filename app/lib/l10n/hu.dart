@@ -305,6 +305,7 @@ const Map<String, String> hu = {
   'home.unsent_refused': 'A szerver nem fogadta el a kijelentkezés előtti utolsó lépést: {error}',
   'home.unsent_unknown': 'A kijelentkezés előtti utolsó lépést nem sikerült ellenőrizni — ellenőrizd',
   'home.unsent_other': 'Lehet, hogy az előző ember utolsó lépése nem ment át — ellenőrizze',
+  'home.unsent_retry': 'Újraküldés',
   'err.network': 'A szerver nem érhető el. Ellenőrizd a Wi-Fit és a szerver címét.',
   'err.insecure_http': 'Ez az alkalmazás nem használhat titkosítatlan kapcsolatot (http). Adja meg a szerver címét https-sel.',
   'err.bad_login': 'Hibás név vagy PIN',

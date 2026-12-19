@@ -306,6 +306,7 @@ const Map<String, String> en = {
   'home.unsent_refused': 'The server did not take the last step before the logout: {error}',
   'home.unsent_unknown': 'The last step before the logout could not be checked — check it',
   'home.unsent_other': 'The last step of the previous person may not have gone through — they should check it',
+  'home.unsent_retry': 'Send again',
   'err.network': 'Server not reachable. Check Wi-Fi and the server address.',
   'err.insecure_http': 'This app may not use an unencrypted connection (http). Enter the server address with https.',
   'err.bad_login': 'Wrong name or PIN',
