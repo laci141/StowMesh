@@ -31,6 +31,11 @@ stateDiagram-v2
     ask_send --> place : yes, issued, the lines are cleared
     ask_send --> item : no
 
+    state "One step takes at most 100 lines (lines.full_q)" as ask_full
+    qty --> ask_full : ADD with 100 lines already
+    ask_full --> place : issue these now, the lines are cleared
+    ask_full --> qty : wait, the line is not added
+
     state "Discard N lines and leave? (iss.leave_q)" as ask_leave
     place --> scr_home : Back, no lines
     item --> ask_leave : Back or system Back with lines

@@ -70,13 +70,23 @@ def test_verify_refuses_an_apk_the_gate_did_not_stamp_fully(tmp_path, monkeypatc
     monkeypatch.setattr(app_gate, "STAMP", stamp)
     assert "missing" in app_gate.verify(apk)
 
+    # review v17 B1: the certificate of the file is checked too — a fake APK has none, so give it an identity
+    signer = "ab" * 32
+    ident = {"signer_sha256": signer, "package": app_gate.apk_identity.PACKAGE, "version_code": 37,
+             "version_name": "0.2.0"}
+    monkeypatch.setattr(app_gate.apk_identity, "identity", lambda _apk: dict(ident))
+    monkeypatch.setenv("STOWMESH_APK_SIGNER", signer)
     good = {"sha256": app_gate.sha256(apk), "monkey_seeds": 1000, "monkey_screens": ["phone", "zebra"],
-            "monkey_simulators": [f for _, f in app_gate.SIMULATORS],
+            "monkey_simulators": [f for _, f in app_gate.SIMULATORS], "version": "0.2.0+37", "signer_sha256": signer,
             "commit": app_gate.git("rev-parse", "--short", "origin/main")}
     stamp.write_text(json.dumps(good), encoding="utf-8")
     assert app_gate.verify(apk) is None
     for change, why in [({"monkey_seeds": 1}, "runs"), ({"monkey_screens": ["phone"]}, "did not run"),
                         ({"sha256": "0" * 64}, "SHA-256"), ({"commit": "0000000"}, "origin/main"),
-                        ({"monkey_simulators": ["test/operator_monkey_test.dart"]}, "count_monkey_test")]:
+                        ({"monkey_simulators": ["test/operator_monkey_test.dart"]}, "count_monkey_test"),
+                        ({"signer_sha256": "cd" * 32}, "gate stamp"), ({"version": "0.2.0+38"}, "pubspec")]:
         stamp.write_text(json.dumps({**good, **change}), encoding="utf-8")
         assert why in app_gate.verify(apk)
+    stamp.write_text(json.dumps(good), encoding="utf-8")
+    monkeypatch.setenv("STOWMESH_APK_SIGNER", "cd" * 32)
+    assert "debug or foreign key" in app_gate.verify(apk)
