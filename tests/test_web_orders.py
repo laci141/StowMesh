@@ -1,7 +1,7 @@
 """Orders and waves on the web (W5): a manual order in a warehouse without ERP, an ERP order read-only, allocation,
 a wave from selected orders, release, return and cancellation, permissions and repeated form submission."""
 import re
-from datetime import date
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -218,7 +218,9 @@ def test_p6_p7_orders_filters_and_export(wo):
     assert csv.splitlines()[0].startswith("Číslo;Zdroj;Odberateľ;Prišlo") and "ERP-W5-1" in csv
     future = wo.c.get("/web/orders", params={"view": "all", "since": "2099-01-01", "format": "xlsx"})
     assert len(_sheet(future.content)) == 1                                         # header only
-    today = date.today().isoformat()
+    from stowmesh.web.reports import warehouses, zone_of
+    with wo.db.connect() as c:                       # the filter takes days of the warehouse, not of the test machine
+        today = datetime.now(zone_of(warehouses(c), None)).date().isoformat()
     assert "ERP-W5-1" in wo.c.get("/web/orders", params={"view": "all", "since": today, "until": today}).text
     with wo.db.connect() as c:
         nobody = c.scalar(f"SELECT MAX(id) FROM {S}.app_user") + 1
