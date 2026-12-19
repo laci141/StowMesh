@@ -22,6 +22,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
+      # test_schema_parity compares the SQL Server schema with the PostgreSQL one
+      pg:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: stowmesh
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
       mssql:
         image: mcr.microsoft.com/mssql/server:2017-latest
         env:
@@ -34,6 +42,8 @@ jobs:
           --health-cmd "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P Stowmesh_Test_2026 -Q 'SELECT 1' || exit 1"
           --health-interval 3s --health-retries 40
     env:
+      STOWMESH_PG_HOST: 127.0.0.1
+      STOWMESH_PG_PORT: "55432"
       STOWMESH_MSSQL_HOST: 127.0.0.1
       STOWMESH_MSSQL_PORT: "51433"
       STOWMESH_MSSQL_EXPECT_MAJOR: "14"
