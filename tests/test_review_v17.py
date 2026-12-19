@@ -192,6 +192,76 @@ def test_V4_expiry_uses_warehouse_calendar(world, zone):
             c.execute(f"UPDATE {S}.warehouse SET time_zone = %(z)s WHERE id = %(w)s", {"z": old_zone, "w": w.wh})
 
 
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Etc/GMT+12"])
+def test_V4_pick_uses_warehouse_calendar(world, zone):
+    """The last check at the pick step too (expired_lot on the allocated place, _usable_rows on another scanned place):
+    a lot of yesterday of the warehouse is not issued, a lot of today is. UTC+14 and UTC-12 — at any hour one of the
+    zones differs from the database (UTC) day, so the database calendar fails one of them."""
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from stowmesh.core import NOW
+    from tests.test_fefo import _allocs, _item, _order, _receive
+    w = world
+
+    def lot_date(lot, d):
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.lot SET best_before = %(d)s WHERE id = %(l)s", {"d": d, "l": lot})
+
+    def ready(code, qty):
+        oid = _order(w, code, qty)
+        w.do("allocate", order_id=oid)
+        w.do("release", order_id=oid)
+        return oid, w.do("open_parcel", order_id=oid, sscc=f"{910000000000000000 + oid:018d}")["parcel_id"]
+
+    with w.db.begin() as c:
+        old_zone = c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": w.wh})
+        c.execute(f"UPDATE {S}.warehouse SET time_zone = %(z)s WHERE id = %(w)s", {"z": zone, "w": w.wh})
+        now = c.scalar(f"SELECT {NOW[c.dialect]}")
+    try:
+        local = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(zone)).date()
+        yesterday = local - timedelta(days=1)
+
+        # 1) the allocated place: its lot became yesterday's -> refused and replanned, nothing issued
+        code, item = _item(w)
+        first, second = _receive(w, code, [(4, local + timedelta(days=3), w.a1), (4, local + timedelta(days=20), w.a2)])
+        oid, parcel = ready(code, 2)
+        a, = _allocs(w, oid)
+        assert a.lot_id == first
+        lot_date(first, yesterday)
+        res = w.do("pick", task_id=w.task(a.id), qty=2, parcel_id=parcel, location_id=w.a1)
+        assert res["status"] == "pending_replan" and res["code"] == "expired", (zone, local, res)
+        assert w.stock(w.a1, item) == (4, 2)
+
+        # 2) the allocated place: its lot is today's -> issued
+        code, item = _item(w)
+        lot, = _receive(w, code, [(4, local + timedelta(days=3), w.a1)])
+        oid, parcel = ready(code, 2)
+        a, = _allocs(w, oid)
+        lot_date(lot, local)
+        out = w.do("pick", task_id=w.task(a.id), qty=2, parcel_id=parcel, location_id=w.a1)
+        assert out["order_status"] == "picked", (zone, local, out)
+        assert w.stock(w.a1, item) == (2, 0)
+
+        # 3) another scanned place (_usable_rows): yesterday's lot there is not taken, today's is
+        code, item = _item(w)
+        own, other = _receive(w, code, [(4, local + timedelta(days=3), w.a1), (4, local + timedelta(days=30), w.a3)])
+        oid, parcel = ready(code, 2)
+        a, = _allocs(w, oid)
+        assert a.lot_id == own
+        lot_date(other, yesterday)
+        with pytest.raises(DomainError) as e:
+            w.do("pick", task_id=w.task(a.id), qty=2, parcel_id=parcel, location_id=w.a3)
+        assert e.value.code == "insufficient_stock", (zone, local, e.value.code)
+        assert w.stock(w.a3, item) == (4, 0)
+        lot_date(other, local)
+        out = w.do("pick", task_id=w.task(a.id), qty=2, parcel_id=parcel, location_id=w.a3)
+        assert out["order_status"] == "picked", (zone, local, out)
+        assert w.stock(w.a3, item)[0] == 2 and w.stock(w.a1, item) == (4, 0)
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.warehouse SET time_zone = %(z)s WHERE id = %(w)s", {"z": old_zone, "w": w.wh})
+
+
 def test_upgrade_erp_versions(world):
     assert upgrade_erp_versions(world.db) == []
 
