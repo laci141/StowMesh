@@ -4,7 +4,12 @@ regression tests. Every dialect of the world fixture.
 V1: an item message checked the newest applied version before the write; an older version that ran in between
     overwrote the item written by a newer one and ended as applied.
 """
+import pytest
+from pydantic import ValidationError
+
 from stowmesh import inbox
+from stowmesh.api.erp import InboxMessage
+from stowmesh.core import DomainError
 from stowmesh.ddl import upgrade_erp_versions
 from tests.test_inbox import erp, outbox  # noqa: F401
 
@@ -61,6 +66,87 @@ def test_V1_item_latest_wins_on_update(world, erp, monkeypatch):  # noqa: F811
         assert not c.scalar(f"SELECT is_active FROM {S}.item WHERE sku = 'V17B'")
     again = erp("item", "upsert", "V17B", 3, {"sku": "V17B", "name": "third", "is_active": False})
     assert again["status"] == "applied" and again.get("replayed"), again
+
+
+def _acks(w, order_id):
+    return [(p["erp_version"], [ln["erp_line_id"] for ln in p["lines"]])
+            for kind, p in outbox(w, "outbound_order", order_id) if kind == "order.ack"]
+
+
+def test_V2_order_ack_snapshot(world, erp, monkeypatch):  # noqa: F811
+    """Version 2 is applied between the step of version 1 and the result of its message: order.ack of version 1 has
+    only its own line 1 and goes out before version 2."""
+    original = inbox._finish
+    base = {"warehouse_code": "W1", "erp_doc_no": "V17-ACK"}
+
+    def before_result(db, m, status, result, ack=None):
+        if m.erp_doc_id == "V17-ACK" and m.erp_version == 1 and ack:
+            newer = erp("outbound_order", "upsert", "V17-ACK", 2,
+                        dict(base, lines=[["1", "X100", "3"], ["2", "Y200", "4"]]))
+            assert newer["status"] == "applied", newer
+        return original(db, m, status, result, ack)
+
+    monkeypatch.setattr(inbox, "_finish", before_result)
+    old = erp("outbound_order", "upsert", "V17-ACK", 1, dict(base, lines=[["1", "X100", "2"]]))
+    assert old["status"] == "applied", old
+    assert [ln["erp_line_id"] for ln in old["result"]["lines"]] == ["1"]
+    assert _acks(world, old["result"]["order_id"]) == [(1, ["1"]), (2, ["1", "2"])]
+
+
+def test_V2_crash_before_the_result(world, erp, monkeypatch):  # noqa: F811
+    """The process dies after the step of version 1 (order.ack already in the outbox) and before its result; version 2
+    comes meanwhile. The repeat of version 1 answers with the stored lines of its own version, is applied (not
+    superseded by version 2) and sends no second order.ack."""
+    original = inbox._finish
+    base = {"warehouse_code": "W1", "erp_doc_no": "V17-CRASH"}
+
+    def crash(db, m, status, result, ack=None):
+        if m.erp_doc_id == "V17-CRASH" and m.erp_version == 1:
+            raise RuntimeError("process killed")
+        return original(db, m, status, result, ack)
+
+    monkeypatch.setattr(inbox, "_finish", crash)
+    v1 = dict(base, lines=[["1", "X100", "2"]])
+    try:
+        erp("outbound_order", "upsert", "V17-CRASH", 1, v1)
+    except RuntimeError:
+        pass
+    monkeypatch.setattr(inbox, "_finish", original)
+    assert erp("outbound_order", "upsert", "V17-CRASH", 2,
+               dict(base, lines=[["1", "X100", "3"], ["2", "Y200", "4"]]))["status"] == "applied"
+    again = erp("outbound_order", "upsert", "V17-CRASH", 1, v1)
+    assert again["status"] == "applied", again
+    assert [ln["erp_line_id"] for ln in again["result"]["lines"]] == ["1"]
+    assert _acks(world, again["result"]["order_id"]) == [(1, ["1"]), (2, ["1", "2"])]
+
+
+@pytest.mark.parametrize("bad_id", [True, False, 1.9, 0, -1, "1x", "١"])
+def test_V3_bad_warehouse_id(erp, bad_id):  # noqa: F811
+    """true, 1.9 and other non-ids were turned into warehouse 1 by int()."""
+    doc = f"V17-WH-{bad_id!r}"
+    r = erp("inbound_order", "upsert", doc, 1,
+            {"warehouse_id": bad_id, "erp_doc_no": doc, "lines": [["1", "X100", "1"]]})
+    assert r["status"] == "rejected" and r["result"]["error"] == "bad_payload", r
+
+
+def test_V3_warehouse_id_forms(world, erp):  # noqa: F811
+    """A whole number, a whole float and a text of digits are the id; id and code of two warehouses are refused."""
+    for n, wid in enumerate([world.wh, float(world.wh), str(world.wh)]):
+        doc = f"V17-WHOK-{n}"
+        r = erp("inbound_order", "upsert", doc, 1, {"warehouse_id": wid, "warehouse_code": "W1", "erp_doc_no": doc,
+                                                   "lines": [["1", "X100", "1"]]})
+        assert r["status"] == "applied", r
+    r = erp("inbound_order", "upsert", "V17-WHMIX", 1, {"warehouse_id": world.wh + 1000, "warehouse_code": "W1",
+                                                       "erp_doc_no": "V17-WHMIX", "lines": [["1", "X100", "1"]]})
+    assert r["status"] == "rejected" and r["result"]["error"] == "bad_payload", r
+
+
+def test_V3_version_true_is_refused(world, erp):  # noqa: F811
+    with pytest.raises(DomainError) as e:
+        erp("item", "upsert", "V17-VER", True, {"sku": "V17-VER", "name": "x"})
+    assert e.value.code == "bad_kind"
+    with pytest.raises(ValidationError):
+        InboxMessage(doc_kind="item", action="upsert", erp_doc_id="V17-VER", erp_version=True)
 
 
 def test_upgrade_erp_versions(world):

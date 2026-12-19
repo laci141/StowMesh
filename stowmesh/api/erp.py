@@ -9,7 +9,7 @@ The logic is in the domain (stowmesh/inbox.py, stowmesh/outbox.py); here is only
 import json
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import inbox, outbox
 from ..core import S
@@ -59,6 +59,13 @@ class InboxMessage(BaseModel):
     erp_doc_id: str = Field(min_length=1, max_length=inbox.DOC_ID_MAX)
     erp_version: int = Field(ge=1, le=inbox.VERSION_MAX)
     payload: dict = Field(default_factory=dict)
+
+    @field_validator("erp_version", mode="before")
+    @classmethod
+    def _not_bool(cls, v):          # review v17 V3: true is not version 1
+        if isinstance(v, bool):
+            raise ValueError("erp_version must be a whole number")
+        return v
 
 
 @router.post("/inbox", summary="A message from the ERP — stored and processed at once (a repeated delivery is harmless)")

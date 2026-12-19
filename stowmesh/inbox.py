@@ -19,6 +19,7 @@ Kinds of messages (doc_kind / action, payload):
 """
 import json
 import logging
+import re
 import uuid
 from datetime import datetime
 
@@ -57,7 +58,11 @@ def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version,
     with a transient error failed — the same delivery processes it again)."""
     if (doc_kind, action) not in KINDS:
         raise DomainError("bad_kind", "Unknown message kind {kind}/{action}", kind=doc_kind, action=action)
-    erp_doc_id, v = str(erp_doc_id).strip(), int(erp_version)
+    erp_doc_id = str(erp_doc_id).strip()
+    try:
+        v = _int(erp_version, "erp_version")
+    except DomainError:
+        raise DomainError("bad_kind", "A message needs erp_doc_id and a version >= 1") from None
     if doc_kind == "item":
         erp_doc_id = normalize_code(erp_doc_id)       # an item code is paired normalized (orders.map_item)
     if not erp_doc_id or v < 1:
@@ -121,7 +126,10 @@ def _process(db, ctx, m):
         newer = c.scalar(f"SELECT MAX(erp_version) FROM {S}.inbox_message WHERE erp_system_id = %(e)s "
                          "AND doc_kind = %(k)s AND erp_doc_id = %(d)s AND status = 'applied'",
                          {"e": m.erp_system_id, "k": m.doc_kind, "d": m.erp_doc_id})
-    if newer is not None and newer > m.erp_version and m.doc_kind != "receipt_part":
+        # the step of this message already ran (a crash before the result) — its stored result is the answer (V2)
+        ran = c.scalar(f"SELECT COUNT(*) FROM {S}.client_command WHERE step_scope = 0 AND client_step_id = %(s)s "
+                       "AND final = %(t)s", {"s": step_ctx.client_step_id, "t": True})
+    if newer is not None and newer > m.erp_version and m.doc_kind != "receipt_part" and not ran:
         return _finish(db, m, "superseded", {"current_version": newer})
     try:
         if not isinstance(payload, dict):
@@ -162,10 +170,15 @@ def _need(p, key):
 
 
 def _int(v, what):
-    try:
+    """A whole number from JSON: an integer, a float without a fraction or a text of ASCII digits — never true/false
+    and never a number with a fraction (int() made 1 of true and of 1.9; review v17 V3)."""
+    if isinstance(v, float) and v.is_integer():
         return int(v)
-    except (TypeError, ValueError):
-        raise DomainError("bad_payload", "{what} must be a whole number ({v})", what=what, v=repr(v)) from None
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v
+    if isinstance(v, str) and re.fullmatch(r"[+-]?[0-9]{1,18}", v.strip()):
+        return int(v.strip())
+    raise DomainError("bad_payload", "{what} must be a whole number ({v})", what=what, v=repr(v))
 
 
 def _bool(p, key, default):
@@ -189,14 +202,33 @@ def _barcodes(v):
     return [str(b) for b in v]
 
 
+def _ack_in_step(m, table, order_id=None, when=None):
+    """order.ack of an applied document written in the transaction of its domain step (review v17 V2): the lines are
+    exactly those of this version and the message goes to the outbox before any later version can change the document.
+    The lines stay in the stored result of the step, so a repeat after a crash answers with the same ones."""
+    def write(c, r):
+        if when is not None and not when(r):
+            return r
+        oid = order_id if order_id is not None else r["order_id"]
+        order = lock(c, table, oid, Msg("Document"))
+        lines = [dict(x) for x in c.all(f"SELECT id AS line_id, erp_line_id, erp_item_code, status, error_text "
+                                        f"FROM {S}.{table.replace('order', 'line')} "
+                                        "WHERE order_id = %(o)s ORDER BY line_no", {"o": oid})]
+        emit(c, order.erp_system_id, "order.ack", table, oid,
+             {"erp_doc_id": order.erp_doc_id, "erp_version": m.erp_version, "inbox_id": m.id, "lines": lines})
+        return {**r, "lines": lines}
+    return write
+
+
 def _finish(db, m, status, result, ack=None):
-    """Result of a message; for an applied document order.ack by lines in the same transaction."""
+    """Result of a message. order.ack of an applied document went out in its step (_ack_in_step, result with lines);
+    a step committed by an older server without it gets order.ack here."""
     with db.begin() as c:
         cur = lock(c, "inbox_message", m.id, Msg("Message"))      # concurrent deliveries write the result one by one (K25)
         if cur.status not in ("received", "failed"):        # a concurrent delivery already wrote the result
             return {**_stored(c.one(f"SELECT * FROM {S}.inbox_message WHERE id = %(id)s", {"id": m.id})),
                     "replayed": True}
-        if ack is not None:
+        if ack is not None and "lines" not in result:
             table, order_id = ack
             order = lock(c, table, order_id, Msg("Document"))
             lines = c.all(f"SELECT id AS line_id, erp_line_id, erp_item_code, status, error_text "
@@ -211,13 +243,25 @@ def _finish(db, m, status, result, ack=None):
 
 
 def _warehouse(db, payload):
-    if payload.get("warehouse_id") is not None:
-        return _int(payload["warehouse_id"], "warehouse_id")
-    code = str(_need(payload, "warehouse_code")).strip()
+    """The warehouse of a document: warehouse_id (a positive whole number) or warehouse_code; when both come, they must
+    name the same warehouse (review v17 V3)."""
+    wid, code = payload.get("warehouse_id"), payload.get("warehouse_code")
+    if wid is not None:
+        wid = _int(wid, "warehouse_id")
+        if wid < 1:
+            raise DomainError("bad_payload", "{what} must be a whole number ({v})", what="warehouse_id", v=repr(wid))
+    code = None if code is None or not str(code).strip() else str(code).strip()
+    if wid is None and code is None:
+        _need(payload, "warehouse_code")
     with db.connect() as c:
+        if code is None:
+            return wid
         wh = c.scalar(f"SELECT id FROM {S}.warehouse WHERE code = %(c)s", {"c": code})
     if wh is None:
         raise DomainError("not_found", "Warehouse {code} does not exist", code=code)
+    if wid is not None and wid != wh:
+        raise DomainError("bad_payload", "warehouse_id {id} and warehouse_code {code} are not the same warehouse",
+                          id=wid, code=code)
     return wh
 
 
@@ -298,7 +342,8 @@ def _inbound(db, ctx, m, p):
                           v=m.erp_version)
     r = run(db, ctx, "create_inbound_order", warehouse_id=_warehouse(db, p), erp_system_id=m.erp_system_id,
             erp_doc_id=m.erp_doc_id, erp_doc_no=_need(p, "erp_doc_no"), lines=_lines(p), kind=p.get("kind", "purchase"),
-            hold_on_receipt=p.get("hold_on_receipt"), erp_version=m.erp_version)
+            hold_on_receipt=p.get("hold_on_receipt"), erp_version=m.erp_version,
+            in_step=_ack_in_step(m, "inbound_order"))
     return "applied", r, ("inbound_order", r["order_id"])
 
 
@@ -315,13 +360,15 @@ def _outbound(db, ctx, m, p):
             r = run(db, ctx, "create_outbound_order", warehouse_id=_warehouse(db, p), erp_system_id=m.erp_system_id,
                     erp_doc_id=m.erp_doc_id, erp_doc_no=_need(p, "erp_doc_no"), lines=_lines(p),
                     kind=p.get("kind", "sale"), priority=_int(p.get("priority", 50), "priority"),
-                    erp_version=m.erp_version, **_head(p))
+                    erp_version=m.erp_version, in_step=_ack_in_step(m, "outbound_order"), **_head(p))
             return "applied", r, ("outbound_order", r["order_id"])
         except DomainError as e:      # a concurrent other version just created the document — this one is its change (K25)
             if e.code not in ("duplicate_doc", "duplicate") or (old := _existing(db, "outbound_order", m, ctx)) is None:
                 raise
     r = run(db, ctx, "change_outbound_order", order_id=old.id, erp_version=m.erp_version, lines=_lines(p),
-            priority=None if p.get("priority") is None else _int(p["priority"], "priority"), **_head(p))
+            priority=None if p.get("priority") is None else _int(p["priority"], "priority"),
+            in_step=_ack_in_step(m, "outbound_order", old.id,
+                                 lambda r: r["status"] not in ("stale", "rejected", "already")), **_head(p))
     if r["status"] == "stale":
         return "superseded", r, None
     if r["status"] == "rejected":            # the domain already sent order.version.rejected with the reasons

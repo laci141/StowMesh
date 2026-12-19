@@ -1423,4 +1423,6 @@ MESSAGES = {
     'Carrier code: 1–20 letters, digits, - or _': 'Kód prepravcu: 1–20 písmen, číslic, - alebo _',
     'Carrier connection is one of {list}': 'Napojenie prepravcu je jedno z: {list}',
     'Carrier config is an object': 'Nastavenie prepravcu je objekt',
+    # review v17 V3
+    'warehouse_id {id} and warehouse_code {code} are not the same warehouse': 'warehouse_id {id} a warehouse_code {code} nie sú ten istý sklad',
 }

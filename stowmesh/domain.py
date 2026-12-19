@@ -79,7 +79,7 @@ def fingerprint(command, kw):
 STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a device or the inbox
 
 
-def _attempt(db, ctx, command, fn, fp, kw, follow):
+def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
         c.allowed = _allowed(db, c)
         c.new_replans = follow["replans"] = []
@@ -111,6 +111,8 @@ def _attempt(db, ctx, command, fn, fp, kw, follow):
                                                  fingerprint=fp, final=True, client_time=ctx.client_time,
                                                  result="{}"), returning=False)
         result = j(fn(c, ctx, **kw))
+        if in_step is not None:
+            result = j(in_step(c, result))
         runs.flush(c, ctx)
         if step is not None:
             c.execute(f"UPDATE {S}.client_command SET result = %(r)s, final = %(f)s WHERE {STEP_KEY}",
@@ -264,8 +266,10 @@ def refill_items(db, ctx, wh, items, errors=None):
     return done
 
 
-def run(db, ctx, command, **kw):
-    """Runs a command. A repeated client_step_id with the same fingerprint returns the stored result."""
+def run(db, ctx, command, *, in_step=None, **kw):
+    """Runs a command. A repeated client_step_id with the same fingerprint returns the stored result.
+    in_step(c, result) -> result runs in the transaction of the step after the command and its result is the stored one
+    (the inbox writes order.ack of exactly this version there; review v17 V2)."""
     fn = COMMANDS.get(command) or INTERNAL[command]
     if ctx.device_id is not None and ctx.client_step_id is None:
         raise DomainError("step_required", "A step from a device must carry a step ID (Z8)")
@@ -279,7 +283,7 @@ def run(db, ctx, command, **kw):
     follow = {"replans": [], "refills": {}, "prints": [], "carriers": []}
     for attempt in range(MAX_TRIES):
         try:
-            result = _attempt(db, ctx, command, fn, fp, kw, follow)
+            result = _attempt(db, ctx, command, fn, fp, kw, follow, in_step)
             return _follow_up(db, ctx, follow, result)
         except DomainError as e:
             if e.signals or e.replans:
