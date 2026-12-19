@@ -592,7 +592,8 @@ MESSAGES = {
     "Model as an input: an object with model or csv and scope": "Model ako vstup: objekt s model alebo csv a scope",
     # stowmesh/tasks.py
     "Task": "Úloha",
-    "Task {id} is {status}": "Úloha {id} je {status}",
+    "Task {id} is already done": "Úloha {id} je už hotová",
+    "Task {id} was cancelled": "Úloha {id} bola zrušená",
     "Task {id} has all its goods on the cart already": "Úloha {id} má všetok tovar už na vozíku",
     "The scanned tag belongs to another warehouse": "Naskenovaná nálepka patrí inému skladu",
     "The scanned location belongs to another warehouse": "Naskenovaná lokácia patrí inému skladu",

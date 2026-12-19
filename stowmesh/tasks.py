@@ -62,7 +62,8 @@ def task_allocation(c, task_id, *, qty=None, location_id=None, tag_code=None, sk
     skip_location_id = allocations on this location do not count (the goods are on the cart of the run already)."""
     t = one(c, f"SELECT * FROM {S}.task WHERE id = %(t)s AND kind = 'pick'", {"t": task_id}, Msg("Task {id}", id=task_id))
     if t.status not in LIVE:
-        raise DomainError("task_closed", "Task {id} is {status}", id=t.id, status=t.status, data={"task_id": t.id, "status": t.status})
+        raise DomainError("task_closed", "Task {id} is already done" if t.status == "done" else "Task {id} was cancelled",
+                          id=t.id, data={"task_id": t.id, "status": t.status})
     rows = c.all(f"""
 SELECT a.*, s.location_id, le.effective_id, a.qty - a.picked_qty - a.short_qty AS rest
   FROM {S}.allocation a
