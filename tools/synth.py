@@ -1237,7 +1237,7 @@ class DomainRun:
 
     # ---------- master data
     def master(self):
-        from stowmesh.core import TODAY
+        from stowmesh.core import local_today
         from stowmesh.domain import _insert
         w = self.w
         with self.db.begin() as c:
@@ -1274,10 +1274,10 @@ class DomainRun:
                 self.user[login] = (uid, did)
                 for r in roles:
                     _insert(c, "user_role", dict(user_id=uid, role=r), returning=False)
-            # the domain judges expiry by the database clock (today does not change during replay): the expiry date
+            # the domain judges expiry by today of the warehouse (does not change during replay): the expiry date
             # is written shifted by (today − scenario day) and with each further scenario day all lots "age" by a day
             # (pass_days) — the remaining shelf life is at every moment as in the scenario
-            self.db_today = c.scalar(f"SELECT {TODAY[c.dialect]}")
+            self.db_today = local_today(c, self.wh)
             self.day = self.sc.horizon.date() - timedelta(days=self.w.params["days"] - 1)
         self.boss = next(wk.login for wk in w.workers if "supervisor" in wk.roles)
         configure(self.db, self.sc)

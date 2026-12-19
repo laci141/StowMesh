@@ -9,8 +9,12 @@ _n = [0]
 
 
 def _today(w):
+    """Today of the warehouse (its time zone), independent of the database calendar (review v17 V4)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     with w.db.connect() as c:
-        return c.scalar("SELECT CAST(SYSDATETIME() AS DATE)" if w.dialect == "mssql" else "SELECT CURRENT_DATE")
+        tz = c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": w.wh})
+    return datetime.now(ZoneInfo(tz)).date()
 
 
 def _item(w):

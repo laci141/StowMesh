@@ -91,6 +91,9 @@ Each process: trigger → steps → result → rules.
 - **One reservation, only in the WMS.** The ERP sees free quantity through the adapter.
 - Allocation reserves concrete stock (location + lot) for an outbound line, FIFO and in walk order, or by distance
   within a tolerance of days, or FEFO with a minimum remaining shelf life (settings).
+- **A best-before date is a day of the warehouse.** "Today" for allocation and for the last check at picking is the
+  current time of the database turned into `warehouse.time_zone`, never the calendar of the database server — after
+  local midnight in Bratislava yesterday's lot is expired even while the UTC date is still yesterday.
 - **Never more than is free** — enforced in the database (CHECK on the balance, row lock on the stock), not only in
   the program.
 - **Unverified stock is not allocated:** an item a picker reported as "not found" (3.4) is not allocated until

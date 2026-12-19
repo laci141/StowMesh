@@ -1,4 +1,4 @@
-"""Findings of review v17 (19. 12. 2026, main 3c8c248; Stowmesh-private/design/recenzie/v17_main_review_3c8c248.md) —
+"""Findings of review v17 (19. 12. 2026, main 3c8c248; docs/decisions.md) —
 regression tests. Every dialect of the world fixture.
 
 V1: an item message checked the newest applied version before the write; an older version that ran in between
@@ -147,6 +147,44 @@ def test_V3_version_true_is_refused(world, erp):  # noqa: F811
     assert e.value.code == "bad_kind"
     with pytest.raises(ValidationError):
         InboxMessage(doc_kind="item", action="upsert", erp_doc_id="V17-VER", erp_version=True)
+
+
+def _lot_with_date(w, code, best_before):
+    from tests.test_review_v6 import _item
+    item = _item(w, code)
+    w.received_stock(code, 2, to=w.a1)
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.lot SET best_before = %(d)s WHERE item_id = %(i)s", {"d": best_before, "i": item})
+    return item
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Etc/GMT+12"])
+def test_V4_expiry_uses_warehouse_calendar(world, zone):
+    """UTC+14 and UTC-12: a lot whose best-before day is yesterday of the warehouse is not offered, a lot of today is —
+    whatever the date of the database (UTC). With the database calendar one of the two zones failed at any hour."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    from stowmesh.core import NOW
+    from stowmesh.outbound import _candidates
+    w = world
+    with w.db.begin() as c:
+        old_zone = c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": w.wh})
+        c.execute(f"UPDATE {S}.warehouse SET time_zone = %(z)s WHERE id = %(w)s", {"z": zone, "w": w.wh})
+        now = c.scalar(f"SELECT {NOW[c.dialect]}")
+    try:
+        if now.tzinfo is None:
+            from datetime import timezone
+            now = now.replace(tzinfo=timezone.utc)
+        local = now.astimezone(ZoneInfo(zone)).date()
+        tag = zone.split("/")[1][:4].upper().replace("+", "P")
+        expired = _lot_with_date(w, f"V17E-{tag}", local - timedelta(days=1))
+        fresh = _lot_with_date(w, f"V17F-{tag}", local)
+        with w.db.connect() as c:
+            got = _candidates(c, w.wh, [expired, fresh])
+        assert expired not in got and fresh in got, (zone, local, got)
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.warehouse SET time_zone = %(z)s WHERE id = %(w)s", {"z": old_zone, "w": w.wh})
 
 
 def test_upgrade_erp_versions(world):

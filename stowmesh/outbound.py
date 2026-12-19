@@ -35,7 +35,7 @@ def _candidates(c, wh, items, exclude_eff=(), extra_free=None):
     extra = {sid: q for sid, q in (extra_free or {}).items() if q > 0}
     own = f"OR st.id IN ({in_list('e', sorted(extra), p)})" if extra else ""
     excl = f"AND le.effective_id NOT IN ({in_list('x', sorted(exclude_eff), p)})" if exclude_eff else ""
-    fresh = fresh_from(c, setting(c, wh, "pick_min_life_days"))
+    fresh = fresh_from(c, wh, setting(c, wh, "pick_min_life_days"))
     rows = c.all(f"""
 SELECT st.id, st.item_id, st.qty - st.allocated_qty AS free, lt.fifo_date, st.location_id, lt.best_before
   FROM {S}.stock st
@@ -455,13 +455,13 @@ def _usable_rows(c, wh, location_id, item_id):
                     "AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1 "
                     "AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL) "
                     f"AND (lt.best_before IS NULL OR lt.best_before >= "
-                    f"{fresh_from(c, setting(c, wh, 'pick_min_life_days'))}) ORDER BY st.id",
+                    f"{fresh_from(c, wh, setting(c, wh, 'pick_min_life_days'))}) ORDER BY st.id",
                     {"l": location_id, "i": item_id})
 
 
 def _refuse_expired(c, a, src, eff_id):
     """P1: an expired lot is not issued — the step is refused and the allocation is replanned to a fresh lot."""
-    if expired_lot(c, src.lot_id):
+    if expired_lot(c, a.warehouse_id, src.lot_id):
         raise DomainError("expired", "The lot at this place is past its use-by date — it is not issued, the allocation "
                           "will be replanned", replans=[Replan(a.warehouse_id, eff_id, a.item_id, a.id, "expired")],
                           data={"allocation_id": a.id, "lot_id": src.lot_id})

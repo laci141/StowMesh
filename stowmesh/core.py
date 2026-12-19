@@ -8,9 +8,10 @@ A location is not locked; the exception is the row of a tag when the tag is move
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from .db import MS, MY, PG
 from .i18n import Msg, tr
@@ -20,7 +21,6 @@ PICKABLE = ("storage", "pick")
 
 # MariaDB: the session has time_zone +00:00 (db.MY_SESSION) — NOW(6) and CURRENT_DATE are in UTC like stored times
 NOW = {PG: "now()", MS: "SYSDATETIMEOFFSET()", MY: "NOW(6)"}
-TODAY = {PG: "CURRENT_DATE", MS: "CAST(SYSDATETIME() AS DATE)", MY: "CURRENT_DATE"}
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
 LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 
@@ -673,18 +673,26 @@ def cancel_replans(c, ctx, alloc_ids, reason):
     return out
 
 
-def fresh_from(c, life_days=0):
-    """SQL expression for P1 (FEFO): the earliest best-before date of a lot that may still go out = today + life_days
-    by the database clock. A lot with a smaller best_before is expired (with life_days 0) or too short."""
-    d = int(life_days)
-    if c.dialect == MY:
-        return f"{TODAY[c.dialect]} + INTERVAL {d} DAY"
-    return f"{TODAY[c.dialect]} + {d}" if c.dialect == PG else f"DATEADD(day, {d}, {TODAY[c.dialect]})"
+def local_today(c, wh):
+    """Today of the warehouse: the time of the database (UTC) in warehouse.time_zone. A best-before date is a day of
+    the warehouse, not of the database server (review v17 V4)."""
+    tz = c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}) or "UTC"
+    now = c.scalar(f"SELECT {NOW[c.dialect]}")
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(ZoneInfo(tz)).date()
 
 
-def expired_lot(c, lot_id):
-    """The lot is past its best-before date (it is not issued)."""
-    return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.lot WHERE id = %(l)s AND best_before < {fresh_from(c)}",
+def fresh_from(c, wh, life_days=0):
+    """SQL expression for P1 (FEFO): the earliest best-before date of a lot that may still go out = today of the
+    warehouse + life_days. A lot with a smaller best_before is expired (with life_days 0) or too short."""
+    day = local_today(c, wh) + timedelta(days=int(life_days))
+    return f"CAST('{day.isoformat()}' AS DATE)"       # a date object — never text from outside
+
+
+def expired_lot(c, wh, lot_id):
+    """The lot is past its best-before date by the day of its warehouse (it is not issued)."""
+    return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.lot WHERE id = %(l)s AND best_before < {fresh_from(c, wh)}",
                          {"l": lot_id}))
 
 
