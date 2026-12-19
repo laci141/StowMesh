@@ -56,28 +56,46 @@ class _MergeScreenState extends State<MergeScreen> with ScanListener, WorkSteps 
       case MergeStage.place:
         guard(() => _scanPlace(code.toUpperCase()));
       case MergeStage.order:
-        guard(() async => _scanOrder(code.toUpperCase()));
+        guard(() => _scanOrder(code.toUpperCase()));
       case MergeStage.parcel:
         guard(() => _scanParcel(code));
     }
   }
 
-  Future<void> _scanPlace(String code) async {
+  Future<int?> _placeOf(String code) async {
     final rows = (await _get('/v1/locations', {'code': code}))['rows'] as List;
-    if (rows.isEmpty) return fail(t('pick.unknown_place', {'code': code}));
-    _placeId = (rows.first as Map<String, dynamic>)['location_id'] as int;
-    _placeCode = code;
-    await _load();
+    return rows.isEmpty ? null : (rows.first as Map<String, dynamic>)['location_id'] as int;
+  }
+
+  Future<void> _scanPlace(String code) async {
+    final id = await _placeOf(code);
+    if (id == null) return fail(t('pick.unknown_place', {'code': code}));
+    await _takePlace(id, code);
+  }
+
+  /// The place is taken only with its orders loaded: a lost answer leaves the place to scan again (systematic flow
+  /// test 19.12.2026: the place was kept with no orders and its second scan was refused as "not an order here").
+  Future<void> _takePlace(int id, String code) async {
+    final r = await _get('/v1/work/merge', {'location_id': id});
+    setState(() {
+      _placeId = id;
+      _placeCode = code;
+      _rows = [for (final x in r['rows'] as List) x as Map<String, dynamic>];
+      _order = null;
+    });
     if (_rows.isEmpty) return warn(t('merge.nothing', {'place': code}));
     ok();
   }
 
-  void _scanOrder(String code) {
+  /// An order or a cart waiting here; another place switches the place (a wrong place scanned first).
+  Future<void> _scanOrder(String code) async {
     final o = _rows.where((x) =>
         '${x['erp_doc_no']}'.toUpperCase() == code ||
         _parts(x).any((p) => '${p['cart_code'] ?? ''}'.toUpperCase() == code)).firstOrNull;
-    if (o == null) return fail(t('merge.not_here', {'code': code, 'place': _placeCode}));
-    _choose(o);
+    if (o != null) return _choose(o);
+    final place = await _placeOf(code);
+    if (place != null) return _takePlace(place, code);
+    fail(t('merge.not_here', {'code': code, 'place': _placeCode}));
   }
 
   void _choose(Map<String, dynamic> o) {

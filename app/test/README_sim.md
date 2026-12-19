@@ -49,9 +49,23 @@ are kept, finished, or dropped only after a question, and every step is written 
 | counting | `count_monkey_test.dart` | place, item, quantity, question |
 | receiving | `receive_monkey_test.dart` | place, item, quantity, close question |
 | issue without a document | `issue_flow_test.dart` | place, item, quantity, lines, question |
+| parcel check | `parcel_check_flow_test.dart` | label, parcel, items, question, result |
+| shelf check | `shelf_check_flow_test.dart` | place, codes, result |
+| putaway | `putaway_flow_test.dart` | source, target, quantity, place, tag |
+| storing tags (Move) | `tag_store_flow_test.dart` | place, tags, issued |
+| customer return | `returns_flow_test.dart` | item, details, chosen, place |
+| lending | `loans_flow_test.dart` | borrower, name, place, item, quantity |
+| new goods | `new_goods_flow_test.dart` | empty, photo, barcode, filled, question |
+| receiving without a document | `receive_free_flow_test.dart` | place, item, quantity, lines, question |
+| cart run (batch) | `cart_run_flow_test.dart` | cart, stop, item, take, sort item, parcel |
+| merge place | `merge_flow_test.dart` | place, order, parcel |
 
 The matrix of picking found R2 of test #70 on the old code at once (5 combinations); the issue matrix found that
 system Back dropped the collected lines without a word, and that a lost list of reasons left no Retry (both fixed).
+The matrices of 19.12.2026 found the same on more screens (all fixed): Back dropped scanned goods of a parcel check,
+the photo and code of new goods and the lines of a receipt without a document without asking; a lost load left a
+return and a putaway with no Retry; a cart run whose load was lost took the next scan (the stop) as the cart; the
+merge place kept a place whose orders did not load, and refused the right place scanned after a wrong one.
 `MONKEY_SEEDS=0` runs only the matrices; the gate runs them on the phone and the Zebra screen.
 
 ## Last measured

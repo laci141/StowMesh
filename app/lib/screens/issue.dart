@@ -188,7 +188,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     if (_lines.isNotEmpty) {
       final args = {'n': t.n('iss.lines', _lines.length)};
       final drop = await askYesNo(t('iss.leave_q', args),
-          icon: Icons.delete_outline, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+          icon: Icons.delete_outline, careful: true, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
       if (drop != true || !mounted) return;
       setState(_lines.clear);
     }

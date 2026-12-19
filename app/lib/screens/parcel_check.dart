@@ -201,7 +201,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
   Future<bool> _dropAsked() async {
     if (!_unsaved) return true;
     final drop = await askYesNo(t('pcheck.leave_q', {'sscc': _end(_sscc!)}),
-        icon: Icons.delete_outline, detail: t('pcheck.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+        icon: Icons.delete_outline, careful: true, detail: t('pcheck.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
     return drop == true && mounted;
   }
 

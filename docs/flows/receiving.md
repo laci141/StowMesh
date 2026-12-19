@@ -52,3 +52,36 @@ Notes
 - A receipt written while the reload after it was lost still shows its new total and says the list did not load
   (simulator S03), so the same receipt is not given twice.
 - A receipt without lines (lost answer when it opened) keeps *Retry*, which loads them (S02).
+
+## Receipt without a document
+
+Goods that came without a receipt from the ERP: the receiver scans the place, each item and its count (a tag may be
+scanned to put the count on it; items tracked by piece get a new tag per piece), adds the line and goes on — the next
+item usually goes to the same place. The lines stay on the reader until *Receive*, which writes them all in one step
+with the supplier and the delivery note. Leaving with lines asks first, so they are not dropped without a word.
+
+Code: [`app/lib/screens/receive_free.dart`](../../app/lib/screens/receive_free.dart) — `_scanPlace`, `_scanItem`,
+`_add`, `_receive`, `_send`, `_leave`.
+
+<!-- code: app/lib/screens/receive_free.dart FreeStage -->
+```mermaid
+stateDiagram-v2
+    [*] --> place
+    place --> item : scan the place
+    item --> qty : scan the item
+    qty --> qty : another item, a tag for the count
+    qty --> item : the count, ADD (rcf.add) or Enter
+    item --> place : Other place (rcf.other_place)
+    qty --> place : Other place
+    item --> item : remove a line (rcf.remove.#42;)
+
+    state "Receive N lines? (rcf.send_q)" as ask_send
+    item --> ask_send : RECEIVE (rcf.send)
+    ask_send --> place : yes, received
+    ask_send --> item : no
+
+    state "Drop N lines? (iss.leave_q)" as ask_leave
+    item --> ask_leave : Back or system Back with lines
+    ask_leave --> [*] : drop them
+    ask_leave --> item : keep them
+```

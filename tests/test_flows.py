@@ -10,7 +10,7 @@ FLOWS = ROOT / "docs" / "flows"
 SCREENS = ROOT / "app" / "lib" / "screens"
 
 # work screens with a stage enum whose graph is not drawn yet
-NOT_DRAWN = {"cart_run.dart", "merge.dart", "receive_free.dart"}
+NOT_DRAWN: set[str] = set()
 
 BLOCK = re.compile(r"<!-- code: (\S+)(?: (\w+))? -->\s*```mermaid\n(.*?)```", re.S)
 DART_STR = r"'((?:[^'\\$]|\\.|\$\{[^}]*\}|\$\w*)*)'"

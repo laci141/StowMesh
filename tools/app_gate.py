@@ -5,7 +5,8 @@
     python -m tools.app_gate --verify X.apk # may this APK go to the device? (stamp, hash, main)
 
 Order: Flutter exactly at the version from app/.flutter-version → pub get --enforce-lockfile → no skipped test →
-flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
+every action of the field-test records has a step in a model session (tools/session_coverage.py; where the private
+records are, STOWMESH_FIELD_RECORDS) → flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
 sessions) → the sample sessions again on the Zebra screen → operator error
 simulators (picking, count, receiving, receiving without a document) with MONKEY_SEEDS runs (default 1000) on the
 phone and again on Zebra, seeds shifted by commit → the app/ tree is still clean (tests must not change pubspec.lock) →
@@ -23,6 +24,8 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from tools import session_coverage
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
@@ -43,7 +46,10 @@ SIMULATORS = (
 FIELD_SESSIONS = "test/field_sessions"
 # systematic screen flows without a simulator (every action in every state): phone in the full suite, here also Zebra
 FLOWS = ("test/issue_flow_test.dart", "test/parcel_check_flow_test.dart", "test/shelf_check_flow_test.dart",
-         "test/putaway_flow_test.dart", "test/tag_store_flow_test.dart", "test/returns_flow_test.dart")
+         "test/putaway_flow_test.dart", "test/tag_store_flow_test.dart", "test/returns_flow_test.dart",
+         "test/loans_flow_test.dart", "test/new_goods_flow_test.dart",
+         "test/receive_free_flow_test.dart", "test/cart_run_flow_test.dart",
+         "test/merge_flow_test.dart")
 
 
 def git(*args):
@@ -132,6 +138,13 @@ def main(argv=None):
         sys.exit(2)
     if skips := skipped_tests():
         closed("skipped tests: " + ", ".join(skips))
+    records = Path(os.environ.get("STOWMESH_FIELD_RECORDS", ROOT.parent / "Stowmesh-private/build/pilot/sessions"))
+    if records.is_dir():  # the field-test records are private: checked where they are
+        print(f"\n== every action of the field-test records has a model step ({records})", flush=True)
+        if session_coverage.main([str(records)]):
+            closed("actions of field-test records without a step in app/test/field_sessions (tools/session_coverage.py)")
+    else:
+        print(f"\n== field-test records not here ({records}): their coverage is not checked")
     commit = git("rev-parse", "--short", "HEAD")
     base = seed_base(commit)
     done = [

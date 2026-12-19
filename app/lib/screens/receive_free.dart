@@ -163,6 +163,16 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     ok(t('rcf.done', {'no': r!['erp_doc_no']}));
   }
 
+  /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
+  /// (systematic flow test: Back dropped them without a word).
+  Future<void> _leave() async {
+    final drop = await askYesNo(t('iss.leave_q', {'n': t.n('iss.lines', _lines.length)}), icon: Icons.delete_outline,
+        careful: true, detail: t('rcf.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    if (drop != true || !mounted) return;
+    setState(_lines.clear);
+    Navigator.pop(context);
+  }
+
   ScanBar _scanBar() => switch (_stage) {
         FreeStage.place => ScanBar(prompt: t('rcf.scan_place'), kind: ScanKind.location),
         FreeStage.item => ScanBar(prompt: t('iss.scan_item'), kind: ScanKind.article),
@@ -174,7 +184,12 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final item = _item;
-    return WorkScaffold(
+    return PopScope(
+      canPop: _lines.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !blocked) _leave();
+      },
+      child: WorkScaffold(
       title: t('rcf.title'),
       busy: busy,
       error: error,
@@ -273,6 +288,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
                       overflow: TextOverflow.ellipsis),
                 )
               : null),
+      ),
     );
   }
 }

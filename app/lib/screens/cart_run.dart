@@ -75,6 +75,12 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   @override
   void onScan(Scan scan) {
     if (blocked) return;
+    if (_run == null) {
+      // the run did not load: a scan cannot be told (it was taken as the cart — the stop became the cart code,
+      // systematic flow test 19.12.2026); "Retry" loads the run
+      fail(t('err.network'));
+      return;
+    }
     final code = scan.code.trim();
     final upper = code.toUpperCase();
     switch (_stage) {
@@ -182,8 +188,15 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (_run == null) {
+      await _load();
+      if (_run != null && mounted) setState(() => error = null);
+    }
   }
+
+  @override
+  bool get canReload => _run == null && !busy;
 
   @override
   Future<void> onRejected(ApiException e) async {

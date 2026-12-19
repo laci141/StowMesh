@@ -165,6 +165,21 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     ok(t('ng.done', {'id': r!['new_goods_id']}));
   }
 
+  /// Photos and codes not saved yet are only on the reader (systematic flow test: Back dropped them without a word).
+  bool get _unsaved => _photos.isNotEmpty || _barcode != null || _tag != null;
+
+  Future<void> _leave() async {
+    final drop = await askYesNo(t('ng.leave_q'), icon: Icons.delete_outline, careful: true,
+        detail: t('ng.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    if (drop != true || !mounted) return;
+    setState(() {
+      _photos.clear();
+      _barcode = null;
+      _tag = null;
+    });
+    Navigator.pop(context);
+  }
+
   Widget _line(String key, IconData icon, Color color, String label, String? value, VoidCallback onClear) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Row(children: [
@@ -193,7 +208,12 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     final muted = theme.colorScheme.onSurfaceVariant;
     final c = context.stowColors;
     final empty = _photos.isEmpty && _barcode == null && _tag == null && _place == null;
-    return WorkScaffold(
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !blocked) _leave();
+      },
+      child: WorkScaffold(
       title: t('ng.title'),
       busy: busy,
       error: error,
@@ -291,6 +311,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
         onPressed: blocked ? null : _save,
         icon: const Icon(Icons.playlist_add),
         label: Text(t('ng.save').toUpperCase(), overflow: TextOverflow.ellipsis),
+      ),
       ),
     );
   }

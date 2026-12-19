@@ -7,15 +7,15 @@ longer in the code.
 
 | Flow | Page | Screens |
 |---|---|---|
-| Receiving | [receiving.md](receiving.md) | `receive.dart` |
+| Receiving, receipt without a document | [receiving.md](receiving.md) | `receive.dart`, `receive_free.dart` |
 | Putaway | [putaway.md](putaway.md) | `putaway.dart` |
 | Picking with parcels | [picking.md](picking.md) | `pick_order.dart` |
 | Counting | [counting.md](counting.md) | `count.dart` |
 | Issue and loans | [issue-loans.md](issue-loans.md) | `issue.dart`, `loans.dart` |
 | Customer returns | [returns.md](returns.md) | `returns.dart` |
+| Cart run and merging parcels | [cart-merge.md](cart-merge.md) | `cart_run.dart`, `merge.dart` |
 
-Not drawn yet (listed in `NOT_DRAWN` of the test): the cart run (`cart_run.dart`), merging parcels (`merge.dart`) and
-the receipt without a document (`receive_free.dart`).
+Every work screen with stages is drawn (`NOT_DRAWN` of the test is empty).
 
 ## How a graph is written
 

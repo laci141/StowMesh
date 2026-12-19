@@ -167,5 +167,10 @@ def test_api_writes_messages_in_the_callers_language(i18n_api, world):
     set_lang(None)
     sk_app = TestClient(create_app(world.db, lang="sk"))
     assert sk_app.get("/v1/nothing").json()["lang"] == "sk"
+    # An APK from before localization: no header, user language never chosen, and an sk app shows the message as
+    # it comes — a server configured for Slovak (the pilot, STOWMESH_LANG=sk) keeps answering in Slovak.
+    r = sk_app.post("/v1/commands/putaway", json={"step_id": str(uuid.uuid4()), "stock_id": 999999, "qty": 1,
+                                                  "to_location_id": world.a1}, headers=auth)
+    assert r.status_code == 404 and r.json()["lang"] == "sk" and r.json()["message"] == sk_["message"]
     with pytest.raises(ValueError):
         create_app(world.db, lang="xx")
