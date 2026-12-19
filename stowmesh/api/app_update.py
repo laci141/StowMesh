@@ -1,9 +1,9 @@
-"""Aktualizácia aplikácie čítačky priamo z aplikácie (bez prehliadača a bez Obchodu Play).
+"""Updating the scanner app right from the app (without a browser and without the Play Store).
 
-Server ponúka APK z adresára STOWMESH_APP_DIR: app.apk a app.json {"version": "0.1.0+10", "sha256": "…"}.
-Vydanie najprv nahrá app.apk, potom app.json. Kým SHA-256 súboru nesedí s app.json (napr. sa ešte nahráva),
-server aktualizáciu neponúka. Bez STOWMESH_APP_DIR server aktualizáciu nikdy neponúka.
-Stiahnuť smie iba pripojené zariadenie (token zariadenia stačí — aktualizácia ide aj pred prihlásením PIN).
+The server offers an APK from the directory STOWMESH_APP_DIR: app.apk and app.json {"version": "0.1.0+10", "sha256": "…"}.
+A release uploads app.apk first, then app.json. While the SHA-256 of the file does not match app.json (e.g. it is still uploading),
+the server does not offer the update. Without STOWMESH_APP_DIR the server never offers an update.
+Only a connected device may download (a device token is enough — the update works even before logging in with a PIN).
 """
 import hashlib
 import json
@@ -23,7 +23,7 @@ log = logging.getLogger("stowmesh.api")
 router = APIRouter(prefix="/v1/app", tags=["auth"])
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+")
 _lock = threading.Lock()
-_hashed = {}          # (cesta, mtime_ns, veľkosť) → sha256; APK má desiatky MB, počíta sa raz po zmene súboru
+_hashed = {}          # (path, mtime_ns, size) → sha256; an APK has tens of MB, computed once after the file changes
 
 
 def _sha256(path, stat):
@@ -40,7 +40,7 @@ def _sha256(path, stat):
 
 
 def latest(app_dir=None):
-    """Ponúkaná verzia {version, sha256, size}, alebo None (nenastavené, chýba súbor, nesedí SHA-256)."""
+    """The offered version {version, sha256, size}, or None (not set, the file is missing, the SHA-256 does not match)."""
     app_dir = app_dir or os.environ.get("STOWMESH_APP_DIR")
     if not app_dir:
         return None
@@ -49,32 +49,32 @@ def latest(app_dir=None):
         info = json.loads(meta.read_text(encoding="utf-8"))
         stat = apk.stat()
     except (OSError, ValueError) as e:
-        log.warning("aktualizácia aplikácie: %s", e)
+        log.warning("app update: %s", e)
         return None
     info = info if isinstance(info, dict) else {}
     version, sha = info.get("version"), info.get("sha256")
     if not (isinstance(version, str) and _VERSION.fullmatch(version) and isinstance(sha, str)):
-        log.warning("aktualizácia aplikácie: %s nemá platné version a sha256", meta)
+        log.warning("app update: %s has no valid version and sha256", meta)
         return None
     actual = _sha256(apk, stat)
     if actual != sha.lower():
-        log.warning("aktualizácia aplikácie: SHA-256 %s nesedí s app.json (nahráva sa?)", apk)
+        log.warning("app update: SHA-256 %s does not match app.json (still uploading?)", apk)
         return None
     return {"version": version, "sha256": actual, "size": stat.st_size}
 
 
-@router.get("/latest", summary="Najnovšia verzia aplikácie čítačky; version null = server aktualizáciu neponúka")
+@router.get("/latest", summary="The newest version of the scanner app; version null = the server does not offer an update")
 def app_latest(who: Principal = Depends(principal)):
     offer = latest()
     return offer or {"version": None}
 
 
-@router.get("/apk", summary="Súbor APK najnovšej verzie (stiahne ho aplikácia pri aktualizácii)")
+@router.get("/apk", summary="The APK file of the newest version (the app downloads it when updating)")
 def app_apk(request: Request, who: Principal = Depends(principal)):
     offer = latest()
     if offer is None:
-        raise ApiError(404, "not_found", "Server aktualizáciu aplikácie neponúka")
-    log.info("aktualizácia aplikácie %s stiahnutá: zariadenie=%s agent=%r", offer["version"], who.device_id,
+        raise ApiError(404, "not_found", "The server does not offer an app update")
+    log.info("app update %s downloaded: device=%s agent=%r", offer["version"], who.device_id,
              (request.headers.get("user-agent") or "-")[:100])
     return FileResponse(Path(os.environ["STOWMESH_APP_DIR"]) / "app.apk",
                         media_type="application/vnd.android.package-archive", filename="stowmesh.apk",

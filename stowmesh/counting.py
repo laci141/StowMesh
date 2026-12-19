@@ -1,19 +1,20 @@
-"""Priebežná inventúra (4.10, 4.12): oprávnenie namiesto schvaľovania (Z1), rozdiel hneď do zásoby (Z5),
-kolá s vlastnou identitou (Z4), snímka a verzia obsahu pri každom zadaní (Z3, Z33), pripočítať/opraviť (Z18),
-prepočet pri pohybe medzi zadaniami (Z20), rozsah lokácia/artikel (Z19), prah prebytku (Z21), nálepky (Z32)."""
+"""Cycle counting (4.10, 4.12): authorisation instead of approval (Z1), the difference goes to stock at once (Z5),
+rounds with their own identity (Z4), a snapshot and content version with every entry (Z3, Z33), add/correct (Z18),
+a recount on a movement between entries (Z20), scope location/item (Z19), surplus threshold (Z21), tags (Z32)."""
 from decimal import Decimal
 
 from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_replan, add_stock, effective, find_tag,
                    has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, parse_tag,
-                   QTY_MAX, SUM_MAX, quantity, require_role, set_status, setting, signal, snapshot, take_stock, update)
+                   QTY_MAX, SUM_MAX, quantity, require_role, set_status, setting, signal, snapshot, take_stock, update,
+                   Msg)
 
 COMMANDS = ("create_count", "count_scan", "finish_location")
 COUNT_ROLES = ("counter", "supervisor")
 
 
 def _new_count_location(c, ctx, doc_id, wh, loc, *, scope="full", item_id=None, parent_id=None, status="pending"):
-    if effective(c, loc.id).effective_kind == "loan":     # M4: každá cesta k počítaniu (aj prepočet zo signálu)
-        raise DomainError("bad_location", "Lokácia výpožičiek sa neinventarizuje — kontrolou je prehľad výpožičiek")
+    if effective(c, loc.id).effective_kind == "loan":     # M4: every way to counting (also a recount from a signal)
+        raise DomainError("bad_location", "A loan location is not counted — the loan overview is its check")
     vals = dict(count_id=doc_id, warehouse_id=wh, location_id=loc.id, location_kind=loc.kind, parent_id=parent_id,
                 scope=scope, item_id=item_id, status=status)
     if status == "counting":
@@ -24,8 +25,8 @@ def _new_count_location(c, ctx, doc_id, wh, loc, *, scope="full", item_id=None, 
 
 
 def ensure_recount(c, ctx, wh, location_id, item_id, kind="recount", only_if_free=False):
-    """Prepočet jedného artikla (Z19) na lokácii regálu; ak tam už je otvorené kolo, ktoré ho pokrýva, vráti ho
-    (only_if_free: vtedy None — priebežná inventúra sa neponúkne, ak na lokácii už beží počítanie)."""
+    """A recount of one item (Z19) on a shelf location; if an open round covering it is already there, returns it
+    (only_if_free: then None — a cycle count is not offered when counting already runs on the location)."""
     row = c.one(f"SELECT id FROM {S}.count_location WHERE location_id = %(l)s AND parent_id IS NULL "
                 "AND status IN ('pending', 'counting') AND (scope = 'full' OR item_id = %(i)s) ORDER BY id",
                 {"l": location_id, "i": item_id})
@@ -40,18 +41,18 @@ def ensure_recount(c, ctx, wh, location_id, item_id, kind="recount", only_if_fre
 def create_count(c, ctx, *, warehouse_id, location_ids, kind="cyclic", scope="full", item_id=None):
     require_role(c, ctx, *COUNT_ROLES)
     if (scope == "item") != (item_id is not None):
-        raise DomainError("bad_scope", "Rozsah 'item' vyžaduje artikel")
+        raise DomainError("bad_scope", "Scope 'item' requires an item")
     cid = insert(c, "count_doc", dict(warehouse_id=warehouse_id, kind=kind, created_by=ctx.user_id))
     new_status(c, ctx, "count_doc", cid, "planned")
     rows = []
     for lid in sorted(set(location_ids)):
         loc = location(c, lid)
         if loc.warehouse_id != warehouse_id:
-            raise DomainError("bad_location", f"Lokácia {loc.code} nie je v sklade inventúry (Z7)")
+            raise DomainError("bad_location", "Location {code} is not in the warehouse of the count (Z7)", code=loc.code)
         if loc.kind == "tag":
-            raise DomainError("bad_location", "Nálepka sa počíta v kole lokácie, na ktorej je (Z32)")
+            raise DomainError("bad_location", "A tag is counted in the round of the location it is on (Z32)")
         if loc.kind == "loan":
-            raise DomainError("bad_location", "Lokácia výpožičiek sa neinventarizuje — kontrolou je prehľad výpožičiek")
+            raise DomainError("bad_location", "A loan location is not counted — the loan overview is its check")
         rows.append(_new_count_location(c, ctx, cid, warehouse_id, loc, scope=scope, item_id=item_id))
     return {"count_id": cid, "count_location_ids": rows}
 
@@ -61,29 +62,29 @@ def _ensure_entry(c, clid, item_id):
     if rows:
         return rows[0]
     eid = insert(c, "count_entry", dict(count_location_id=clid, item_id=item_id))
-    return one(c, f"SELECT * FROM {S}.count_entry WHERE id = %(id)s", {"id": eid}, "Zadanie")
+    return one(c, f"SELECT * FROM {S}.count_entry WHERE id = %(id)s", {"id": eid}, Msg("Count assignment"))
 
 
 def _claim_tag(c, ctx, doc, parent_row, tag):
-    """Z32: nálepka v kole = vlastný riadok; unikátny index (location_id WHERE counting) zaručí jedno kolo naraz."""
+    """Z32: a tag in a round = its own row; a unique index (location_id WHERE counting) ensures one round at a time."""
     other = c.one(f"SELECT * FROM {S}.count_location WHERE location_id = %(t)s AND status = 'counting'", {"t": tag.id})
     if other:
         return other
     clid = _new_count_location(c, ctx, doc.id, doc.warehouse_id, tag, scope=parent_row.scope,
                                item_id=parent_row.item_id, parent_id=parent_row.id, status="counting")
     _ensure_entry(c, clid, tag.tag_item_id)
-    return one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": clid}, "Kolo")
+    return one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": clid}, Msg("Count round"))
 
 
 def _start(c, ctx, doc, row):
-    """Prvý sken lokácie: kolo začne (Z2 — iné kolo na nej nesmie bežať) a zapamätajú sa evidované artikle
-    a nálepky (Z4, N7: tie, ktoré mali zásobu pri prvom skene)."""
+    """The first scan of a location: the round starts (Z2 — no other round may run on it) and the recorded items and
+    tags are remembered (Z4, N7: those that had stock at the first scan)."""
     if row.status != "pending":
         return row
     busy = c.one(f"SELECT count_id FROM {S}.count_location WHERE location_id = %(l)s AND status = 'counting'",
                  {"l": row.location_id})
     if busy:
-        raise DomainError("location_busy", f"Lokáciu práve počíta inventúra {busy.count_id}")
+        raise DomainError("location_busy", "The location is being counted by count {id}", id=busy.count_id)
     set_status(c, ctx, "count_doc", doc.id, doc.status, "counting")
     set_status(c, ctx, "count_location", row.id, "pending", "counting",
                extra={"started_at": DBNOW, "counted_by": ctx.user_id})
@@ -95,7 +96,7 @@ def _start(c, ctx, doc, row):
     for item_id in c.column(f"SELECT DISTINCT item_id FROM {S}.stock WHERE location_id = %(l)s AND qty > 0 "
                             f"{item_filter} ORDER BY item_id", p):
         _ensure_entry(c, row.id, item_id)
-    row = one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": row.id}, "Kolo")
+    row = one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": row.id}, Msg("Count round"))
     for tag in c.all(f"SELECT l.* FROM {S}.location l WHERE l.parent_id = %(l)s AND l.kind = 'tag' "
                      f"{'AND l.tag_item_id = %(i)s' if row.scope == 'item' else ''} "
                      f"AND EXISTS (SELECT 1 FROM {S}.stock s WHERE s.location_id = l.id AND s.qty > 0) ORDER BY l.id", p):
@@ -107,32 +108,33 @@ def _parent_row(c, count_id, location_id):
     rows = locked(c, "count_location", "count_id = %(c)s AND location_id = %(l)s AND parent_id IS NULL "
                                        "AND status IN ('pending', 'counting')", {"c": count_id, "l": location_id})
     if not rows:
-        raise DomainError("not_found", f"Lokácia {location_id} nemá v inventúre {count_id} otvorené kolo")
+        raise DomainError("not_found", "Location {loc} has no open round in count {count}", loc=location_id,
+                          count=count_id)
     return rows[0]
 
 
 def _other_counter(c, ctx, row):
-    """Z81: neistý artikel prepočíta niekto iný, než kto ho dvakrát počítal (vedúci smie aj sám)."""
+    """Z81: an uncertain item is recounted by someone else than who counted it twice (a supervisor may do it too)."""
     who = c.all(f"SELECT entered_by, check_by FROM {S}.count_entry WHERE recount_location_id = %(r)s", {"r": row.id})
     if any(ctx.user_id in (w.entered_by, w.check_by) for w in who) and not has_role(c, ctx.user_id, "supervisor"):
-        raise DomainError("other_counter", "Tento artikel si už počítal dvakrát — prepočíta ho niekto iný")
+        raise DomainError("other_counter", "You have counted this item twice already — someone else recounts it")
 
 
 def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", from_qty=None, tag_code=None):
-    """Zadanie počtu (naslepo). mode: add = pripočítať, set = opraviť na, recount = celý artikel znova (Z18, Z20);
-    Z81: check = kontrolné počítanie nesediaceho počtu (súčet sa nemení), not_found = nezadaný evidovaný artikel
-    skladník hľadal a nenašiel (0, zároveň kontrola). from_qty = súčet, ktorý skladník videl; ak sa medzitým zmenil,
-    krok sa odmietne (N8)."""
+    """Entering a count (blind). mode: add = add to it, set = correct to, recount = the whole item again (Z18, Z20);
+    Z81: check = a check count of a mismatching count (the sum does not change), not_found = a recorded item that was
+    not entered, the worker looked for it and did not find it (0, a check at the same time). from_qty = the sum the
+    worker saw; if it changed meanwhile, the step is refused (N8)."""
     require_role(c, ctx, *COUNT_ROLES)
-    q = quantity(qty, zero=True, maximum=SUM_MAX, what="Počet")
+    q = quantity(qty, zero=True, maximum=SUM_MAX, what=Msg("Count"))
     seen = None if from_qty is None else quantity(from_qty, zero=True, maximum=SUM_MAX, what="from_qty")
     if mode not in ("add", "set", "recount", "check", "not_found"):
-        raise DomainError("bad_mode", "Režim je add, set, recount, check alebo not_found")
+        raise DomainError("bad_mode", "The mode is add, set, recount, check or not_found")
     if mode == "not_found" and q != 0:
-        raise DomainError("bad_qty", "Nenašiel som = počet 0")
-    doc = lock(c, "count_doc", count_id, "Inventúra")
+        raise DomainError("bad_qty", "Not found = count 0")
+    doc = lock(c, "count_doc", count_id, Msg("Stock count"))
     if doc.status not in ("planned", "counting"):
-        raise DomainError("bad_state", f"Inventúra {count_id} je {doc.status}")
+        raise DomainError("bad_state", "Count {id} is {status}", id=count_id, status=doc.status)
     row = _parent_row(c, count_id, location_id)
     _other_counter(c, ctx, row)
     parent = _start(c, ctx, doc, row)
@@ -141,50 +143,53 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
         code = parse_tag(c, tag_code)
         tag = find_tag(c, code)
         if tag is None:
-            raise DomainError("unknown_tag", f"Nálepka {code} nie je v systéme — tovar spočítaj bez nálepky",
+            raise DomainError("unknown_tag", "Tag {code} is not in the system — count the goods without the tag",
+                              code=code,
                               signals=[Signal(doc.warehouse_id, location_id, item_id, "found_here", note=code)])
         if item_id is not None and item_id != tag.tag_item_id:
-            raise DomainError("wrong_item", f"Nálepka {code} patrí inému artiklu")
+            raise DomainError("wrong_item", "Tag {code} belongs to another item", code=code)
         item_id = tag.tag_item_id
         if parent.scope == "item" and parent.item_id != item_id:
-            raise DomainError("out_of_scope", "Kolo počíta iný artikel")
+            raise DomainError("out_of_scope", "The round counts another item")
         if mode in ("check", "not_found") and tag.parent_id != location_id:
-            raise DomainError("bad_state", f"Nálepka {code} je podľa systému inde — tu sa nepočíta")
+            raise DomainError("bad_state", "By the system tag {code} is elsewhere — it is not counted here", code=code)
         child = _claim_tag(c, ctx, doc, parent, tag)
-        if tag.parent_id != location_id:                 # nájdená inde, než eviduje systém — presun, nie rozdiel
+        if tag.parent_id != location_id:                 # found elsewhere than the system records — a move, not a difference
             from .stockops import tag_move
             tag_move(c, ctx, tag_code=code, to_location_id=location_id, reason="found_in_count",
                      count_location_id=child.id)
-        target = lock(c, "count_location", child.id, "Kolo nálepky")
+        target = lock(c, "count_location", child.id, Msg("Round of the tag"))
     else:
         if item_id is None:
-            raise DomainError("item_required", "Chýba artikel")
+            raise DomainError("item_required", "The item is missing")
         if parent.scope == "item" and parent.item_id != item_id:
-            raise DomainError("out_of_scope", "Kolo počíta iný artikel")
+            raise DomainError("out_of_scope", "The round counts another item")
     entry = _ensure_entry(c, target.id, item_id)
     if seen is not None and seen != entry.qty_counted:
-        raise DomainError("count_conflict", f"Medzitým zadal niekto iný — súčet je {entry.qty_counted}",
+        raise DomainError("count_conflict", "Someone else entered it meanwhile — the sum is {sum}",
+                          sum=entry.qty_counted,
                           data={"qty_counted": entry.qty_counted})
     exp, ver = snapshot(c, target.location_id, item_id)
     entered = entry.entries > 0 and not entry.needs_recount
     if mode == "check":
         return _check(c, ctx, target, entry, q, exp, ver, entered)
     if mode == "not_found" and entered:
-        raise DomainError("bad_state", "Artikel už je spočítaný — oprav počet")
+        raise DomainError("bad_state", "The item is counted already — correct the count")
     first = entry.entries == 0 or mode in ("recount", "not_found")
     new = quantity(entry.qty_counted + q if mode == "add" and not first else q, zero=True, maximum=SUM_MAX,
-                   what="Súčet počtu")
-    if new - exp > QTY_MAX:                              # prebytok ide jedným pohybom do jedného riadku zásoby
-        raise DomainError("bad_qty", f"Počet {new} je o viac ako {QTY_MAX} nad stavom ({exp}) — skontroluj zadanie")
+                   what=Msg("Sum of the count"))
+    if new - exp > QTY_MAX:                              # a surplus goes by one movement into one stock row
+        raise DomainError("bad_qty", "Count {new} is more than {max} over the stock ({exp}) — check the entry",
+                          new=new, max=QTY_MAX, exp=exp)
     moved = (not first) and ver != entry.first_ver
     vals = dict(qty_counted=new, entries=entry.entries + 1, expected_qty=exp, expected_ver=ver,
-                entered_by=ctx.user_id, entered_at=DBNOW,       # Z81: nový súčet = kontrola znova; hľadal = kontrola
+                entered_by=ctx.user_id, entered_at=DBNOW,       # Z81: a new sum = check again; looked for = a check
                 check_qty=new if mode == "not_found" else None,
                 check_by=ctx.user_id if mode == "not_found" else None)
     if first:
         vals.update(first_ver=ver, needs_recount=False)
     elif moved:
-        vals["needs_recount"] = True                     # Z20/Z33: pohyb medzi zadaniami -> prepočítať celý
+        vals["needs_recount"] = True                     # Z20/Z33: a movement between entries -> recount the whole item
     if mode == "set" and entry.entries > 0:
         vals["edits"] = entry.edits + 1
     update(c, "count_entry", entry.id, vals)
@@ -197,11 +202,11 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
 
 
 def _check(c, ctx, target, entry, q, exp, ver, entered):
-    """Z81: kontrolné počítanie (naslepo) artikla, ktorého súčet nesedí so stavom; súčet sa nemení. Pohyb od zadania
-    = počítať celý artikel znova (Z20)."""
+    """Z81: a check count (blind) of an item whose sum does not match the stock; the sum does not change. A movement
+    since the entry = count the whole item again (Z20)."""
     if not entered:
-        raise DomainError("bad_state", "Tovar sa medzitým hýbal — spočítaj artikel celý znova" if entry.needs_recount
-                          else "Artikel ešte nie je spočítaný — najprv zadaj počet")
+        raise DomainError("bad_state", "The goods moved meanwhile — count the whole item again" if entry.needs_recount
+                          else "The item is not counted yet — enter the count first")
     moved = ver != entry.first_ver
     vals = ({"needs_recount": True, "check_qty": None, "check_by": None} if moved
             else {"check_qty": q, "check_by": ctx.user_id})
@@ -214,7 +219,7 @@ def _check(c, ctx, target, entry, q, exp, ver, entered):
             "needs_recount": moved}
 
 
-# ------------------------------------------------------------------ ukončenie lokácie
+# ------------------------------------------------------------------ finishing a location
 
 def _threshold_hit(c, wh, expected, net):
     if net <= 0:
@@ -230,10 +235,10 @@ def _ensure_hold_code(c, code, name):
 
 
 def _surplus_lot(c, item_id, live):
-    """Dávka prebytku (R4): dávka živej zásoby artikla na lokácii, ak nečaká na potvrdenie ERP; inak vlastná
-    dávka inventúry bez príjmu — hneď rezervovateľná, FIFO dátum najstaršej živej dávky artikla (inak dnešok)
-    a dátum spotreby tej, ktorá expiruje najskôr (P1: opatrnejší odhad).
-    Cudzia dávka príjmu by nájdený tovar zablokovala a príjmu by pripísala kusy, ktoré neprišli."""
+    """Lot of a surplus (R4): the lot of live stock of the item on the location if it is not waiting for ERP
+    confirmation; otherwise the count's own lot without a receipt — allocatable at once, FIFO date of the oldest live
+    lot of the item (else today) and the best-before date of the one that expires first (P1: the more careful guess).
+    Another receipt's lot would block the found goods and credit the receipt with pieces that did not arrive."""
     if live:
         p = {}
         ok = c.scalar(f"SELECT MAX(id) FROM {S}.lot WHERE id IN ({in_list('l', [r.lot_id for r in live], p)}) "
@@ -247,8 +252,8 @@ def _surplus_lot(c, item_id, live):
 
 
 def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
-    """Rozdiel jedného artikla na lokácii/nálepke: nový stav = súčasný + (napočítané − snímka posledného zadania).
-    Manko na rezervovanej zásobe ide do požiadavky na preplánovanie (Z5, N2) — ukončenie nezamyká výdajky."""
+    """Difference of one item on a location/tag: new stock = current + (counted − snapshot of the last entry).
+    A shortage on allocated stock goes to a replan request (Z5, N2) — finishing does not lock orders."""
     delta = counted - e.expected_qty
     eff = effective(c, cl.location_id)
     held = deferred = Decimal(0)
@@ -259,9 +264,9 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
         hold = None
         codes = {r.hold_code for r in live}
         if live and len(codes) == 1 and None not in codes:
-            hold = codes.pop()                                         # N13: prebytok preberá blokovanie
+            hold = codes.pop()                                         # N13: a surplus takes over the hold
         if hold is None and (eff.effective_kind == "quarantine" or hold_surplus):
-            _ensure_hold_code(c, "COUNT", "Prebytok inventúry nad prahom")
+            _ensure_hold_code(c, "COUNT", "Count surplus over the threshold")
             hold = "COUNT"
         lot_id = _surplus_lot(c, e.item_id, [r for r in live if r.hold_code == hold])
         to_id = add_stock(c, ctx, doc.warehouse_id, e.item_id, lot_id, delta, location_id=cl.location_id, hold=hold)
@@ -296,14 +301,16 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
                      {"l": eff.effective_id, "i": e.item_id}):
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,
                                          "result": "difference" if delta != 0 else "was_there"})
-    # expected/counted: čítačka po uzavretí povie, čo sa zapísalo (papierový test 16.12.: po kontrolnom počte nevedel rozdiel)
+    # expected/counted: after closing the scanner says what was written (paper test 16.12.: after the check count
+    # the worker did not know the difference)
     return {"location_id": cl.location_id, "item_id": e.item_id, "delta": delta, "held": held, "deferred": deferred,
             "expected": e.expected_qty, "counted": counted}
 
 
 def _verdict(e, check):
-    """Z81: ktorý počet artikla platí — (počet, neistý). Bez kontroly alebo pri zhode so stavom prvý počet; kontrola
-    rovnaká ako prvý počet ho potvrdí; kontrola rovnaká ako stav = prvý bol omyl; inak sú tri rôzne čísla."""
+    """Z81: which count of an item holds — (count, uncertain). Without a check or when it matches the stock, the first
+    count; a check equal to the first count confirms it; a check equal to the stock = the first was a mistake; else
+    there are three different numbers."""
     if not check or e.qty_counted == e.expected_qty or e.check_qty == e.qty_counted:
         return e.qty_counted, False
     if e.check_qty == e.expected_qty:
@@ -312,7 +319,7 @@ def _verdict(e, check):
 
 
 def _items(c, pairs):
-    """Artikle (a nálepky) kola pre odpoveď čítačke — bez množstiev (naslepo)."""
+    """Items (and tags) of a round for the answer to the scanner — without quantities (blind)."""
     out = []
     for cl, e in pairs:
         sku = c.scalar(f"SELECT sku FROM {S}.item WHERE id = %(i)s", {"i": e.item_id})
@@ -322,21 +329,22 @@ def _items(c, pairs):
 
 
 def finish_location(c, ctx, *, count_id, location_id, partial=False):
-    """Lokácia spočítaná: rozdiely zadaných artiklov (aj nálepiek kola) sa zapíšu hneď; odnesená nálepka úplnosť
-    nekazí (E10). Nezadaný evidovaný artikel alebo nálepka = nedopočítaná lokácia (Z4) a nové kolo.
+    """A location is counted: the differences of the entered items (also tags of the round) are written at once; a
+    carried-away tag does not spoil completeness (E10). A recorded item or tag not entered = an incompletely counted
+    location (Z4) and a new round.
 
-    Z81 (nastavenie count_check): najprv sa rozhodne o každom nezadanom (not_found alebo partial = zatiaľ preskočiť,
-    bez zmeny zásoby), potom sa každý nesediaci počet spočíta ešte raz naslepo (count_scan mode=check); kým to nie
-    je, ukončenie sa odmietne a vráti zoznam. Tri rôzne čísla = neistý artikel: zásoba sa nemení a artikel prepočíta
-    niekto iný. partial: preskočené artikle (bez signálu a nového kola, okrem kôl prepočtu)."""
+    Z81 (setting count_check): first every item not entered is decided (not_found, or partial = skip for now,
+    without a change of stock), then every mismatching count is counted once more blind (count_scan mode=check); until
+    then, finishing is refused and returns the list. Three different numbers = an uncertain item: stock does not change
+    and someone else recounts the item. partial: skipped items (no signal and no new round, except recount rounds)."""
     require_role(c, ctx, *COUNT_ROLES)
-    doc = lock(c, "count_doc", count_id, "Inventúra")
+    doc = lock(c, "count_doc", count_id, Msg("Stock count"))
     if doc.status not in ("planned", "counting"):
-        raise DomainError("bad_state", f"Inventúra {count_id} je {doc.status}")
+        raise DomainError("bad_state", "Count {id} is {status}", id=count_id, status=doc.status)
     row = _parent_row(c, count_id, location_id)
     _other_counter(c, ctx, row)
     parent = _start(c, ctx, doc, row)
-    doc = lock(c, "count_doc", count_id, "Inventúra")
+    doc = lock(c, "count_doc", count_id, Msg("Stock count"))
     children = locked(c, "count_location", "parent_id = %(p)s AND status = 'counting'", {"p": parent.id}, "id")
     rounds = [parent] + children
     entries = {cl.id: c.all(f"SELECT * FROM {S}.count_entry WHERE count_location_id = %(c)s ORDER BY item_id",
@@ -361,13 +369,13 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     if check:
         todo = [(cl, e) for cl in live for e in missing[cl.id]]
         if todo and not partial:
-            raise DomainError("count_open", f"Nespočítané artikle: {len(todo)} — ku každému Nenašiel som alebo "
-                              "Zatiaľ preskočiť", data={"items": _items(c, todo)})
+            raise DomainError("count_open", "Items not counted: {n} — choose Not found or Skip for now for each",
+                              n=len(todo), data={"items": _items(c, todo)})
         todo = [(cl, e) for cl in live for e in valid[cl.id] if e.qty_counted != e.expected_qty and e.check_qty is None]
         if todo:
-            items = _items(c, todo)                   # papierový test 16.12.: „Nesedí počet: 1“ nepovie, ktorý artikel
-            raise DomainError("count_check", "Počet nesedí so stavom: "
-                              f"{', '.join(str(i.get('sku') or i.get('item_id')) for i in items)} — spočítaj ešte raz",
+            items = _items(c, todo)                   # paper test 16.12.: "Count does not match: 1" does not say which item
+            raise DomainError("count_check", "The count does not match the stock: {items} — count once more",
+                              items=", ".join(str(i.get("sku") or i.get("item_id")) for i in items),
                               data={"items": items})
 
     verdict = {e.id: _verdict(e, check) for cl in live for e in valid[cl.id]}
@@ -381,10 +389,10 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     hold_items = {i for i in net if _threshold_hit(c, doc.warehouse_id, expected[i], net[i])}   # Z21, E15
 
     changes, uncertain, incomplete, again = [], [], False, False
-    keep = doc.kind in ("recount", "short_pick")     # preskočený artikel kola prepočtu sa nestratí
+    keep = doc.kind in ("recount", "short_pick")     # a skipped item of a recount round is not lost
     for cl in rounds:
         if cl.id in gone:
-            set_status(c, ctx, "count_location", cl.id, "counting", "cancelled", "odnesená riadnym presunom")
+            set_status(c, ctx, "count_location", cl.id, "counting", "cancelled", "carried away by a regular move")
             continue
         unsure_here = False
         for e in valid[cl.id]:
@@ -417,12 +425,12 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     set_status(c, ctx, "count_location", parent.id, "counting", status,
                extra={"done_at": DBNOW, "counted_by": ctx.user_id})
     recount = None
-    if again:                                         # Z4: nedopočítaná lokácia dostane nové kolo
+    if again:                                         # Z4: an incompletely counted location gets a new round
         loc = location(c, parent.location_id)
         nd = insert(c, "count_doc", dict(warehouse_id=doc.warehouse_id, kind="recount", created_by=ctx.user_id))
         new_status(c, ctx, "count_doc", nd, "planned")
         recount = _new_count_location(c, ctx, nd, doc.warehouse_id, loc, scope=parent.scope, item_id=parent.item_id)
-    for cl, e in uncertain:                           # Z81: prepočet artikla niekým iným, oba počty ostanú pri zadaní
+    for cl, e in uncertain:                           # Z81: recount of the item by someone else, both counts stay with the entry
         rc = ensure_recount(c, ctx, doc.warehouse_id, parent.location_id, e.item_id)
         update(c, "count_entry", e.id, {"outcome": "uncertain", "recount_location_id": rc})
     left = c.scalar(f"SELECT COUNT(*) FROM {S}.count_location WHERE count_id = %(c)s "

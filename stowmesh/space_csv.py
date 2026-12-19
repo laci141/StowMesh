@@ -1,9 +1,9 @@
-"""Priestorový model v CSV (docs/behaviour.md 3.5): jedna tabuľka na časť modelu, rovnaký obsah ako JSON.
+"""The space model in CSV (docs/behaviour.md 3.5): one table per part of the model, the same content as JSON.
 
-Časti: travel_modes, spaces, nodes, edges, locations. Prvý riadok = hlavička s názvami stĺpcov (poradie
-ľubovoľné, chýbajúce stĺpce = prázdne). Oddeľovač sa rozpozná z hlavičky (; , alebo tabulátor), pri „;“
-alebo tabulátore sa smie písať desatinná čiarka. Parametre vnútra celku sú samostatné stĺpce (step_m …),
-spôsoby presunu hrany sú oddelené čiarkou, áno/nie = 1/0 (prijme aj true/false, ano/nie, x).
+Parts: travel_modes, spaces, nodes, edges, locations. The first row = a header with column names (any
+order, missing columns = empty). The separator is recognized from the header (; , or tab), with ";"
+or tab a decimal comma may be written. Inner parameters of an area are separate columns (step_m …),
+travel modes of an edge are separated by a comma, yes/no = 1/0 (also accepts true/false, ano/nie, x).
 """
 import csv
 import io
@@ -24,7 +24,7 @@ _TRUE, _FALSE = {"1", "true", "ano", "áno", "yes", "x"}, {"0", "false", "nie", 
 
 
 def to_csv(model, delimiter=";"):
-    """Model v tvare export_model → {časť: text CSV}. Desatinná bodka, čísla bez zbytočného „.0“."""
+    """A model in the shape of export_model → {part: CSV text}. A decimal point, numbers without a needless ".0"."""
     out = {}
     for part, cols in COLUMNS.items():
         buf = io.StringIO()
@@ -50,12 +50,12 @@ def _cell(v):
 
 
 def from_csv(parts):
-    """{časť: text CSV} → model pre import_space_model; všetky chyby tvaru naraz (bad_space)."""
+    """{part: CSV text} → a model for import_space_model; all shape errors at once (bad_space)."""
     errors, model = [], {}
     if not isinstance(parts, dict):
-        raise _bad("CSV model: objekt {časť: text CSV}")
+        raise _bad("CSV model: an object part: CSV text")
     for part in set(parts) - set(COLUMNS):
-        errors.append(f"neznáma časť CSV {part} (povolené {', '.join(COLUMNS)})")
+        errors.append(f"unknown CSV part {part} (allowed {', '.join(COLUMNS)})")
     for part, cols in COLUMNS.items():
         text = parts.get(part)
         if not text or not str(text).strip():
@@ -67,21 +67,21 @@ def from_csv(parts):
         header = [h.strip() for h in rows[0]]
         bad = [h for h in header if h not in cols]
         if bad:
-            errors.append(f"{part}: neznáme stĺpce {', '.join(bad)} (povolené {', '.join(cols)})")
+            errors.append(f"{part}: unknown columns {', '.join(bad)} (allowed {', '.join(cols)})")
             continue
         items = []
         for i, r in enumerate(rows[1:], 2):
             if not any(x.strip() for x in r):
                 continue
             if len(r) > len(header):
-                errors.append(f"{part} riadok {i}: viac hodnôt ako stĺpcov")
+                errors.append(f"{part} row {i}: more values than columns")
                 continue
             item, params = {}, {}
             for h, v in zip(header, r):
                 v = v.strip()
                 if h in _BOOL:
                     if v.lower() not in _TRUE | _FALSE:
-                        errors.append(f"{part} riadok {i}: {h} = {v!r} (1/0)")
+                        errors.append(f"{part} row {i}: {h} = {v!r} (1/0)")
                     item[h] = v.lower() in _TRUE
                     continue
                 if v == "":
@@ -97,5 +97,5 @@ def from_csv(parts):
             items.append(item)
         model[part] = items
     if errors:
-        raise _bad(f"CSV model má {len(errors)} chýb", errors)
+        raise _bad("The CSV model has {n} errors", errors, n=len(errors))
     return model

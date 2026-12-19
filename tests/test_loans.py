@@ -1,5 +1,5 @@
-"""Výpožičky (Z64, docs/behaviour.md 3.9) a vybavenie mimo ERP (Z65): držiteľ s menom a ID, požičanie, vrátenie po
-častiach aj poškodené, strata = výdaj, lokácia loan sa nerezervuje, nepresúva ani neinventarizuje, do ERP nič."""
+"""Loans (Z64, docs/behaviour.md 3.9) and equipment outside ERP (Z65): holder with name and ID, lending, returning in
+parts and damaged, loss = issue, the loan location is not allocated, moved or counted, nothing to ERP."""
 import json
 from datetime import date
 
@@ -26,7 +26,7 @@ def ln(world):
         w.own = _insert(c, "owner", dict(code="VYBAVENIE", name="Vybavenie dielne"))
     w.lender_ctx = Ctx(user_id=w.lender)
     w.mig = 0
-    with pytest.raises(DomainError) as e:                       # bez lokácie loan sa nepožičiava
+    with pytest.raises(DomainError) as e:                       # no lending without a loan location
         w.do("lend", ctx=w.lender_ctx, location_id=w.a1, item_id=w.x, qty=1, ident="X", name="X")
     assert e.value.code == "loans_disabled"
     with w.db.begin() as c:
@@ -90,7 +90,7 @@ def test_borrower_by_ident(ln):
 
 
 def test_lend_return_part_lose_rest(ln):
-    """Hlavný scenár: požičať 3 – vrátiť 1 – vrátiť 1 poškodenú – stratiť 1 (výdaj s ERP správou)."""
+    """Main scenario: lend 3 – return 1 – return 1 damaged – lose 1 (issue with an ERP message)."""
     w = ln
     put(w, w.shelf[1], w.x, 5)
     before = outbox_count(w)
@@ -98,25 +98,25 @@ def test_lend_return_part_lose_rest(ln):
              due_on=date(2026, 12, 20), note="servis lisu")
     assert r["loan_no"] == f"VP{r['loan_id']}" and r["ident"] == "EXT-77" and r["due_on"] == "2026-12-20"
     assert w.stock(w.shelf[1], w.x) == (2, 0) and w.stock(w.loan_loc, w.x) == (3, 0)
-    assert outbox_count(w) == before                             # výpožička do ERP nejde
+    assert outbox_count(w) == before                             # a loan does not go to ERP
 
     a = w.do("return_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=1, location_id=w.shelf[1])
     assert a["status"] == "open" and a["hold"] is None
     d = w.do("return_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=1, location_id=w.quarantine,
              condition="damaged")
     assert d["hold"] == "DAMAGED"
-    with pytest.raises(DomainError) as e:                        # poškodené iba do karantény
+    with pytest.raises(DomainError) as e:                        # damaged only to quarantine
         w.do("return_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=1, location_id=w.shelf[1],
              condition="damaged")
     assert e.value.code == "quarantine_required"
     with pytest.raises(DomainError) as e:
         w.do("return_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=2, location_id=w.shelf[1])
     assert e.value.code == "over_return"
-    with pytest.raises(DomainError) as e:                        # stratu zapíše iba vedúci / kancelária
+    with pytest.raises(DomainError) as e:                        # only the lead / office records a loss
         w.do("lose_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=1, reason="LOST")
     assert e.value.code == "forbidden"
 
-    w.set("issue_unannounced", 0)                                # strate vypnutý výdaj bez dokladu nebráni
+    w.set("issue_unannounced", 0)                                # disabled issue without document does not block a loss
     try:
         lost = w.do("lose_loan", ctx=w.boss_ctx, loan_id=r["loan_id"], qty=1, reason="lost", note="nenašiel")
     finally:
@@ -144,24 +144,24 @@ def test_loan_location_is_closed_for_other_operations(ln):
     with w.db.connect() as c:
         sid = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s AND qty > 0",
                        {"l": w.loan_loc, "i": w.y})
-    with pytest.raises(DomainError) as e:                        # nepresúva sa
+    with pytest.raises(DomainError) as e:                        # not moved
         w.do("putaway", stock_id=sid, qty=1, to_location_id=w.shelf[3])
     assert e.value.code == "bad_location"
     with w.db.connect() as c:
         back = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s",
                         {"l": w.shelf[2], "i": w.y})
     put(w, w.shelf[2], w.y, 1)
-    with pytest.raises(DomainError) as e:                        # ani naň
+    with pytest.raises(DomainError) as e:                        # nor onto it
         w.do("putaway", stock_id=back, qty=1, to_location_id=w.loan_loc)
     assert e.value.code == "bad_location"
     with pytest.raises(DomainError) as e:                        # neinventarizuje sa
         w.do("create_count", warehouse_id=w.wh, location_ids=[w.loan_loc])
     assert e.value.code == "bad_location"
-    with pytest.raises(DomainError) as e:                        # nevydá sa výdajom bez dokladu (iba strata)
+    with pytest.raises(DomainError) as e:                        # not issued by an issue without document (only loss)
         w.do("issue_stock", ctx=w.boss_ctx, warehouse_id=w.wh, reason="LOST",
              issue_lines=[{"location_id": w.loan_loc, "item_id": w.y, "qty": 1}])
     assert e.value.code == "bad_location"
-    doc = w.next_doc("OBJ")                                      # nerezervuje sa: 1 kus na regáli, 4 u držiteľa
+    doc = w.next_doc("OBJ")                                      # not allocated: 1 pc on the rack, 4 at the holder
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "Y200", 100)])
     w.do("allocate", order_id=o["order_id"])
@@ -185,7 +185,7 @@ def test_only_free_unheld_stock_and_due_default(ln):
     assert r["due_on"] is not None
     changed = w.do("change_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], due_on=date(2027, 1, 31), note="predĺžené")
     assert changed["due_on"] == "2027-01-31"
-    with pytest.raises(DomainError) as e:                        # držiteľ s otvorenou výpožičkou ostáva aktívny
+    with pytest.raises(DomainError) as e:                        # a holder with an open loan stays active
         w.do("upsert_borrower", ctx=w.lender_ctx, ident="OS-0042", is_active=False)
     assert e.value.code == "open_loans"
     w.do("return_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], qty=1, location_id=w.shelf[5])
@@ -197,7 +197,7 @@ def test_only_free_unheld_stock_and_due_default(ln):
 
 
 def test_concurrent_lend_allocate_and_return(ln):
-    """Požičanie a rezervovanie poslednej zásoby naraz vyhrá jedno; vrátenie a strata posledného kusu naraz tiež."""
+    """Lending and allocating the last stock at once: one wins; returning and losing the last piece at once as well."""
     from tests.test_concurrency_v4 import ROUNDS, _item, _locs, _parallel
     w = ln
     w.do("upsert_borrower", ctx=w.lender_ctx, ident="OS-7", name="Súbežný Držiteľ")
@@ -239,7 +239,7 @@ def test_local_equipment_loss_sends_nothing(ln):
 
 
 def test_tagged_piece_lent_and_returned_by_tag(ln):
-    """docs/behaviour.md 3.9: kus s nálepkou (vŕtačka č. 5) sa požičia aj vráti skenom nálepky — späť do tej istej nálepky."""
+    """docs/behaviour.md 3.9: a tagged piece (drill no. 5) is lent and returned by tag scan — back into the same tag."""
     w = ln
     drill = w.do("upsert_local_item", ctx=w.clerk_ctx, owner_id=w.own, sku="VRT-5", name="Vŕtačka č. 5",
                  tag_tracked=True)["item_id"]
@@ -247,7 +247,7 @@ def test_tagged_piece_lent_and_returned_by_tag(ln):
     w.mig += 1
     tag = w.do("opening", ctx=w.boss_ctx, location_id=w.shelf[7], item_id=drill, qty=1, migration_id=w.mig,
                tag_code=code)["location_id"]
-    with pytest.raises(DomainError) as e:                        # regál bez skenu nálepky kus neurčí
+    with pytest.raises(DomainError) as e:                        # a rack without a tag scan does not identify the piece
         lend(w, location_id=w.shelf[7], item_id=drill, qty=1, ident="KARTA-9", name="Dielňa 2")
     assert e.value.code == "tag_required" and e.value.data["tags"] == [code]
     r = lend(w, location_id=tag, item_id=drill, qty=1, ident="KARTA-9", name="Dielňa 2")

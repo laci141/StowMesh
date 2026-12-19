@@ -1,12 +1,12 @@
-"""Nálezy H1–H5 (docs/decisions.md; siedma code review publikovaného kódu) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings H1–H5 (docs/decisions.md; seventh code review of the published code) — regression tests. Both dialects,
+checker after the module.
 
-H1: plán novej verzie bral uvoľňovaný tovar aj neuvoľnenej výdajke — tá si ho ponechala pred uvoľnenou výdajkou
-    so súperiacou požiadavkou na preplánovanie (Q1) a pred výdajkou short s vyššou prioritou (S5).
-H2: platné, ale príliš hlboké telo kontrola aj tak celé parsovala.
-H3: Content-Type s Unicode medzerou (\\xa0) obišiel kontrolu tela, hoci FastAPI telo čítal ako JSON.
-H4: 0.<400 núl>1 sa zmenilo na 0 a potichu vyplo limit alebo plánovač; serve --tick-seconds bral float.
-H5: preklep v STOWMESH_POOL_SIZE zablokoval aj revoke (_near_first: test v test_space.py).
+H1: the plan of a new version took released goods even for an unreleased order — it kept them ahead of a released order
+    with a competing replan request (Q1) and ahead of a short order with higher priority (S5).
+H2: a valid but too deep body was still fully parsed by the check.
+H3: a Content-Type with a Unicode space (\\xa0) bypassed the body check, although FastAPI read the body as JSON.
+H4: 0.<400 zeros>1 turned into 0 and silently disabled the limit or the scheduler; serve --tick-seconds took a float.
+H5: a typo in STOWMESH_POOL_SIZE also blocked revoke (_near_first: test in test_space.py).
 """
 import json
 
@@ -17,13 +17,13 @@ from tests.test_review_v10 import _alloc, _replan
 from tests.test_review_v11 import _lines
 
 
-# ------------------------------------------------------------------ H1: tovar verzie iba pre uvoľnenú výdajku
+# ------------------------------------------------------------------ H1: version goods only for a released order
 
 def test_H1_unreleased_version_yields_to_contesting_replan(world):
-    """Uvoľnená A (priorita 50) stratila tovar na L (požiadavka expired). Neuvoľnená C (priorita 5) drží X na M
-    a ERP jej nahradí riadok 1 riadkom 3. M dostane požiadavka A (A ostane uvoľnená bez manka) a C sa dorezervuje
-    tovarom na L, ktorý A pustila (predtým si C M ponechala, A skončila s mankom 2 a ERP dostalo pick.confirmed
-    s nedodaným riadkom)."""
+    """Released A (priority 50) lost goods on L (request expired). Unreleased C (priority 5) holds X on M
+    and the ERP replaces its line 1 with line 3. A's request gets M (A stays released without shortage) and C is
+    topped up with goods on L that A let go (before, C kept M, A ended with shortage 2 and the ERP got pick.confirmed
+    with an undelivered line)."""
     w = world
     iid = _item(w, "V12H1")
     L, M = _loc(w, "V12H1-01", 10), _loc(w, "V12H1-02", 20)
@@ -36,7 +36,7 @@ def test_H1_unreleased_version_yields_to_contesting_replan(world):
     r = w.do("change_outbound_order", ctx=w.boss_ctx, order_id=oc, erp_version=2, lines=[("3", "V12H1", 2)])
     assert r["refilled"] == [{"order_id": oc, "status": "allocated"}], r
     assert _status(w, "replan_request", rid) == "done"
-    assert [x.location_id for x in _open_allocs(w, la)] == [M]            # A dostala M, ostala uvoľnená
+    assert [x.location_id for x in _open_allocs(w, la)] == [M]            # A got M, stayed released
     assert _status(w, "outbound_order", oa) == "released"
     assert _lines(w, oc) == {"1": ("cancelled", 0, 0), "3": ("allocated", 2, 0)}
     assert w.stock(M, iid) == (Decimal(2), Decimal(2)) and w.stock(L, iid) == (Decimal(2), Decimal(2))
@@ -46,8 +46,8 @@ def test_H1_unreleased_version_yields_to_contesting_replan(world):
 
 
 def test_H1_unreleased_version_yields_to_higher_priority(world):
-    """Neuvoľnená C (priorita 10) drží X; výdajka short s prioritou 90 čaká. Nová verzia C (riadok 1 → riadok 3)
-    pustí tovar výdajke s vyššou prioritou (S5), C ostane short (predtým si ho C ponechala)."""
+    """Unreleased C (priority 10) holds X; a short order with priority 90 waits. A new version of C (line 1 -> line 3)
+    releases goods to the order with higher priority (S5), C stays short (before, C kept them)."""
     w = world
     iid = _item(w, "V12H1P")
     L = _loc(w, "V12H1P-01", 10)
@@ -65,11 +65,11 @@ def test_H1_unreleased_version_yields_to_higher_priority(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ H2, H3: kontrola tela
+# ------------------------------------------------------------------ H2, H3: body check
 
 def test_H2_deep_valid_body_not_parsed(monkeypatch):
-    """Platné, ale príliš hlboké telo bez podozrivého textu: hĺbka bez json.loads (predtým 6 MB telo 260 ms, z toho
-    test v C 77 ms). Nepárne úvodzovky alebo nesediace zátvorky nie sú JSON — tie rozhodne parsovanie."""
+    """A valid but too deep body without suspicious text: depth without json.loads (before, a 6 MB body took 260 ms,
+    of which the C test 77 ms). Odd quotes or mismatched brackets are not JSON — parsing decides those."""
     from stowmesh.api import errors
     real = json.loads
     calls = []
@@ -78,7 +78,7 @@ def test_H2_deep_valid_body_not_parsed(monkeypatch):
         calls.append(1)
         return real(*a, **k)
     monkeypatch.setattr(errors.json, "loads", spy)
-    deep = f"Údaje sú vnorené hlbšie ako {errors.MAX_DEPTH} úrovní"
+    deep = f"The data is nested deeper than {errors.MAX_DEPTH} levels"
     body = ('{"a":[' + ",".join(["{}"] * 100_000) + '],"b":' + "[" * 70 + "]" * 70 + "}").encode()
     assert errors._needs_check(body) == (False, True) and not errors._depth_ok(body)
     assert errors._body_problem(body, False) == deep and calls == []
@@ -88,7 +88,7 @@ def test_H2_deep_valid_body_not_parsed(monkeypatch):
 
 
 def _guarded_app():
-    """Aplikácia s InputGuard volaná priamo cez ASGI — TestClient by bajty hlavičky prekódoval do UTF-8."""
+    """App with InputGuard called directly via ASGI — TestClient would re-encode the header bytes to UTF-8."""
     import anyio
     from fastapi import FastAPI
     from stowmesh.api import errors
@@ -127,8 +127,8 @@ def _guarded_app():
 
 
 def test_H3_unicode_space_in_content_type(monkeypatch):
-    """Content-Type s \\xa0 alebo \\x85 (h11 ich prepustí, FastAPI ich cez email.message odstráni a telo parsuje
-    ako JSON) kontrolu tela neobíde: hlboké telo a \\u0000 = 422 invalid_value (predtým prešli ku koncovému bodu)."""
+    """Content-Type with \\xa0 or \\x85 (h11 lets them through, FastAPI strips them via email.message and parses
+    the body as JSON) does not bypass the body check: deep body and \\u0000 = 422 invalid_value (before: endpoint)."""
     from tests.test_review_v10 import _deep
     from stowmesh.api.errors import _json_body
     post = _guarded_app()
@@ -139,37 +139,37 @@ def test_H3_unicode_space_in_content_type(monkeypatch):
         for body in ('{"a":%s}' % _deep(70), '{"a":"x\\u0000"}'):
             status, data = post(body, head)
             assert (status, data.get("error")) == (422, "invalid_value"), (head, data)
-        assert post('{"a":1}', head) == (200, {"ok": True}), head     # FastAPI ho naozaj číta ako JSON
+        assert post('{"a":1}', head) == (200, {"ok": True}), head     # FastAPI really reads it as JSON
     for head in (b"text/plain", b"application/jsonx", b"application", b"application/json/x"):
         assert not _json_body({"headers": [(b"content-type", head)]}), head
 
 
-# ------------------------------------------------------------------ H4, H5: premenné prostredia a CLI
+# ------------------------------------------------------------------ H4, H5: environment variables and CLI
 
 def test_H4_underflow_to_zero_is_error(world, monkeypatch):
-    """0.<400 núl>1 a Fraction(1, 10**400) sa vo float zmenia na 0 — chyba, nie potichu vypnutý limit nečinnosti
-    alebo plánovač. Skutočná nula ostáva povolená."""
+    """0.<400 zeros>1 and Fraction(1, 10**400) turn into 0 as float — an error, not a silently disabled idle limit
+    or scheduler. A real zero stays allowed."""
     from fractions import Fraction
     import pytest
     from stowmesh.api import create_app
     tiny = "0." + "0" * 400 + "1"
     for name in ("STOWMESH_IDLE_MINUTES", "STOWMESH_TICK_SECONDS"):
         monkeypatch.setenv(name, tiny)
-        with pytest.raises(ValueError, match="príliš malé"):
+        with pytest.raises(ValueError, match="too small"):
             create_app(world.db)
         monkeypatch.setenv(name, "0.000")
         create_app(world.db)
         monkeypatch.delenv(name)
-    with pytest.raises(ValueError, match="^tick_seconds = .*príliš malé"):
+    with pytest.raises(ValueError, match="^tick_seconds = .*too small"):
         create_app(world.db, tick_seconds=Fraction(1, 10 ** 400))
-    with pytest.raises(ValueError, match="^idle_minutes = .*príliš malé"):
+    with pytest.raises(ValueError, match="^idle_minutes = .*too small"):
         create_app(world.db, idle_minutes=tiny)
     assert create_app(world.db, idle_minutes=Fraction(0)).state.idle_minutes == 0
 
 
 def test_H4_cli_tick_seconds_checked_like_variable(monkeypatch):
-    """serve --tick-seconds odovzdá text create_app: 1e-400, -0, 0e5, 1_0 a " 7 " sú chyba (predtým ich argparse
-    ako float prijal a 1e-400 potichu vypol plánovač)."""
+    """serve --tick-seconds passes text to create_app: 1e-400, -0, 0e5, 1_0 and " 7 " are errors (before, argparse
+    accepted them as float and 1e-400 silently disabled the scheduler)."""
     import sys
     import pytest
     import stowmesh.api.__main__ as cli
@@ -195,7 +195,7 @@ def test_H4_cli_tick_seconds_checked_like_variable(monkeypatch):
 
 
 def test_H5_bad_pool_size_does_not_block_revoke(monkeypatch):
-    """Preklep v STOWMESH_POOL_SIZE nezablokuje revoke ani device — premennú číta iba serve."""
+    """A typo in STOWMESH_POOL_SIZE does not block revoke or device — only serve reads the variable."""
     import sys
     import pytest
     import stowmesh.api.__main__ as cli

@@ -36,7 +36,7 @@ void main() {
     final s = await FieldSession.start(tester, 'skúška #67', orders());
     await s.tap('menu.pick');
 
-    await s.step('12:27', 'štítok v zozname, potom výdajka 037 a jej štítok', () async {
+    await s.step('12:27', 'label on the list, then issue 037 and its label', () async {
       await s.scan('000000000000000070');
       expect(s.snack, 'To je štítok balíka. Najprv ťukni na výdajku, štítok naskenuj až v nej');
       await s.tap('pick.order.3');
@@ -44,13 +44,13 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('12:28', 'susedné miesto, kde artikel podľa evidencie nie je', () async {
+    await s.step('12:28', 'neighbouring location where the records do not have the item', () async {
       await s.scan('A-01-03');
       expect(s.message, 'Na A-01-03 BRZ-100 podľa evidencie nie je. Naskenuj A-01-02.');
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('12:29', '„+“ a „−“ dookola (24 ťukov), nakoniec 3 ks, Potvrdiť, otázka: Nie', () async {
+    await s.step('12:29', '„+“ and „−“ round and round (24 taps), finally 3 pcs, Potvrdiť, question: Nie', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       expect(s.qty(), '4');
@@ -64,7 +64,7 @@ void main() {
       expect(s.sent('answer_check'), hasLength(1));
     });
 
-    await s.step('12:33', 'zvyšok riadku: Nenašiel som, Nahlásiť', () async {
+    await s.step('12:33', 'rest of the line: Nenašiel som, Nahlásiť', () async {
       expect(s.prompt, 'Naskenuj miesto A-01-02', reason: '1 piece is still left at the place');
       await s.tap('pick.short');
       await s.answer('yes');
@@ -72,7 +72,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('12:30', 'cudzí artikel dvakrát, Enter trikrát', () async {
+    await s.step('12:30', 'a foreign item twice, Enter three times', () async {
       await s.scan('B-05-01');
       await s.scan('6936397443202');
       expect(s.message, contains('6936397443202'));
@@ -85,7 +85,7 @@ void main() {
       expect(s.sent('pick'), hasLength(1), reason: 'Enter on a wrong item picked something');
     });
 
-    await s.step('12:31', 'správny artikel, Enter, otázka: Áno → hotová, Uzavrieť balík', () async {
+    await s.step('12:31', 'right item, Enter, question: Áno → done, Uzavrieť balík', () async {
       await s.scan('8580000000099');
       await s.tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
@@ -96,7 +96,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.3')), findsNothing);
     });
 
-    await s.step('12:34', 'výdajka 039: štítok, artikel, Uzavrieť balík', () async {
+    await s.step('12:34', 'issue 039: label, item, Uzavrieť balík', () async {
       await s.tap('pick.order.4');
       await s.scan('000000000000000117');
       await s.scan('B-05-01');
@@ -107,7 +107,7 @@ void main() {
       expect(s.server.parcels['000000000000000117']!['status'], 'closed');
     });
 
-    await s.step('12:38', 'výdajka 040: štítok a hneď „Uzavrieť“ — myslel prerušiť', () async {
+    await s.step('12:38', 'issue 040: label and straight away „Uzavrieť“ — meant to pause', () async {
       await s.tap('pick.order.5');
       await s.scan('000000000000000124');
       await s.tap('pick.close_parcel_now');
@@ -118,7 +118,7 @@ void main() {
       await s.back();
     });
 
-    await s.step('12:39', 'výdajka 038: jeden kus, „Uzavrieť“ v strede, Áno', () async {
+    await s.step('12:39', 'issue 038: one piece, „Uzavrieť“ in the middle, Áno', () async {
       await s.tap('pick.order.6');
       await s.scan('000000000000000100');
       await s.scan('A-01-02');
@@ -131,7 +131,7 @@ void main() {
       await s.back();
     });
 
-    await s.step('12:39', 'späť na 040: štítok uzavretého balíka inej výdajky, potom jej vlastný zrušený štítok',
+    await s.step('12:39', 'back to 040: label of a closed parcel of another issue, then its own cancelled label',
         () async {
       await s.tap('pick.order.5');
       await s.scan('000000000000000117');
@@ -148,7 +148,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.5')), findsNothing);
     });
 
-    await s.step('12:40', 'späť na 038 (rozrobená): štítok jej uzavretého balíka štyrikrát', () async {
+    await s.step('12:40', 'back to 038 (in progress): label of its closed parcel four times', () async {
       await s.tap('pick.order.6');
       await s.scan('000000000000000100');
       expect(find.text('Balík …0100 je uzavretý. Otvoriť ho znova a pokračovať doň?'), findsOneWidget);

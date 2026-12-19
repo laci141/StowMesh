@@ -1,9 +1,9 @@
-"""Signály manka, skóre podozrenia (podklad zoznamu na prepočet) a história pohybov cez HTTP.
+"""Shortage signals, suspicion scores (the basis of the recount list) and the history of movements over HTTP.
 
-Signály a skóre vidí iba inventúra, vedúci a kancelária (signál nesie aj to, kto ho spôsobil). Samotný zoznam na
-prepočet vytvorí príkaz recount_list; jeho lokácie potom ukáže /v1/work/count. História pohybov je od najnovších
-(before_id + limit), vždy pre artikel alebo lokáciu — celý sklad naraz sa nečíta; kto pohyb urobil (user_id,
-login, device_id) vidia iba tie isté roly ako signály.
+Signals and scores are seen only by counting, the supervisor and the office (a signal also carries who caused it). The recount
+list itself is created by the command recount_list; its locations are then shown by /v1/work/count. The history of movements is newest first
+(before_id + limit), always for an item or a location — the whole warehouse at once is not read; who made a movement (user_id,
+login, device_id) is seen only by the same roles as signals.
 """
 from datetime import datetime
 
@@ -15,19 +15,19 @@ from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, MAX_LIMIT, TOP, page, row_out
 
-router = APIRouter(prefix="/v1", tags=["čítanie"], dependencies=[Depends(staff)])
+router = APIRouter(prefix="/v1", tags=["reading"], dependencies=[Depends(staff)])
 SIGNAL_ROLES = frozenset(("counter", "supervisor", "office"))
 
 
 def signal_reader(who: Principal = Depends(user)) -> Principal:
     if not who.roles & SIGNAL_ROLES:
-        raise ApiError(403, "forbidden", f"Signály vidí iba rola {' alebo '.join(sorted(SIGNAL_ROLES))}")
+        raise ApiError(403, "forbidden", "Signals are seen only by the role {roles}", roles=", ".join(sorted(SIGNAL_ROLES)))
     return who
 
 
-@router.get("/signals", summary="Signály manka a prebytku (najnovšie nakoniec, stránkovanie after_id)")
+@router.get("/signals", summary="Shortage and surplus signals (newest last, paging after_id)")
 def signals(request: Request, warehouse_id: int, who: Principal = Depends(signal_reader),
-            location_id: int | None = Query(None, description="Lokácia vrátane nálepiek v nej"),
+            location_id: int | None = Query(None, description="Location including the tags in it"),
             item_id: int | None = None, since: datetime | None = None,
             after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p, where = {"after": after_id, "w": warehouse_id}, ["s.id > %(after)s", "s.warehouse_id = %(w)s"]
@@ -51,7 +51,7 @@ def signals(request: Request, warehouse_id: int, who: Principal = Depends(signal
     return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
-@router.get("/signals/scores", summary="Skóre podozrenia (lokácia, artikel) — podklad zoznamu na prepočet")
+@router.get("/signals/scores", summary="Suspicion score (location, item) — the basis of the recount list")
 def signal_scores(request: Request, warehouse_id: int, who: Principal = Depends(signal_reader),
                   location_id: int | None = None,
                   min_score: float | None = Query(None, allow_inf_nan=False,      # M12: nan/inf → 422
@@ -77,14 +77,14 @@ def _codes(c, table, col, ids):
                                         f"({', '.join(f'%({n})s' for n in names)})", names)}
 
 
-@router.get("/movements", summary="História pohybov artikla alebo lokácie (od najnovších, stránkovanie before_id)")
+@router.get("/movements", summary="History of movements of an item or a location (newest first, paging before_id)")
 def movements(request: Request, who: Principal = Depends(user),
               item_id: int | None = None,
-              location_id: int | None = Query(None, description="Lokácia vrátane nálepiek v nej (odkiaľ aj kam)"),
+              location_id: int | None = Query(None, description="Location including the tags in it (from and to)"),
               kind: str | None = None, since: datetime | None = None, until: datetime | None = None,
               before_id: int | None = None, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     if item_id is None and location_id is None:
-        raise ApiError(422, "invalid_request", "Zadajte item_id alebo location_id")
+        raise ApiError(422, "invalid_request", "Give item_id or location_id")
     p, where = {"limit": limit}, []
     if item_id is not None:
         where.append("m.item_id = %(i)s")

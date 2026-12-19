@@ -1,4 +1,4 @@
-"""Inbox z ERP (stowmesh/inbox.py): idempotentné prijatie, verzie, storno, potvrdenia, kmeňové dáta, order.ack."""
+"""Inbox from ERP (stowmesh/inbox.py): idempotent intake, versions, cancel, confirmations, master data, order.ack."""
 import json
 from datetime import datetime, timezone
 
@@ -57,7 +57,7 @@ def test_item_upsert_versions(world, erp):
 
 
 def test_add_item_barcodes(world, erp):
-    """ERP, ktoré posiela čiarové kódy samostatne: kód sa doplní, ostatné ostanú; opakovanie nič nezdvojí."""
+    """An ERP that sends barcodes separately: the code is added, the others stay; a retry duplicates nothing."""
     w = world
     r = w.do("add_item_barcodes", ctx=erp.ctx, erp_system_id=w.erp, erp_code=" z300 ", barcodes=["8580000000302"])
     assert r["added"] == ["8580000000302"]
@@ -105,8 +105,8 @@ def _head_of(w, oid):
 
 
 def test_outbound_head_fields_via_inbox(world, erp):
-    """W7: kanál, prepravca, termín odoslania a attrs prídu správou dokladu; nová verzia ich zmení, neposlané
-    pole ostane, prázdny reťazec ho zmaže; termín bez časovej zóny a attrs, ktoré nie sú objekt, sa odmietnu."""
+    """W7: channel, carrier, ship date and attrs come with the document message; a new version changes them, an unsent
+    field stays, an empty string clears it; a ship date without time zone and non-object attrs are rejected."""
     w = world
     base = {"warehouse_code": "W1", "erp_doc_no": "OBJ-W7", "lines": [["1", "X100", "1"]]}
     r = erp("outbound_order", "upsert", "OBJ-W7", 1, {
@@ -122,7 +122,7 @@ def test_outbound_head_fields_via_inbox(world, erp):
     assert r["status"] == "applied", r
     assert _head_of(w, oid) == (None, "GLS", datetime(2026, 12, 6, 9, 30, tzinfo=timezone.utc), {"route": "R1"},
                                 "C-77", {"zip": "01001"})
-    r = erp("outbound_order", "upsert", "OBJ-W7", 3, base)          # bez polí hlavičky: nič sa nezmení
+    r = erp("outbound_order", "upsert", "OBJ-W7", 3, base)          # without header fields: nothing changes
     assert r["status"] == "applied" and _head_of(w, oid)[1:4] == ("GLS", datetime(2026, 12, 6, 9, 30,
                                                                                  tzinfo=timezone.utc), {"route": "R1"})
 
@@ -136,8 +136,8 @@ def test_outbound_head_fields_via_inbox(world, erp):
 
 
 def test_outbound_notes_via_inbox(world, erp):
-    """P1.2, P1.4: poznámka výdajky a riadka (riadok ako objekt s note) prídu správou dokladu; verzia bez poznámok
-    riadkov ich nechá, verzia s poznámkou iného riadka ju presunie."""
+    """P1.2, P1.4: order and line notes (line as an object with note) come with the document message; a version without
+    line notes keeps them, a version with a note of a different line moves it."""
     w = world
 
     def notes(oid):
@@ -174,7 +174,7 @@ def test_inbound_and_receipt_part_ack(world, erp):
 
     w.do("receive", inbound_line_id=line, qty=4, location_id=w.dock)
     part = w.do("close_receipt_part", order_id=oid)["part_id"]
-    wrong = erp("receipt_part", "ack", str(part), 1, {}, erp_system_id=erp.other)     # cudzí systém ERP
+    wrong = erp("receipt_part", "ack", str(part), 1, {}, erp_system_id=erp.other)     # foreign ERP system
     assert (wrong["status"], wrong["result"]["error"]) == ("rejected", "not_found")
     assert erp("receipt_part", "ack", str(part), 1, {})["status"] == "applied"
     with w.db.connect() as c:
@@ -196,7 +196,7 @@ def test_bad_messages(world, erp):
 
 def test_process_pending_after_crash(world, erp):
     w = world
-    with w.db.begin() as c:                               # správa uložená, spracovanie nedobehlo
+    with w.db.begin() as c:                               # message stored, processing did not finish
         _insert(c, "inbox_message", dict(erp_system_id=w.erp, doc_kind="item", action="upsert", erp_doc_id="Q1",
                                          erp_version=1, payload=json.dumps({"sku": "Q-1", "name": "Q"})),
                 returning=False)

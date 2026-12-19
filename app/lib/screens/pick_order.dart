@@ -482,7 +482,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         row = other;
         text = t('pick.switched', {'sku': other.sku});
         // the other row's item at a scanned place where it does not lie: said now, not at the confirmation
-        // (pilot 18.12., Q4: B11999 scanned at 3BB04E1, refused only after Potvrdiť with two messages)
+        // (pilot 18.12., Q4: B11999 scanned at 3BB04E1, refused only after Confirm with two messages)
         final place = _scannedPlace, loc = _locationId;
         if (place != null && loc != null && _tagCode == null && place != other.placeCode &&
             place != other.locationCode && await _itemAt(other, loc) == false) {
@@ -571,7 +571,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// A scanned item whose count is not confirmed yet: leaving would drop it without a word (pilot 18.12., Q1).
   bool get _unsaved => _stage == PickStage.qty && _current != null && !_zero;
 
-  /// Finish later / Back: an unconfirmed count is confirmed or dropped on purpose first (Peter 18.12.);
+  /// Finish later / Back: an unconfirmed count is confirmed or dropped on purpose first (18.12.);
   /// Back on the question stays here. A confirm that did not go through (refused, lost, "fix the count") stays too.
   Future<void> _leave() async {
     if (_unsaved) {
@@ -966,7 +966,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     );
   }
 
-  /// Nenašiel / Neskôr on a reader: lower, so that the quantity step still fits a Zebra with a large font.
+  /// Not found / Later on a reader: lower, so that the quantity step still fits a Zebra with a large font.
   ButtonStyle? get _slim => isCompact(context) && _stage == PickStage.qty
       ? OutlinedButton.styleFrom(
           minimumSize: const Size(0, 38),
@@ -1120,7 +1120,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _itemTap(row, Text(row.itemName,
                   key: const Key('pick.item_name'),
-                  // one line on a reader: the item is already scanned, and Nenašiel/Neskôr (V-M5) need the room
+                  // one line on a reader: the item is already scanned, and Not found/Later (V-M5) need the room
                   maxLines: small ? 1 : 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: small ? 17 : 21, fontWeight: FontWeight.w800))),

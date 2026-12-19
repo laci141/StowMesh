@@ -1,19 +1,19 @@
-"""Priamy prístup k databáze — bez ORM a bez generovania SQL.
+"""Direct access to the database — without an ORM and without generating SQL.
 
-Čo je napísané v kóde, to ide do databázy. Oba ovládače (psycopg2, pymssql) používajú rovnaký zápis
-parametrov %(meno)s, takže ten istý text príkazu funguje na PostgreSQL aj SQL Serveri; kde sa databázy
-líšia (zámok, vrátenie id, čas), sú obe verzie napísané v kóde vedľa seba. Na SQL Serveri sa príkaz s parametrami
-obalí do sp_executesql (skutočné parametre namiesto hodnôt vložených do textu — jeden plán pre všetky hodnoty).
+What is written in the code goes to the database. The drivers (psycopg2, pymssql) use the same notation of
+parameters %(name)s, so the same statement text works on PostgreSQL and SQL Server; where the databases
+differ (lock, returning the id, time), both versions are written in the code side by side. On SQL Server a statement
+with parameters is wrapped in sp_executesql (real parameters instead of values put into the text — one plan for all values).
 
-MariaDB (PyMySQL, rovnaký zápis parametrov): schéma je tam databáza, preto sa „stowmesh.“ v texte príkazu nahradí
-menom databázy, ku ktorej je spojenie (na hostingu ho určuje poskytovateľ). Čas sa ukladá v UTC (relácia má
-time_zone +00:00): parameter s časovým pásmom sa prevedie na UTC, čas z výsledku dostane tzinfo UTC — ako na PG
-a SQL Serveri. Relácia beží v READ COMMITTED (ako PG a SQL Server s READ_COMMITTED_SNAPSHOT).
+MariaDB (PyMySQL, the same parameter notation): a schema is a database there, so "stowmesh." in the statement text is
+replaced by the name of the database of the connection (on hosting the provider decides it). Time is stored in UTC (the session
+has time_zone +00:00): a parameter with a time zone is converted to UTC, a time from a result gets tzinfo UTC — as on PG
+and SQL Server. The session runs in READ COMMITTED (like PG and SQL Server with READ_COMMITTED_SNAPSHOT).
 
-STOWMESH_SQL_LOG=1 vypíše každý príkaz aj s parametrami na stderr (logger „stowmesh.sql“).
+STOWMESH_SQL_LOG=1 prints every statement with its parameters to stderr (logger "stowmesh.sql").
 
-Spojenia sa neotvárajú pre každú transakciu nanovo: Database drží zásobník otvorených spojení (pool), connect()
-a begin() si spojenie požičajú a na konci ho vrátia čisté (bez rozrobenej transakcie).
+Connections are not opened anew for every transaction: Database holds a pool of open connections, connect()
+and begin() borrow a connection and at the end return it clean (without a transaction in progress).
 """
 import datetime
 import logging
@@ -48,7 +48,7 @@ psycopg2.extras.register_uuid()
 
 
 class DatabaseError(Exception):
-    """Chyba z databázy; pôvodná výnimka ovládača je v .orig (pgcode / číslo chyby SQL Servera)."""
+    """An error from the database; the original exception of the driver is in .orig (pgcode / SQL Server error number)."""
 
     def __init__(self, orig):
         super().__init__(str(orig))
@@ -56,21 +56,21 @@ class DatabaseError(Exception):
 
 
 class IntegrityError(DatabaseError):
-    """Databáza odmietla zápis: cudzí kľúč, unikátnosť alebo CHECK."""
+    """The database refused a write: foreign key, uniqueness or CHECK."""
 
 
 class Overloaded(Exception):
-    """Všetky spojenia zásobníka boli obsadené dlhšie, ako dovoľuje pool_timeout."""
+    """All connections of the pool were taken longer than pool_timeout allows."""
 
 
 _INTEGRITY = (psycopg2.IntegrityError, pymssql.IntegrityError, pymysql.err.IntegrityError)
 _DRIVER_ERRORS = (psycopg2.Error, pymssql.Error, pymysql.err.MySQLError)
-# MariaDB: porušený CHECK (4025) PyMySQL nehlási ako IntegrityError — na PG a SQL Serveri je to porušené obmedzenie
+# MariaDB: PyMySQL does not report a violated CHECK (4025) as IntegrityError — on PG and SQL Server it is a violated constraint
 _MY_INTEGRITY = (4025, 3819)
 
 
 def _codes(err):
-    """(kód PG, číslo chyby SQL Servera, číslo chyby MariaDB) — vyplnený je len ten z databázy, ktorá chybu hlásila."""
+    """(PG code, SQL Server error number, MariaDB error number) — only the one of the database that reported the error is filled."""
     o = getattr(err, "orig", None)
     args = getattr(o, "args", ())
     num = args[0] if args and isinstance(args[0], int) else None
@@ -80,14 +80,14 @@ def _codes(err):
 
 
 def is_retryable(err):
-    """Z14 (N16): deadlock, chyba serializácie a porušenie unikátnosti (súbežné založenie riadku) —
-    celá transakcia sa zopakuje v novej transakcii (PostgreSQL po chybe zruší celú transakciu, SQL Server iba príkaz)."""
+    """Z14 (N16): deadlock, serialization failure and unique violation (concurrent creation of a row) —
+    the whole transaction is repeated in a new transaction (PostgreSQL cancels the whole transaction after an error, SQL Server only the statement)."""
     pg, ms, my = _codes(err)
     if pg is not None:
         return pg in ("40P01", "40001", "23505")
     if my is not None:
-        return my in (1213, 1020, 1062)         # 1020 = riadok sa zmenil od prečítania (ako PG 40001)
-    return ms in (1205, 3960, 2601, 2627)       # 3960 = konflikt pri SNAPSHOT (ako PG 40001)
+        return my in (1213, 1020, 1062)         # 1020 = the row changed since it was read (like PG 40001)
+    return ms in (1205, 3960, 2601, 2627)       # 3960 = conflict under SNAPSHOT (like PG 40001)
 
 
 def is_unique_violation(err):
@@ -95,15 +95,15 @@ def is_unique_violation(err):
     return pg == "23505" or ms in (2601, 2627) or my == 1062
 
 
-# SQL Server: CHECK/cudzí kľúč, NULL, príliš dlhý text, pretečenie a prevod čísla či dátumu
+# SQL Server: CHECK/foreign key, NULL, too long text, overflow and conversion of a number or date
 _MS_DATA = (547, 515, 2628, 8152, 8115, 220, 232, 8114, 245, 241, 242, 517)
-# MariaDB: NULL, príliš dlhý text, mimo rozsahu, zlá hodnota či dátum, orezané údaje, CHECK, cudzí kľúč, delenie nulou
+# MariaDB: NULL, too long text, out of range, bad value or date, truncated data, CHECK, foreign key, division by zero
 _MY_DATA = (1048, 1406, 1264, 1690, 1366, 1292, 1265, 1411, 4025, 3819, 1451, 1452, 1216, 1217, 1365)
 
 
 def is_data_error(err):
-    """Trvalá chyba údajov (porušené obmedzenie, zlý typ, príliš dlhá hodnota) — opakovanie nepomôže.
-    Porušenie unikátnosti sem nepatrí: môže byť súbeh (is_retryable)."""
+    """A permanent data error (violated constraint, bad type, too long value) — repeating does not help.
+    A unique violation does not belong here: it may be a race (is_retryable)."""
     pg, ms, my = _codes(err)
     if pg is not None:
         return pg[:2] in ("22", "23") and pg != "23505"
@@ -117,7 +117,7 @@ MS_MAX_PARAMS = 2000
 
 
 def _ms_type(v):
-    """Typ parametra pre sp_executesql; None = hodnota ide do textu ako doteraz (NULL, bajty)."""
+    """Parameter type for sp_executesql; None = the value goes into the text as before (NULL, bytes)."""
     if isinstance(v, bool):
         return "BIT"
     if isinstance(v, int):
@@ -138,10 +138,10 @@ def _ms_type(v):
 
 
 def _ms_parameterized(sql, params):
-    """pymssql vkladá hodnoty parametrov priamo do textu príkazu, takže SQL Server dostáva zakaždým iný text,
-    kompiluje nový plán a plnú pamäť plánov. Príkaz sa preto pošle cez sp_executesql so skutočnými parametrami:
-    text a plán sú pre všetky hodnoty rovnaké a pevné hodnoty v texte (qty > 0) ostanú pevné, takže čiastočné
-    indexy fungujú (na rozdiel od PARAMETERIZATION FORCED). Hodnoty sa uvádzajú tak, ako by ich uviedol pymssql."""
+    """pymssql puts parameter values straight into the statement text, so SQL Server gets a different text every time,
+    compiles a new plan and fills the plan cache. The statement is therefore sent through sp_executesql with real parameters:
+    the text and plan are the same for all values and fixed values in the text (qty > 0) stay fixed, so partial
+    indexes work (unlike PARAMETERIZATION FORCED). Values are given the way pymssql would give them."""
     decl, args = {}, {}
 
     def sub(m):
@@ -161,7 +161,7 @@ def _ms_parameterized(sql, params):
     if not decl:
         return inner, None
     if len(decl) > MS_MAX_PARAMS:
-        # U17: SQL Server berie najviac 2 100 parametrov (dlhý zoznam IN) — hodnoty idú do textu ako pri pymssql
+        # U17: SQL Server takes at most 2,100 parameters (a long IN list) — the values go into the text as with pymssql
         return _PLACEHOLDER.sub(lambda m: "%" if m.group(1) is None else _quote(params[m.group(1)]), sql), None
     text = ("EXEC sp_executesql N'" + inner.replace("'", "''") + "', N'"
             + ", ".join(f"@{n} {t}" for n, t in decl.items()) + "', "
@@ -170,15 +170,15 @@ def _ms_parameterized(sql, params):
 
 
 def _quote(v):
-    # čas vlastným textom: pymssql pri UTC a bez tzinfo odreže mikrosekundy (aj posun) a z tzname() iného tzinfo
-    # (napr. z pydantic) urobí zlý posun; parameter je DATETIMEOFFSET, čas bez tzinfo = UTC ako doteraz
+    # time by own text: pymssql with UTC and without tzinfo cuts off microseconds (and the offset) and from tzname() of another tzinfo
+    # (e.g. from pydantic) makes a bad offset; the parameter is DATETIMEOFFSET, a time without tzinfo = UTC as before
     if isinstance(v, datetime.datetime):
         return "'" + v.isoformat(sep=" ") + "'"
     return _mssql.quote_simple_value(v).decode()
 
 
-# relácia MariaDB: čas v UTC, prísne typy (chyba namiesto orezania), "x" = meno ako na PG a SQL Serveri, || = spojenie
-# textu ako na PG, READ COMMITTED ako PG a SQL Server s READ_COMMITTED_SNAPSHOT
+# MariaDB session: time in UTC, strict types (an error instead of truncation), "x" = a name as on PG and SQL Server, || = text
+# concatenation as on PG, READ COMMITTED like PG and SQL Server with READ_COMMITTED_SNAPSHOT
 MY_SESSION = ("SET time_zone = '+00:00', sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ZERO_DATE,"
               "NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', tx_isolation = 'READ-COMMITTED'")
 _MY_SCHEMA = re.compile(r"\bstowmesh\.")
@@ -186,7 +186,7 @@ _UTC = datetime.timezone.utc
 
 
 def _my_param(v):
-    """PyMySQL zapíše čas bez ohľadu na tzinfo (ako miestny čas) — prevedie sa na UTC; čas bez tzinfo = UTC."""
+    """PyMySQL writes a time regardless of tzinfo (as local time) — it is converted to UTC; a time without tzinfo = UTC."""
     if isinstance(v, datetime.datetime) and v.tzinfo is not None:
         return v.astimezone(_UTC).replace(tzinfo=None)
     if isinstance(v, uuid.UUID):
@@ -208,7 +208,7 @@ def _my_uuid(v):
 
 _MY_TINY, _MY_CHAR = pymysql.constants.FIELD_TYPE.TINY, pymysql.constants.FIELD_TYPE.STRING
 _MY_DECIMAL = pymysql.constants.FIELD_TYPE.NEWDECIMAL
-_MY_UUID_LEN = 36 * 4          # typ UUID príde ako pevný text 36 znakov utf8mb4 (CHAR(36) v schéme nie je)
+_MY_UUID_LEN = 36 * 4          # the UUID type comes as a fixed text of 36 utf8mb4 characters (CHAR(36) is not in the schema)
 
 
 def _my_int(v):
@@ -216,9 +216,9 @@ def _my_int(v):
 
 
 def _my_converters(description):
-    """MariaDB: BOOLEAN je TINYINT(1) a UUID prichádza ako text — prevod na bool a uuid.UUID ako na PG a SQL Serveri.
-    Vypočítaný stĺpec (CASE … THEN 1) je iný číselný typ a ostane číslom ako na PG. SUM celých čísel vráti DECIMAL
-    bez desatinných miest (PG a SQL Server celé číslo) — schéma taký stĺpec nemá, preto ide na int."""
+    """MariaDB: BOOLEAN is TINYINT(1) and UUID comes as text — converted to bool and uuid.UUID as on PG and SQL Server.
+    A computed column (CASE … THEN 1) is another numeric type and stays a number as on PG. SUM of whole numbers returns DECIMAL
+    without decimals (PG and SQL Server a whole number) — the schema has no such column, so it goes to int."""
     return [_my_bool if d[1] == _MY_TINY and d[3] == 1 else _my_uuid if d[1] == _MY_CHAR and d[3] == _MY_UUID_LEN
             else _my_int if d[1] == _MY_DECIMAL and d[5] == 0 else _my_value for d in description]
 
@@ -228,8 +228,8 @@ def _my_text(sql, schema):
 
 
 def my_statements(text):
-    """Skript pre MariaDB po príkazoch: príkaz končí oddeľovačom na konci riadku (predvolene „;“), riadok
-    DELIMITER xx oddeľovač zmení (telá triggerov) — rovnaký zápis ako pre klienta mariadb."""
+    """A script for MariaDB by statements: a statement ends with the delimiter at the end of a line (by default ";"), a line
+    DELIMITER xx changes the delimiter (trigger bodies) — the same notation as for the mariadb client."""
     def code(lines):
         return any(x.strip() and not x.strip().startswith("--") for x in lines)
 
@@ -251,7 +251,7 @@ def my_statements(text):
 
 
 class Row(dict):
-    """Riadok výsledku: r["qty"] aj r.qty."""
+    """A result row: r["qty"] and r.qty."""
 
     __slots__ = ()
 
@@ -263,22 +263,22 @@ class Row(dict):
 
 
 class Conn:
-    """Jedno spojenie. execute/all/one/scalar posielajú text príkazu bez zmeny (SQL Server: v sp_executesql)."""
+    """One connection. execute/all/one/scalar send the statement text unchanged (SQL Server: in sp_executesql)."""
 
     def __init__(self, raw, dialect, schema="stowmesh"):
         self.raw = raw
         self.dialect = dialect
-        self.schema = schema        # MariaDB: databáza, v ktorej sú tabuľky „stowmesh.“
+        self.schema = schema        # MariaDB: the database with the tables "stowmesh."
         self.discarded = False
 
     def discard(self):
-        """Na konci bloku spojenie zatvoriť, nevracať do zásobníka — volá ten, kto zmenil nastavenie relácie
-        (napr. EXECUTE AS), ktoré by inak zostalo ďalšiemu používateľovi spojenia."""
+        """At the end of the block close the connection, do not return it to the pool — called by whoever changed a session
+        setting (e.g. EXECUTE AS) that would otherwise stay for the next user of the connection."""
         self.discarded = True
 
     def _run(self, sql, params, fetch):
-        """Vykoná príkaz a prečíta výsledok. Chyby ovládača sa prekladajú aj pri čítaní výsledku — SQL Server
-        ohlási deadlock (1205) často až vo fetchall, a bez prekladu by ho run() neopakoval."""
+        """Executes a statement and reads the result. Driver errors are translated when reading the result too — SQL Server
+        reports a deadlock (1205) often only in fetchall, and without the translation run() would not repeat it."""
         if log.isEnabledFor(logging.INFO):
             log.info("[%s] %s | %r", self.dialect, " ".join(sql.split()), params)
         cur = self.raw.cursor()
@@ -290,7 +290,7 @@ class Conn:
                 if isinstance(params, dict):
                     params = {k: _my_param(v) for k, v in params.items()}
             if params is None:
-                # pymssql berie params=None ako jeden parameter s hodnotou NULL: '%d' v texte by prepísal na NULL
+                # pymssql takes params=None as one parameter with value NULL: '%d' in the text would be rewritten to NULL
                 cur.execute(sql)
             else:
                 cur.execute(sql, params)
@@ -312,7 +312,7 @@ class Conn:
         return rows
 
     def execute(self, sql, params=None):
-        """Príkaz bez výsledku; vráti počet zasiahnutých riadkov."""
+        """A statement without a result; returns the number of affected rows."""
         return self._run(sql, params, lambda cur: cur.rowcount)
 
     def executemany(self, sql, seq):
@@ -330,7 +330,7 @@ class Conn:
         return rows[0] if rows else None
 
     def scalar(self, sql, params=None):
-        """Prvý stĺpec prvého riadku (prípadné ďalšie riadky sa dočítajú, aby spojenie ostalo čisté)."""
+        """The first column of the first row (any further rows are read to the end so that the connection stays clean)."""
         def fetch(cur):
             rows = self._rows(cur)
             return rows[0][0] if rows else None
@@ -340,7 +340,7 @@ class Conn:
         return self._run(sql, params, lambda cur: [r[0] for r in self._rows(cur)])
 
     def script(self, text):
-        """Viac príkazov naraz (inštalácia schémy). SQL Server: dávky oddelené riadkom GO; MariaDB: my_statements."""
+        """More statements at once (schema installation). SQL Server: batches separated by a GO line; MariaDB: my_statements."""
         if self.dialect == PG:
             self.execute(text)
             return
@@ -372,13 +372,13 @@ class Conn:
 
 
 class Database:
-    """Kam sa pripájať a zásobník otvorených spojení (pool) k tejto databáze.
+    """Where to connect and the pool of open connections to this database.
 
-    connect() a begin() si spojenie požičajú zo zásobníka a na konci ho vrátia čisté (rollback). Naraz je otvorených
-    najviac pool_size spojení; keď sú všetky požičané, ďalšie čaká najviac pool_timeout sekúnd, potom Overloaded.
-    Spojenie, ktoré sa po chybe nedá vrátiť späť (spadnuté spojenie), sa zahodí; spojenie nečinné dlhšie ako
-    idle_check sekúnd sa pred požičaním overí príkazom SELECT 1. connect(autocommit=True) (správa databáz)
-    otvorí samostatné spojenie mimo zásobníka.
+    connect() and begin() borrow a connection from the pool and at the end return it clean (rollback). At most
+    pool_size connections are open at once; when all are borrowed, the next one waits at most pool_timeout seconds, then Overloaded.
+    A connection that cannot be rolled back after an error (a dropped connection) is discarded; a connection idle longer than
+    idle_check seconds is checked with SELECT 1 before it is borrowed. connect(autocommit=True) (database administration)
+    opens a separate connection outside the pool.
     """
 
     def __init__(self, dialect, *, host, port, user, password, dbname, pool_size=20, pool_timeout=5.0,
@@ -388,9 +388,9 @@ class Database:
         self.dialect = dialect
         self.params = dict(host=host, port=int(port), user=user, password=password, dbname=dbname)
         self.pool_size, self.pool_timeout, self.idle_check = pool_size, pool_timeout, idle_check
-        self.opened = 0          # koľko spojení zásobník doteraz otvoril
-        self._idle = []          # voľné spojenia: (spojenie, čas vrátenia)
-        self._open = 0           # otvorené spojenia zásobníka (voľné aj požičané)
+        self.opened = 0          # how many connections the pool has opened so far
+        self._idle = []          # free connections: (connection, time returned)
+        self._open = 0           # open connections of the pool (free and borrowed)
         self._cond = threading.Condition()
         self._closed = False
 
@@ -404,7 +404,7 @@ class Database:
             raw = psycopg2.connect(host=p["host"], port=p["port"], user=p["user"], password=p["password"],
                                    dbname=p["dbname"])
             raw.autocommit = autocommit
-            # JSON vráti ako text rovnako ako SQL Server (NVARCHAR) — dekóduje sa explicitne v programe
+            # returns JSON as text the same as SQL Server (NVARCHAR) — it is decoded explicitly in the program
             psycopg2.extras.register_default_json(raw, loads=str)
             psycopg2.extras.register_default_jsonb(raw, loads=str)
             return raw
@@ -412,18 +412,18 @@ class Database:
             return pymysql.connect(host=p["host"], port=p["port"], user=p["user"], password=p["password"],
                                    database=p["dbname"], autocommit=autocommit, charset="utf8mb4",
                                    init_command=MY_SESSION,
-                                   # rowcount UPDATE = nájdené riadky ako na PG/SQL Serveri, nie iba zmenené
-                                   # (UPDATE … inak INSERT by pri nezmenených hodnotách vložil duplicitu)
+                                   # rowcount of UPDATE = found rows as on PG/SQL Server, not only changed ones
+                                   # (UPDATE … otherwise INSERT would insert a duplicate with unchanged values)
                                    client_flag=pymysql.constants.CLIENT.FOUND_ROWS)
         return pymssql.connect(server=p["host"], port=str(p["port"]), user=p["user"], password=p["password"],
                                database=p["dbname"], autocommit=autocommit)
 
     def _take(self, deadline):
-        """Voľné spojenie (spojenie, čas vrátenia), alebo (None, None) = miesto na nové spojenie je rezervované."""
+        """A free connection (connection, time returned), or (None, None) = a place for a new connection is reserved."""
         with self._cond:
             while True:
                 if self._closed:
-                    raise RuntimeError("Database.close(): zásobník spojení je zatvorený")
+                    raise RuntimeError("Database.close(): the connection pool is closed")
                 if self._idle:
                     return self._idle.pop()
                 if self._open < self.pool_size:
@@ -432,8 +432,8 @@ class Database:
                     return None, None
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise Overloaded(f"všetkých {self.pool_size} spojení je obsadených dlhšie ako "
-                                     f"{self.pool_timeout} s (preťažené)")
+                    raise Overloaded(f"all {self.pool_size} connections have been taken longer than "
+                                     f"{self.pool_timeout} s (overloaded)")
                 self._cond.wait(left)
 
     def _acquire(self):
@@ -452,7 +452,7 @@ class Database:
 
     def _alive(self, raw):
         if log.isEnabledFor(logging.INFO):
-            log.info("[%s] SELECT 1 | overenie nečinného spojenia", self.dialect)
+            log.info("[%s] SELECT 1 | check of an idle connection", self.dialect)
         try:
             cur = raw.cursor()
             cur.execute("SELECT 1")
@@ -460,11 +460,11 @@ class Database:
             cur.close()
             raw.rollback()
             return True
-        except Exception:  # noqa: BLE001 — akákoľvek chyba = spojenie sa zahodí
+        except Exception:  # noqa: BLE001 — any error = the connection is discarded
             return False
 
     def _clean(self, raw):
-        """Vráti späť rozrobenú transakciu; False = spojenie je pokazené."""
+        """Rolls back a transaction in progress; False = the connection is broken."""
         try:
             raw.rollback()
         except Exception:  # noqa: BLE001
@@ -483,7 +483,7 @@ class Database:
             _close_quietly(raw)
 
     def close(self):
-        """Zatvorí voľné spojenia; požičané sa zatvoria pri vrátení. Ďalšie požičanie skončí chybou."""
+        """Closes free connections; borrowed ones are closed when returned. A further borrowing ends with an error."""
         with self._cond:
             self._closed = True
             idle, self._idle = self._idle, []
@@ -494,7 +494,7 @@ class Database:
 
     @contextmanager
     def connect(self, autocommit=False):
-        """Spojenie bez automatického potvrdenia — čo sa nepotvrdí cez commit(), na konci sa vráti späť."""
+        """A connection without autocommit — what is not committed with commit() is rolled back at the end."""
         if autocommit:
             raw = self.raw_connect(autocommit=True)
             try:
@@ -511,11 +511,11 @@ class Database:
 
     @contextmanager
     def begin(self, snapshot=False):
-        """Jedna transakcia: potvrdí sa na konci bloku, pri výnimke sa vráti späť.
-        snapshot=True: všetky príkazy transakcie čítajú jeden stav databázy (PG REPEATABLE READ, SQL Server
-        SNAPSHOT — databáza musí mať ALLOW_SNAPSHOT_ISOLATION ON). Na SQL Serveri je úroveň nastavenie relácie
-        a pymssql už má otvorenú transakciu: nastaví sa, prázdna transakcia sa potvrdí (ďalšia začne v SNAPSHOT)
-        a spojenie sa potom nevráti do zásobníka."""
+        """One transaction: committed at the end of the block, rolled back on an exception.
+        snapshot=True: all statements of the transaction read one state of the database (PG REPEATABLE READ, SQL Server
+        SNAPSHOT — the database must have ALLOW_SNAPSHOT_ISOLATION ON). On SQL Server the level is a session setting
+        and pymssql already has an open transaction: it is set, the empty transaction is committed (the next one starts in SNAPSHOT)
+        and the connection is then not returned to the pool."""
         raw = self._acquire()
         conn = Conn(raw, self.dialect, self.params["dbname"])
         try:
@@ -523,7 +523,7 @@ class Database:
                 if self.dialect == PG:
                     conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 elif self.dialect == MY:
-                    # úroveň iba pre nasledujúcu transakciu; tá hneď začne s jedným stavom databázy
+                    # the level only for the next transaction; that one starts at once with one state of the database
                     conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                     conn.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT")
                 else:
@@ -531,7 +531,7 @@ class Database:
                     conn.execute("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
                     conn.commit()
             yield conn
-            conn.commit()                       # chyba pri potvrdení (serializácia na PG) sa tiež dá zopakovať
+            conn.commit()                       # an error at commit (serialization on PG) can be repeated too
         except BaseException:
             self._release(raw, broken=conn.discarded or not self._clean(raw))
             raise
@@ -541,5 +541,5 @@ class Database:
 def _close_quietly(raw):
     try:
         raw.close()
-    except Exception:  # noqa: BLE001 — zatvára sa aj spadnuté spojenie
+    except Exception:  # noqa: BLE001 — a dropped connection is closed too
         pass

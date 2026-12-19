@@ -1,4 +1,4 @@
-"""Nálezy F/C/L (docs/decisions.md) — regresné testy: overujú SPRÁVNE správanie."""
+"""F/C/L findings (docs/decisions.md) — regression tests: they verify the CORRECT behaviour."""
 import threading
 import uuid
 from decimal import Decimal
@@ -19,8 +19,8 @@ def _loc(w, code):
 
 
 def test_F1_second_count_waits_for_first(world):
-    """Z2: lokácia je naraz najviac v jednom kole; druhé začne až po ukončení prvého a jeho snímka už obsahuje
-    prvý rozdiel -> jediný odpis."""
+    """Z2: a location is in at most one round at a time; the second starts only after the first ends and its snapshot
+    already contains the first difference -> a single write-off."""
     w = world
     loc = _loc(w, "F1-01")
     w.received_stock("Y200", 10, to=loc)
@@ -39,7 +39,7 @@ def test_F1_second_count_waits_for_first(world):
 
 
 def test_F2_surplus_over_threshold_is_held_and_nothing_goes_to_erp(world):
-    """Z21: zjavne chybné číslo sa zapíše, ale blokované (nerezervuje sa); Z34: rozdiel sa do ERP neposiela."""
+    """Z21: a clearly wrong number is recorded but on hold (not allocated); Z34: the difference is not sent to ERP."""
     w = world
     loc = _loc(w, "F2-01")
     w.received_stock("X100", 10, to=loc)
@@ -61,14 +61,14 @@ def test_F2b_receipt_goes_to_erp_by_parts(world):
         n0 = c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message")
     w.received_stock("X100", 3, to=w.a2, confirm=False)
     with w.db.connect() as c:
-        assert c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message") == n0       # sken príjmu nič neposiela
-    w.received_stock("X100", 3, to=w.a2)                                           # časť sa uzavrie -> 1 správa
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message") == n0       # a receipt scan sends nothing
+    w.received_stock("X100", 3, to=w.a2)                                           # the part closes -> 1 message
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message WHERE message_type = 'receipt.progress'") >= 1
 
 
 def test_F3_same_step_different_args_is_conflict(world):
-    """Z8: rovnaké ID kroku s inými údajmi = chyba, nie tichý návrat starého výsledku."""
+    """Z8: the same step ID with different data = an error, not a silent return of the old result."""
     w = world
     w.received_stock("Y200", 5, to=w.a2)
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("F3"),
@@ -89,7 +89,7 @@ def test_F3_same_step_different_args_is_conflict(world):
 
 
 def test_F3b_device_step_without_id_is_rejected(world):
-    """Z8: zapisujúci krok zo zariadenia bez ID kroku sa odmietne; s ID sa opakovanie neprijme dvakrát."""
+    """Z8: a writing device step without a step ID is rejected; with an ID a repeat is not accepted twice."""
     from stowmesh.domain import Ctx, run
     w = world
     o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("F3B"),
@@ -128,7 +128,7 @@ def test_F5_error_line_does_not_block_order(world):
 
 
 def test_F6_concurrent_putaway_to_new_target_no_errors(world):
-    """Z14: súbežné založenie toho istého riadku zásoby -> celá transakcia sa zopakuje, žiadna chyba."""
+    """Z14: concurrent creation of the same stock row -> the whole transaction is retried, no error."""
     w = world
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(id)s", {"id": w.a1})
@@ -174,7 +174,7 @@ def test_F7_checker_finds_qty_received_and_line_status(world):
 
 
 def test_F8_uncounted_item_is_never_zeroed(world):
-    """Z4: nenaskenovaný evidovaný artikel sa nevynuluje; lokácia je nedopočítaná a dostane nové kolo."""
+    """Z4: an unscanned recorded item is not zeroed; the location is incompletely counted and gets a new round."""
     w = world
     loc = _loc(w, "F8-01")
     w.received_stock("X100", 3, to=loc)
@@ -188,11 +188,11 @@ def test_F8_uncounted_item_is_never_zeroed(world):
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
                         "AND reason = 'incomplete_count' AND status = 'open'", {"l": loc, "i": w.y}) == 1
         assert c.scalar(f"SELECT last_counted_at FROM {S}.location_last_count WHERE location_id = %(l)s",
-                        {"l": loc}) is None                                    # nepočíta sa do pokrytia
+                        {"l": loc}) is None                                    # does not count towards coverage
 
 
 def test_F9_count_over_one_million(world):
-    """Z7: lokácia nad 1 mil. ks sa dá spočítať (set aj 2 × add)."""
+    """Z7: a location over 1 million pcs can be counted (set and 2 × add)."""
     w = world
     loc = _loc(w, "F9-01")
     w.received_stock("Y200", 600000, to=loc)
@@ -206,12 +206,12 @@ def test_F9_count_over_one_million(world):
 
 
 def test_C1_engines_differ_domain_normalizes(world):
-    """PG: 'abc' a 'ABC ' sú dva kódy, SQL Server (CI kolácia) ich porovná ako rovnaké — preto doména kód
-    pri vstupe normalizuje (Z11) a databáza drží povolenú množinu znakov."""
+    """PG: 'abc' and 'ABC ' are two codes, SQL Server (CI collation) compares them as equal — so the domain normalizes
+    the code on input (Z11) and the database keeps an allowed character set."""
     w = world
     with w.db.connect() as c:
         same = c.scalar("SELECT CASE WHEN 'abc' = 'ABC ' THEN 1 ELSE 0 END")
-    assert same == (0 if w.dialect == "postgresql" else 1)   # MariaDB: literál má kolaciu spojenia (_ci)
+    assert same == (0 if w.dialect == "postgresql" else 1)   # MariaDB: a literal has the connection collation (_ci)
     from stowmesh.core import normalize_code
     assert normalize_code(" y200 ") == "Y200" and normalize_code("čap") == "čAP"
     with pytest.raises(DatabaseError):

@@ -562,7 +562,7 @@ class _Run {
   }
 }
 
-/// Systematic flow test (Peter 18.12. after test #70): the random picker found R2 only in 2 of 300 runs, the
+/// Systematic flow test (18.12. after test #70): the random picker found R2 only in 2 of 300 runs, the
 /// pickers found it at once. Here every action meets every state of picking, each combination once: the order is
 /// brought to the state, the action is done, and then the careful picker must finish the order — nothing started
 /// may get lost (an open parcel always has its order on the list), no step is written twice (one parcel, unless the

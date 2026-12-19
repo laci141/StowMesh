@@ -1,11 +1,12 @@
-"""Nálezy R (docs/decisions.md) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave je otočený na regresný.
+"""Findings R (docs/decisions.md) — a test PASSES WHILE THE BUG EXISTS; after the fix it becomes a regression test.
 
-R1–R3 (dorovnanie stavov s ERP, Z34): testy zrušené spolu s dorovnaním (zásobu s ERP
-    porovnáva nástroj mimo WMS).
-R4 (stredné, opravené): prebytok z inventúry dostal najnovšiu dávku artikla, aj nepotvrdenú časť príjmu — nájdený
-    tovar sa nedal rezervovať, kým ERP nepotvrdí cudzí príjem, a dávka príjmu tvrdila, že prišlo viac, než prišlo.
-R5 (stredné, opravené): pick_short, process_replan a change_outbound_order zamkli vlastnú zásobu a potom druhým
-    príkazom kandidátov inde — poradie zámkov podľa id platí iba v jednom príkaze, takže hrozili deadlocky.
+R1–R3 (stock reconciliation with ERP, Z34): tests dropped together with reconciliation (stock is compared with ERP
+    by a tool outside the WMS).
+R4 (medium, fixed): a counting surplus got the newest lot of the item, even an unconfirmed receipt part — the found
+    goods could not be allocated until ERP confirmed somebody else's receipt, and the receipt lot claimed
+    more arrived than did.
+R5 (medium, fixed): pick_short, process_replan and change_outbound_order locked their own stock and then, in a second
+    statement, candidates elsewhere — lock order by id holds only within one statement, so deadlocks threatened.
 """
 import uuid
 
@@ -19,7 +20,7 @@ S = "stowmesh"
 
 @pytest.fixture
 def stock_locks(monkeypatch):
-    """Zoznam zámkov zásoby (každý = jeden lock_stock) počas príkazu."""
+    """List of stock locks (each = one lock_stock) during a command."""
     calls = []
     orig = core.lock_ids
 
@@ -60,15 +61,15 @@ def _r5_order(w, code, qty):
 
 
 def test_R5_replan_locks_stock_once(world, stock_locks):
-    """Vlastná zásoba aj kandidáti inde sa zamknú jedným príkazom (v poradí id) — pri „Nenašiel som“,
-    pri preplánovaní cudzej rezervácie aj pri novej verzii výdajky."""
+    """Own stock and candidates elsewhere are locked in one statement (in id order) — at "Not found",
+    at replanning another order's allocation and at a new version of an order."""
     w = world
     _, near, far, sids = _r5_setup(w, "R5A")
     oa, ta, _ = _r5_order(w, "R5A", 1)
-    ob, _, _ = _r5_order(w, "R5A", 1)                       # obe rezervované na bližšom mieste
+    ob, _, _ = _r5_order(w, "R5A", 1)                       # both allocated at the nearer place
 
     stock_locks.clear()
-    with w.deferred_replans():                              # preplánovanie zvlášť, nech sa zámky dajú zmerať
+    with w.deferred_replans():                              # replanning separately, so the locks can be measured
         r = w.do("pick_short", task_id=ta, reason="not_found")
     assert r["reallocated"] == "1" and len(r["replans"]) == 1
     assert stock_locks == [[sids[near], sids[far]]]
@@ -93,9 +94,9 @@ def _inbound(w, code, qty):
 
 
 def test_R4_count_surplus_gets_own_lot(world):
-    """Na rampe leží nepotvrdená časť príjmu artikla X. Inventúra nájde 3 ks X na lokácii, kde X nie je.
-    Nájdený tovar dostane vlastnú dávku inventúry (rezervovateľnú, FIFO najstaršej živej dávky); pred opravou
-    dostal dávku nepotvrdenej časti a príjem „mal“ 8 ks namiesto 5."""
+    """An unconfirmed receipt part of item X lies on the ramp. Counting finds 3 pcs of X on a location without X.
+    The found goods get their own counting lot (allocatable, FIFO of the oldest live lot); before the fix they
+    got the lot of the unconfirmed part and the receipt "had" 8 pcs instead of 5."""
     w = world
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(id)s", {"id": w.a1})
@@ -116,13 +117,13 @@ def test_R4_count_surplus_gets_own_lot(world):
                            f"WHERE l.inbound_line_id = %(ln)s", {"ln": line})
     assert r.receipt_part_id is None and r.inbound_line_id is None
     assert oldest is None or r.fifo_date == oldest
-    assert on_line == 5                       # dávka bez časti príjmu = rezervovateľná (outbound._candidates)
+    assert on_line == 5                       # a lot without a receipt part = allocatable (outbound._candidates)
     w.do("close_receipt", order_id=oid, confirm_discrepancies=True)
 
 
 def test_R11_pick_count_chance_follows_step_id(world):
-    """Priebežná inventúra pri vychystaní (pick_count_pct) sa losuje z ID kroku: rovnaký krok rozhodne vždy rovnako
-    a umelý sklad s rovnakým seedom dá rovnaký priebeh (pred opravou random.random() vo vnútri kroku)."""
+    """Cycle counting at picking (pick_count_pct) is drawn from the step ID: the same step always decides the same
+    and a synthetic warehouse with the same seed gives the same run (before the fix random.random() inside the step)."""
     w = world
     _, near, _, _ = _r5_setup(w, "R11")
     oid, task, pid = _r5_order(w, "R11", 2)

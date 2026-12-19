@@ -1,5 +1,5 @@
-"""Cudzie štítky (Z72): kódy už nalepené z pôvodného systému sa prevezmú (import_tags) a ďalej platia ako nálepky
-TG… — počiatočný stav, príjem, zaskladnenie do nálepky, presun nálepky aj výdaj z nej."""
+"""Foreign labels (Z72): codes already stuck on from the original system are taken over (import_tags) and then act as
+TG… tags — initial stock, receipt, putaway into a tag, tag move and issue from it."""
 from decimal import Decimal
 
 import pytest
@@ -47,12 +47,12 @@ def test_import_is_idempotent_and_normalized(ti):
 def test_import_refusals_all_or_nothing(ti):
     w = ti
     save(w, sku="SKU-KOD", name="Artikel s kódom", barcodes=["EAN4455"])
-    for codes, code in ((["OK-1", "TG0000000018"], "bad_tag"),             # tvar vlastnej nálepky
-                        (["OK-1", "AB C"], "bad_tag"),                     # znak mimo kódu lokácie
+    for codes, code in ((["OK-1", "TG0000000018"], "bad_tag"),             # own tag format
+                        (["OK-1", "AB C"], "bad_tag"),                     # character outside a location code
                         (["OK-1", "X" * 21], "bad_tag"),
                         (["OK-1", ""], "bad_tag"),
-                        (["OK-1", "a-01"], "duplicate_doc"),               # kód lokácie A-01
-                        (["OK-1", "EAN4455"], "duplicate_doc"),            # čiarový kód artikla
+                        (["OK-1", "a-01"], "duplicate_doc"),               # location code A-01
+                        (["OK-1", "EAN4455"], "duplicate_doc"),            # item barcode
                         (["OK-1", "SKU-KOD"], "duplicate_doc"),            # SKU artikla
                         ([], "bad_payload")):
         with pytest.raises(DomainError) as e:
@@ -61,7 +61,7 @@ def test_import_refusals_all_or_nothing(ti):
     with pytest.raises(DomainError) as e:
         imp(w, ["OK-1"], source=" ")
     assert e.value.code == "bad_payload"
-    with pytest.raises(DomainError) as e:                                   # skladník kódy nepreberá
+    with pytest.raises(DomainError) as e:                                   # the worker does not take over codes
         imp(w, ["OK-1"], ctx=w.ctx)
     assert e.value.code == "forbidden"
     with w.db.connect() as c:
@@ -73,12 +73,12 @@ def test_imported_tag_works_like_own_tag(ti):
     senzor = save(w, sku="SENZ-200", name="Tlakový senzor", tag_tracked=True)
     lano = save(w, sku="LANO-10", name="Lano 10 mm")
     imp(w, ["2208D3J8", "2428FLPD", "2919EVV7"])
-    # prevod: počiatočný stav na prevzatom štítku (prvý výskyt založí nálepku)
+    # migration: initial stock on a taken-over label (the first occurrence creates a tag)
     r = w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=senzor, qty=1, migration_id=9101,
              tag_code="2208d3j8")
     t = tag(w, "2208D3J8")
     assert (t.kind, t.parent_id, t.tag_item_id, r["location_id"]) == ("tag", w.a1, senzor, t.id)
-    # nová dodávka do prevzatého štítka a zaskladnenie ďalšieho kusa do iného prevzatého štítka
+    # a new delivery into a taken-over label and putaway of another piece into another taken-over label
     got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
         {"item_id": lano, "qty": Decimal("25.5"), "location_id": w.a2, "tag_code": "2428FLPD"},
         {"item_id": lano, "qty": 10, "location_id": w.a2}])
@@ -86,13 +86,13 @@ def test_imported_tag_works_like_own_tag(ti):
     assert tag(w, "2428FLPD").tag_item_id == lano and w.stock(tag(w, "2428FLPD").id, lano) == (Decimal("25.5"), 0)
     w.do("putaway", stock_id=got["lines"][1]["stock"][0]["stock_id"], qty=4, tag_code="2919EVV7")
     assert w.stock(tag(w, "2919EVV7").id, lano) == (4, 0) and tag(w, "2919EVV7").parent_id == w.a2
-    with pytest.raises(DomainError) as e:                                   # štítok patrí inému artiklu
+    with pytest.raises(DomainError) as e:                                   # the label belongs to another item
         w.do("putaway", stock_id=got["lines"][1]["stock"][0]["stock_id"], qty=1, tag_code="2208D3J8")
     assert e.value.code == "wrong_item"
-    # presun celej nálepky (preskladnenie na policu) a výdaj z nej
+    # moving the whole tag (relocation to a shelf) and issuing from it
     assert w.do("tag_move", tag_code="2208d3j8", to_location_id=w.a3)["moved"] is True
     assert tag(w, "2208D3J8").parent_id == w.a3
-    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[w.a3])["count_id"]     # inventúra skenom štítka
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[w.a3])["count_id"]     # count by scanning the label
     w.do("count_scan", count_id=cid, location_id=w.a3, tag_code="2208d3j8", qty=1)
     assert w.do("finish_location", count_id=cid, location_id=w.a3)["status"] == "done"
     w.do("issue_stock", ctx=w.boss_ctx, warehouse_id=w.wh, reason="PROJ",
@@ -103,7 +103,7 @@ def test_imported_tag_works_like_own_tag(ti):
 def test_unknown_foreign_code_is_not_a_tag(ti):
     w = ti
     it = save(w, sku="MATICA", name="Matica")
-    with pytest.raises(DomainError) as e:                                   # neprevzatý kód
+    with pytest.raises(DomainError) as e:                                   # code not taken over
         w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=it, qty=1, migration_id=9102, tag_code="ZZ99ZZ99")
     assert e.value.code == "bad_tag"
     assert tag(w, "ZZ99ZZ99") is None
@@ -121,7 +121,7 @@ def test_imported_code_is_never_a_barcode_or_location(ti):
     assert save(w, item_id=it, sku="PODLOZKA", name="Podložka", barcodes=["5519FFAOP"]) == it
     with w.db.connect() as c:
         assert c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": it}) == ["8580000000024"]
-    # lokácia s prevzatým kódom (zápis mimo príkazov) je odchýlka pre kontrolóra invariantov
+    # a location with a taken-over code (written outside commands) is a deviation for the invariant checker
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
         bad = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="5519FFAOP", kind="storage"))

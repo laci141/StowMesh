@@ -1,4 +1,4 @@
-"""Web: vrátené nálepky (Z82) — čo skladníci naskladnili späť, s pôvodným výdajom; vedúci vrátenie zruší."""
+"""Web: returned tags (Z82) - what the pickers stocked back, with the original issue; a supervisor cancels the return."""
 import uuid
 
 from fastapi import Request

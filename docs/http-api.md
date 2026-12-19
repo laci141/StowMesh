@@ -150,7 +150,10 @@ The recount list and counting work are visible only to `counter` and `supervisor
 ## 6. Errors
 
 Every error answer is `{"error": "<code>", "message": "<text>"}`, sometimes with `data` or `fields`. The code is
-for machines (the app shows its own text by code), the message for people.
+for machines (the app shows its own text by code), the message for people. The message is written in the language
+of the logged-in person (`PUT /v1/auth/me/lang`), otherwise by `Accept-Language`, otherwise in the server's
+default `STOWMESH_LANG` (default `en`), from the catalogs in `stowmesh/locale/`; `lang` in the answer tells which.
+A text without a translation is English.
 
 | HTTP | When |
 |---|---|

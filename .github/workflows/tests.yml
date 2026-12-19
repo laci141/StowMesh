@@ -1,6 +1,6 @@
-# Celá sada testov na PostgreSQL 17, SQL Serveri 2022 (Linux) a MariaDB 10.11 + umelý sklad zo seedu cez doménu.
-# Seed umelého skladu = číslo behu; neúspešný beh sa zopakuje lokálne:
-#   python tools/synth.py domain --size tiny --seed <číslo behu>
+# Full test suite on PostgreSQL 17, SQL Server 2022 (Linux) and MariaDB 10.11 + a synthetic warehouse from a seed through the domain.
+# Seed of the synthetic warehouse = run number; a failed run is repeated locally:
+#   python tools/synth.py domain --size tiny --seed <run number>
 name: tests
 
 on:
@@ -59,14 +59,14 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Umelý sklad tiny (hromadne, seed 1)
+      - name: Synthetic warehouse tiny (bulk, seed 1)
         run: python tools/synth.py bulk --size tiny --seed 1
-      - name: Umelý sklad tiny cez doménu (seed = číslo behu)
+      - name: Synthetic warehouse tiny through the domain (seed = run number)
         run: python tools/synth.py domain --size tiny --seed ${{ github.run_number }}
-      - name: Celá sada testov
+      - name: Full test suite
         run: python -m pytest tests -q -p no:cacheprovider
 
-  # Aplikácia pre čítačky: analýza, testy (všetky jazyky, obrazovka 360 × 640) a APK ako artefakt behu.
+  # App for the scanners: analysis, tests (all languages, screen 360 × 640) and the APK as an artifact of the run.
   app:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -87,7 +87,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - name: APK na skúšku (ladiaci build, nie na nasadenie)
+      - name: APK for trials (debug build, not for deployment)
         run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:

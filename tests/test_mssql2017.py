@@ -1,7 +1,7 @@
-"""SQL Server 2017 je najstaršia podporovaná verzia: schéma ani SQL v kóde nesmú použiť funkcie z 2019+.
+"""SQL Server 2017 is the oldest supported version: neither the schema nor SQL in code may use functions from 2019+.
 
-CI beží na SQL Serveri 2022, ktorý ich prijme — chyba by sa ukázala až na serveri s 2017 (pri inštalácii schémy alebo
-až pri dotaze). Ak novú funkciu naozaj treba iba pre PostgreSQL, dať ju do vetvy podľa dialektu a sem výnimku.
+CI runs on SQL Server 2022, which accepts them — the error would only show up on a 2017 server (when installing the
+schema or only at query time). If a new function is really needed only for PostgreSQL, put it in a dialect branch
 """
 import glob
 import os
@@ -16,7 +16,7 @@ NEWER = re.compile(
     r"|\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b"
     r"|\bISJSON\s*\(\s*[^(),]*,"                 # ISJSON(x, OBJECT) — 2022
     r"|\b[LR]TRIM\s*\(\s*[^(),]*,"               # LTRIM(x, znaky) — 2022
-    r"|_UTF8\b",                                 # kolácie UTF-8 — 2019
+    r"|_UTF8\b",                                 # UTF-8 collations — 2019
     re.IGNORECASE)
 
 

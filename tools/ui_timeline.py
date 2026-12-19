@@ -1,14 +1,14 @@
-"""Výpis záznamu ovládania aplikácie (tabuľka ui_event): časová os a čísla, kde práca na čítačke viazne.
+"""Dump of the app interaction log (ui_event table): timeline and numbers showing where scanner work stalls.
 
-Pripojenie ako server (STOWMESH_DB_*). Príklady:
-    python tools/ui_timeline.py                         # posledných 24 h: súhrn a časová os každého behu
+Connects like the server (STOWMESH_DB_*). Examples:
+    python tools/ui_timeline.py                         # last 24 h: summary and timeline of every run
     python tools/ui_timeline.py --since 2026-12-15 --user jano
-    python tools/ui_timeline.py --summary               # iba čísla
-    python tools/ui_timeline.py --csv udalosti.csv      # všetky udalosti do CSV (tabuľkový procesor, prehrávanie)
+    python tools/ui_timeline.py --summary               # numbers only
+    python tools/ui_timeline.py --csv events.csv        # all events to CSV (spreadsheet, replay)
 
-Časová os: čas, odstup od predošlej udalosti, obrazovka, druh a podrobnosti. Pauza dlhšia ako --pause sekúnd je
-zvýraznená (skladník čaká, hľadá alebo nevie, čo ďalej). Súhrn: počty skenov, ťuknutí, návratov späť a chýb,
-odpovede servera (priemer, najdlhšia) a čas od skenu po odpoveď servera, po obrazovkách.
+Timeline: time, gap since the previous event, screen, kind and details. A pause longer than --pause seconds is
+highlighted (the worker is waiting, searching or does not know what to do next). Summary: counts of scans, taps,
+back navigations and errors, server responses (average, longest) and scan-to-server-response time, per screen.
 """
 import argparse
 import csv
@@ -54,14 +54,15 @@ def detail(kind, d):
         err = f" {d['err']}" if d.get("err") else ""
         return f"{d.get('m', '')} {d.get('p', '')} → {d.get('st', '?')}{err} {d.get('ms', '?')} ms"
     if kind == "tap":
-        # od 0.1.0+5: posun prsta (ťuk < 18), trvanie, vypnuté tlačidlo, ďalší prst, zrušený dotyk
-        extra = [f"posun {d['mv']}" if "mv" in d else None, f"{d['ms']} ms" if "ms" in d else None,
-                 "VYPNUTÉ" if d.get("off") else None, f"prstov {d['fingers']}" if d.get("fingers") else None,
-                 "ZRUŠENÝ" if d.get("cancel") else None]
+        # since 0.1.0+5: finger movement (tap < 18), duration, disabled button, another finger, cancelled touch
+        extra = [f"moved {d['mv']}" if "mv" in d else None, f"{d['ms']} ms" if "ms" in d else None,
+                 "DISABLED" if d.get("off") else None, f"fingers {d['fingers']}" if d.get("fingers") else None,
+                 "CANCELLED" if d.get("cancel") else None]
         extra = ", ".join(x for x in extra if x)
-        return f"{d.get('w', '?')} „{d.get('label', '')}“" + (f" [{extra}]" if extra else "")
+        return f"{d.get('w', '?')} \"{d.get('label', '')}\"" + (f" [{extra}]" if extra else "")
     if kind == "msg" and d.get("level") == "busy_input":
-        return f"POČAS ČAKANIA {d.get('what')} {d.get('code') or ''} ({'čaká na server' if d.get('busy') else 'čaká na Skúsiť znova'})"
+        wait = "waiting for the server" if d.get("busy") else "waiting for Try again"
+        return f"WHILE WAITING {d.get('what')} {d.get('code') or ''} ({wait})"
     if kind == "screen":
         return f"{d.get('how', '')} {d.get('from') or ''} → {d.get('to') or ''}".strip()
     if kind == "error":
@@ -82,8 +83,8 @@ def runs(rows):
 def timeline(rows, pause, out):
     for (device, run), evs in runs(rows).items():
         people = sorted({r.login for r in evs if r.login})
-        print(f"\n=== {device}  beh {run}  {', '.join(people) or '(neprihlásený)'}  "
-              f"{evs[0].occurred_at:%d.%m. %H:%M:%S} – {evs[-1].occurred_at:%H:%M:%S}  ({len(evs)} udalostí)", file=out)
+        print(f"\n=== {device}  run {run}  {', '.join(people) or '(not logged in)'}  "
+              f"{evs[0].occurred_at:%d.%m. %H:%M:%S} – {evs[-1].occurred_at:%H:%M:%S}  ({len(evs)} events)", file=out)
         prev = None
         for r in evs:
             gap = (r.occurred_at - prev).total_seconds() if prev else 0.0
@@ -111,8 +112,8 @@ def summary(rows, out):
                 if last_scan is not None and d.get("m") != "GET":
                     s["scan_to_api"].append((r.occurred_at - last_scan).total_seconds())
                     last_scan = None
-    print(f"\n{'človek':12} {'obrazovka':24} {'skeny':>5} {'ťuk':>5} {'späť':>5} {'chyby':>5} {'server':>6} "
-          f"{'zlyhal':>6} {'ø ms':>6} {'max ms':>7} {'ø sken→odpoveď s':>17}", file=out)
+    print(f"\n{'person':12} {'screen':24} {'scans':>5} {'taps':>5} {'back':>5} {'errs':>5} {'server':>6} "
+          f"{'failed':>6} {'ø ms':>6} {'max ms':>7} {'ø scan→answer s':>17}", file=out)
     for (login, screen), s in sorted(by.items()):
         api, sta = s["api"], s["scan_to_api"]
         print(f"{login[:12]:12} {screen[:24]:24} {s['scan']:5} {s['tap']:5} {s['back']:5} {s['error']:5} "
@@ -133,13 +134,13 @@ def to_csv(rows, path):
 def main(argv=None, out=None):
     out = out or sys.stdout
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--since", type=datetime.fromisoformat, help="od (predvolene pred 24 h)")
-    ap.add_argument("--until", type=datetime.fromisoformat, help="do (predvolene teraz)")
-    ap.add_argument("--user", help="login skladníka")
-    ap.add_argument("--device", help="kód zariadenia")
-    ap.add_argument("--pause", type=float, default=10.0, help="zvýrazniť pauzu aspoň toľko sekúnd")
-    ap.add_argument("--summary", action="store_true", help="iba súhrn")
-    ap.add_argument("--csv", help="uložiť udalosti do CSV")
+    ap.add_argument("--since", type=datetime.fromisoformat, help="from (default 24 h ago)")
+    ap.add_argument("--until", type=datetime.fromisoformat, help="until (default now)")
+    ap.add_argument("--user", help="login of the worker")
+    ap.add_argument("--device", help="device code")
+    ap.add_argument("--pause", type=float, default=10.0, help="highlight a pause of at least this many seconds")
+    ap.add_argument("--summary", action="store_true", help="only the summary")
+    ap.add_argument("--csv", help="save the events to CSV")
     a = ap.parse_args(argv)
     now = datetime.now(timezone.utc)
     since = a.since or now - timedelta(days=1)
@@ -152,11 +153,11 @@ def main(argv=None, out=None):
     finally:
         db.close()
     if not rows:
-        print("Žiadne udalosti (je zapnuté STOWMESH_UI_EVENTS=1?)", file=out)
+        print("No events (is STOWMESH_UI_EVENTS=1 on?)", file=out)
         return rows
     if a.csv:
         to_csv(rows, a.csv)
-        print(f"{len(rows)} udalostí → {a.csv}", file=out)
+        print(f"{len(rows)} events → {a.csv}", file=out)
     if not a.summary:
         timeline(rows, a.pause, out)
     summary(rows, out)

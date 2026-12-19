@@ -1,4 +1,4 @@
-"""Prehľady na webe (W4): stav skladu, treba doobjednať, výdaje, pohyby, hľadanie, detail artikla a lokácie, CSV."""
+"""Reports on the web (W4): stock status, to reorder, issues, movements, search, item and location detail, CSV."""
 import csv
 import io
 import re
@@ -52,7 +52,7 @@ def ok(w, path, **params):
 
 
 def table(resp):
-    """CSV z odpovede: BOM, bodkočiarka."""
+    """CSV from the response: BOM, semicolon."""
     assert resp.headers["content-type"].startswith("text/csv") and resp.content.startswith(b"\xef\xbb\xbf")
     assert "attachment" in resp.headers["content-disposition"]
     return list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig")), delimiter=";"))
@@ -73,21 +73,21 @@ def test_stock_page_and_csv(rw):
     assert rows[0][:3] == ["Kód", "Názov", "Kategória"]
     by = {x[0]: x for x in rows[1:]}
     assert set(by) == {"LANO", "VZ-1"} and by["LANO"][4] == "50" and len(rows[0]) == 10
-    assert by["VZ-1"][1] == "'=HYPERLINK(\"x\")"                                 # vzorec sa v Exceli nespustí
+    assert by["VZ-1"][1] == "'=HYPERLINK(\"x\")"                                 # the formula does not run in Excel
 
 
 def test_to_order(rw):
     r = ok(rw, "/web/to-order")
     assert "Treba doobjednať" in r.text and "SENZ" in r.text and "LANO" in r.text and "VZ-1" not in r.text
     by = {x[0]: x for x in table(ok(rw, "/web/to-order", format="csv"))[1:]}
-    assert (by["SENZ"][9], by["LANO"][9]) == ("3", "50")                        # minimum − voľné
+    assert (by["SENZ"][9], by["LANO"][9]) == ("3", "50")                        # minimum − free
 
 
 def test_issues_by_project_and_item(rw):
     r = ok(rw, "/web/issues", since="")
     assert "HALA-1" in r.text and "Náklady" not in r.text
     assert "/web/movements?kind=issue" in r.text and "project=HALA-1" in r.text
-    assert 'href="/web/issues?group=project&amp;since=&amp;format=csv"' in r.text   # CSV za to isté obdobie
+    assert 'href="/web/issues?group=project&amp;since=&amp;format=csv"' in r.text   # CSV for the same period
     rows = table(ok(rw, "/web/issues", group="item", since="", format="csv"))
     assert rows[0] == ["Artikel", "Názov", "Výdajov", "Pohybov", "Množstvo"]
     assert {x[0]: x[4] for x in rows[1:]} == {"LANO": "1150", "SENZ": "1"}
@@ -97,7 +97,7 @@ def test_issues_by_project_and_item(rw):
 def test_movements_filters_and_paging(rw):
     r = ok(rw, "/web/movements", kind="issue", project="hala-1")
     assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == 2 and "Vedúci" in r.text
-    r = ok(rw, "/web/movements", location=rw.tag)                               # nálepka: príjem aj výdaj
+    r = ok(rw, "/web/movements", location=rw.tag)                               # tag: receipt and issue
     assert "Výdaj" in r.text and "Príjem" in r.text
     assert "Žiadne pohyby" in ok(rw, "/web/movements", user="nikto").text
     rows = table(ok(rw, "/web/movements", item="LANO", format="csv"))
@@ -105,7 +105,7 @@ def test_movements_filters_and_paging(rw):
     with rw.db.connect() as c:
         total = c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement")
         first, more = WR.moves(c, {}, WR.ZoneInfo("Europe/Bratislava"), 2)
-    assert len(first) == 2 and more == {"before": first[-1].id, "before_tag": 0}   # plná stránka; nálepky žiadne
+    assert len(first) == 2 and more == {"before": first[-1].id, "before_tag": 0}   # full page; no tags
     r = ok(rw, "/web/movements", **more)
     assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == total - 2 and "Staršie" not in r.text
 
@@ -115,7 +115,7 @@ def test_search_and_details(rw):
     assert (r.status_code, r.headers["location"]) == (303, f"/web/location/{rw.tag_id}")
     r = rw.c.get("/web/search", params={"q": "lano 12"})
     assert (r.status_code, r.headers["location"]) == (303, f"/web/item/{rw.lano}")
-    r = ok(rw, "/web/search", q="n")                                            # Senzor, Lano … viac zhôd
+    r = ok(rw, "/web/search", q="n")                                            # Senzor, Lano … more matches
     assert "SENZ" in r.text and "LANO" in r.text and "<h2" in r.text
     assert "Nič sa nenašlo" in ok(rw, "/web/search", q="100%_[x").text
     r = ok(rw, f"/web/item/{rw.lano}")
@@ -135,7 +135,7 @@ def test_number_format():
 
 
 def test_template_classes_exist_in_css():
-    """Web má skompilované CSS z Dochádzky — trieda, ktorá v ňom nie je, by sa ticho nezobrazila."""
+    """The web has compiled CSS from Dochádzka — a class missing in it would silently not display."""
     web = Path(WR.__file__).parent
     css = (web / "static" / "app.css").read_text(encoding="utf-8")
     known = {re.sub(r"\\(.)", r"\1", s) for s in re.findall(r"\.((?:[\w-]|\\.)+)", css)}
@@ -148,8 +148,8 @@ def test_template_classes_exist_in_css():
 
 
 def test_movements_show_tag_moves_newest_first(rw):
-    """Preloženie nálepky skladníkom (vedúci chce vidieť, kto čo skenoval a v akom tempe) je v pohyboch s kým
-    a kedy, zlúčené s pohybmi zásoby podľa času; stránkovanie prejde oba zdroje bez vynechania a opakovania."""
+    """A worker relabelling a tag (the lead wants to see who scanned what and at what pace) is in movements with whom
+    and when, merged with stock movements by time; paging goes through both sources without gaps or repeats."""
     rw.do("tag_move", tag_code=rw.tag, to_location_id=rw.a3)
     rw.do("tag_move", tag_code=rw.tag, to_location_id=rw.a1)
     with rw.db.connect() as c:
@@ -157,15 +157,15 @@ def test_movements_show_tag_moves_newest_first(rw):
     rows = table(ok(rw, "/web/movements", format="csv"))[1:]
     assert len(rows) == total
     assert [x[1] for x in rows[:2]] == ["Presun"] * 2 and rows[0][10] == "Jano"
-    assert len(rows[0][0]) == 19                                                   # čas so sekundami
+    assert len(rows[0][0]) == 19                                                   # time with seconds
     assert (rows[0][6], rows[0][7]) == (f"A-03 › {rw.tag}", f"A-01 › {rw.tag}") and rows[0][2] == "SENZ"
     assert [x[0] for x in rows] == sorted((x[0] for x in rows), key=lambda s: (s[6:10], s[3:5], s[:2], s[11:]),
                                           reverse=True)
-    r = ok(rw, "/web/movements", user="jano", kind="move")                     # filter Presun zahŕňa aj nálepky
+    r = ok(rw, "/web/movements", user="jano", kind="move")                     # the Move filter includes tags too
     assert r.text.count("<tr class=\"hover:bg-surface align-top\">") == 2 and '<option value="tag_move"' not in r.text
     cell = '<td class="px-3 py-2 whitespace-nowrap">Presun</td>'
     assert cell not in ok(rw, "/web/movements", kind="issue").text
-    assert cell in ok(rw, f"/web/location/{rw.a3}").text                       # detail lokácie aj artikla
+    assert cell in ok(rw, f"/web/location/{rw.a3}").text                       # location and item detail
     assert cell in ok(rw, f"/web/item/{rw.senzor}").text
     tz, seen, f = WR.ZoneInfo("Europe/Bratislava"), [], {}
     with rw.db.connect() as c:

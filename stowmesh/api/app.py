@@ -1,8 +1,8 @@
-"""Aplikácia FastAPI: zloženie routerov, chyby, log požiadaviek.
+"""FastAPI application: composition of routers, errors, request log.
 
-Koncové body sú synchrónne (def): FastAPI ich spúšťa vo vláknach a každý si na krátku transakciu požičia spojenie
-zo zásobníka Database. Keď sú všetky spojenia obsadené dlhšie ako pool_timeout, klient dostane 503 (errors.py).
-Popis API: /docs (skúšanie požiadaviek) a /openapi.json — iba s docs=True (serve --docs).
+Endpoints are synchronous (def): FastAPI runs them in threads and each borrows a connection for a short transaction
+from the Database pool. When all connections are taken longer than pool_timeout, the client gets 503 (errors.py).
+API description: /docs (trying requests) and /openapi.json — only with docs=True (serve --docs).
 """
 import logging
 import math
@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 
 from .. import web
+from ..i18n import DEFAULT_LANG, languages, pick_language
 from ..scheduler import Scheduler
 from . import (app_update, auth, commands, documents, erp, errors, history, labels, loans, mcp, new_goods, reads, reports,
                users, waves, work)
@@ -25,51 +26,57 @@ _PLAIN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
 def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True):
-    """Hodnota parametra, inak premennej prostredia (Y10: aj pri inom spúšťači ASGI než serve), inak default.
-    Nekonečno, záporná hodnota, nad upper alebo (Q7) kladná pod least, prípadne 0 pri zero=False = chyba pri štarte,
-    nie tiché zlyhanie neskôr. S4: správa menuje zdroj (premenná alebo parameter), slovensky aj pri nečíselnej
-    hodnote; celé číslo smie mať tvar 30.0. T5: text iba ASCII číslice s nepovinnou desatinnou časťou (nie 1e3,
-    1_000, medzery, znamienko ani iné číslice — 1e-400 by sa potichu zmenil na 0), parameter iba číslo (nie bool)."""
+    """The value of the parameter, otherwise of the environment variable (Y10: also with an ASGI runner other than serve), otherwise default.
+    Infinity, a negative value, above upper or (Q7) a positive one below least, or 0 with zero=False = an error at startup,
+    not a silent failure later. S4: the message names the source (variable or parameter), in English also for a non-numeric
+    value; a whole number may have the form 30.0. T5: a text only of ASCII digits with an optional decimal part (not 1e3,
+    1_000, spaces, a sign or other digits — 1e-400 would silently become 0), a parameter only a number (not bool)."""
     label = name[len("STOWMESH_"):].lower() if value is not None else name
     raw = os.environ.get(name, default) if value is None else value
-    shown = raw if len(str(raw)) <= 40 else f"{str(raw)[:16]}…{str(raw)[-8:]} ({len(str(raw))} znakov)"   # J3
+    shown = raw if len(str(raw)) <= 40 else f"{str(raw)[:16]}…{str(raw)[-8:]} ({len(str(raw))} characters)"   # J3
     if isinstance(raw, bool) or not (isinstance(raw, numbers.Real) or (isinstance(raw, str) and _PLAIN.fullmatch(raw))):
-        raise ValueError(f"{label} = {shown!r}: musí byť číslo (napr. 30 alebo 0.5)")
+        raise ValueError(f"{label} = {shown!r}: must be a number (e.g. 30 or 0.5)")
     try:
         value = float(raw)
     except OverflowError:
-        raise ValueError(f"{label} = {shown}: číslo je príliš veľké") from None
-    # H4: 0.<400 núl>1 alebo Fraction(1, 10**400) sa vo float zmení na 0 — potichu by vypli limit alebo plánovač
+        raise ValueError(f"{label} = {shown}: the number is too large") from None
+    # H4: 0.<400 zeros>1 or Fraction(1, 10**400) becomes 0 as a float — it would silently switch off a limit or the scheduler
     if value == 0 and (re.search(r"[1-9]", raw) if isinstance(raw, str) else raw != 0):
-        raise ValueError(f"{label} = {shown}: číslo je príliš malé")
+        raise ValueError(f"{label} = {shown}: the number is too small")
     if kind is int and math.isfinite(value):
         if not value.is_integer():
-            raise ValueError(f"{label} = {shown}: musí byť celé číslo")
+            raise ValueError(f"{label} = {shown}: must be a whole number")
         value = int(value)
     if (not math.isfinite(value) or value < 0 or (upper is not None and value > upper)
             or (value == 0 and not zero) or 0 < value < least):
-        allowed = f"{'0 alebo ' if zero and least else ''}{least or 0:.4g} až {upper}"
-        raise ValueError(f"{label} = {shown}: povolené je {allowed}")
+        allowed = f"{'0 or ' if zero and least else ''}{least or 0:.4g} to {upper}"
+        raise ValueError(f"{label} = {shown}: allowed is {allowed}")
     return value
 
 
 def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None,
-               web_cookie_secure=None):
-    """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
-    idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
-    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; bez neho vypnutý —
-    s varovaním v logu. Parameter None = premenná prostredia STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
-    (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve).
-    ui_events = 1: server zapisuje záznam ovládania aplikácie (ui_events.py); None = STOWMESH_UI_EVENTS (0).
-    Web pre kanceláriu (/web/, stowmesh/web): web_cookie_secure None = STOWMESH_WEB_COOKIE_SECURE (1; 0 iba bez HTTPS
-    pri vývoji); jednotné prihlásenie STOWMESH_SSO_* (docs/web-sso.md)."""
+               web_cookie_secure=None, lang=None):
+    """docs=True: /docs, /redoc and /openapi.json (M22: off by default — the server is usually reachable from outside).
+    idle_minutes > 0: a session without a request expires after longer (M15: a shared scanner); session_hours = the longest session.
+    tick_seconds > 0: the scheduler (wave_tick for every warehouse) runs in the API process with this interval; without it off —
+    with a warning in the log. Parameter None = the environment variable STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
+    (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: also with an ASGI runner other than serve).
+    ui_events = 1: the server records the controls of the app (ui_events.py); None = STOWMESH_UI_EVENTS (0).
+    The web for the office (/web/, stowmesh/web): web_cookie_secure None = STOWMESH_WEB_COOKIE_SECURE (1; 0 only without HTTPS
+    in development); single sign-on STOWMESH_SSO_* (docs/web-sso.md).
+    lang: language of messages for a caller without a language of their own (no Accept-Language, user without one);
+    None = STOWMESH_LANG (en). It must be English or a catalog in stowmesh/locale."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
-    # Q7: relácia aspoň 1 min (kratšia by vypršala hneď po prihlásení), plánovač 0 (vypnutý) alebo aspoň 1 s
+    # Q7: a session at least 1 min (a shorter one would expire right after login), the scheduler 0 (off) or at least 1 s
     session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366, least=1 / 60, zero=False)
     idle_minutes = _env_number("STOWMESH_IDLE_MINUTES", idle_minutes, 30, kind=int, upper=60 * 24 * 366)
     tick_source = "STOWMESH_TICK_SECONDS" if tick_seconds is None else "tick_seconds"     # H4: varovanie menuje zdroj
     tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400, least=1)
     ui_events = _env_number("STOWMESH_UI_EVENTS", None if ui_events is None else int(ui_events), 0, kind=int, upper=1)
+    lang_raw = os.environ.get("STOWMESH_LANG", DEFAULT_LANG) if lang is None else lang
+    lang = pick_language(lang_raw)
+    if lang is None:
+        raise ValueError(f"STOWMESH_LANG = {lang_raw!r}: supported languages are {', '.join(languages())}")
 
     @asynccontextmanager
     async def lifespan(app):
@@ -77,8 +84,8 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
         if sch:
             sch.start()
         else:
-            log.warning(f"plánovač v procese API nebeží ({tick_source} = 0): opustené jazdy, vlny šablón, "
-                        "preplánovanie a dorezervovanie musí spúšťať niečo iné (wave_tick pre každý sklad)")
+            log.warning(f"the scheduler in the API process is not running ({tick_source} = 0): abandoned runs, template waves, "
+                        "replanning and re-allocation must be started by something else (wave_tick for every warehouse)")
         try:
             yield
         finally:
@@ -86,11 +93,12 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
                 sch.stop()
 
     app = FastAPI(title="Stowmesh API", version="0.1", lifespan=lifespan,
-                  description="Skladový systém Stowmesh: príkazy skladu, prihlásenie zariadení a ľudí.", **off)
+                  description="Stowmesh warehouse system: warehouse commands, logging in of devices and people.", **off)
     app.state.db = db
     app.state.session_hours = session_hours
     app.state.idle_minutes = idle_minutes
     app.state.ui_events = ui_events == 1
+    app.state.lang = lang
     errors.install(app)
     app.add_middleware(errors.InputGuard)
     app.include_router(auth.router)
@@ -122,7 +130,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
                  who.user_id if who and who.user_id else "-")
         return response
 
-    @app.get("/v1/health", tags=["auth"], summary="Beží server a databáza?")
+    @app.get("/v1/health", tags=["auth"], summary="Are the server and the database running?")
     def health():
         with db.connect() as c:
             c.scalar("SELECT 1")

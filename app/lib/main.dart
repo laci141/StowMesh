@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'api.dart' show apiLanguage;
 import 'app_scope.dart';
 import 'scan.dart';
 import 'screens/connect.dart';
@@ -109,6 +110,7 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
       builder: (context, _) {
         final lang = session.lang ?? WidgetsBinding.instance.platformDispatcher.locale.languageCode;
         final t = T(lang);
+        apiLanguage = t.lang; // the server writes its messages in the language of the app when it can
         return App(
           session: session,
           t: t,

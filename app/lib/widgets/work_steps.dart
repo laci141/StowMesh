@@ -106,10 +106,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
   }
 
-  /// The step went through (green); [cue] = Cue.done when it was the last one of the document.
-  void ok([String? text, Cue cue = Cue.ok]) {
+  /// The step went through (green); [cue] = Cue.done when it was the last one of the document; [logged] replaces
+  /// [text] in the record of the controls when the text holds a secret (a new PIN).
+  void ok([String? text, Cue cue = Cue.ok, String? logged]) {
     Sounds.cue(cue);
-    if (text != null) uiLog.message('ok', text);
+    if (text != null) uiLog.message('ok', logged ?? text);
     setState(() {
       error = null;
       info = text;
@@ -177,41 +178,53 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// green "done" (review v16 T8); the text keeps the key work.message.
   Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false, String kind = 'error'}) {
     final small = isCompact(context);
+    final message = Row(children: [
+      Icon(icon, size: small ? 26 : 40, color: fg),
+      SizedBox(width: small ? 8 : 14),
+      Expanded(
+        child: Text(text,
+            key: const Key('work.message'),
+            style: TextStyle(fontSize: small ? 16 : 20, height: 1.2, fontWeight: FontWeight.w800, color: fg)),
+      ),
+    ]);
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: fg,
+      backgroundColor: Colors.transparent,
+      side: BorderSide(color: fg, width: 2),
+    );
+    // on the Zebra with the large font the word "Retry" beside the text left it a few letters a line: the banner grew
+    // past the screen and "Retry" with it (systematic putaway flow) — there the button is the icon alone
+    final again = small
+        ? IconButton.outlined(
+            key: const Key('work.retry'),
+            tooltip: t('common.retry'),
+            style: style,
+            onPressed: busy ? null : retry,
+            icon: const Icon(Icons.refresh, size: 28))
+        : OutlinedButton.icon(
+            key: const Key('work.retry'),
+            style: style,
+            onPressed: busy ? null : retry,
+            icon: const Icon(Icons.refresh),
+            label: Text(t('common.retry')),
+          );
     return Material(
         key: Key('work.$kind'),
         color: color,
         child: Padding(
           padding: small ? const EdgeInsets.fromLTRB(10, 6, 8, 6) : const EdgeInsets.fromLTRB(18, 14, 12, 14),
-          child: Row(children: [
-            Icon(icon, size: small ? 26 : 40, color: fg),
-            SizedBox(width: small ? 8 : 14),
-            Expanded(
-              child: Text(text,
-                  key: const Key('work.message'),
-                  style: TextStyle(fontSize: small ? 16 : 20, height: 1.2, fontWeight: FontWeight.w800, color: fg)),
-            ),
-            if (withRetry)
-              OutlinedButton.icon(
-                key: const Key('work.retry'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: fg,
-                  backgroundColor: Colors.transparent,
-                  side: BorderSide(color: fg, width: 2),
-                ),
-                onPressed: busy ? null : retry,
-                icon: const Icon(Icons.refresh),
-                label: Text(t('common.retry')),
-              ),
-          ]),
+          child: withRetry ? Row(children: [Expanded(child: message), const SizedBox(width: 6), again]) : message,
         ),
       );
   }
 
+  /// A step without an answer always keeps "Retry" on screen, whatever cleared the error text meanwhile.
+  bool get retryShown => pending != null || canReload;
+
   /// The current error or info, for [WorkScaffold.messages].
   List<Widget> messages(ThemeData theme) {
     final c = theme.extension<StowColors>()!;
-    // a step without an answer always keeps "Retry" on screen, whatever cleared the error text meanwhile
-    final again = pending != null || canReload;
+    final again = retryShown;
     final text = error ?? (again ? t('err.network') : null);
     return [
       if (text != null) banner(c.errorBlock, Colors.white, Icons.error, text, withRetry: again),

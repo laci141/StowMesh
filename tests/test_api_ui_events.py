@@ -1,5 +1,6 @@
-"""Záznam ovládania aplikácie (POST /v1/ui-events): zapisuje sa iba so zapnutým ui_events, opakovaná dávka raz,
-človek podľa relácie tohto zariadenia, čas posunutý o rozdiel hodín zariadenia a servera."""
+"""App interaction log (POST /v1/ui-events): written only with ui_events on, a repeated batch once,
+the person per this device's session, time shifted by the difference between device and server clocks."""
+import json
 import time
 
 import pytest
@@ -74,26 +75,26 @@ def test_batch_written_once_with_person_of_this_device(ui):
     tok, sid = ui.login(ui.rf1)
     other_tok, other_sid = ui.login(ui.rf2)
     run = "bb000001"
-    batch = [_ev(run, 0, "app", what="start"),                                # pred prihlásením: bez človeka
+    batch = [_ev(run, 0, "app", what="start"),                                # before login: no person
              _ev(run, 1, "scan", w=sid, code="4251475129659", source="device"),
-             _ev(run, 2, "tap", w=other_sid, label="Hotovo")]                  # relácia iného zariadenia: bez človeka
+             _ev(run, 2, "tap", w=other_sid, label="Hotovo")]                  # another device's session: no person
     r = ui.send(tok, batch)
     assert r.status_code == 200, r.text
     assert r.json() == {"accepted": 3, "enabled": True}
-    assert ui.send(tok, batch + [_ev(run, 3, "back")]).json()["accepted"] == 1   # opakovaná dávka sa nezdvojí
+    assert ui.send(tok, batch + [_ev(run, 3, "back")]).json()["accepted"] == 1   # a repeated batch is not duplicated
     rows = ui.rows(run)
     assert [(x.seq, x.kind) for x in rows] == [(0, "app"), (1, "scan"), (2, "tap"), (3, "back")]
     assert rows[0].user_id is None and rows[2].user_id is None and rows[2].session_id is None
     assert rows[1].user_id is not None and rows[1].session_id == sid
     assert "4251475129659" in rows[1].payload
-    # udalosti spred odhlásenia odoslané tokenom zariadenia patria tomu, kto ich urobil
+    # events from before logout sent with the device token belong to whoever made them
     assert ui.send(ui.rf1, [_ev(run, 4, "tap", w=sid)]).json()["accepted"] == 1
     assert ui.rows(run)[4].session_id == sid
     assert other_tok
 
 
 def test_device_clock_is_corrected(ui):
-    late = 3_600_000                                          # hodiny zariadenia idú o hodinu dozadu
+    late = 3_600_000                                          # the device clock runs an hour behind
     t = _now() - late
     assert ui.send(ui.rf1, [_ev("cc000001", 0, t=t - 500)], sent=t).json()["accepted"] == 1
     row = ui.rows("cc000001")[0]
@@ -101,9 +102,61 @@ def test_device_clock_is_corrected(ui):
     assert abs(row.occurred_at.timestamp() * 1000 - (_now() - 500)) < 60_000
 
 
+def test_no_digit_of_a_pin_is_stored(ui):
+    """An app before 0.2.0+37 sent the PIN key by key ("login.key.7" '7', pilot 18.12.); the server keeps only that a digit
+    was tapped, without the place of the finger. Other keys of the keypad and other screens stay as they are."""
+    def tap(n, screen, **d):
+        return {"r": "ed000001", "n": n, "t": _now(), "s": screen, "k": "tap", "d": d}
+    batch = [tap(0, "LoginScreen", w="FilledButton", key="login.key.7", label="7", x=120, y=430, mv=0, ms=80),
+             tap(1, "LoginScreen", w="IconButton", key="login.key.back", tip="Delete", x=300, y=600),
+             tap(2, "ConnectScreen", w="FilledButton", key="connect.key.42", label="PIN 42"),
+             tap(3, "PickOrderScreen", w="FilledButton", key="pick.qty.5", label="5", x=1, y=2),
+             {**tap(4, "UsersScreen", m="POST", p="/v1/users/fero/pin", st=200, ms=40, body='{"pin":"987654"}'),
+              "k": "api"},
+             {**tap(5, "UsersScreen", level="ok", text="PIN for fero is set: 987654 — tell it to them"), "k": "msg"},
+             {**tap(6, "UsersScreen", level="ok", text="User fero saved (2 roles)"), "k": "msg"}]
+    assert ui.send(ui.rf1, batch).json()["accepted"] == 7
+    got = [json.loads(r.payload) for r in ui.rows("ed000001")]
+    assert got[0] == {"w": "FilledButton", "key": "login.key", "label": "•", "mv": 0, "ms": 80}
+    assert got[1] == {"w": "IconButton", "key": "login.key.back", "tip": "Delete"}
+    assert got[2] == {"w": "FilledButton", "key": "connect.key", "label": "•"}
+    assert got[3] == {"w": "FilledButton", "key": "pick.qty.5", "label": "5", "x": 1, "y": 2}
+    assert got[4] == {"m": "POST", "p": "/v1/users/fero/pin", "st": 200, "ms": 40}
+    assert got[5]["text"] == "PIN for fero is set: • — tell it to them"
+    assert got[6]["text"] == "User fero saved (2 roles)"
+
+
+def test_stored_pins_are_cleaned(ui):
+    """tools/ui_redact.py: the rows an old app wrote with the PIN are rewritten by the same rule, the others stay."""
+    from datetime import datetime, timezone
+
+    from tools import ui_redact
+
+    raw = [("LoginScreen", "tap", {"key": "login.key.4", "label": "4", "x": 10, "y": 20}),
+           ("LoginScreen", "tap", {"key": "login.key.ok", "label": "OK"}),
+           ("UsersScreen", "api", {"m": "POST", "p": "/v1/users/fero/pin", "st": 200, "body": '{"pin":"55667788"}'}),
+           ("UsersScreen", "msg", {"level": "ok", "text": "PIN pre fero je nastavený: 55667788 — povedz mu ho"}),
+           ("PickOrderScreen", "tap", {"key": "pick.qty.4", "label": "4"})]
+    with ui.w.db.begin() as c:
+        dev = c.scalar(f"SELECT id FROM {S}.device WHERE code = 'RF-UI1'")
+        for n, (screen, kind, d) in enumerate(raw):
+            _insert(c, "ui_event", dict(device_id=dev, run_id="ef000001", seq=n, clock_skew_ms=0, screen=screen,
+                                        kind=kind, occurred_at=datetime.now(timezone.utc),
+                                        payload=json.dumps(d, ensure_ascii=False)), returning=False)
+    with ui.w.db.begin() as c:
+        assert ui_redact.redact(c, write=False) == 3
+        assert ui_redact.redact(c) == 3
+    with ui.w.db.begin() as c:
+        assert ui_redact.redact(c) == 0
+    got = [json.loads(r.payload) for r in ui.rows("ef000001")]
+    assert got == [{"key": "login.key", "label": "•"}, raw[1][2], {"m": "POST", "p": "/v1/users/fero/pin", "st": 200},
+                   {"level": "ok", "text": "PIN pre fero je nastavený: • — povedz mu ho"}, raw[4][2]]
+    assert "55667788" not in str(got)
+
+
 def test_refused(ui):
     assert ui.send(ui.erp, [_ev("dd000001", 0)]).json()["error"] == "erp_adapter"
-    assert ui.send(ui.rf1, [_ev("dd000001", 0, t=_now() + 3_600_000)]).status_code == 422     # po odoslaní
+    assert ui.send(ui.rf1, [_ev("dd000001", 0, t=_now() + 3_600_000)]).status_code == 422     # after sending
     assert ui.send(ui.rf1, [_ev("dd000001", 0, kind="keystroke")]).status_code == 422
     assert ui.send(ui.rf1, [_ev("DD-1", 0)]).status_code == 422
     assert ui.send(ui.rf1, [_ev("dd000001", n) for n in range(501)]).status_code == 422
@@ -133,11 +186,11 @@ def test_timeline_tool(ui, tmp_path):
     ui_timeline.timeline(rows, 10, out)
     ui_timeline.summary(rows, out)
     text = out.getvalue()
-    assert "beh ff000001  jano" in text and "/v1/commands/pick → 200 180 ms" in text
-    assert "‼" in text                                                   # 13,5 s bez udalosti pred chybou
+    assert "run ff000001  jano" in text and "/v1/commands/pick → 200 180 ms" in text
+    assert "‼" in text                                                   # 13.5 s without an event before the error
     line = next(x for x in text.splitlines() if x.startswith("jano") and "PickOrderScreen" in x)
-    assert line.split()[2:7] == ["2", "0", "1", "1", "1"]                 # skeny, ťuk, späť, chyby, server
-    assert line.split()[-1] == "0.5"                                      # posledný sken → zápis na serveri
+    assert line.split()[2:7] == ["2", "0", "1", "1", "1"]                 # scans, tap, back, errors, server
+    assert line.split()[-1] == "0.5"                                      # last scan → write on the server
     ui_timeline.to_csv(rows, tmp_path / "u.csv")
     assert "3BW05B1" in (tmp_path / "u.csv").read_text(encoding="utf-8-sig")
 
@@ -152,14 +205,14 @@ def test_timeline_shows_app_fault_with_stack():
 
 
 def test_timeline_shows_touch_details_and_input_while_waiting():
-    """Pilot 12.12.2026: ťuknutie, ktoré nezabralo — vypnuté tlačidlo, posunutý prst, druhý prst, čakanie na server."""
+    """Pilot 12.12.2026: a tap that missed — disabled button, moved finger, second finger, waiting for server."""
     from tools import ui_timeline
     tap = ui_timeline.detail("tap", {"w": "FilledButton", "label": "POTVRDIŤ", "mv": 3, "ms": 120, "off": True,
                                      "fingers": 2})
-    assert tap == "FilledButton „POTVRDIŤ“ [posun 3, 120 ms, VYPNUTÉ, prstov 2]"
-    assert ui_timeline.detail("tap", {"w": "key", "label": "5"}) == "key „5“"
+    assert tap == 'FilledButton "POTVRDIŤ" [moved 3, 120 ms, DISABLED, fingers 2]'
+    assert ui_timeline.detail("tap", {"w": "key", "label": "5"}) == 'key "5"'
     assert ui_timeline.detail("msg", {"level": "busy_input", "what": "scan", "code": "A-01", "busy": True}) == \
-        "POČAS ČAKANIA scan A-01 (čaká na server)"
+        "WHILE WAITING scan A-01 (waiting for the server)"
 
 
 def test_large_batch(ui):

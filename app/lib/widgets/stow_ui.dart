@@ -12,8 +12,8 @@ import 'work_steps.dart';
 /// Frame of every work screen: header (process, document, progress), optional strip, messages, what to scan,
 /// the content, and at the bottom the side actions above the one main action.
 ///
-/// Phones without a scanner get the big SKENOVAŤ button at the bottom, with the main action under it on every
-/// screen (Peter 18.12.: no small camera square). Devices with a scanner scan with the trigger.
+/// Phones without a scanner get the big SCAN button at the bottom, with the main action under it on every
+/// screen (18.12.: no small camera square). Devices with a scanner scan with the trigger.
 class WorkScaffold extends StatefulWidget {
   const WorkScaffold({
     super.key,
@@ -197,8 +197,10 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
         builder: (context, box) => Column(children: [
           ?w.strip,
           if (w.messages.isNotEmpty)
-            ConstrainedBox(   // a long message scrolls; what to scan stays on the screen
-              constraints: BoxConstraints(maxHeight: box.maxHeight * (small ? 0.22 : 0.3)),
+            ConstrainedBox(   // a long message scrolls; what to scan stays on the screen (nothing is taken while
+              // "Retry" waits, so then the message with its button gets more room: putaway flow on the Zebra)
+              constraints: BoxConstraints(
+                  maxHeight: box.maxHeight * (_steps?.retryShown == true ? 0.45 : (small ? 0.22 : 0.3))),
               child: SingleChildScrollView(child: Column(children: w.messages)),
             ),
           ?w.scanBar,
@@ -251,7 +253,7 @@ class _Footer extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: app.scanner.hasScanner,
       builder: (context, hasScanner, _) {
-        // a count step is answered with the confirm button; a scan there only corrects the step before (Peter 18.12.)
+        // a count step is answered with the confirm button; a scan there only corrects the step before (18.12.)
         final countStep = want?.kind == ScanKind.count && primary != null;
         final cam = camera && !hasScanner && !countStep;
         Widget bigScan() => FilledButton.icon(
@@ -361,13 +363,13 @@ class InfoStrip extends StatelessWidget {
   }
 }
 
-/// Small button for the strip (Nový, Uzavrieť, Zmeniť).
+/// Small button for the strip (New, Close, Change).
 ButtonStyle get stripButton => OutlinedButton.styleFrom(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       textStyle: const TextStyle(fontFamily: kStowSans, fontSize: 15, fontWeight: FontWeight.w600),
     );
 
-/// "MIESTO", "POČET" above a value.
+/// "LOCATION", "QUANTITY" above a value.
 class FieldLabel extends StatelessWidget {
   const FieldLabel(this.text, {super.key, this.color, this.align});
 
@@ -612,7 +614,7 @@ class CountOf extends StatelessWidget {
   }
 }
 
-/// Summary line above a list: "2 otvorené príjemky".
+/// Summary line above a list: "2 open receipts".
 class ListHeader extends StatelessWidget {
   const ListHeader(this.text, {super.key});
 
@@ -666,7 +668,7 @@ class BrandHeader extends StatelessWidget {
 
   final String title;
   final Key? titleKey;
-  final String? over; // small line above the title ("Dobrý deň,")
+  final String? over; // small line above the title ("Hello,")
   final Widget? under; // below the title (server, waiting work)
   final Widget? trailing; // top right (log out, menu)
 
@@ -698,9 +700,14 @@ class BrandHeader extends StatelessWidget {
                 child: const Icon(Icons.hub, size: 20, color: Color(0xFF0B0F0D)),
               ),
               const SizedBox(width: 8),
-              const Text('Stowmesh',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 0.4, color: white)),
-              const Spacer(),
+              // the name gives way to the buttons: on the Zebra with a larger font the login header was 13 px too
+              // wide (field session 18.12.)
+              const Expanded(
+                child: Text('Stowmesh',
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 0.4, color: white)),
+              ),
               if (trailing != null) trailing! else const SizedBox(height: StowSizes.touchMin),
             ]),
             const SizedBox(height: 6),
@@ -720,7 +727,7 @@ class BrandHeader extends StatelessWidget {
   }
 }
 
-/// Yellow pill in the brand header ("Čakajúca práca: 11").
+/// Yellow pill in the brand header ("Waiting work: 11").
 class BrandPill extends StatelessWidget {
   const BrandPill(this.text, {super.key});
 

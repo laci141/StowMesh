@@ -1,5 +1,5 @@
-"""Vratky od zákazníka (Z40): vratka z ERP aj založená v sklade, dôvod a stav, poškodené do karantény,
-vypínač vratiek bez dokladu, správy pre ERP."""
+"""Customer returns (Z40): a return from ERP or created in the warehouse, reason and condition, damaged to quarantine,
+switch for returns without a document, messages for ERP."""
 import json
 
 import pytest
@@ -58,7 +58,7 @@ def test_unannounced_return_with_reason_and_condition(ret):
                  condition="sellable")
     assert again["line_id"] == r["line_id"] and again["qty_received"] == "3"
 
-    with pytest.raises(DomainError) as e:            # poškodený tovar iba do karantény
+    with pytest.raises(DomainError) as e:            # damaged goods only to quarantine
         w.do("receive_return", order_id=oid, item_id=w.y, qty=1, location_id=w.a1, reason="WRONG_PART",
              condition="damaged")
     assert e.value.code == "quarantine_required"
@@ -69,8 +69,8 @@ def test_unannounced_return_with_reason_and_condition(ret):
             w.do("receive_return", **{**args, **kw})
         assert e.value.code == code
 
-    assert _held(w, w.quarantine, w.x) == {"DAMAGED": 1}       # poškodené blokované, nerezervuje sa
-    res = w.do("close_receipt", order_id=oid)                  # vratka zo skladu nemá s čím porovnať
+    assert _held(w, w.quarantine, w.x) == {"DAMAGED": 1}       # damaged on hold, not allocated
+    res = w.do("close_receipt", order_id=oid)                  # a warehouse return has nothing to compare against
     assert res["discrepancies"] == 0
 
     msgs = _messages(w, oid)
@@ -92,7 +92,7 @@ def test_erp_return_splits_damaged_piece_to_own_line(ret):
              lines=[("1", "Y200", 3)], kind="customer_return")
     oid, ordered = o["order_id"], o["lines"][0]["line_id"]
 
-    with pytest.raises(DomainError) as e:            # vratka sa neprijíma bez dôvodu a stavu
+    with pytest.raises(DomainError) as e:            # a return is not received without a reason and condition
         w.do("receive", inbound_line_id=ordered, qty=1, location_id=w.dock)
     assert e.value.code == "return_details_required"
 
@@ -129,21 +129,21 @@ def test_scan_error_on_return_can_be_corrected(ret):
 
 
 def test_unused_unannounced_return_can_be_cancelled(ret):
-    """Omylom založená vratka (nič neprijaté) sa zruší a zmizne zo zoznamu; ERP o nej nevie, outbox mlčí."""
+    """A return created by mistake (nothing received) is cancelled and leaves the list; ERP never knew, no outbox."""
     w = ret
     oid = w.do("create_return", warehouse_id=w.wh)["order_id"]
-    with pytest.raises(DomainError) as e:            # prázdnu vratku nemožno uzavrieť ...
+    with pytest.raises(DomainError) as e:            # an empty return cannot be closed ...
         w.do("close_receipt", order_id=oid)
     assert e.value.code == "bad_state"
-    assert w.do("cancel_return", order_id=oid) == {"order_id": oid, "status": "cancelled"}   # ... ale zrušiť
+    assert w.do("cancel_return", order_id=oid) == {"order_id": oid, "status": "cancelled"}   # ... but cancelled
     with w.db.connect() as c:
         assert c.scalar(f"SELECT status FROM {S}.inbound_order WHERE id = %(o)s", {"o": oid}) == "cancelled"
     assert _messages(w, oid) == []
 
-    used = w.do("create_return", warehouse_id=w.wh)["order_id"]       # s prijatým tovarom sa uzatvára
+    used = w.do("create_return", warehouse_id=w.wh)["order_id"]       # closes with received goods
     w.do("receive_return", order_id=used, item_id=w.x, qty=1, location_id=w.dock, reason="WRONG_PART",
          condition="sellable")
-    doc = w.next_doc("DV")                                             # vratku z ERP ruší ERP
+    doc = w.next_doc("DV")                                             # an ERP return is cancelled by ERP
     erp = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
                lines=[("1", "X100", 1)], kind="customer_return")["order_id"]
     for order_id in (used, erp):
@@ -172,7 +172,7 @@ def test_purchase_is_not_a_return(ret):
         w.do("receive_return", order_id=o["order_id"], item_id=w.x, qty=1, location_id=w.dock, reason="WRONG_PART",
              condition="sellable")
     assert e.value.code == "bad_state"
-    # doklad zo skladu je iba vratka alebo príjem bez dokladu v sklade bez ERP (CHECK; Z70 overuje invariant)
+    # a warehouse document is only a return or a receipt w/o document in a warehouse w/o ERP (CHECK; Z70 invariant)
     with w.db.connect() as c, pytest.raises(Exception):
         c.execute(f"UPDATE {S}.inbound_order SET origin = 'wms', kind = 'transfer_in' WHERE id = %(o)s",
                   {"o": o["order_id"]})

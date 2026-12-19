@@ -1,18 +1,19 @@
-"""Web za reverznou proxy pod podcestou (napr. https://server/stowmesh/web/, proxy podcestu odstráni).
+"""Web behind a reverse proxy under a sub-path (e.g. https://server/stowmesh/web/, the proxy strips the sub-path).
 
-Stránky, presmerovania a cookies webu píšu absolútne cesty /web/…; s STOWMESH_WEB_PREFIX=/stowmesh im tento
-middleware predradí podcestu: odkazy a formuláre v HTML, hlavičku Location a Path cookies. Bez prefixu nerobí nič.
+Pages, redirects and cookies of the web write absolute paths /web/…; with STOWMESH_WEB_PREFIX=/stowmesh this
+middleware puts the sub-path in front: links and forms in HTML, the Location header and cookie Paths. Without a
+prefix it does nothing.
 """
 import re
 
 _IN_HTML = re.compile(rb"""(?<=["'(=])/web(?=[/"'?#)])""")
 _COOKIE_PATH = re.compile(rb"(?i)(;\s*path=)/web\b")
-# relatívne /web… aj absolútne https://host/web… (redirect_slashes v Starlette vracia absolútnu URL)
+# relative /web… and absolute https://host/web… (redirect_slashes in Starlette returns an absolute URL)
 _LOCATION = re.compile(rb"^((?:https?://[^/?#]+)?)/web(?=[/?#]|$)")
 
 
 def clean_prefix(value):
-    """'/stowmesh/' → '/stowmesh'; prázdne alebo neplatné → ''."""
+    """'/stowmesh/' -> '/stowmesh'; empty or invalid -> ''."""
     value = (value or "").strip().rstrip("/")
     if not value or not re.fullmatch(r"(/[A-Za-z0-9._~-]+)+", value):
         return ""

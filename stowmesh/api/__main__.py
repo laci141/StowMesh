@@ -1,26 +1,26 @@
-"""Spustenie API a správa prístupov.
+"""Starting the API and managing access.
 
-Pripojenie k databáze z premenných prostredia:
+Connection to the database from environment variables:
     STOWMESH_DB_DIALECT (postgresql | mssql | mariadb), STOWMESH_DB_HOST, STOWMESH_DB_PORT, STOWMESH_DB_USER,
-    STOWMESH_DB_PASSWORD, STOWMESH_DB_NAME, voliteľne STOWMESH_POOL_SIZE (20), STOWMESH_SESSION_HOURS (24),
-    STOWMESH_TICK_SECONDS (60; plánovač v procese API, 0 = vypnutý),
-    STOWMESH_IDLE_MINUTES (30; relácia bez požiadavky dlhšie vyprší, 0 = iba STOWMESH_SESSION_HOURS),
-    STOWMESH_UI_EVENTS (0; 1 = zapisuje záznam ovládania aplikácie, ui_event — ľudia o tom musia vedieť),
-    STOWMESH_WEB_PREFIX (web za proxy pod podcestou, napr. /stowmesh; prázdne = web na /web/)
+    STOWMESH_DB_PASSWORD, STOWMESH_DB_NAME, optionally STOWMESH_POOL_SIZE (20), STOWMESH_SESSION_HOURS (24),
+    STOWMESH_TICK_SECONDS (60; the scheduler in the API process, 0 = off),
+    STOWMESH_IDLE_MINUTES (30; a session without a request expires after longer, 0 = only STOWMESH_SESSION_HOURS),
+    STOWMESH_UI_EVENTS (0; 1 = records the controls of the app, ui_event — people must know about it),
+    STOWMESH_WEB_PREFIX (the web behind a proxy under a sub-path, e.g. /stowmesh; empty = the web at /web/)
 
-    python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # za reverznou proxy s TLS
-    python -m stowmesh.api serve --docs                       # aj popis API (/docs, /openapi.json) — vývoj, skúšky
-    python -m stowmesh.api device RF-07 --kind scanner        # zariadenie + jeho token (zobrazí sa iba raz)
-    python -m stowmesh.api device RF-07 --server https://wms.example.com   # aj kód pripojenia pre QR (app/)
-    python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1   # token adaptéra ERP viazaný na svoj systém ERP
-    python -m stowmesh.api service PC-KANC ucto               # token služobného účtu bez systému ERP
-    python -m stowmesh.api user jana --name "Jana" --roles admin,supervisor --new-pin   # prvý správca
-    python -m stowmesh.api pin jano                           # nastaví PIN (pýta sa)
-    python -m stowmesh.api badge jano                         # nová osobná karta (vypíše kód na tlač čiarového kódu)
-    python -m stowmesh.api badge jano --code 004711           # karta s vlastným kódom (napr. dochádzková karta)
-    python -m stowmesh.api badge jano --clear                 # zruší kartu
-    python -m stowmesh.api revoke RF-07                       # stratené zariadenie: zneplatní tokeny
-    python -m stowmesh.api upgrade-roles                      # staršia databáza: nové roly (napr. locations)
+    python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # behind a reverse proxy with TLS
+    python -m stowmesh.api serve --docs                       # with the API description too (/docs, /openapi.json) — development, tests
+    python -m stowmesh.api device RF-07 --kind scanner        # a device + its token (shown only once)
+    python -m stowmesh.api device RF-07 --server https://wms.example.com   # with the connection code for a QR too (app/)
+    python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1   # an ERP adapter token bound to its ERP system
+    python -m stowmesh.api service PC-KANC ucto               # a service account token without an ERP system
+    python -m stowmesh.api user jana --name "Jana" --roles admin,supervisor --new-pin   # the first administrator
+    python -m stowmesh.api pin jano                           # sets the PIN (asks for it)
+    python -m stowmesh.api badge jano                         # a new personal card (prints the code for printing a barcode)
+    python -m stowmesh.api badge jano --code 004711           # a card with an own code (e.g. an attendance card)
+    python -m stowmesh.api badge jano --clear                 # cancels the card
+    python -m stowmesh.api revoke RF-07                       # a lost device: invalidates the tokens
+    python -m stowmesh.api upgrade-roles                      # an older database: new roles (e.g. locations)
 """
 import argparse
 import getpass
@@ -33,8 +33,8 @@ from . import auth
 
 
 def database(serve=True):
-    """serve=False: krátky podpríkaz (device, revoke …) — STOWMESH_POOL_SIZE sa nečíta, preklep v ňom tak
-    nezablokuje napr. zneplatnenie strateného zariadenia (H5)."""
+    """serve=False: a short subcommand (device, revoke …) — STOWMESH_POOL_SIZE is not read, so a typo in it
+    does not block e.g. invalidating a lost device (H5)."""
     from .app import _env_number
     e = os.environ
     pool = _env_number("STOWMESH_POOL_SIZE", None, 20, kind=int, upper=1000, least=1, zero=False) if serve else 2  # T5
@@ -50,47 +50,47 @@ def main():
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8080)
-    s.add_argument("--docs", action="store_true", help="zapne /docs, /redoc a /openapi.json (nie na internete)")
-    s.add_argument("--no-docs", action="store_true", help=argparse.SUPPRESS)   # predvolené; staré jednotky služby
-    # Q7: premennú prostredia číta až create_app (zlá hodnota nezhodí iné podpríkazy a hranice sú na jednom mieste)
-    # H4: text, nie float — overí ho create_app rovnako ako premennú (float by prijal 1e-400, -0, 1_0 aj medzery)
+    s.add_argument("--docs", action="store_true", help="enables /docs, /redoc and /openapi.json (not on the internet)")
+    s.add_argument("--no-docs", action="store_true", help=argparse.SUPPRESS)   # the default; old service units
+    # Q7: the environment variable is read only by create_app (a bad value does not break other subcommands and the bounds are in one place)
+    # H4: text, not float — create_app checks it the same as the variable (float would accept 1e-400, -0, 1_0 and spaces)
     s.add_argument("--tick-seconds", default=None,
-                   help="interval plánovača v procese API (wave_tick pre každý sklad); 0 = vypnutý "
-                        "(inak STOWMESH_TICK_SECONDS, inak 60)")
+                   help="interval of the scheduler in the API process (wave_tick for every warehouse); 0 = off "
+                        "(otherwise STOWMESH_TICK_SECONDS, otherwise 60)")
     d = sub.add_parser("device")
     d.add_argument("code")
     d.add_argument("--kind", default="scanner", choices=("scanner", "printer", "pc", "scale"))
-    d.add_argument("--server", help="adresa servera pre čítačky (napr. https://wms.example.com) — vypíše aj kód "
-                                    "pripojenia na QR")
+    d.add_argument("--server", help="server address for scanners (e.g. https://wms.example.com) — prints the connection code "
+                                    "for a QR too")
     sv = sub.add_parser("service")
     sv.add_argument("device_code")
     sv.add_argument("login")
-    sv.add_argument("--erp", help="kód systému ERP (erp_system.code) — povinné pre adaptér ERP")
-    u = sub.add_parser("user", help="založí alebo zmení používateľa (aj prvého správcu novej inštalácie)")
+    sv.add_argument("--erp", help="code of the ERP system (erp_system.code) — required for an ERP adapter")
+    u = sub.add_parser("user", help="creates or changes a user (the first administrator of a new installation too)")
     u.add_argument("login")
     u.add_argument("--name", required=True)
-    u.add_argument("--roles", required=True, help="zoznam rolí oddelený čiarkou, napr. admin,supervisor")
-    u.add_argument("--inactive", action="store_true", help="používateľ sa neprihlási")
-    u.add_argument("--new-pin", action="store_true", help="vygeneruje náhodný 6-miestny PIN a vypíše ho")
+    u.add_argument("--roles", required=True, help="a comma-separated list of roles, e.g. admin,supervisor")
+    u.add_argument("--inactive", action="store_true", help="the user does not log in")
+    u.add_argument("--new-pin", action="store_true", help="generates a random 6-digit PIN and prints it")
     p = sub.add_parser("pin")
     p.add_argument("login")
     b = sub.add_parser("badge")
     b.add_argument("login")
     bx = b.add_mutually_exclusive_group()
-    bx.add_argument("--code", help="kód existujúcej karty (inak sa vygeneruje náhodný)")
-    bx.add_argument("--clear", action="store_true", help="zruší kartu")
+    bx.add_argument("--code", help="code of an existing card (otherwise a random one is generated)")
+    bx.add_argument("--clear", action="store_true", help="cancels the card")
     r = sub.add_parser("revoke")
     r.add_argument("code")
-    sub.add_parser("upgrade-roles", help="existujúca databáza: doplní roly používateľov z dnešnej schémy")
-    sub.add_parser("upgrade-web", help="existujúca databáza: app_user.email a sso_pass pre web (docs/web-sso.md)")
-    sub.add_parser("upgrade-count", help="existujúca databáza: inventúra s kontrolou počtu (Z81)")
-    sub.add_parser("upgrade-tag-return", help="existujúca databáza: vrátenie vydanej nálepky (Z82)")
-    sub.add_parser("upgrade-prefs", help="existujúca databáza: vlastné nastavenia aplikácie človeka (zvuky)")
-    sub.add_parser("upgrade-pick17", help="existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (balíky, kritické položky…)")
-    sub.add_parser("upgrade-new-goods", help="existujúca databáza: front nového tovaru (Z86)")
-    e = sub.add_parser("email", help="e-mail používateľa pre jednotné prihlásenie do webu (docs/web-sso.md)")
+    sub.add_parser("upgrade-roles", help="an existing database: adds user roles from today's schema")
+    sub.add_parser("upgrade-web", help="an existing database: app_user.email and sso_pass for the web (docs/web-sso.md)")
+    sub.add_parser("upgrade-count", help="an existing database: count with a check of the count (Z81)")
+    sub.add_parser("upgrade-tag-return", help="an existing database: returning an issued tag (Z82)")
+    sub.add_parser("upgrade-prefs", help="an existing database: a person's own settings of the app (sounds)")
+    sub.add_parser("upgrade-pick17", help="an existing database: picking on the scanner (docs/decisions.md, ch. 6) (parcels, critical items…)")
+    sub.add_parser("upgrade-new-goods", help="an existing database: the queue of new goods (Z86)")
+    e = sub.add_parser("email", help="the user's e-mail for single sign-on to the web (docs/web-sso.md)")
     e.add_argument("login")
-    e.add_argument("address", nargs="?", help="bez adresy sa e-mail zruší")
+    e.add_argument("address", nargs="?", help="without an address the e-mail is cancelled")
     a = ap.parse_args()
 
     db = database(serve=a.cmd == "serve")
@@ -101,7 +101,7 @@ def main():
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
             tick = a.tick_seconds
             if tick is None and "STOWMESH_TICK_SECONDS" not in os.environ:
-                tick = 60                                  # serve: plánovač predvolene beží (create_app: vypnutý)
+                tick = 60                                  # serve: the scheduler runs by default (create_app: off)
             uvicorn.run(create_app(db, docs=a.docs, tick_seconds=tick), host=a.host, port=a.port)
         elif a.cmd == "device":
             auth.register_device(db, a.code, a.kind)
@@ -121,7 +121,7 @@ def main():
                     out = put_user(c, login=a.login, name=a.name, roles=roles, is_active=not a.inactive)
             except DomainError as e:
                 raise SystemExit(str(e)) from None
-            print(f"{'založený' if out['created'] else 'zmenený'}: {out['login']} ({', '.join(out['roles'])})")
+            print(f"{'created' if out['created'] else 'changed'}: {out['login']} ({', '.join(out['roles'])})")
             if a.new_pin:
                 pin = "".join(secrets.choice("0123456789") for _ in range(6))
                 auth.set_pin(db, a.login, pin)
@@ -129,46 +129,46 @@ def main():
         elif a.cmd == "pin":
             pin = getpass.getpass("PIN: ")
             if pin != getpass.getpass("PIN znova: "):
-                raise SystemExit("PIN sa nezhoduje")
+                raise SystemExit("The PIN does not match")
             auth.set_pin(db, a.login, pin)
         elif a.cmd == "badge":
             try:
-                print(auth.set_badge(db, a.login, "" if a.clear else a.code) or "karta zrušená")
+                print(auth.set_badge(db, a.login, "" if a.clear else a.code) or "card cancelled")
             except ValueError as e:
                 raise SystemExit(str(e)) from None
         elif a.cmd == "revoke":
-            print(f"zneplatnených tokenov: {auth.revoke_device(db, a.code)}")
+            print(f"invalidated tokens: {auth.revoke_device(db, a.code)}")
         elif a.cmd == "upgrade-roles":
             from ..ddl import upgrade_roles
             added = upgrade_roles(db)
-            print(f"pridané roly: {', '.join(added)}" if added else "roly sú aktuálne")
+            print(f"added roles: {', '.join(added)}" if added else "the roles are up to date")
         elif a.cmd == "upgrade-web":
             from ..ddl import upgrade_web
             done = upgrade_web(db)
-            print(f"doplnené: {', '.join(done)}" if done else "schéma webu je aktuálna")
+            print(f"added: {', '.join(done)}" if done else "the web schema is up to date")
         elif a.cmd == "upgrade-count":
             from ..ddl import upgrade_count
             done = upgrade_count(db)
-            print(f"doplnené: {', '.join(done)}" if done else "schéma inventúry je aktuálna")
+            print(f"added: {', '.join(done)}" if done else "the count schema is up to date")
         elif a.cmd == "upgrade-tag-return":
             from ..ddl import upgrade_tag_return
             done = upgrade_tag_return(db)
-            print(f"doplnené: {', '.join(done)}" if done else "schéma vrátenia nálepiek je aktuálna")
+            print(f"added: {', '.join(done)}" if done else "the schema of tag returns is up to date")
         elif a.cmd == "upgrade-prefs":
             from ..ddl import upgrade_prefs
             done = upgrade_prefs(db)
-            print(f"doplnené: {', '.join(done)}" if done else "nastavenia ľudí sú v schéme")
+            print(f"added: {', '.join(done)}" if done else "people's settings are in the schema")
         elif a.cmd == "upgrade-pick17":
             from ..ddl import upgrade_pick17
             done = upgrade_pick17(db)
-            print(f"doplnené: {', '.join(done)}" if done else "vychystávanie na čítačke (docs/decisions.md, kap. 6) je v schéme")
+            print(f"added: {', '.join(done)}" if done else "picking on the scanner (docs/decisions.md, ch. 6) is in the schema")
         elif a.cmd == "upgrade-new-goods":
             from ..ddl import upgrade_new_goods
             done = upgrade_new_goods(db)
-            print(f"doplnené: {', '.join(done)}" if done else "front nového tovaru je v schéme")
+            print(f"added: {', '.join(done)}" if done else "the queue of new goods is in the schema")
         elif a.cmd == "email":
             try:
-                print(auth.set_email(db, a.login, a.address) or "e-mail zrušený")
+                print(auth.set_email(db, a.login, a.address) or "e-mail cancelled")
             except ValueError as e:
                 raise SystemExit(str(e)) from None
     finally:

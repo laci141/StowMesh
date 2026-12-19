@@ -1,4 +1,4 @@
-"""Vlny a jazdy cez HTTP (docs/behaviour.md 3.5): pravidlá, náhľad, uvoľnenie vlny, „Ďalšia práca“ a moja jazda na čítačke."""
+"""Waves and runs via HTTP (docs/behaviour.md 3.5): rules, preview, wave release, „Next work“ and my run (scanner)."""
 import uuid
 
 import pytest
@@ -62,7 +62,7 @@ def test_run_flow_over_http(api):
     run = api.client.get("/v1/work/run", headers=_h(jano)).json()["run"]
     assert run["run_id"] == taken.json()["run_id"] and run["method"] == "cluster"
     assert [s["slot_no"] for s in run["slots"]] == list(range(1, len(run["slots"]) + 1))
-    assert run["stops"][0]["place_code"] == "A-01"                              # Y200 na A-01 skôr ako X100 na A-02
+    assert run["stops"][0]["place_code"] == "A-01"                              # Y200 on A-01 before X100 on A-02
 
     parcels = {}
     for s in run["slots"]:
@@ -83,8 +83,8 @@ def test_run_flow_over_http(api):
     rules = api.client.get(f"/v1/pick-rules?warehouse_id={w.wh}", headers=_h(office)).json()["rows"]
     assert rules[0]["params"] == {"slots": 2} and rules[0]["method"] == "cluster"
 
-    # upratanie: druhú jazdu vychystá druhý skladník cez príkazy
-    taken2 = api.cmd("take_next_run", jano)                                    # čítačka sklad neposiela
+    # cleanup: the second run is picked by the second worker via commands
+    taken2 = api.cmd("take_next_run", jano)                                    # the scanner does not send the warehouse
     assert taken2.status_code == 200, taken2.text
     rest = taken2.json()["run_id"]
     run2 = api.client.get(f"/v1/runs/{rest}", headers=_h(jano)).json()
@@ -102,7 +102,7 @@ def test_run_flow_over_http(api):
 
 
 def test_batch_collect_over_http(api):
-    """docs/behaviour.md 3.5: batch jazda ukáže zastávky miesto × artikel so súčtom; collect_stop ich zoberie na vozík."""
+    """docs/behaviour.md 3.5: a batch run shows place × item stops with a total; collect_stop puts them on the cart."""
     w = api.w
     office = api.login(api.rf2, "ucto", "567890")
     jano = api.login(api.rf1, "jano", "123456")
@@ -147,8 +147,8 @@ def test_batch_collect_over_http(api):
 
 
 def test_merge_into_shared_parcel_and_ship_over_http(api):
-    """docs/behaviour.md 3.5: časti po zónach súbežne na vozíky, odovzdanie na mieste spojenia, spojenie do
-    spoločného balíka zásielky (parcel), stav častí na výdajke, zásielka a jej odoslanie — všetko cez HTTP."""
+    """docs/behaviour.md 3.5: zone parts concurrently onto carts, handover at the merge point, merging into
+    a shared shipment parcel (parcel), part status on the order, the shipment and its dispatch — all via HTTP."""
     w = api.w
     jano = api.login(api.rf1, "jano", "123456")
     set_pin(w.db, "vedúci", "432100")
@@ -161,7 +161,7 @@ def test_merge_into_shared_parcel_and_ship_over_http(api):
         for code in ("VZ-H2", "VZ-H3"):
             _insert(c, "location", dict(warehouse_id=w.wh, zone_id=z, code=code, kind="cart"))
         owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
-        item = _insert(c, "item", dict(owner_id=owner, sku="HTTP-M2", name="HTTP-M2"))   # iba v zóne Z2
+        item = _insert(c, "item", dict(owner_id=owner, sku="HTTP-M2", name="HTTP-M2"))   # only in zone Z2
         _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code="HTTP-M2", item_id=item),
                 returning=False)
     w.received_stock("X100", 10, to=w.a1)
@@ -187,7 +187,7 @@ def test_merge_into_shared_parcel_and_ship_over_http(api):
         sid = doc["shipment_id"]
         assert sid is not None and len(doc["parts"]) == 2 and not any(p["ready"] for p in doc["parts"])
 
-        for k, cart in enumerate(("VZ-H2", "VZ-H3")):         # skladník zbiera obe časti po sebe
+        for k, cart in enumerate(("VZ-H2", "VZ-H3")):         # the worker picks both parts one after another
             run_id = api.cmd("take_next_run", jano, warehouse_id=w.wh).json()["run_id"]
             assert api.cmd("start_run", jano, run_id=run_id, cart_code=cart).status_code == 200
             run = api.client.get("/v1/work/run", headers=_h(jano)).json()["run"]
@@ -202,7 +202,7 @@ def test_merge_into_shared_parcel_and_ship_over_http(api):
             bad = api.cmd("drop_cart", jano, run_id=run_id, location_id=w.a1)
             assert bad.status_code == 409 and bad.json()["error"] == "wrong_location"
             dock = run["merge_location_id"]
-            if k == 0:                                         # čítačka miesta spojenia: časť ešte chýba
+            if k == 0:                                         # merge-point scanner: a part is still missing
                 wait = api.client.get(f"/v1/work/merge?location_id={dock}", headers=_h(jano)).json()["rows"]
                 assert {x["order_id"] for x in wait} == {a, b} and not any(x["ready"] for x in wait)
             assert api.cmd("drop_cart", jano, run_id=run_id, location_id=dock).status_code == 200
@@ -225,7 +225,7 @@ def test_merge_into_shared_parcel_and_ship_over_http(api):
         assert api.client.get(f"/v1/work/merge?location_id={dock}", headers=_h(jano)).json()["rows"] == []
         content = api.client.get(f"/v1/parcels/{pid}", headers=_h(jano)).json()["content"]
         per_order = {}
-        for x in content:                                      # každý kus v spoločnom balíku nesie svoju výdajku
+        for x in content:                                      # each piece in the shared parcel carries its order
             per_order[x["outbound_order_id"]] = per_order.get(x["outbound_order_id"], 0) + float(x["qty"])
         assert per_order == {a: 3, b: 3}
         assert api.cmd("close_parcel", jano, parcel_id=pid).status_code == 200
@@ -250,7 +250,7 @@ def test_merge_into_shared_parcel_and_ship_over_http(api):
 def test_space_model_over_http(api):
     w = api.w
     set_pin(w.db, "vedúci", "432100")
-    boss = api.login(api.rf1, "vedúci", "432100")                     # jedna relácia na zariadenie
+    boss = api.login(api.rf1, "vedúci", "432100")                     # one session per device
     office = api.login(api.rf2, "ucto", "567890")
     model = {"travel_modes": [{"code": "walk", "name": "pešo", "speed_mps": 1}],
              "spaces": [{"code": "HALA", "name": "Hala", "level": "hala", "inner_rule": "coords"}],

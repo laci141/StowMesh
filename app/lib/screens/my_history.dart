@@ -9,7 +9,7 @@ import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 import 'parcel_check.dart';
 
-/// My history today (Peter 18.12.): what the logged-in person did since midnight, the newest first — picked pieces,
+/// My history today (18.12.): what the logged-in person did since midnight, the newest first — picked pieces,
 /// closed parcels with their goods (a check of the parcel straight from here), "Not found" and less on the place,
 /// receiving, putaway, counts, issues and loans. Only his own work and only to look at: nothing changes here.
 class MyHistoryScreen extends StatefulWidget {

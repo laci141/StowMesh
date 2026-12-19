@@ -1,5 +1,5 @@
-"""Výdajky a vlny na webe (W5): ručná výdajka v sklade bez ERP, výdajka z ERP iba na čítanie, rezervovanie,
-vlna z vybraných výdajok, uvoľnenie, vrátenie a zrušenie, oprávnenia a opakované odoslanie formulára."""
+"""Orders and waves on the web (W5): a manual order in a warehouse without ERP, an ERP order read-only, allocation,
+a wave from selected orders, release, return and cancellation, permissions and repeated form submission."""
 import re
 from datetime import date
 from decimal import Decimal
@@ -82,11 +82,11 @@ def test_manual_order_created_once_and_allocated(wo):
     rows = orders_of(wo, wo.local)
     assert len(rows) == 1 and re.fullmatch(r"V\d{6}-001", rows[0].erp_doc_no)
     assert (rows[0].status, rows[0].customer_ref, rows[0].priority) == ("allocated", "Hala Senec", 80)
-    again = wo.c.post("/web/orders-new", data=form)                                  # to isté odoslanie znova
+    again = wo.c.post("/web/orders-new", data=form)                                  # the same submission again
     assert again.headers["location"] == r.headers["location"] and len(orders_of(wo, wo.local)) == 1
     page = wo.c.get(r.headers["location"])
     assert "Výdajka je založená" in page.text and "Ručná výdajka" in page.text and "Zrušiť výdajku" in page.text
-    assert page.text.count("/web/item/%d" % wo.lano) == 2 and "2,5" in page.text      # druhý riadok cez čiarový kód
+    assert page.text.count("/web/item/%d" % wo.lano) == 2 and "2,5" in page.text      # second line via barcode
     wo.order = rows[0].id
 
 
@@ -109,7 +109,7 @@ def test_wave_from_selected_orders(wo):
                                              "reason": "skúška"})
     assert r.headers["location"].endswith("?done=wave_cancelled")
     o = orders_of(wo, wo.local)[0]
-    assert (o.status, o.wave_id) == ("allocated", None)                               # späť v zásobníku
+    assert (o.status, o.wave_id) == ("allocated", None)                               # back in the pool
     assert "Zrušená" in wo.c.get("/web/waves").text
 
 
@@ -123,7 +123,7 @@ def test_wave_refuses_unallocated(wo):
     assert r.headers["location"] == "/web/orders?done=allocated"
     assert orders_of(wo, wo.erp)[-1].status == "allocated"
     wo.erp_order = oid
-    for path in ("/web/orders/allocate", "/web/waves"):                     # bez CSRF nič, späť iba na /web/orders
+    for path in ("/web/orders/allocate", "/web/waves"):                     # nothing w/o CSRF, back only to /web/orders
         r = wo.c.post(path, data={"csrf": "zle", "order_id": [str(oid)], "back": "https://evil.example/web/orders"})
         assert r.status_code == 400 and "Formulár vypršal" in r.text and 'href="/web/orders"' in r.text
         assert "evil.example" not in r.text
@@ -131,7 +131,7 @@ def test_wave_refuses_unallocated(wo):
 
 
 def test_p9_1_priority_on_web(wo):
-    """P9.1: kancelária zmení prioritu aj výdajky z ERP; detail ukáže kto a kedy, bez CSRF nič, mimo zoznamu nie."""
+    """P9.1: the office changes priority of ERP orders too; detail shows who/when, nothing w/o CSRF, not off-list."""
     page = wo.c.get(f"/web/orders/{wo.erp_order}")
     assert "Zmeniť prioritu" in page.text and "z dokladu" in page.text
     r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": csrf(wo), "step": step_of(page.text),
@@ -146,7 +146,7 @@ def test_p9_1_priority_on_web(wo):
     assert orders_of(wo, wo.erp)[-1].priority == 80
     page = wo.c.get(r.headers["location"])
     assert "Priorita je zmenená" in page.text and "Vysoká" in page.text and "ručná — zmenil " in page.text
-    # P9.6: zrušenie ručnej priority vráti prioritu z dokladu; tlačidlo je iba pri ručnej
+    # P9.6: cancelling a manual priority restores the document priority; the button is only on a manual one
     r = wo.c.post(f"/web/orders/{wo.erp_order}", data={"csrf": csrf(wo), "step": step_of(page.text),
                                                        "action": "priority_clear"})
     assert r.headers["location"].endswith("?done=priority_clear")
@@ -157,7 +157,7 @@ def test_p9_1_priority_on_web(wo):
 
 
 def _sheet(body):
-    """Bunky prvého hárka .xlsx: [[hodnota…]…] — text ako str, číslo ako float."""
+    """Cells of the first .xlsx sheet: [[value…]…] — text as str, number as float."""
     import io
     import zipfile
     from xml.etree import ElementTree as ET
@@ -176,8 +176,8 @@ def _sheet(body):
 
 
 def test_p6_p7_orders_filters_and_export(wo):
-    """P6.1 filtre obdobie a skladník, P6.2 (časť WMS) kedy prišla, skladník a stav, P6.4 veľký zoznam, P7 export
-    všetkých riadkov podľa filtra do Excelu aj CSV."""
+    """P6.1 filters period and worker, P6.2 (WMS part) when it arrived, worker and status, P6.4 large list, P7 export
+    of all rows by filter to Excel and CSV."""
     from stowmesh.web.orders import LIST_MAX
     assert LIST_MAX >= 1200
     page = wo.c.get("/web/orders", params={"view": "all"})
@@ -188,11 +188,11 @@ def test_p6_p7_orders_filters_and_export(wo):
     rows = _sheet(r.content)
     assert rows[0][:4] == ["Číslo", "Zdroj", "Odberateľ", "Prišlo"]
     mine = [x for x in rows[1:] if x[0] == "ERP-W5-1"]
-    assert len(mine) == 1 and 2.0 in mine[0]                                         # objednané ako číslo
+    assert len(mine) == 1 and 2.0 in mine[0]                                         # ordered as a number
     csv = wo.c.get("/web/orders", params={"view": "all", "erp": wo.erp, "format": "csv"}).content.decode("utf-8-sig")
     assert csv.splitlines()[0].startswith("Číslo;Zdroj;Odberateľ;Prišlo") and "ERP-W5-1" in csv
     future = wo.c.get("/web/orders", params={"view": "all", "since": "2099-01-01", "format": "xlsx"})
-    assert len(_sheet(future.content)) == 1                                         # iba hlavička
+    assert len(_sheet(future.content)) == 1                                         # header only
     today = date.today().isoformat()
     assert "ERP-W5-1" in wo.c.get("/web/orders", params={"view": "all", "since": today, "until": today}).text
     with wo.db.connect() as c:
@@ -209,7 +209,7 @@ def test_p7_stock_and_movements_xlsx(wo):
         assert _sheet(r.content)[0], path
     rows = _sheet(wo.c.get("/web/stock", params={"format": "xlsx"}).content)
     lano = next(x for x in rows if x[0] == "LANO-12")
-    assert isinstance(lano[4], float)                                               # na sklade = číslo
+    assert isinstance(lano[4], float)                                               # in stock = number
 
 
 def test_erp_order_read_only(wo):
@@ -231,7 +231,7 @@ def test_cancel_manual_order(wo):
                                                    "reason": "zákazník nechce"})
     assert r.headers["location"].endswith("?done=cancelled")
     assert orders_of(wo, wo.local)[0].status == "cancelled"
-    assert wo.stock(wo.a1, wo.lano)[1] == 0                                            # rezervácia uvoľnená
+    assert wo.stock(wo.a1, wo.lano)[1] == 0                                            # allocation released
 
 
 def test_supervisor_no_manual_order(wo):
@@ -241,7 +241,7 @@ def test_supervisor_no_manual_order(wo):
     assert "Ručnú výdajku zakladá kancelária" in r.text
     r = c.post("/web/orders-new", data={"csrf": csrf(wo, c), "step": step_of(wo.c.get("/web/orders-new").text),
                                         "lines": "SENZ 1"})
-    assert r.status_code == 400 and "zakladá kancelária" in r.text                    # príkaz create_outbound_order
+    assert r.status_code == 400 and "zakladá kancelária" in r.text                    # create_outbound_order command
     assert "Nová výdajka" not in c.get("/web/orders").text
     assert len(orders_of(wo, wo.local)) == 1
 

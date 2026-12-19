@@ -63,7 +63,7 @@ void main() {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await scan(tester, hub, label);
     await scan(tester, hub, 'A-01-02');
-    await scan(tester, hub, '8580000000001'); // the count waits for Potvrdiť (pilot 18.12., Q1)
+    await scan(tester, hub, '8580000000001'); // the count waits for Confirm (pilot 18.12., Q1)
     await tester.tap(find.byKey(const Key('pick.finish_later')));
     await tester.pumpAndSettle();
     expect(find.text('Potvrdiť 2 ks pred prerušením?'), findsOneWidget);
@@ -102,8 +102,8 @@ void main() {
     final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
     await firstRowPicked(tester, hub);
     await scan(tester, hub, 'B-05-01');
-    await scan(tester, hub, '8580000000099'); // the last item, the count waits for Potvrdiť
-    await tester.binding.handlePopRoute(); // the picker: Back, "Neukladať" slipped, the next tap hit Potvrdiť
+    await scan(tester, hub, '8580000000099'); // the last item, the count waits for Confirm
+    await tester.binding.handlePopRoute(); // the picker: Back, "Don't save" slipped, the next tap hit Confirm
     await tester.pumpAndSettle();
     await answer(tester, 'yes');
     expect(server.sent('pick'), hasLength(2));

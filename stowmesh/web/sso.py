@@ -1,6 +1,6 @@
-"""Jednotné prihlásenie do webu z iného systému (docs/web-sso.md): jednorazový priepustok JWT HS256.
+"""Single sign-on to the web from another system (docs/web-sso.md): a one-time JWT HS256 pass.
 
-Bez STOWMESH_SSO_SECRET a STOWMESH_SSO_ISSUER je vypnuté (/web/sso vráti prihlasovací formulár s vysvetlením).
+Without STOWMESH_SSO_SECRET and STOWMESH_SSO_ISSUER it is off (/web/sso returns the sign-in form with an explanation).
 """
 import base64
 import binascii
@@ -18,15 +18,15 @@ from ..db import MS, MY, PG, DatabaseError, is_unique_violation
 from . import WEB_ROLES, logged_in, open_web_session, refuse, render, router, safe_next
 
 AUDIENCE = "stowmesh"
-SKEW = 30           # s — rozdiel hodín medzi servermi
+SKEW = 30           # s — clock difference between the servers
 MAX_LIFE = 120      # s — exp − iat
-KEEP_HOURS = 24     # použité jti sa po dni mažú (priepustok dovtedy dávno vypršal)
+KEEP_HOURS = 24     # used jti are deleted after a day (the pass expired long before)
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,189}")
 _JTI = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 
 class PassError(Exception):
-    """Priepustok neplatí; args[0] = dôvod do event_log (bad_format, bad_signature, expired …)."""
+    """The pass is not valid; args[0] = the reason for event_log (bad_format, bad_signature, expired …)."""
 
 
 def _b64(part):
@@ -54,7 +54,7 @@ def _int(claims, name):
 
 
 def verify_pass(token, secret, issuer, now=None):
-    """Nároky priepustku po kontrole podpisu, iss, aud, iat/exp, sub a tvaru jti; inak PassError."""
+    """Claims of the pass after checking the signature, iss, aud, iat/exp, sub and the form of jti; else PassError."""
     parts = token.split(".") if isinstance(token, str) and len(token) <= 4096 else []
     if len(parts) != 3 or not all(parts):
         raise PassError("bad_format")
@@ -90,7 +90,7 @@ KEEP = {PG: "now() - make_interval(hours => %(h)s)", MS: "DATEADD(hour, -%(h)s, 
 
 
 def _use_jti(db, jti, issuer):
-    """Zapíše jti; False = priepustok už bol raz použitý."""
+    """Writes the jti; False = the pass was already used once."""
     try:
         with db.begin() as c:
             c.execute(f"DELETE FROM {S}.sso_pass WHERE used_at < {KEEP[c.dialect]}",
@@ -104,7 +104,7 @@ def _use_jti(db, jti, issuer):
 
 
 def _sso_login(request, token):
-    """(token relácie, None) alebo (None, text chyby)."""
+    """(session token, None) or (None, error text)."""
     cfg, db = request.app.state.web, request.app.state.db
     if not (cfg.sso_secret and cfg.sso_issuer):
         return None, "Jednotné prihlásenie nie je na tomto serveri zapnuté. Prihláste sa menom a PIN."

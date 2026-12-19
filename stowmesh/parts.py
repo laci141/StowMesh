@@ -1,15 +1,15 @@
-"""Časti výdajky pri vychystávaní po výdajkách (docs/decisions.md, V-D1–V-D4).
+"""Order parts in picking by order (docs/decisions.md, V-D1–V-D4).
 
-Sklad si určí celky vychystávania: zóna patrí do celku (zone.pick_area, napr. „B" = budova B), zóny bez celku
-tvoria hlavný celok (None). Výdajka s miestami vo viacerých celkoch sa vychystáva po častiach súbežne: časť =
-výdajka × celok × skladník (order_part). Výdajka nedostane jedného skladníka (picker_id ostane prázdny), každý
-zamkne iba svoju časť; balíky patria časti (parcel.order_part_id) a pravidlo jedného otvoreného balíka platí
-v rámci časti. Sklad bez celkov sa správa ako doteraz.
+A warehouse decides its picking areas: a zone belongs to an area (zone.pick_area, e.g. "B" = building B), zones without an area
+form the main area (None). An order with places in more areas is picked in parts in parallel: part =
+order × area × picker (order_part). The order does not get one picker (picker_id stays empty), each
+locks only their part; parcels belong to the part (parcel.order_part_id) and the rule of one open parcel applies
+within a part. A warehouse without areas behaves as before.
 """
-from .core import S, DomainError, in_list, insert, setting
+from .core import S, DomainError, Msg, in_list, insert, setting
 from .db import Row
 
-ZONE_OF = "COALESCE(l.zone_id, pl.zone_id)"         # nálepka berie zónu od rodiča
+ZONE_OF = "COALESCE(l.zone_id, pl.zone_id)"         # a tag takes the zone from its parent
 
 
 def has_areas(c, wh):
@@ -26,7 +26,7 @@ SELECT z.pick_area FROM {S}.location l
 
 
 def order_areas(c, order_id):
-    """Celky, v ktorých výdajka má (alebo mala) miesta — zrušené rezervácie sa nerátajú."""
+    """Areas in which the order has (or had) places — cancelled allocations do not count."""
     return {r.pick_area for r in c.all(f"""
 SELECT DISTINCT z.pick_area FROM {S}.allocation a
   JOIN {S}.stock s ON s.id = a.stock_id
@@ -37,7 +37,7 @@ SELECT DISTINCT z.pick_area FROM {S}.allocation a
 
 
 def is_split(c, order):
-    """Výdajka sa robí po častiach: má miesta vo viacerých celkoch, alebo jej už pomáha iný skladník (V-D5)."""
+    """The order is done in parts: it has places in more areas, or another picker already helps with it (V-D5)."""
     if c.scalar(f"SELECT COUNT(*) FROM {S}.order_part WHERE outbound_order_id = %(o)s", {"o": order.id}):
         return True
     return has_areas(c, order.warehouse_id) and len(order_areas(c, order.id)) > 1
@@ -60,7 +60,7 @@ def _part(c, order, area, user_id):
 
 
 def claim(c, ctx, order, area):
-    """Časť skladníka v celku (výdajka je zamknutá volajúcim) — založí ju pri prvom kroku."""
+    """The picker's part in an area (the order is locked by the caller) — created at the first step."""
     return _part(c, order, area, ctx.user_id)
 
 
@@ -74,12 +74,12 @@ def open_places(c, order_id):
 
 
 def join_help(c, ctx, order):
-    """V-D5: iný skladník pomôže s rozrobenou výdajkou, ktorá má aspoň pick_help_places otvorených miest.
-    Pôvodný skladník aj pomocník dostanú časť v hlavnom celku; otvorené balíky pôvodného patria jeho časti.
-    Miesta sa nedelia — pomocník ide od konca trasy, pôvodný od začiatku."""
+    """V-D5: another picker helps with an order in progress that has at least pick_help_places open places.
+    The original picker and the helper both get a part in the main area; open parcels of the original belong to their part.
+    The places are not split — the helper goes from the end of the route, the original from the start."""
     n = help_places(c, order.warehouse_id)
     if not n or open_places(c, order.id) < n:
-        raise DomainError("no_help", f"Výdajku {order.erp_doc_no} robí iný skladník")
+        raise DomainError("no_help", "Another picker works on order {doc}", doc=order.erp_doc_no)
     own = _part(c, order, None, order.picker_id)
     c.execute(f"UPDATE {S}.parcel SET order_part_id = %(p)s WHERE outbound_order_id = %(o)s "
               "AND order_part_id IS NULL AND status = 'open'", {"p": own, "o": order.id})
@@ -87,8 +87,8 @@ def join_help(c, ctx, order):
 
 
 def touch(c, ctx, order, location_id):
-    """Krok skladníka na mieste výdajky: pri delenej výdajke si vezme časť celku toho miesta. Vráti skladníka
-    pre hlavičku výdajky — pri delenej None (výdajka nepatrí jednému)."""
+    """A step of a picker at a place of an order: for a split order they take the part of the area of that place. Returns the picker
+    for the order header — for a split one None (the order does not belong to one)."""
     if not is_split(c, order):
         return ctx.user_id
     claim(c, ctx, order, area_of(c, location_id))
@@ -96,8 +96,8 @@ def touch(c, ctx, order, location_id):
 
 
 def parcel_part(c, ctx, order, pick_area):
-    """Časť, ku ktorej sa zakladá balík (V-D3). pick_area zo zoznamu na čítačke ('' = hlavný celok);
-    bez neho alebo pri nedelenej výdajke žiadna — balík patrí celej výdajke ako doteraz."""
+    """The part a parcel is created for (V-D3). pick_area from the list on the scanner ('' = the main area);
+    without it or for an unsplit order none — the parcel belongs to the whole order as before."""
     if pick_area is None:
         return None
     if is_split(c, order):
@@ -108,8 +108,8 @@ def parcel_part(c, ctx, order, pick_area):
 
 
 def summary(c, order_ids):
-    """V-D6: časti výdajok pre kanceláriu — {výdajka: [Row(area, pickers, done, total)]} iba pre výdajky s časťami;
-    miesta (rezervácie bez zrušených) po celkoch, hotové = vychystané alebo skrátené."""
+    """V-D6: order parts for the office — {order: [Row(area, pickers, done, total)]} only for orders with parts;
+    places (allocations without cancelled ones) per area, done = picked or shortened."""
     ids = sorted(set(order_ids))
     out, names = {}, {}
     for k in range(0, len(ids), 500):
@@ -141,11 +141,12 @@ SELECT a.order_id, z.pick_area, SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 EN
 
 
 def check_parcel(c, parcel, location_id):
-    """Tovar z miesta smie do balíka časti iba z jej celku (V-D3)."""
+    """Goods from a place may go into a parcel of a part only from its area (V-D3)."""
     if getattr(parcel, "order_part_id", None) is None:
         return
     want = c.scalar(f"SELECT pick_area FROM {S}.order_part WHERE id = %(p)s", {"p": parcel.order_part_id})
     have = area_of(c, location_id)
     if want != have:
-        raise DomainError("parcel_other_part", f"Tento balík patrí inej časti výdajky (celok {want or 'hlavný'})",
+        raise DomainError("parcel_other_part", "This parcel belongs to another part of the order (area {area})",
+                          area=want or Msg("main"),
                           data={"pick_area": want})

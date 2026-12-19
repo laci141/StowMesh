@@ -7,7 +7,7 @@ import 'zebra_screen.dart';
 
 const _sscc = '358000000000000100';
 
-/// My history today (Peter 18.12.): what I did since midnight, the newest first, only to look at; from a closed
+/// My history today (18.12.): what I did since midnight, the newest first, only to look at; from a closed
 /// parcel straight into its check.
 void main() {
   setUpAll(loadRealFonts);

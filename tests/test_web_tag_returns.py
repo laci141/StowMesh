@@ -1,4 +1,4 @@
-"""Vrátené nálepky na webe (Z82): zoznam s pôvodným výdajom a zrušenie vrátenia."""
+"""Returned tags on the web (Z82): list with the original issue and cancelling the return."""
 import re
 
 import pytest

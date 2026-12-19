@@ -154,6 +154,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
     final ids = await _itemIds(code);
     if (ids.isNotEmpty) {
+      // the ramp did not load (lost answer): load it now, or every ramp item reads as "not on the ramp"
+      if (_ramp == null) {
+        final r = await _get('/v1/work/putaway', {});
+        _ramp = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+      }
       final row = _ramp?.where((r) => ids.contains(r.itemId)).firstOrNull;
       if (row == null) return fail(t('put.not_on_ramp', {'code': code}));
       _select(row, manual: manual);
@@ -258,7 +263,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) {
+      await _send(step);
+    } else if (_ramp == null) {
+      await guard(_loadRamp);
+    }
   }
 
   Future<void> _after(WorkStep step) async {

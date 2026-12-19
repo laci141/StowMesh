@@ -1,4 +1,4 @@
-"""Inštalácia: SQL Server bez READ_COMMITTED_SNAPSHOT sa odmietne (bez neho čítanie blokuje zápis)."""
+"""Installation: SQL Server without READ_COMMITTED_SNAPSHOT is rejected (without it reads block writes)."""
 import pytest
 
 from stowmesh.db import MS, MY, PG, Database, DatabaseError
@@ -16,7 +16,7 @@ def test_mssql_requires_rcsi():
 
 
 def test_pg_owner_without_createrole_installs_without_roles():
-    """Hosting: vlastník databázy bez CREATEROLE — s rolami inštalácia padne, roles=False prejde a triggery ostanú."""
+    """Hosting: DB owner without CREATEROLE — installation with roles fails, roles=False passes and triggers remain."""
     with SERVERS[PG].connect(autocommit=True) as c:
         c.execute("DROP DATABASE IF EXISTS sm_hosted WITH (FORCE)")
         c.execute("DROP ROLE IF EXISTS sm_hosted_owner")
@@ -56,7 +56,7 @@ def test_mssql_requires_snapshot_isolation():
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_roles_adds_missing_role_once(dialect):
-    """Staršia databáza bez roly locations (pred Z80): upgrade_roles ju doplní, druhé spustenie nič nemení."""
+    """Older database without the locations role (before Z80): upgrade_roles adds it, a second run changes nothing."""
     db = fresh_db(dialect, db="sm_roles_up")
     try:
         install(db)
@@ -82,7 +82,7 @@ def test_upgrade_roles_adds_missing_role_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
-    """Databáza spred webu (bez app_user.email a sso_pass): upgrade_web ich doplní, druhé spustenie nič nemení."""
+    """DB from before the web (no app_user.email, sso_pass): upgrade_web adds them, a second run changes nothing."""
     from stowmesh.ddl import upgrade_web
     db = fresh_db(dialect, db="sm_web_up")
     try:
@@ -105,8 +105,8 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_count_adds_check_columns_once(dialect):
-    """Databáza spred Z81 (bez kontroly počtu): upgrade_count doplní stĺpce, režimy a nastavenie, druhé spustenie
-    nič nemení; obmedzenia platia ako po čistej inštalácii."""
+    """Database from before Z81 (no count check): upgrade_count adds the columns, modes and setting, a second run
+    changes nothing; the constraints hold as after a clean installation."""
     from stowmesh.ddl import upgrade_count
     db = fresh_db(dialect, db="sm_count_up")
     try:
@@ -116,7 +116,7 @@ def test_upgrade_count_adds_check_columns_once(dialect):
                       "count_entry_check_by_fkey", "count_entry_recount_location_id_fkey"):
                 kind = "FOREIGN KEY" if k.endswith("fkey") and dialect == MY else "CONSTRAINT"
                 c.execute(f"ALTER TABLE stowmesh.count_entry DROP {kind} {k}")
-            if dialect == MY:                        # MariaDB nechá po cudzom kľúči index
+            if dialect == MY:                        # MariaDB leaves an index behind after a foreign key
                 c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_check_by_fkey")
                 c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_recount_location_id_fkey")
             for col in ("check_qty", "check_by", "outcome", "recount_location_id"):
@@ -142,7 +142,7 @@ def test_upgrade_count_adds_check_columns_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_prefs_adds_column_once(dialect):
-    """Databáza spred nastavení zvukov: upgrade_prefs doplní app_user.prefs; druhé spustenie nič nemení."""
+    """Database from before sound settings: upgrade_prefs adds app_user.prefs; a second run changes nothing."""
     from stowmesh.ddl import upgrade_prefs
     db = fresh_db(dialect, db="sm_prefs_up")
     try:
@@ -159,8 +159,8 @@ def test_upgrade_prefs_adds_column_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_tag_return_adds_tables_once(dialect):
-    """Databáza spred Z82: upgrade_tag_return doplní tabuľky tag_issued a tag_return, druh pohybu tag_return a jeho
-    obmedzenie; druhé spustenie nič nemení."""
+    """Database from before Z82: upgrade_tag_return adds tables tag_issued, tag_return, movement type tag_return and its
+    constraint; a second run changes nothing."""
     from stowmesh.ddl import upgrade_tag_return
     db = fresh_db(dialect, db="sm_tagret_up")
     try:

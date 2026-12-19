@@ -1,13 +1,13 @@
-"""Nálezy S1–S6 (docs/decisions.md; piata code review publikovaného kódu) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings S1–S6 (docs/decisions.md; fifth code review of the published code) — regression tests. Both dialects,
+checker after the module.
 
-S1: mladá požiadavka na preplánovanie zastavila dorezervovanie artikla, aj keď o tovar nesúperila; kontrolór mlčal.
-S2: limiter vlákien kontroly tela sa zasekol pri viacerých slučkách udalostí.
-S3: požiadavka na preplánovanie zrušenej výdajky ostala otvorená a blokovala dorezervovanie.
-S4: ten istý hlboký alebo nečitateľný vstup dostal rôzne odpovede podľa escape a tokenu; drobnosti (tracking,
-    premenné prostredia, kód None).
-S5: nová verzia výdajky uvoľnila tovar bez dorezervovania podľa priority.
-S6: predkontrola tela s escape prechádzala celé telo v slučke udalostí.
+S1: a young replanning request stopped re-allocation of an item even when not competing for goods; checker silent.
+S2: the body check thread limiter got stuck with multiple event loops.
+S3: a replanning request of a cancelled order stayed open and blocked re-allocation.
+S4: the same deep or unreadable input got different responses depending on escapes and token; details (tracking,
+    environment variables, code None).
+S5: a new order version freed goods without re-allocation by priority.
+S6: the escape pre-check of the body scanned the whole body in the event loop.
 """
 import threading
 import time
@@ -34,7 +34,7 @@ def _replan(w, location_id, item_id, alloc_id, reason, **kw):
 
 
 def _short_since(w, order_id, minutes):
-    """História stavov výdajky staršia o minutes (história je nemenná — trigger sa na chvíľu vypne)."""
+    """Order state history older by minutes (history is immutable — the trigger is disabled briefly)."""
     shift = {"postgresql": "changed_at - make_interval(mins => %(m)s)",
              "mariadb": "changed_at - INTERVAL %(m)s MINUTE"}.get(w.dialect, "DATEADD(minute, -%(m)s, changed_at)")
     with w.db.begin() as c:
@@ -44,11 +44,11 @@ def _short_since(w, order_id, minutes):
         immutable(c, "status_history", True)
 
 
-# ------------------------------------------------------------------ S1: iba súperiace požiadavky, bez ohľadu na vek
+# ------------------------------------------------------------------ S1: only competing requests, regardless of age
 
 def test_S1_young_replan_is_processed_before_refill(world):
-    """Mladá požiadavka uvoľnenej výdajky A sa po príjme spracuje hneď a zvyšok tovaru dostane neuvoľnená S
-    (predtým dorezervovanie čakalo, kým požiadavka nebola staršia ako 2 min — pri stálom prúde nikdy)."""
+    """A young request of released order A is processed right after receipt and unreleased S gets the rest of the goods
+    (previously re-allocation waited until the request was older than 2 min — never under a steady stream)."""
     w = world
     _item(w, "V10S1")
     L, M = _loc(w, "V10S1-01", 10), _loc(w, "V10S1-02", 20)
@@ -69,7 +69,7 @@ def test_S1_young_replan_is_processed_before_refill(world):
 
 
 def test_S1_swap_request_does_not_block_refill(world):
-    """Výmena so žiadateľom (reserved_by_other) voľný tovar nepotrebuje — dorezervovanie artikla nezastaví."""
+    """A swap with the requester (reserved_by_other) needs no free goods — it does not stop the item re-allocation."""
     w = world
     iid = _item(w, "V10S1R")
     L, M = _loc(w, "V10S1R-01", 10), _loc(w, "V10S1R-02", 20)
@@ -88,8 +88,8 @@ def test_S1_swap_request_does_not_block_refill(world):
 
 
 def test_S1_checker_waits_only_first_30_min_of_short(world):
-    """Súperiaca požiadavka ospravedlní výdajku short s voľným tovarom iba prvých 30 min jej stavu short
-    (predtým bez ohraničenia — stály prúd mladých požiadaviek kontrolór neodhalil)."""
+    """A competing request excuses a short order with free goods only for the first 30 min of its short state
+    (previously unbounded — the checker did not detect a steady stream of young requests)."""
     w = world
     iid = _item(w, "V10S1I")
     L, M = _loc(w, "V10S1I-01", 10), _loc(w, "V10S1I-02", 20)
@@ -113,11 +113,11 @@ def test_S1_checker_waits_only_first_30_min_of_short(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ S3: storno zruší požiadavky svojich rezervácií
+# ------------------------------------------------------------------ S3: a cancel cancels requests of its allocations
 
 def test_S3_cancel_closes_replan_and_refills(world):
-    """Storno výdajky A s otvorenou požiadavkou na preplánovanie: požiadavka sa zruší a uvoľnený tovar hneď dostane
-    výdajka short (predtým požiadavka visela, dorezervovanie čakalo a kontrolór hlásil 12_replan_closed_allocation)."""
+    """Cancel of order A with an open replanning request: the request is cancelled and the freed goods go at once to
+    a short order (previously the request hung, re-allocation waited, checker reported 12_replan_closed_allocation)."""
     w = world
     iid = _item(w, "V10S3")
     L = _loc(w, "V10S3-01", 10)
@@ -133,11 +133,11 @@ def test_S3_cancel_closes_replan_and_refills(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ S5: nová verzia výdajky dorezervuje
+# ------------------------------------------------------------------ S5: a new order version re-allocates
 
 def test_S5_new_version_refills_by_priority(world):
-    """Verzia 2 výdajky C odoberie riadok: uvoľnený tovar hneď dostane výdajka short s vyššou prioritou (predtým
-    ho mohlo vziať ručné allocate výdajky s nižšou)."""
+    """Version 2 of order C removes a line: the freed goods go right away to a short order with higher priority
+    (previously a manual allocate of a lower-priority order could take them)."""
     w = world
     iid = _item(w, "V10S5")
     _item(w, "V10S5B")
@@ -156,11 +156,11 @@ def test_S5_new_version_refills_by_priority(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ S2: limiter kontroly tela pre každú slučku
+# ------------------------------------------------------------------ S2: body check limiter per loop
 
 def test_S2_body_check_limiter_per_event_loop(world):
-    """12 súbežných požiadaviek s escapovaným emoji, každá vo vlastnej slučke udalostí (TestClient bez with):
-    všetky dostanú odpoveď (predtým spoločný limiter 2 vlákien ostal obsadený a ďalšie požiadavky viseli navždy)."""
+    """12 concurrent requests with an escaped emoji, each in its own event loop (TestClient without with):
+    all get a response (previously a shared limiter of 2 threads stayed occupied and further requests hung forever)."""
     from fastapi.testclient import TestClient
     from stowmesh.api import create_app
     client = TestClient(create_app(world.db))
@@ -177,41 +177,41 @@ def test_S2_body_check_limiter_per_event_loop(world):
             t.start()
         for t in threads:
             t.join(max(0.0, deadline - time.monotonic()))
-    assert len(codes) == 36 and set(codes) == {401}, codes        # platný pár prejde kontrolou, chýba token
+    assert len(codes) == 36 and set(codes) == {401}, codes        # a valid pair passes the check, the token is missing
 
 
-# ------------------------------------------------------------------ S4, S6: ten istý zlý vstup = tá istá odpoveď
+# ------------------------------------------------------------------ S4, S6: same bad input = same response
 
 def _deep(n):
     return '{"a":' * n + "1" + "}" * n
 
 
 def test_S4_deep_body_same_code_with_and_without_escape(world, api):
-    """Príliš hlboké telo = 422 invalid_value bez escape, s escapovanou diakritikou aj s escapovaným párom, s tokenom
-    aj bez neho (predtým podľa escape invalid_request alebo invalid_value, bez tokenu 401 alebo 422)."""
+    """A too-deep body = 422 invalid_value without escapes, with escaped diacritics and with an escaped pair, with a
+    token and without (previously invalid_request or invalid_value by escapes, without a token 401 or 422)."""
     erp = {"Authorization": f"Bearer {api.erp}", "Content-Type": "application/json"}
     anon = {"Content-Type": "application/json"}
     for n in (70, 20000):
         for k, name in enumerate(("Kod", "K\\u00e9d", "K\\ud83d\\ude00d")):
             body = ('{"doc_kind":"item","action":"upsert","erp_doc_id":"V10S4-%d-%d","erp_version":1,'
                     '"payload":{"sku":"V10S4","name":"%s","x":%s}}') % (n, k, name, _deep(n))
-            for head in (erp, anon) if n < 1000 else (erp,):     # telo nad 64 KB chce najprv token (Q8)
+            for head in (erp, anon) if n < 1000 else (erp,):     # a body over 64 KB requires a token first (Q8)
                 r = api.client.post("/v1/inbox", content=body, headers=head)
                 assert (r.status_code, r.json()["error"]) == (422, "invalid_value"), (n, name, r.text[:200])
     _clean(world)
 
 
 def test_S4_raw_nul_body_is_unreadable(api):
-    """Telo v UTF-16 (surové bajty NUL) je nečitateľné telo — invalid_request ako iné telo mimo UTF-8."""
+    """A body in UTF-16 (raw NUL bytes) is an unreadable body — invalid_request like any other non-UTF-8 body."""
     body = '{"doc_kind":"item","action":"upsert","erp_doc_id":"V10S4N","erp_version":1,"payload":{}}'
     r = api.client.post("/v1/inbox", content=body.encode("utf-16-le"),
                         headers={"Authorization": f"Bearer {api.erp}", "Content-Type": "application/json"})
     assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), r.text
-    assert "Telo požiadavky" in r.json()["message"]
+    assert "The request body" in r.json()["message"]
 
 
 def test_S4_long_tracking_number_one_code(world, api):
-    """Číslo zásielky dlhšie ako 64 znakov = invalid_value pri každej dĺžke (predtým nad 200 invalid_request)."""
+    """A tracking number longer than 64 chars = invalid_value at any length (previously invalid_request over 200)."""
     from tests.test_review_v8 import _login_role
     w = world
     _item(w, "V10S4T")
@@ -231,8 +231,8 @@ def test_S4_long_tracking_number_one_code(world, api):
 
 
 def test_S6_body_scan_without_alternation():
-    """Predkontrola: escapovaná diakritika ani kórejčina kontrolu mimo slučky nespustia; NUL, polovica páru
-    (escape aj surová) a hlboké telo áno."""
+    """Pre-check: neither escaped diacritics nor Korean trigger the off-loop check; NUL, a surrogate half
+    (escaped and raw) and a deep body do."""
     from stowmesh.api.errors import _needs_check
     assert not any(_needs_check(b'{"a": "K\\u00e9d", "b": [1, 2]}'))
     assert not any(_needs_check('{"a": "한국어"}'.encode()))
@@ -240,24 +240,24 @@ def test_S6_body_scan_without_alternation():
         assert any(_needs_check(bad)), bad
 
 
-# ------------------------------------------------------------------ drobnosti
+# ------------------------------------------------------------------ details
 
 def test_S4_environment_messages(world, monkeypatch):
-    """Celé číslo smie mať tvar 30.0; nečíselná hodnota a hranica so slovenskou správou; chyba parametra menuje
-    parameter, nie premennú prostredia."""
+    """An integer may have the form 30.0; a non-numeric value and a bound with a Slovak message; a parameter error names
+    the parameter, not the environment variable."""
     import pytest
     from stowmesh.api import create_app
     monkeypatch.setenv("STOWMESH_IDLE_MINUTES", "30.0")
     assert create_app(world.db).state.idle_minutes == 30
     monkeypatch.setenv("STOWMESH_IDLE_MINUTES", "pol hodiny")
-    with pytest.raises(ValueError, match="STOWMESH_IDLE_MINUTES = 'pol hodiny': musí byť číslo"):
+    with pytest.raises(ValueError, match="STOWMESH_IDLE_MINUTES = 'pol hodiny': must be a number"):
         create_app(world.db)
     monkeypatch.setenv("STOWMESH_IDLE_MINUTES", "30.5")
-    with pytest.raises(ValueError, match="celé číslo"):
+    with pytest.raises(ValueError, match="whole number"):
         create_app(world.db)
     monkeypatch.delenv("STOWMESH_IDLE_MINUTES")
     monkeypatch.setenv("STOWMESH_SESSION_HOURS", "0.001")
-    with pytest.raises(ValueError, match=r"povolené je 0\.01667 až"):
+    with pytest.raises(ValueError, match=r"allowed is 0\.01667"):
         create_app(world.db)
     monkeypatch.delenv("STOWMESH_SESSION_HOURS")
     with pytest.raises(ValueError, match="^tick_seconds = 0.5"):
@@ -265,7 +265,7 @@ def test_S4_environment_messages(world, monkeypatch):
 
 
 def test_S4_none_barcode_is_bad(world):
-    """Kód None (priame volanie z Pythonu) je zlý kód, nie text "None"."""
+    """Code None (direct call from Python) is a bad code, not the text "None"."""
     from tests.test_review_v8 import _barcodes
     w = world
     r = w.do("upsert_item", ctx=w.boss_ctx, erp_system_id=w.erp, erp_code="V10NONE", sku="V10NONE", name="N",

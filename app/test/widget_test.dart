@@ -77,6 +77,18 @@ void main() {
     expect(errorText(T('en'), ApiException(0, 'network', 'x')), 'Server not reachable. Check Wi-Fi and the server address.');
   });
 
+  test('server errors with their language: the exact message only when it is in the language of the app', () {
+    final en = ApiException(409, 'insufficient_stock', 'There are 3 free on the location, not 5', null, 'en');
+    expect(errorText(T('en'), en), 'There are 3 free on the location, not 5');
+    expect(errorText(T('sk'), en), T('sk')('err.insufficient_stock'));     // English text never shown in Slovak
+    expect(errorText(T('de'), en), T('de')('err.insufficient_stock'));
+    final sk = ApiException(409, 'insufficient_stock', 'Na lokácii je voľných 3, nie 5', null, 'sk');
+    expect(errorText(T('sk'), sk), 'Na lokácii je voľných 3, nie 5');
+    expect(errorText(T('en'), sk), 'Not enough free stock there');
+    expect(errorText(T('en'), ApiException(409, 'brand_new', 'A new code', null, 'en')), 'A new code');
+    expect(errorText(T('sk'), ApiException(409, 'brand_new', 'A new code', null, 'en')), contains('(brand_new)'));
+  });
+
   test('formatQty', () {
     expect(formatQty('2.000'), '2');
     expect(formatQty('1.500'), '1.5');

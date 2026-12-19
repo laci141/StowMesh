@@ -1,9 +1,9 @@
-"""Odhaľovanie chýb (Z30): signály z bežnej práce, skóre podozrenia s útlmom, druhá strana chyby,
-denný zoznam na prepočet. Signál nikdy nemení zásobu; skóre sa neukladá (B8), počíta sa z nemenných signálov."""
+"""Detecting errors (Z30): signals from usual work, a suspicion score with decay, the other side of an error,
+a daily recount list. A signal never changes the stock; the score is not stored (B8), it is computed from immutable signals."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from .core import (NOW, S, DBNOW, SIGNAL_WEIGHT, DomainError, effective, insert, new_status, require_role, setting,
+from .core import (NOW, S, DBNOW, SIGNAL_WEIGHT, DomainError, Msg, effective, insert, new_status, require_role, setting,
                    one, quantity, signal)
 from .counting import COUNT_ROLES, _new_count_location, ensure_recount
 
@@ -18,23 +18,23 @@ SIDE_NEIGHBORS = 2
 
 
 def _counted_place(c, location_id):
-    """M4: signál patrí miestu, ktoré sa dá prepočítať — lokácia výpožičiek nie (kontrolou je prehľad výpožičiek)."""
+    """M4: a signal belongs to a place that can be recounted — not a loan location (the check there is the loan overview)."""
     loc = effective(c, location_id)
     if loc.effective_kind == "loan":
-        raise DomainError("bad_location", "Na lokácii výpožičiek sa signály nehlásia — skontroluj výpožičky")
+        raise DomainError("bad_location", "Signals are not reported on a loan location — check the loans")
     return loc
 
 
 def report_signal(c, ctx, *, location_id, kind, item_id=None, note=None):
     if kind not in SIGNAL_WEIGHT:
-        raise DomainError("bad_kind", f"Neznámy druh signálu {kind}")
+        raise DomainError("bad_kind", "Unknown signal kind {kind}", kind=kind)
     loc = _counted_place(c, location_id)
     signal(c, ctx, loc.warehouse_id, loc.effective_id, item_id, kind, note=note)
     return {"location_id": loc.effective_id, "kind": kind}
 
 
 def found_here(c, ctx, *, location_id, item_id, qty=None):
-    """„Našiel som tu“ — tovar na lokácii, kde ho systém neeviduje: signál a prepočet jedného artikla."""
+    """"Found here" — goods on a location where the system does not record them: a signal and a recount of one item."""
     loc = _counted_place(c, location_id)
     signal(c, ctx, loc.warehouse_id, loc.effective_id, item_id, "found_here",
            note=None if qty is None else f"videl {format(quantity(qty, zero=True).normalize(), 'f')}")
@@ -55,34 +55,34 @@ def _is_short(s):
 
 
 def scores(c, warehouse_id, as_of=None, location_id=None):
-    """Skóre podozrenia (lokácia, artikel) = Σ váha × 2^(−vek / polčas) + druhá strana chyby (Z30):
-    manko na (L, A) pridá polovicu váhy (a) susedným lokáciám v tej istej zóne (±2 podľa walk_seq) pre artikel A
-    — zlé zaskladnenie, (b) artiklom, ktoré ten istý človek bral z L a okolia ±30 min — zámena artikla,
-    (c) ostatným lokáciám, kde systém eviduje A (tovar leží inde). Prebytok na (L, A) — „Našiel som tu“, „Nie je
-    prázdne“, kladný rozdiel — pridá polovicu váhy ostatným lokáciám, kde systém eviduje A (tam asi chýba).
-    Rozdiel inventúry (count_difference) samotnej lokácii nepridá nič — práve bola opravená (spätný test 06);
-    jeho druhá strana platí ako pri manku/prebytku.
+    """Suspicion score (location, item) = Σ weight × 2^(−age / half-life) + the other side of the error (Z30):
+    a shortage on (L, A) adds half the weight (a) to neighbouring locations in the same zone (±2 by walk_seq) for item A
+    — wrong putaway, (b) to items the same person took from L and around ±30 min — an item mix-up,
+    (c) to the other locations where the system records A (the goods lie elsewhere). A surplus on (L, A) — "Found here", "Not
+    empty", a positive difference — adds half the weight to the other locations where the system records A (probably missing there).
+    A count difference (count_difference) adds nothing to the location itself — it was just corrected (backtest 06);
+    its other side applies as with a shortage/surplus.
 
-    Počet SQL príkazov je stály (nezávisí od počtu signálov). S location_id sa počíta iba skóre jednej lokácie
-    (priebežná inventúra počas vychystania) a všetky dotazy sú zúžené na ňu; výsledok je zhodný s výrezom
-    celoskladového skóre."""
+    The number of SQL statements is constant (it does not depend on the number of signals). With location_id only the score of one location
+    is computed (continuous counting during picking) and all queries are narrowed to it; the result equals a slice of
+    the warehouse-wide score."""
     half = float(setting(c, warehouse_id, "signal_half_life_days"))
     now = as_of or _now_utc(c)
     p = {"w": warehouse_id, "since": now - timedelta(days=half * 6), "now": now, "l": location_id}
     win = {"postgresql": ("s.occurred_at - interval '30 minutes'", "s.occurred_at + interval '30 minutes'"),
            "mariadb": ("s.occurred_at - INTERVAL 30 MINUTE", "s.occurred_at + INTERVAL 30 MINUTE")}.get(
         c.dialect, ("DATEADD(minute, -30, s.occurred_at)", "DATEADD(minute, 30, s.occurred_at)"))
-    # horná hranica iba pri as_of: hodiny SQL Servera na Linuxe nemusia byť medzi reláciami monotónne, takže
-    # „teraz“ prečítané po zápise signálu môže byť o kúsok skôr než jeho occurred_at
+    # upper bound only with as_of: the clock of SQL Server on Linux need not be monotonic between sessions, so
+    # "now" read after writing a signal may be a bit earlier than its occurred_at
     in_window = "s.warehouse_id = %(w)s AND s.occurred_at >= %(since)s" + (
         " AND s.occurred_at <= %(now)s" if as_of is not None else "")
     only_l = location_id is not None
     if only_l:
         here = one(c, f"SELECT zone_id, walk_seq FROM {S}.location WHERE id = %(l)s AND warehouse_id = %(w)s", p,
-                   "Lokácia")                                           # U17: neexistujúca = 404, nie 500
+                   Msg("Location"))                                           # U17: a non-existing one = 404, not 500
         p.update(z=here.zone_id, ws=here.walk_seq)
-        # signály, ktoré môžu prispieť lokácii L: na nej, u susedov, prebytok artikla, ktorý L drží,
-        # manko, ku ktorému ten istý človek v okne bral z L
+        # signals that can contribute to location L: on it, at neighbours, a surplus of an item L holds,
+        # a shortage for which the same person took from L in the window
         sig_filter = (
             " AND (s.location_id = %(l)s"
             + (" OR (le.zone_id = %(z)s AND le.walk_seq BETWEEN %(ws)s - 2 AND %(ws)s + 2)" if here.walk_seq is not None
@@ -103,7 +103,7 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
     by_zone = {}
     for r in locs:
         by_zone.setdefault(r.zone_id, []).append(r)
-    # zámena artikla: všetky dvojice (signál manka, čo ten istý človek bral ±30 min) jedným dotazom
+    # item mix-up: all pairs (shortage signal, what the same person took ±30 min) in one query
     mixups = {}
     for m in c.all(f"SELECT DISTINCT s.id AS sid, m.item_id, lm.effective_id FROM {S}.stock_signal s "
                    f"JOIN {S}.stock_movement m ON m.kind = 'pick' AND m.user_id = s.user_id "
@@ -112,7 +112,7 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
                    f"WHERE {in_window} AND s.item_id IS NOT NULL AND s.user_id IS NOT NULL AND s.kind IN ({_SHORT_SQL})"
                    + (" AND lm.effective_id = %(l)s" if only_l else ""), p):
         mixups.setdefault(m.sid, []).append(m)
-    # prebytok aj manko: kde všade systém eviduje artikle so signálom
+    # surplus and shortage: everywhere the system records the items with a signal
     holders = {}
     for r in c.all(f"SELECT DISTINCT st.item_id, le.effective_id FROM {S}.stock st "
                    f"JOIN {S}.location_effective le ON le.id = st.location_id "
@@ -130,11 +130,11 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
         at = s.occurred_at if s.occurred_at.tzinfo else s.occurred_at.replace(tzinfo=timezone.utc)
         w = float(s.weight) * 2 ** (-max(0.0, (now - at).total_seconds()) / 86400 / half)
         if s.kind != "count_difference":
-            # rozdiel inventúry lokáciu práve opravil — sama je teraz najmenej podozrivá (06: po ručnej úprave
-            # v spätnom teste mala inventúra rozdiel v 2,5 % prípadov proti 12 % priemeru); podozrenie ide iba na druhú stranu
+            # a count difference just corrected the location — it is now the least suspicious itself (06: after a manual change
+            # in the backtest a count had a difference in 2.5 % of cases against the average of 12 %); the suspicion goes only to the other side
             add((s.location_id, s.item_id), w)
         if _is_surplus(s):
-            # prebytok na L: tovar chýba tam, kde ho systém eviduje (06: 54 % nájdeného tovaru malo manko inde)
+            # surplus on L: the goods are missing where the system records them (06: 54 % of found goods had a shortage elsewhere)
             for loc in holders.get(s.item_id, ()):
                 if loc != s.location_id:
                     add((loc, s.item_id), w / 2)
@@ -147,7 +147,7 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
                     add((n.id, s.item_id), w / 2)
         for m in mixups.get(s.id, ()):
             add((m.effective_id, m.item_id), w / 2)
-        # manko na L: artikel môže ležať na inej svojej lokácii (06: rozdiel v 16 % proti 12 % priemeru — slabé)
+        # shortage on L: the item may lie on another of its locations (06: a difference in 16 % against the average of 12 % — weak)
         for loc in holders.get(s.item_id, ()):
             if loc != s.location_id:
                 add((loc, s.item_id), w / 2)
@@ -157,16 +157,16 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
 
 
 def suspicion_at(c, warehouse_id, location_id):
-    """Artikel s najvyšším skóre nad prahom na lokácii (priebežná inventúra popri vychystávaní); None, ak nič.
-    Stály počet SQL príkazov — beží vo vnútri transakcie vychystania."""
+    """The item with the highest score above the threshold on a location (continuous counting during picking); None if nothing.
+    A constant number of SQL statements — it runs inside the picking transaction."""
     min_score = float(setting(c, warehouse_id, "recount_min_score"))
     best = [(v, k[1]) for k, v in scores(c, warehouse_id, location_id=location_id).items() if v >= min_score]
     return max(best)[1] if best else None
 
 
 def recount_list(c, ctx, *, warehouse_id, limit=None):
-    """Denný zoznam prepočtov: najvyššie skóre nad prahom (jeden artikel), zvyšok kapacity cyklická inventúra
-    podľa pokrytia (najdlhšie nespočítané lokácie celé). Lokácie s otvoreným kolom sa preskočia."""
+    """The daily recount list: the highest score above the threshold (one item), the rest of the capacity a cycle count
+    by coverage (the longest uncounted locations whole). Locations with an open round are skipped."""
     require_role(c, ctx, *COUNT_ROLES)
     cap = int(limit if limit is not None else setting(c, warehouse_id, "recount_daily"))
     min_score = float(setting(c, warehouse_id, "recount_min_score"))
@@ -182,7 +182,7 @@ def recount_list(c, ctx, *, warehouse_id, limit=None):
         if loc_id in busy:
             continue
         loc = c.one(f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": loc_id})
-        if effective(c, loc_id).effective_kind == "loan":     # M4: neinventarizuje sa
+        if effective(c, loc_id).effective_kind == "loan":     # M4: not counted
             continue
         _new_count_location(c, ctx, doc, warehouse_id, loc, scope="item", item_id=item_id)
         busy.add(loc_id)

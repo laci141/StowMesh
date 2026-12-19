@@ -1,4 +1,4 @@
-"""HTTP API — čítanie stavu: zásoba po riadkoch, artikel podľa kódu, súhrn zásoby artikla."""
+"""HTTP API — reading state: stock by rows, item by code, item stock summary."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,7 +32,7 @@ class Reader:
 
 @pytest.fixture(scope="module")
 def st(world):
-    """X: 5 ks na A-01, 4 ks na nálepke v A-03, 2 ks na rampe bez potvrdenia ERP; Y: 3 ks na A-02 blokované (QC)."""
+    """X: 5 pcs at A-01, 4 on a tag in A-03, 2 pcs at the dock, no ERP confirmation; Y: 3 pcs at A-02 held (QC)."""
     w = world
     with w.db.begin() as c:
         _insert(c, "item_barcode", dict(item_id=w.x, barcode="8580001234567"), returning=False)
@@ -63,7 +63,7 @@ def test_stock_rows_and_filters(st):
     pend = by_id[s["pending"]]
     assert pend["erp_pending"] is True and pend["available"] == "0.000"
 
-    assert [r["stock_id"] for r in rd.rows("/v1/stock", location_code="a-03")] == [s["tagged"]]   # nálepka v lokácii
+    assert [r["stock_id"] for r in rd.rows("/v1/stock", location_code="a-03")] == [s["tagged"]]   # tag in a location
     assert [r["stock_id"] for r in rd.rows("/v1/stock", location_id=w.a3)] == [s["tagged"]]
     assert [r["stock_id"] for r in rd.rows("/v1/stock", tag_code=s["tag"].lower())] == [s["tagged"]]
     assert {r["stock_id"] for r in rd.rows("/v1/stock", barcode="8580001234567")} == set(by_id)
@@ -93,7 +93,7 @@ def test_empty_rows_hidden_by_default(st):
     w = rd.w
     with w.db.connect() as c:
         empty = c.column(f"SELECT id FROM {S}.stock WHERE qty = 0")
-    assert empty                                                   # zaskladnenie vyprázdnilo riadky na rampe
+    assert empty                                                   # putaway emptied the dock rows
     shown = {r["stock_id"] for r in rd.rows("/v1/stock", limit=1000)}
     assert not shown & set(empty)
     assert set(empty) <= {r["stock_id"] for r in rd.rows("/v1/stock", include_empty="true", limit=1000)}
@@ -125,19 +125,19 @@ def test_locations_lookup(st):
     assert (tag["kind"], tag["parent_id"], tag["parent_code"], tag["tag_item_id"]) == ("tag", w.a3, "A-03", w.x)
     assert [r["location_id"] for r in rd.rows("/v1/locations", code="A-01", warehouse_id=w.wh)] == [w.a1]
     assert rd.rows("/v1/locations", code="NIKDE") == []
-    assert [r["location_id"] for r in rd.rows("/v1/locations", code="]C0a-01\r\n")] == [w.a1]   # prefix skenera
+    assert [r["location_id"] for r in rd.rows("/v1/locations", code="]C0a-01\r\n")] == [w.a1]   # scanner prefix
     assert [r["stock_id"] for r in rd.rows("/v1/stock", location_code="]C0A-03")] == [s["tagged"]]
 
 
 def test_locations_typed_code_and_issued_tag(st):
-    """Kód so zámenou O/0 nájde jedinú existujúcu lokáciu (napísaný aj naskenovaný); kód vydanej nálepky
-    z pôvodného systému vráti issued (Z82)."""
+    """A code with an O/0 mix-up finds the only existing location (typed or scanned); the code of an issued tag
+    from the legacy system returns issued (Z82)."""
     rd, _ = st
     w = rd.w
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
         spoj = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="SP01", kind="storage"))
-    r = rd.get("/v1/locations", code="SPO1").json()        # sken: kód v systéme mohol napísať človek ručne
+    r = rd.get("/v1/locations", code="SPO1").json()        # scan: the code in the system may have been typed by hand
     assert ([x["location_id"] for x in r["rows"]], r["code"], r["corrected_from"]) == ([spoj], "SP01", "SPO1")
     r = rd.get("/v1/locations", code="spoI", typed="true").json()
     assert ([x["location_id"] for x in r["rows"]], r["code"], r["corrected_from"]) == ([spoj], "SP01", "SPOI")
@@ -153,15 +153,15 @@ def test_locations_typed_code_and_issued_tag(st):
 
 
 def test_scanned_barcode_forms(st):
-    """Skener pošle EAN-13 ako GTIN-14, GS1-128 s AI 01 alebo s identifikátorom symbológie — artikel sa nájde."""
+    """The scanner sends EAN-13 as GTIN-14, GS1-128 with AI 01 or with a symbology identifier — the item is found."""
     rd, _ = st
     w = rd.w
     for code in ("]E08580001234567", "08580001234567", "0108580001234567", "]C10108580001234567\x1d10LOT7",
                  "(01)08580001234567(10)LOT7", " 8580001234567\n"):
         assert [r["item_id"] for r in rd.rows("/v1/items", code=code)] == [w.x], code
     assert {r["item_id"] for r in rd.rows("/v1/stock", barcode="08580001234567")} == {w.x}
-    assert rd.rows("/v1/items", code="0108580001234568") == []                 # iný GTIN
-    assert rd.rows("/v1/items", code="858000123456") == []                    # useknutý kód nie je ten istý
+    assert rd.rows("/v1/items", code="0108580001234568") == []                 # different GTIN
+    assert rd.rows("/v1/items", code="858000123456") == []                    # a truncated code is not the same
 
 
 def test_barcode_candidates():
@@ -171,15 +171,15 @@ def test_barcode_candidates():
     assert barcode_candidates("96385074") == ["96385074", "00000096385074", "0000096385074", "000096385074"]
     assert barcode_candidates("01040063813339311724") == ["01040063813339311724", "04006381333931",
                                                           "4006381333931"]
-    assert barcode_candidates("abc-1") == ["abc-1"]                        # nečíselný kód ostáva, aj veľkosť
+    assert barcode_candidates("abc-1") == ["abc-1"]                        # a non-numeric code stays, case too
     assert scanned_code("]d2 10ax01a1 ") == "10AX01A1"
 
 
-# ------------------------------------------------------------------ doklady (po teste zásoby — menia ju)
+# ------------------------------------------------------------------ documents (after the stock test — they change it)
 
 @pytest.fixture(scope="module")
 def out(st):
-    """Výdajka OBJ-API na 3 ks X: rezervovaná, uvoľnená, 1 ks vychystaný do balíka."""
+    """Order OBJ-API for 3 pcs X: allocated, released, 1 pc picked into a parcel."""
     rd, _ = st
     w = rd.w
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="OBJ-API",
@@ -234,7 +234,7 @@ def test_outbound_order_and_parcel(st, out):
     assert rd.get("/v1/parcels/abc").json()["error"] == "invalid_request"
 
 
-# ------------------------------------------------------------------ práca skladníka
+# ------------------------------------------------------------------ warehouse worker tasks
 
 def test_work_pick(st, out):
     rd, _ = st
@@ -242,12 +242,12 @@ def test_work_pick(st, out):
     order_id, _ = out
     rows = rd.rows("/v1/work/pick", order_id=order_id)
     assert rows and all(r["picker_id"] == w.worker and r["sku"] == "X-100" for r in rows)
-    assert sum(float(r["qty_to_pick"]) for r in rows) == 2                  # 3 objednané, 1 vychystaný
+    assert sum(float(r["qty_to_pick"]) for r in rows) == 2                  # 3 ordered, 1 picked
     assert {r["place_code"] for r in rows} <= {"A-01", "A-03"}
-    (task_id,) = {r["task_id"] for r in rows}                               # jeden riadok = jedna úloha
+    (task_id,) = {r["task_id"] for r in rows}                               # one line = one task
     assert rows[0]["task_status"] == "in_progress" and rows[0]["task_done"] == "1.000"
     assert rd.rows("/v1/work/pick", order_id=999999) == []
-    # miesta celej výdajky (pilot 11. 12.: počítadlo po návrate na doklad začínalo od nuly)
+    # spots of the whole order (pilot 11. 12.: the counter started from zero after returning to the document)
     places = rd.get("/v1/work/pick", order_id=order_id).json()["places"]
     with w.db.connect() as c:
         done, open_ = (c.scalar(f"SELECT COUNT(*) FROM stowmesh.allocation WHERE order_id = %(o)s AND status = '{s}'",
@@ -255,7 +255,7 @@ def test_work_pick(st, out):
     assert places == {"done": done, "total": done + open_} and places["total"] - places["done"] == len(rows)
     assert rd.get("/v1/work/pick", order_id=999999).json()["places"] == {"done": 0, "total": 0}
     assert "places" not in rd.get("/v1/work/pick").json()
-    # otvorený balík výdajky (pilot 16.12.: po návrate na doklad čítačka pýtala nový štítok)
+    # the order's open parcel (pilot 16.12.: after returning to the document the scanner asked for a new label)
     with w.db.connect() as c:
         p = c.one("SELECT id, sscc FROM stowmesh.parcel WHERE outbound_order_id = %(o)s AND status = 'open' "
                   "ORDER BY id DESC", {"o": order_id})
@@ -263,7 +263,7 @@ def test_work_pick(st, out):
         (None if p is None else {"parcel_id": p.id, "sscc": p.sscc})
     assert rd.get("/v1/work/pick", order_id=999999).json()["parcel"] is None
     assert "parcel" not in rd.get("/v1/work/pick").json()
-    # zoznam po výdajkách (pilot 16.12.: stovky kariet miest)
+    # list by orders (pilot 16.12.: hundreds of spot cards)
     (o,) = [x for x in rd.rows("/v1/work/pick/orders") if x["order_id"] == order_id]
     assert (o["places"], o["first_place"], o["mine"], o["later"]) == (len(rows), rows[0]["place_code"], True, 0)
     assert [(u["uom"], float(u["qty"])) for u in o["units"]] == [(rows[0]["uom"], 2)]
@@ -277,9 +277,9 @@ def test_work_pick(st, out):
 
 def test_work_putaway(st, out):
     rd, s = st
-    (row,) = rd.rows("/v1/work/putaway", warehouse_id=rd.w.wh)            # na rampe ostali iba 2 ks bez potvrdenia
+    (row,) = rd.rows("/v1/work/putaway", warehouse_id=rd.w.wh)            # only 2 unconfirmed pcs left at the dock
     assert (row["stock_id"], row["qty"], row["erp_pending"], row["place_code"]) == (s["pending"], "2.000", True, "PRIJEM")
-    assert {x["location_code"] for x in row["suggested"]} == {"A-01", "A-03"}   # nálepka sa ráta k regálu
+    assert {x["location_code"] for x in row["suggested"]} == {"A-01", "A-03"}   # a tag counts toward the rack
 
 
 def test_work_count(st, out):
@@ -287,10 +287,10 @@ def test_work_count(st, out):
     w = rd.w
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[w.a3, w.a1, w.a2])["count_id"]
     rows = rd.rows("/v1/work/count", count_id=cid)
-    assert [r["location_code"] for r in rows] == ["A-01", "A-02", "A-03"]   # bez riadkov nálepiek, podľa kódu
+    assert [r["location_code"] for r in rows] == ["A-01", "A-02", "A-03"]   # without tag rows, by code
     assert all(r["status"] == "pending" and r["scope"] == "full" for r in rows)
 
-    # kolo na lokácii: evidované artikle a nálepky bez stavu (naslepo), po zadaní aj zadaný počet
+    # round at a location: recorded items and tags without quantity (blind), after entry also the entered count
     by_code = {r["location_code"]: r["count_location_id"] for r in rows}
     a3 = rd.get(f"/v1/work/count/{by_code['A-03']}").json()
     assert a3["status"] == "pending"
@@ -303,11 +303,11 @@ def test_work_count(st, out):
     assert a2["status"] == "counting"
     assert [(e["sku"], e["entered"], e["qty_counted"], e["needs_recount"]) for e in a2["entries"]] == \
         [("Y-200", True, "2.000", False)]
-    assert not any("expected" in k for e in a2["entries"] for k in e)       # stav skladník nevidí
+    assert not any("expected" in k for e in a2["entries"] for k in e)       # the worker does not see the quantity
     assert rd.get("/v1/work/count/999999").json()["error"] == "not_found"
 
 
-# ------------------------------------------------------------------ signály, skóre, história pohybov
+# ------------------------------------------------------------------ signals, score, movement history
 
 def test_signals_and_scores(st):
     rd, _ = st
@@ -323,7 +323,7 @@ def test_signals_and_scores(st):
     assert hit and hit[0]["location_code"] == "A-01" and hit[0]["sku"] == "X-100" and hit[0]["score"] > 0
     assert [r["score"] for r in sc["rows"]] == sorted((r["score"] for r in sc["rows"]), reverse=True)
 
-    with w.db.begin() as c:                                          # skladník bez inventúry signály nevidí
+    with w.db.begin() as c:                                          # a worker without count rights sees no signals
         u = _insert(c, "app_user", dict(login="vozik", display_name="Vozíkár"))
         _insert(c, "user_role", dict(user_id=u, role="picker"), returning=False)
     picker = issue_token(w.db, "RF-01", "vozik")
@@ -352,18 +352,18 @@ def test_movements(st, out):
         before = page["next_before_id"]
     assert seen == ids
 
-    at_a3 = rd.rows("/v1/movements", location_id=w.a3)                # pohyby nálepky v A-03
+    at_a3 = rd.rows("/v1/movements", location_id=w.a3)                # tag movements in A-03
     assert at_a3 and all(s["tag"] in (m["from_location_code"], m["to_location_code"]) or
                          "A-03" in (m["from_location_code"], m["to_location_code"]) for m in at_a3)
     assert [m["kind"] for m in rd.rows("/v1/movements", item_id=w.x, kind="pick")] == ["pick"]
     assert rd.get("/v1/movements").json()["error"] == "invalid_request"
 
 
-# ------------------------------------------------------------------ papierový test Petra 16.12. (Z6)
+# ------------------------------------------------------------------ the paper test 16.12. (Z6)
 
 def test_paper_test_findings(st):
-    """Zoznam výdajok menuje zákazníka; jazda a miesto spojenia iba v sklade, ktorý jazdy skladá; prepočet po
-    „Nenašiel som“ povie prečo a pri ktorej výdajke."""
+    """The order list names the customer; cart run and merge spot only in a warehouse that builds cart runs; a recount
+    after "Not found" says why and for which order."""
     from stowmesh.core import set_status
     from stowmesh.domain import _allowed
     from stowmesh.pickrules import uses_runs
@@ -388,10 +388,10 @@ def test_paper_test_findings(st):
         w.do("release", order_id=x["order_id"])
     by_id = {x["order_id"]: x for x in rd.rows("/v1/work/pick/orders")}
     assert by_id[o["order_id"]]["customer"] == "Autoservis Novák s.r.o."
-    assert by_id[plain["order_id"]]["customer"] == "C-88"                  # bez mena v adrese: odkaz ERP
+    assert by_id[plain["order_id"]]["customer"] == "C-88"                  # no name in the address: ERP reference
 
     (row,) = rd.rows("/v1/work/pick", order_id=o["order_id"])
-    with w.db.begin() as c:                      # celé kolo z test_work_count by prepočet artikla prevzalo
+    with w.db.begin() as c:                      # the recount would take over the whole round from test_work_count
         c.allowed = _allowed(w.db, c)
         for cl in c.all(f"SELECT id, status FROM {S}.count_location WHERE location_id = %(l)s "
                         "AND status IN ('pending', 'counting')", {"l": row["location_id"]}):

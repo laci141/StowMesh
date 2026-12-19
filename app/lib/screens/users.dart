@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../sound.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
@@ -170,7 +171,7 @@ class _UsersScreenState extends State<UsersScreen> with WorkSteps {
       _edit!['has_pin'] = true;
       _pin.clear();
     });
-    ok(t('usr.pin_set', {'login': login, 'pin': pin}));
+    ok(t('usr.pin_set', {'login': login, 'pin': pin}), Cue.ok, t('usr.pin_set', {'login': login, 'pin': '•'}));
   }
 
   String _roleNames(List roles) => roles.isEmpty ? t('usr.no_roles') : roles.map((r) => t('role.$r')).join(', ');

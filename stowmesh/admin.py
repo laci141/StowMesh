@@ -1,17 +1,18 @@
-"""Z80: správa skladu z aplikácie — založenie lokácií (rola locations alebo admin) a používatelia s rolami (admin).
+"""Z80: warehouse administration from the app — creating locations (role locations or admin) and users with roles (admin).
 
-Kód lokácie nesmie byť prevzatý štítok, čiarový kód artikla ani mať tvar nálepky TG… — sken by nebol jednoznačný.
-Zóna sa zadá kódom; ak v sklade nie je, založí sa (názov = kód). Sklad netreba zadať, ak je v systéme jediný.
-Viac lokácií naraz (create_locations) zo zoznamu kódov alebo z rozloženia regálov — všetko alebo nič.
+A location code must not be an adopted label, an item barcode or have the form of a tag TG… — a scan would be ambiguous.
+The zone is given by its code; if the warehouse does not have it, it is created (name = code). The warehouse need not be
+given when it is the only one in the system. Several locations at once (create_locations) from a list of codes or a
+rack layout — all or nothing.
 """
 import re
 from collections import Counter
 
-from .core import NOW, S, DomainError, insert, in_list, lock, normalize_code, one, require_role, update
+from .core import NOW, S, DomainError, Msg, insert, in_list, lock, normalize_code, one, require_role, update
 
 COMMANDS = ("create_location", "create_locations", "save_user", "set_pick_area")
 
-KINDS = ("storage", "pick", "receiving", "shipping", "quarantine")   # vozík (typ vozíka), výpožičky a nálepky inak
+KINDS = ("storage", "pick", "receiving", "shipping", "quarantine")   # cart (cart type), loans and tags otherwise
 MAX_BULK = 1000
 _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")                         # location_ck1
 _ZONE_CODE = re.compile(r"[A-Z0-9_-]{1,10}")
@@ -19,30 +20,31 @@ _TAG_FORM = re.compile(r"TG[0-9]{10}")                             # location_ck
 _RACK = re.compile(r"[A-Z0-9]{1,6}")
 _LAYOUT = re.compile(r"\{(rack|section|shelf)(?::(0?[1-9]?)d)?\}")
 
-# role, ktoré dá správca v aplikácii; integration (adaptér ERP) iba cez príkazový riadok so služobným tokenom
+# roles the administrator gives in the app; integration (ERP adapter) only from the command line with a service token
 ASSIGNABLE = ("picker", "receiver", "counter", "packer", "supervisor", "office", "lender", "locations", "admin")
 _LOGIN = re.compile(r"[A-Za-z0-9._-]{2,64}")
 
 
 def _warehouse(c, warehouse_id):
     if warehouse_id is not None:
-        return one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, f"Sklad {warehouse_id}").id
+        return one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id},
+                   Msg("Warehouse {id}", id=warehouse_id)).id
     ids = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
     if len(ids) != 1:
-        raise DomainError("warehouse_required", "V systéme je viac skladov — zadaj sklad")
+        raise DomainError("warehouse_required", "There are several warehouses in the system — choose the warehouse")
     return ids[0]
 
 
 def _zone_code(zone_code):
     z = normalize_code(zone_code)
     if not _ZONE_CODE.fullmatch(z):
-        raise DomainError("bad_code", "Kód zóny má 1–10 znakov A–Z, 0–9, _ a pomlčku")
+        raise DomainError("bad_code", "A zone code has 1–10 characters A–Z, 0–9, _ and hyphen")
     return z
 
 
 def _kind(kind):
     if kind not in KINDS:
-        raise DomainError("invalid_value", f"Druh lokácie: {', '.join(KINDS)}")
+        raise DomainError("invalid_value", "Location kind: {kinds}", kinds=", ".join(KINDS))
 
 
 def _zone(c, wh, zone_code):
@@ -53,35 +55,37 @@ def _zone(c, wh, zone_code):
 
 
 def _conflicts(c, wh, codes):
-    """Kódy, ktoré lokácia mať nesmie: {kód: (chyba, správa)} — tvar, existujúca lokácia alebo nálepka,
-    prevzatý štítok (Z72), čiarový kód artikla."""
+    """Codes a location must not have: {code: (error, message)} — the form, an existing location or tag, an adopted
+    label (Z72), an item barcode."""
     bad = {}
     for code in codes:
         if not _LOC_CODE.fullmatch(code):
-            bad[code] = ("bad_code", f"Kód lokácie {code!r} má mať 1–20 znakov A–Z, 0–9 a pomlčku")
+            bad[code] = ("bad_code", Msg("Location code {code} must have 1–20 characters A–Z, 0–9 and hyphen",
+                                         code=repr(code)))
         elif _TAG_FORM.fullmatch(code):
-            bad[code] = ("bad_code", f"{code} má tvar nálepky TG… — lokácia taký kód mať nesmie")
+            bad[code] = ("bad_code", Msg("{code} has the form of a tag TG… — a location cannot have such a code",
+                                         code=code))
     rest = [x for x in codes if x not in bad]
-    for i in range(0, len(rest), 1000):               # najviac 2 100 parametrov v SQL Serveri
+    for i in range(0, len(rest), 1000):               # at most 2 100 parameters in SQL Server
         p = {"w": wh}
         keys = in_list("k", rest[i:i + 1000], p)
         for x in c.column(f"SELECT code FROM {S}.location WHERE code IN ({keys}) "
                           "AND (warehouse_id = %(w)s OR kind = 'tag')", p):
-            bad.setdefault(x, ("duplicate", f"Lokácia {x} už existuje"))
+            bad.setdefault(x, ("duplicate", Msg("Location {code} already exists", code=x)))
         for x in c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({keys})", p):
-            bad.setdefault(x, ("code_taken", f"{x} je prevzatý štítok — sken by nebol jednoznačný"))
+            bad.setdefault(x, ("code_taken", Msg("{code} is an adopted label — a scan would be ambiguous", code=x)))
         for x in c.column(f"SELECT barcode FROM {S}.item_barcode WHERE barcode IN ({keys})", p):
-            bad.setdefault(x, ("code_taken", f"{x} je čiarový kód artikla — sken by nebol jednoznačný"))
+            bad.setdefault(x, ("code_taken", Msg("{code} is an item barcode — a scan would be ambiguous", code=x)))
     return bad
 
 
 def create_location(c, ctx, *, code, zone_code, warehouse_id=None, kind="storage"):
-    """Nová lokácia (regál, polica, miesto príjmu …). Vráti location_id, kód, zónu a či sa zóna založila."""
+    """A new location (rack, shelf, receiving place …). Returns location_id, code, zone and whether the zone was created."""
     require_role(c, ctx, "locations", "admin")
     wh = _warehouse(c, warehouse_id)
     code, zone_code = normalize_code(code), _zone_code(zone_code)
     _kind(kind)
-    lock(c, "warehouse", wh, "Sklad")                 # dve založenia toho istého kódu alebo zóny naraz
+    lock(c, "warehouse", wh, Msg("Warehouse"))         # two creations of the same code or zone at once
     bad = _conflicts(c, wh, [code])
     if bad:
         raise DomainError(*bad[code])
@@ -92,17 +96,17 @@ def create_location(c, ctx, *, code, zone_code, warehouse_id=None, kind="storage
 
 
 def set_pick_area(c, ctx, *, zone_code, pick_area=None, warehouse_id=None):
-    """V-D1: zóna patrí do celku vychystávania (napr. „B" = budova B); prázdny = hlavný celok. Výdajky s miestami
-    vo viacerých celkoch sa potom vychystávajú po častiach súbežne (docs/decisions.md, V-D1)."""
+    """V-D1: a zone belongs to a picking area (e.g. "B" = building B); empty = the main area. Orders with places in
+    several areas are then picked in parts at the same time (docs/decisions.md, V-D1)."""
     require_role(c, ctx, "supervisor", "admin")
     wh = _warehouse(c, warehouse_id)
     zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(z)s",
                     {"w": wh, "z": _zone_code(zone_code)})
     if zone is None:
-        raise DomainError("not_found", f"Zóna {zone_code} neexistuje")
+        raise DomainError("not_found", "Zone {code} does not exist", code=zone_code)
     area = (pick_area or "").strip() or None
     if area is not None and len(area) > 40:
-        raise DomainError("invalid_value", "Celok vychystávania má najviac 40 znakov")
+        raise DomainError("invalid_value", "A picking area has at most 40 characters")
     update(c, "zone", zone, {"pick_area": area})
     return {"zone_id": zone, "pick_area": area}
 
@@ -110,40 +114,41 @@ def set_pick_area(c, ctx, *, zone_code, pick_area=None, warehouse_id=None):
 def _int(t, key, lo, hi, default):
     v = t.get(key, default)
     if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
-        raise DomainError("invalid_value", f"template.{key}: celé číslo {lo}–{hi}")
+        raise DomainError("invalid_value", "template.{key}: a whole number {lo}–{hi}", key=key, lo=lo, hi=hi)
     return v
 
 
 def layout_codes(t):
-    """Kódy políc z rozloženia regálov: racks × sections × shelves podľa vzoru s {rack}, {section}, {shelf}
-    (formát čísla ako {section:02d}). Sekcie aj police sa číslujú od 1; sections = 0 = regál bez sekcií."""
+    """Shelf codes from a rack layout: racks × sections × shelves by a pattern with {rack}, {section}, {shelf}
+    (number format like {section:02d}). Sections and shelves are numbered from 1; sections = 0 = a rack without sections."""
     if not isinstance(t, dict):
-        raise DomainError("invalid_value", "template musí byť objekt")
+        raise DomainError("invalid_value", "template must be an object")
     unknown = sorted(set(t) - {"racks", "sections", "shelves", "pattern"})
     if unknown:
-        raise DomainError("invalid_value", f"Neznámy parameter rozloženia: {', '.join(map(str, unknown))}")
+        raise DomainError("invalid_value", "Unknown layout parameter: {names}", names=", ".join(map(str, unknown)))
     racks = t.get("racks")
     if not isinstance(racks, list) or not 1 <= len(racks) <= 100:
-        raise DomainError("invalid_value", "template.racks: zoznam 1–100 označení regálov")
+        raise DomainError("invalid_value", "template.racks: a list of 1–100 rack labels")
     racks = [normalize_code(r) for r in racks]
     wrong = [r for r in racks if not _RACK.fullmatch(r)]
     if wrong:
-        raise DomainError("bad_code", f"Označenie regálu má 1–6 znakov A–Z a 0–9: {', '.join(wrong[:10])}")
+        raise DomainError("bad_code", "A rack label has 1–6 characters A–Z and 0–9: {labels}",
+                          labels=", ".join(wrong[:10]))
     sections = _int(t, "sections", 0, 99, 0)
     shelves = _int(t, "shelves", 1, 99, 1)
     pattern = t.get("pattern") or ("{rack}-{section:02d}-{shelf}" if sections else "{rack}-{shelf}")
     if not isinstance(pattern, str) or len(pattern) > 60:
-        raise DomainError("invalid_value", "template.pattern: text do 60 znakov")
+        raise DomainError("invalid_value", "template.pattern: text up to 60 characters")
     leftover = _LAYOUT.sub("", pattern)
     if "{" in leftover or "}" in leftover:
-        raise DomainError("invalid_value", "template.pattern: povolené sú iba {rack}, {section}, {shelf} "
-                                           "(napr. {section:02d})")
+        raise DomainError("invalid_value", "template.pattern: only {rack}, {section}, {shelf} are allowed "
+                                           "(e.g. {section:02d})")
     if "{rack" not in pattern:
-        raise DomainError("invalid_value", "template.pattern musí obsahovať {rack}")
+        raise DomainError("invalid_value", "template.pattern must contain {rack}")
     if sections and "{section" not in pattern or not sections and "{section" in pattern:
-        raise DomainError("invalid_value", "template.pattern: {section} práve vtedy, keď sections > 0")
+        raise DomainError("invalid_value", "template.pattern: {section} exactly when sections > 0")
     if len(racks) * max(sections, 1) * shelves > MAX_BULK:
-        raise DomainError("invalid_value", f"Rozloženie by dalo viac ako {MAX_BULK} lokácií naraz")
+        raise DomainError("invalid_value", "The layout would give more than {n} locations at once", n=MAX_BULK)
 
     def fmt(**vals):
         def sub(m):
@@ -156,24 +161,24 @@ def layout_codes(t):
 
 def create_locations(c, ctx, *, zone_code, codes=None, template=None, warehouse_id=None, kind="storage",
                      preview=False):
-    """Viac lokácií naraz: zoznam kódov (codes) alebo rozloženie regálov (template = {"racks": ["A", "B"],
-    "sections": 12, "shelves": 4, "pattern": "{rack}-{section:02d}-{shelf}"}; bez sekcií vzor "{rack}-{shelf}").
-    Všetko alebo nič: ak by niektorý kód sken nerozlíšil, nezaloží sa žiadna lokácia a data.conflicts vymenuje
-    kolízie. preview = iba vráti kódy a kolízie, nič nezaloží."""
+    """Several locations at once: a list of codes (codes) or a rack layout (template = {"racks": ["A", "B"],
+    "sections": 12, "shelves": 4, "pattern": "{rack}-{section:02d}-{shelf}"}; without sections the pattern "{rack}-{shelf}").
+    All or nothing: if a scan could not tell some code apart, no location is created and data.conflicts lists the
+    collisions. preview = only returns the codes and collisions, creates nothing."""
     require_role(c, ctx, "locations", "admin")
     wh = _warehouse(c, warehouse_id)
     zone_code = _zone_code(zone_code)
     _kind(kind)
     if (codes is None) == (template is None):
-        raise DomainError("invalid_value", "Zadaj buď zoznam kódov (codes), alebo rozloženie regálov (template)")
+        raise DomainError("invalid_value", "Give either a list of codes (codes) or a rack layout (template)")
     codes = [normalize_code(x) for x in codes] if codes is not None else layout_codes(template)
     if not 1 <= len(codes) <= MAX_BULK:
-        raise DomainError("invalid_value", f"Naraz 1–{MAX_BULK} lokácií")
+        raise DomainError("invalid_value", "1–{n} locations at once", n=MAX_BULK)
     twice = sorted(x for x, n in Counter(codes).items() if n > 1)
     if twice:
-        raise DomainError("invalid_value", f"Kód sa opakuje: {', '.join(twice[:10])} — doplň vo vzore {{section}} "
-                                           "alebo {shelf}")
-    lock(c, "warehouse", wh, "Sklad")
+        raise DomainError("invalid_value", "A code repeats: {codes} — add {{section}} or {{shelf}} to the pattern",
+                          codes=", ".join(twice[:10]))
+    lock(c, "warehouse", wh, Msg("Warehouse"))
     bad = _conflicts(c, wh, codes)
     conflicts = [{"code": x, "error": bad[x][0], "message": bad[x][1]} for x in codes if x in bad]
     out = {"warehouse_id": wh, "zone_code": zone_code, "kind": kind, "codes": codes, "conflicts": conflicts[:50],
@@ -182,8 +187,8 @@ def create_locations(c, ctx, *, zone_code, codes=None, template=None, warehouse_
         return out | {"created": 0}
     if conflicts:
         first = conflicts[0]
-        raise DomainError(first["error"], f"{len(conflicts)} z {len(codes)} kódov sa založiť nedá, napr. "
-                                          f"{first['message']} — nezaložila sa žiadna lokácia",
+        raise DomainError(first["error"], "{n} of {total} codes cannot be created, e.g. {first} — no location was created",
+                          n=len(conflicts), total=len(codes), first=first["message"],
                           data={"conflicts": conflicts[:50], "conflicts_total": len(conflicts)})
     zone, new_zone = _zone(c, wh, zone_code)
     for x in codes:
@@ -192,36 +197,38 @@ def create_locations(c, ctx, *, zone_code, codes=None, template=None, warehouse_
 
 
 def save_user(c, ctx, *, login, name, roles, is_active=True):
-    """Založí alebo zmení používateľa podľa loginu: meno, roly (celý zoznam nahradí doterajší) a či smie pracovať.
-    Neaktívny používateľ sa neprihlási a jeho otvorené relácie skončia. Správca si nesmie vziať rolu admin ani
-    sa vypnúť (nikto by potom práva nenastavil); služobné účty (rola integration) sa tu nemenia."""
+    """Creates or changes a user by login: name, roles (the whole list replaces the current one) and whether they may
+    work. An inactive user cannot log in and their open sessions end. An administrator must not take away their own
+    admin role or deactivate themselves (nobody could set rights then); service accounts (role integration) are not changed here."""
     require_role(c, ctx, "admin")
     return put_user(c, login=login, name=name, roles=roles, is_active=is_active, acting_user_id=ctx.user_id)
 
 
 def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None):
-    """save_user bez kontroly roly volajúceho: príkazový riadok servera (prvý správca novej inštalácie)."""
+    """save_user without checking the caller's role: the server command line (the first administrator of a new installation)."""
     login, name = str(login).strip(), str(name).strip()
     if not _LOGIN.fullmatch(login):
-        raise DomainError("invalid_value", "Login má 2–64 znakov A–Z, a–z, 0–9, bodku, podčiarkovník a pomlčku")
+        raise DomainError("invalid_value", "A login has 2–64 characters A–Z, a–z, 0–9, dot, underscore and hyphen")
     if not 1 <= len(name) <= 200:
-        raise DomainError("invalid_value", "Meno má 1–200 znakov")
+        raise DomainError("invalid_value", "A name has 1–200 characters")
     want = sorted(set(roles or ()))
     bad = [r for r in want if r not in ASSIGNABLE]
     if bad:
-        raise DomainError("invalid_value", f"Neznáma rola {', '.join(map(str, bad))} (povolené: {', '.join(ASSIGNABLE)})")
+        raise DomainError("invalid_value", "Unknown role {roles} (allowed: {allowed})", roles=", ".join(map(str, bad)),
+                          allowed=", ".join(ASSIGNABLE))
     row = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
     if row is None:
         uid = insert(c, "app_user", dict(login=login, display_name=name, is_active=bool(is_active)))
         created = True
     else:
         uid, created = row.id, False
-        lock(c, "app_user", uid, "Používateľ")
+        lock(c, "app_user", uid, Msg("User"))
         p = {"u": uid}
         if c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role = 'integration'", p):
-            raise DomainError("service_account", f"{login} je služobný účet — mení sa iba cez príkazový riadok")
+            raise DomainError("service_account", "{login} is a service account — it is changed only from the command line",
+                              login=login)
         if uid == acting_user_id and ("admin" not in want or not is_active):
-            raise DomainError("own_admin", "Vlastnú rolu admin si vziať ani sa vypnúť nemôžeš")
+            raise DomainError("own_admin", "You cannot take away your own admin role or deactivate yourself")
         update(c, "app_user", uid, {"display_name": name, "is_active": bool(is_active)})
     have = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": uid}))
     gone = sorted(have - set(want))

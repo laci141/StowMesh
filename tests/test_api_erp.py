@@ -1,4 +1,4 @@
-"""HTTP API — výmena správ s ERP: /v1/inbox a /v1/outbox, väzba tokenu adaptéra na systém ERP, roly."""
+"""HTTP API — message exchange with ERP: /v1/inbox and /v1/outbox, adapter token bound to the ERP system, roles."""
 import uuid
 
 import pytest
@@ -51,7 +51,7 @@ def test_binding_and_roles(api):
     assert api.msg(api.office, "item", "upsert", "A1", 1, sku="A-1", name="A").status_code == 403
     assert api.get("/v1/auth/me", api.adapter).json()["erp_system_id"] == api.w.erp
     with pytest.raises(ValueError):
-        issue_token(api.w.db, "ERP-1", None, erp_code="ERP")              # ERP iba so služobným účtom
+        issue_token(api.w.db, "ERP-1", None, erp_code="ERP")              # ERP only with a service account
     assert api.get("/v1/inbox", api.worker).status_code == 403
 
 
@@ -72,7 +72,7 @@ def test_inbox_over_http(api):
     assert [(x["doc_kind"], x["status"]) for x in rows] == [("outbound_order", "applied")]
     one = api.get(f"/v1/inbox/{rows[0]['message_id']}", api.adapter).json()
     assert one["payload"]["erp_doc_no"] == "OBJ-H1" and one["line_results"]["order_id"]
-    assert api.get(f"/v1/inbox/{rows[0]['message_id']}", api.adapter2).status_code == 404   # cudzí systém ERP
+    assert api.get(f"/v1/inbox/{rows[0]['message_id']}", api.adapter2).status_code == 404   # foreign ERP system
     assert api.get("/v1/inbox", api.adapter2).json()["rows"] == []
     assert api.get("/v1/inbox", api.adapter2, erp_system_id=api.w.erp).status_code == 403
     assert api.post("/v1/inbox/process", api.office).json() == {"processed": []}
@@ -86,7 +86,7 @@ def test_outbox_over_http(api):
     ids = [m["id"] for m in first["messages"]]
     leases = [{"id": m["id"], "lease_token": m["lease_token"]} for m in first["messages"]]
     assert {m["schema_version"] for m in first["messages"]} == {1}
-    assert api.post("/v1/outbox/ack", api.adapter, ids=ids).status_code == 422     # bez tokenu prenájmu (K25)
+    assert api.post("/v1/outbox/ack", api.adapter, ids=ids).status_code == 422     # without a lease token (K25)
     r = api.post("/v1/outbox/ack", api.adapter, messages=leases).json()
     assert r["acked"] == ids and "acked_through" not in r
     assert api.post("/v1/outbox/ack", api.adapter2, messages=leases).json()["unknown"] == ids
@@ -120,13 +120,13 @@ def test_commands_limited_to_own_erp(api):
     r = create(api.adapter, "OBJ-S1", w.erp)
     assert r.status_code == 200, r.text
     oid = r.json()["order_id"]
-    assert create(api.office, "OBJ-S2", api.erp2).status_code == 200          # kancelária nie je viazaná
+    assert create(api.office, "OBJ-S2", api.erp2).status_code == 200          # office is not bound
 
     def cancel(token):
         return api.post("/v1/commands/cancel_order", token, step_id=str(uuid.uuid4()), order_id=oid, reason="test")
 
-    assert cancel(api.adapter2).json()["error"] == "not_found"               # cudzí doklad = neexistujúci
+    assert cancel(api.adapter2).json()["error"] == "not_found"               # foreign document = non-existent
     assert cancel(api.unbound).json()["error"] == "erp_binding_required"
     assert cancel(api.adapter).json()["status"] == "cancelled"
     r = api.post("/v1/commands/cancel_order", api.adapter2, step_id=str(uuid.uuid4()), order_id=999999, reason="x")
-    assert r.json()["error"] == "not_found"                                   # neexistujúci doklad rozhodne doména
+    assert r.json()["error"] == "not_found"                                   # domain decides about a non-existent doc

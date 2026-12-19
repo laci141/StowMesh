@@ -1,12 +1,12 @@
-"""Simulácia vychystávania nad históriou skladu a kalibrácia modelu priestoru (docs/behaviour.md 3.5).
+"""Picking simulation over warehouse history and calibration of the space model (docs/behaviour.md 3.5).
 
-V databáze nič nemení. Deň histórie = výdajky, ktorých tovar sa v ten deň vychystal, s miestami, odkiaľ sa naozaj bral; plánovač
-jaziel je ten istý ako pri uvoľnení vlny. Pravidlá, nastavenia skladu a zmena modelu priestoru sú vstup (bez
-zadania platné); zmena modelu sa zapíše iba v transakcii simulácie a vráti sa.
+Changes nothing in the database. A history day = outbound orders whose goods were picked that day, with the places
+they were actually taken from; the cart run planner is the same as for a wave release. Rules, warehouse settings and
+a space model change are input (current if omitted); a model change is made in the simulation transaction and undone.
 
-    run        jazdy, riadky, metre, minúty práce, koniec práce a výdajky v termíne po dňoch
-    compare    varianty vedľa seba (JSON {"názov": {"rules": [...], "settings": {...}, "model": {...}, "pickers": N}})
-    calibrate  časy medzi skenmi vs. model: tempo ľudí, celky a hrany s veľkou odchýlkou, návrh sekúnd hrany
+    run        cart runs, lines, metres, work minutes, end of work and outbound orders on time, per day
+    compare    variants side by side (JSON {"name": {"rules": [...], "settings": {...}, "model": {...}, "pickers": N}})
+    calibrate  scan-to-scan times vs. the model: people's pace, units/edges with large deviation, edge seconds proposal
 
     .venv\\Scripts\\python tools\\pick_sim.py run --db stowmesh_synth --days 2026-03-02 --pickers 3
     .venv\\Scripts\\python tools\\pick_sim.py run --db stowmesh_synth --rules rules.json --set pick_stop_s=20
@@ -26,7 +26,7 @@ from tests.dbs import SERVERS  # noqa: E402
 
 
 def _days(c, wh, spec):
-    """'2026-03-02,2026-03-04' alebo '2026-03-02..2026-03-06'; None = všetky dni histórie."""
+    """'2026-03-02,2026-03-04' or '2026-03-02..2026-03-06'; None = all history days."""
     if not spec:
         return None
     if ".." in spec:
@@ -53,8 +53,8 @@ def _min(s):
 
 
 def _print_run(res, out):
-    print(f"{'deň':10} {'výdajky':>7} {'riadky':>6} {'jazdy':>5} {'metre':>8} {'min':>6} {'koniec':>6} "
-          f"{'v termíne':>9} {'neskoro':>7}", file=out)
+    print(f"{'day':10} {'orders':>7} {'lines':>6} {'runs':>5} {'meters':>8} {'min':>6} {'end':>6} "
+          f"{'on time':>9} {'late':>7}", file=out)
     for d in res["days"]:
         print(f"{d['day']:10} {d['orders']:7} {d['lines']:6} {d['runs']:5} {d['meters'] or 0:8.0f} "
               f"{_min(d['work_s']):>6} {d['end']:>6} {d['on_time']:9} {d['late']:7}", file=out)
@@ -65,8 +65,8 @@ def _print_run(res, out):
 
 def _print_compare(res, out):
     names = list(res)
-    keys = (("orders", "výdajky"), ("lines", "riadky"), ("runs", "jazdy"), ("meters", "metre"),
-            ("work_s", "minúty práce"), ("on_time", "v termíne"), ("late", "neskoro"))
+    keys = (("orders", "orders"), ("lines", "lines"), ("runs", "runs"), ("meters", "meters"),
+            ("work_s", "work minutes"), ("on_time", "on time"), ("late", "late"))
     w = max(12, *(len(n) for n in names))
     print(f"{'':14}" + "".join(f"{n:>{w + 2}}" for n in names), file=out)
     for k, label in keys:
@@ -77,16 +77,16 @@ def _print_compare(res, out):
 
 def _print_cal(res, out, limit):
     skipped = ", ".join(f"{k} {v}" for k, v in res["skipped"].items())
-    print(f"prechodov {res['hops']} (vynechané: {skipped}), tempo ľudí (medián skutočné/model) {res['factor']}",
+    print(f"hops {res['hops']} (skipped: {skipped}), pace of people (median actual/model) {res['factor']}",
           file=out)
     print("celky:", file=out)
     for s in res["spaces"][:limit]:
         print(f"  {'!' if s['flag'] else ' '} {s['code'] or '-':12} {s['level'] or '':10} prechodov {s['hops']:5} "
-              f"odchýlka {s['deviation']:+.0%}  nadbytok/prechod {s['excess_per_hop_s']:+.1f} s", file=out)
+              f"deviation {s['deviation']:+.0%}  excess/hop {s['excess_per_hop_s']:+.1f} s", file=out)
     print("hrany:", file=out)
     for e in res["edges"][:limit]:
         print(f"  {'!' if e['flag'] else ' '} {e['from']} -> {e['to']}: prechodov {e['hops']:5} "
-              f"odchýlka {e['deviation']:+.0%}  model {e['model_edge_s']} s, návrh {e['suggest_s']} s", file=out)
+              f"deviation {e['deviation']:+.0%}  model {e['model_edge_s']} s, suggested {e['suggest_s']} s", file=out)
 
 
 def main(argv=None, out=None):
@@ -95,27 +95,27 @@ def main(argv=None, out=None):
     ap.add_argument("command", choices=("run", "compare", "calibrate"))
     ap.add_argument("--dialect", choices=("pg", "mssql", "mariadb"), default="pg")
     ap.add_argument("--db", required=True)
-    ap.add_argument("--warehouse", help="kód skladu (bez zadania prvý)")
-    ap.add_argument("--days", help="dni: 2026-03-02,2026-03-03 alebo 2026-03-02..2026-03-06 (bez zadania všetky)")
-    ap.add_argument("--rules", help="run: JSON so sadou pravidiel (bez zadania platné)")
-    ap.add_argument("--set", action="append", metavar="NÁZOV=HODNOTA", help="run: nastavenie skladu ako vstup")
-    ap.add_argument("--model", help="run: JSON so zmenou modelu priestoru {model, scope} (ako import; nič neostane)")
+    ap.add_argument("--warehouse", help="warehouse code (first one if omitted)")
+    ap.add_argument("--days", help="days: 2026-03-02,2026-03-03 or 2026-03-02..2026-03-06 (all if omitted)")
+    ap.add_argument("--rules", help="run: JSON with a rule set (current ones if omitted)")
+    ap.add_argument("--set", action="append", metavar="NAME=VALUE", help="run: warehouse setting as input")
+    ap.add_argument("--model", help="run: JSON with a space model change {model, scope} (as import; nothing persists)")
     ap.add_argument("--pickers", type=int, default=1)
-    ap.add_argument("--shift", default="06:00", help="začiatok smeny")
-    ap.add_argument("--release-every", type=int, default=60, help="uvoľnenie každých N minút (0 = ráno naraz)")
-    ap.add_argument("--variants", help="compare: JSON s variantmi")
-    ap.add_argument("--max-gap", type=float, default=600, help="calibrate: najdlhší prechod v sekundách")
+    ap.add_argument("--shift", default="06:00", help="shift start")
+    ap.add_argument("--release-every", type=int, default=60, help="release every N minutes (0 = all in the morning)")
+    ap.add_argument("--variants", help="compare: JSON with variants")
+    ap.add_argument("--max-gap", type=float, default=600, help="calibrate: longest hop in seconds")
     ap.add_argument("--min-hops", type=int, default=3)
-    ap.add_argument("--threshold", type=float, default=0.25, help="calibrate: odchýlka na označenie")
-    ap.add_argument("--limit", type=int, default=15, help="calibrate: riadkov celkov a hrán vo výpise")
-    ap.add_argument("--json", action="store_true", help="výsledok ako JSON")
+    ap.add_argument("--threshold", type=float, default=0.25, help="calibrate: deviation to flag")
+    ap.add_argument("--limit", type=int, default=15, help="calibrate: rows of units and edges in the output")
+    ap.add_argument("--json", action="store_true", help="result as JSON")
     a = ap.parse_args(argv)
     db = SERVERS[{"pg": PG, "mssql": MS, "mariadb": MY}[a.dialect]].with_db(a.db)
     with db.connect() as c:
         sql = "SELECT MIN(id) FROM stowmesh.warehouse" + (" WHERE code = %(c)s" if a.warehouse else "")
         wh = c.scalar(sql, {"c": a.warehouse} if a.warehouse else None)
         if wh is None:
-            sys.exit(f"sklad {a.warehouse} neexistuje")
+            sys.exit(f"warehouse {a.warehouse} does not exist")
         days = _days(c, wh, a.days)
         common = {"pickers": a.pickers, "shift_start": a.shift, "release_every_min": a.release_every}
         if a.command == "run":

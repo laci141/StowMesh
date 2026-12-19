@@ -40,13 +40,13 @@ void main() {
   testWidgets('field test #65: the first picking with parcels, every mistake of the record', (tester) async {
     final s = await FieldSession.start(tester, 'skúška #65', orders());
 
-    await s.step('13:58', 'sken štítku balíka v menu', () async {
+    await s.step('13:58', 'parcel label scanned on the menu', () async {
       await s.scan(label);
       expect(s.snack, 'Najprv ťukni na prácu, ktorú ideš robiť');
       expect(s.sent('open_parcel'), isEmpty);
     });
 
-    await s.step('13:59', 'Vychystávanie, potom tri štítky v zozname výdajok', () async {
+    await s.step('13:59', 'Vychystávanie, then three labels on the issue list', () async {
       await s.tap('menu.pick');
       for (final l in [label, label2, label]) {
         await s.scan(l);
@@ -55,7 +55,7 @@ void main() {
       expect(s.sent('open_parcel'), isEmpty);
     });
 
-    await s.step('14:00', 'ťuk na výdajku, nový štítok', () async {
+    await s.step('14:00', 'tap on the issue, a new label', () async {
       await s.tap('pick.order.3');
       expect(s.prompt, 'Naskenuj štítok balíka');
       await s.scan(label);
@@ -63,7 +63,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('14:01', 'miesto, potom cudzí EAN namiesto artikla', () async {
+    await s.step('14:01', 'location, then a foreign EAN instead of the item', () async {
       await s.scan('A-01-02');
       await s.scan('6923570457125');
       expect(s.message, contains('6923570457125'));
@@ -71,13 +71,13 @@ void main() {
       expect(s.prompt, 'Naskenuj artikel');
     });
 
-    await s.step('14:03', 'správny artikel, „+“ nad úlohu (server odmietol over_pick)', () async {
+    await s.step('14:03', 'right item, „+“ above the task (server refused over_pick)', () async {
       await s.scan('8580000000001');
       await s.tapIcon(Icons.add);
       expect(s.qty(), '1', reason: '+ went over what the task asks');
     });
 
-    await s.step('14:01', 'Potvrdiť, otázka na miesto: Áno', () async {
+    await s.step('14:01', 'Potvrdiť, question about the location: Áno', () async {
       await s.tap('pick.confirm');
       await s.answer('yes');
       expect(s.sent('pick').single, containsPair('qty', '1'));
@@ -85,13 +85,13 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('14:04', 'EAN artikla, keď sa čaká miesto („miesto nie je v systéme“)', () async {
+    await s.step('14:04', 'item EAN while a location is expected („miesto nie je v systéme“)', () async {
       await s.scan('8580000000099');
       expect(s.message, 'To je artikel. Najprv naskenuj miesto B-05-01, potom artikel');
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('14:28', 'osem štítkov za sebou, keď sa čaká miesto', () async {
+    await s.step('14:28', 'eight labels in a row while a location is expected', () async {
       for (var i = 0; i < 8; i++) {
         await s.scan('0200000703900001${(60 + i).toString().padLeft(2, '0')}');
         expect(s.message, 'To je štítok balíka. Balík už máš otvorený — teraz naskenuj miesto B-05-01');
@@ -99,13 +99,13 @@ void main() {
       expect(s.sent('open_parcel'), hasLength(1));
     });
 
-    await s.step('14:07', 'susedné miesto, kde artikel podľa evidencie nie je', () async {
+    await s.step('14:07', 'neighbouring location where the records do not have the item', () async {
       await s.scan('A-01-03');
       expect(s.message, 'Na A-01-03 FIL-200 podľa evidencie nie je. Naskenuj B-05-01.');
       expect(s.sent('pick'), hasLength(1));
     });
 
-    await s.step('14:06', '„−“ na 0 a Potvrdiť („zadaj počet väčší ako nula“ 3×)', () async {
+    await s.step('14:06', '„−“ to 0 and Potvrdiť („zadaj počet väčší ako nula“ 3×)', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       await s.tapIcon(Icons.remove);
@@ -114,7 +114,7 @@ void main() {
       expect(find.byKey(const Key('pick.nothing_here')), findsOneWidget);
     });
 
-    await s.step('14:05', 'späť na 1 ks, Potvrdiť, otázka na miesto: Nie → výdajka hotová', () async {
+    await s.step('14:05', 'back to 1 pc, Potvrdiť, question about the location: Nie → issue done', () async {
       await s.tapIcon(Icons.add);
       await s.tap('pick.confirm');
       await s.answer('no');
@@ -122,14 +122,14 @@ void main() {
       expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget);
     });
 
-    await s.step('14:13', 'Uzavrieť balík → zoznam, výdajka preč', () async {
+    await s.step('14:13', 'Uzavrieť balík → list, issue gone', () async {
       await s.tap('pick.close_parcel');
       expect(s.server.parcels[label]!['status'], 'closed');
       expect(find.byKey(const Key('pick.order.3')), findsNothing);
       expect(find.byKey(const Key('pick.order.4')), findsOneWidget);
     });
 
-    await s.step('14:29', 'druhá výdajka: nový štítok, Neskôr, Nenašiel som', () async {
+    await s.step('14:29', 'second issue: a new label, Neskôr, Nenašiel som', () async {
       await s.tap('pick.order.4');
       await s.scan(label2);
       await s.tap('pick.later');
@@ -138,7 +138,7 @@ void main() {
       expect(s.sent('pick_short'), hasLength(1));
     });
 
-    await s.step('14:30', 'Uzavrieť prázdny balík (server 3× „balík je prázdny — zruš ho“)', () async {
+    await s.step('14:30', 'Uzavrieť on an empty parcel (server 3× „balík je prázdny — zruš ho“)', () async {
       await s.tap('pick.close_parcel');
       expect(s.server.parcels[label2]!['status'], 'cancelled', reason: 'the empty parcel was not cancelled');
       expect(find.byKey(const Key('pick.order.4')), findsNothing);

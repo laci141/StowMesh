@@ -1,10 +1,10 @@
-"""Profily umelého skladu: druh prevádzky = artikle, zóny a bloky regálov, odberatelia a ich
-kanály, prepravcovia s odvozmi, vozíky a pravidlá vychystávania. tools/synth.py z profilu a veľkosti vygeneruje celý
-sklad. Profil sám nič náhodné nevymýšľa — generátory artiklov a obchodných podmienok dostanú prúd náhodných čísel r
-(choice, randint, random, chance, below) a vrátia hodnoty.
+"""Synthetic warehouse profiles: type of operation = items, zones and rack blocks, customers and their
+channels, carriers with pickups, carts and picking rules. tools/synth.py generates the whole warehouse from a
+profile and size. The profile itself invents nothing random — item and trade-terms generators receive a random
+number stream r (choice, randint, random, chance, below) and return values.
 
-Generátor artikla vráti (názov, (kg od, do), (litre od, do), balenie, zóna); obchodné podmienky odberateľa
-(kanál, prepravca alebo None = osobný odber, attrs alebo None).
+An item generator returns (name, (kg from, to), (litres from, to), pack size, zone); customer trade terms return
+(channel, carrier or None = self-pickup, attrs or None).
 """
 from dataclasses import dataclass, replace
 
@@ -13,13 +13,13 @@ from dataclasses import dataclass, replace
 class Zone:
     code: str
     name: str
-    tenths: int           # podiel lokácií v desatinách; prvá zóna dostane zvyšok
-    racks: int            # regálov v uličke
+    tenths: int           # share of locations in tenths; the first zone gets the remainder
+    racks: int            # racks per aisle
     levels: int
-    bay_m: float          # šírka regálu
-    pitch_m: float        # rozostup uličiek
+    bay_m: float          # rack width
+    pitch_m: float        # aisle spacing
     level_h_m: float
-    lift_s_per_m: float   # zdvih (paletové regály)
+    lift_s_per_m: float   # lift (pallet racks)
 
 
 @dataclass(frozen=True)
@@ -28,37 +28,37 @@ class Profile:
     title: str
     warehouse_name: str
     owner_name: str
-    categories: list      # [(predpona kódu, generátor artikla, váha)]
+    categories: list      # [(code prefix, item generator, weight)]
     company_ends: list
-    month_factor: list    # sezónnosť po mesiacoch
-    weekday_factor: list  # pondelok … nedeľa
+    month_factor: list    # seasonality by month
+    weekday_factor: list  # Monday … Sunday
     zones: tuple
-    overflow_zone: str | None   # kam ide prebytok z dodávky (paletové miesto); None = bez prebytku
-    terms: object         # r -> (kanál, prepravca, attrs)
-    carriers: dict        # prepravca -> (časy odvozov, dni 1 = pondelok, predstih uvoľnenia v minútach)
-    counter_due_min: int  # osobný odber: čas odoslania = vznik + toľko minút
-    cart_types: tuple     # (kód, názov, priehradky, litre, kg[, spôsob presunu])
-    travel_modes: tuple   # (kód, názov, m/s); prvý je predvolený pre vozíky
-    templates: tuple      # šablóny vĺn (kód, názov, spôsob uvoľnenia, prepravca)
-    settings: tuple       # (nastavenie, hodnota)
+    overflow_zone: str | None   # where surplus from a delivery goes (pallet slot); None = no surplus
+    terms: object         # r -> (channel, carrier, attrs)
+    carriers: dict        # carrier -> (pickup times, days 1 = Monday, release lead time in minutes)
+    counter_due_min: int  # self-pickup: ship time = creation + this many minutes
+    cart_types: tuple     # (code, name, compartments, litres, kg[, travel mode])
+    travel_modes: tuple   # (code, name, m/s); the first is the default for carts
+    templates: tuple      # wave templates (code, name, release mode, carrier)
+    settings: tuple       # (setting, value)
     pick_rules: list
-    popularity_offset: int = 1     # váha artikla 1/(poradie + offset): 1 = ostrá špička, väčšie = dlhý chvost
-    lines: object = None           # (r, kanál, riadkov na výdajku) -> počet riadkov; None = spoločné rozdelenie
-    qty: object = None             # (r, kanál) -> násobok balenia na riadku; None = spoločné rozdelenie
-    new_release_share: float = 0.0  # podiel noviniek: prvá dodávka v deň vydania, skôr predobjednávky
-    returns: float = 0.0           # podiel odoslaných výdajok, z ktorých zákazník niečo vráti (vratka z ERP)
-    return_reasons: tuple = ()     # (kód, názov)
-    damaged_share: float = 0.0     # podiel vrátených riadkov v stave damaged (karanténa, blokovanie)
-    shelf_life: dict | None = None  # predpona kódu -> (dni od, do) trvanlivosti; dodávka dostane dátum spotreby
-    short_dated: float = 0.0       # podiel dodávok so starším tovarom (skrátená trvanlivosť — neskôr prijaté expiruje skôr)
-    units: tuple = ()              # celky haly (kód, názov, zóny); prázdne = bloky zón priamo v hale
-    demand_scale: float = 1.0      # násobok odhadu dopytu pre objednávky u dodávateľov (výdajky s veľa riadkami)
-    restricted_zones: tuple = ()   # zóny iba pre poverených skladníkov (prví dvaja); ostatní majú rozsah práce bez nich
-    buildings: tuple = ()          # ďalšie budovy (kód, názov, zóny, metre autom od parkoviska haly); auto = posledný
-                                   # spôsob presunu, prestup na parkoviskách
+    popularity_offset: int = 1     # item weight 1/(rank + offset): 1 = sharp peak, larger = long tail
+    lines: object = None           # (r, channel, lines per order) -> line count; None = shared distribution
+    qty: object = None             # (r, channel) -> pack-size multiple per line; None = shared distribution
+    new_release_share: float = 0.0  # share of new releases: first delivery on release day, pre-orders earlier
+    returns: float = 0.0           # share of shipped orders from which the customer returns something (return from ERP)
+    return_reasons: tuple = ()     # (code, name)
+    damaged_share: float = 0.0     # share of returned lines in damaged state (quarantine, hold)
+    shelf_life: dict | None = None  # code prefix -> (days from, to) shelf life; a delivery gets an expiry date
+    short_dated: float = 0.0       # share of older-stock deliveries (short shelf life: received later, expires sooner)
+    units: tuple = ()              # hall units (code, name, zones); empty = zone blocks directly in the hall
+    demand_scale: float = 1.0      # demand-estimate multiplier for supplier purchase orders (orders with many lines)
+    restricted_zones: tuple = ()   # zones for authorized workers only (first two); others' work scope excludes them
+    buildings: tuple = ()          # extra buildings (code, name, zones, metres by car from hall car park); car = last
+                                   # travel mode, transfer at car parks
 
 
-# ------------------------------------------------------------------ artikle autodielov
+# ------------------------------------------------------------------ auto parts items
 
 def _fastener(r):
     d = r.choice([5, 6, 8, 10, 12, 14, 16])
@@ -155,11 +155,11 @@ CATEGORIES = [("BLT", _fastener, 18), ("BRK", _brake, 10), ("FLT", _filter, 10),
 
 def _parts_terms(r):
     x = r.random()
-    if x < 0.55:                                   # servisy: rozvoz vlastnou dodávkou po trasách
+    if x < 0.55:                                   # service shops: delivery by own van along routes
         return "b2b", "ROUTE", {"route": f"R{1 + r.below(4)}"}
-    if x < 0.9:                                    # e-shop: balíkoví prepravcovia
+    if x < 0.9:                                    # e-shop: parcel carriers
         return "web", "PARCEL-A" if r.chance(0.6) else "PARCEL-B", {"payment": "cod" if r.chance(0.3) else "prepaid"}
-    return "counter", None, None                   # osobný odber na pulte
+    return "counter", None, None                   # self-pickup at the counter
 
 
 PARTS = Profile(
@@ -167,7 +167,7 @@ PARTS = Profile(
     categories=CATEGORIES,
     company_ends=["Motors", "Auto Parts", "Garage", "Car Service", "Truck & Bus", "Autocentrum", "Fleet Service",
                   "Tyres", "Moto", "Service Ltd"],
-    month_factor=[0.85, 0.85, 1.05, 1.15, 1.05, 1.0, 0.9, 0.85, 1.0, 1.15, 1.2, 0.95],   # jar a jeseň = prezúvanie
+    month_factor=[0.85, 0.85, 1.05, 1.15, 1.05, 1.0, 0.9, 0.85, 1.0, 1.15, 1.2, 0.95],   # spring/autumn tyre swap
     weekday_factor=[1.2, 1.1, 1.05, 1.05, 0.95, 0.35, 0.0],
     zones=(Zone("A", "Shelving", 7, 20, 5, 1.0, 3.0, 0.4, 0.0), Zone("B", "Pallet racking", 3, 15, 4, 2.7, 4.0, 1.5, 1.5)),
     overflow_zone="B",
@@ -190,7 +190,7 @@ PARTS = Profile(
         {"name": "Other", "pick": "discrete"},
     ])
 
-# dnešný sklad v dvoch budovách: paletové regály v druhej budove, medzi budovami sa ide autom (docs/behaviour.md 3.5)
+# current warehouse in two buildings: pallet racks in building two, travel between them by car (docs/behaviour.md 3.5)
 CAMPUS = replace(
     PARTS, code="campus", title="Auto parts wholesale, two buildings",
     travel_modes=(("walk", "Walking", 1.1), ("car", "Van", 6.0)),
@@ -198,7 +198,7 @@ CAMPUS = replace(
     pick_rules=[{"name": "Second building", "when": {"zones_any": ["B"]}, "pick": "discrete",
                  "split_by": {"space_level": "building"}, "split_mode": "pass"}, *PARTS.pick_rules])
 
-# ------------------------------------------------------------------ books: veľkosklad kníh
+# ------------------------------------------------------------------ books: book distribution centre
 
 _SYL = ["ka", "lo", "mi", "ra", "ve", "to", "si", "na", "do", "re", "li", "mo", "ta", "ne", "sa", "vi", "ro", "da"]
 _NOUNS = ["Garden", "River", "Winter", "House", "Secret", "Island", "Letters", "Shadow", "Voyage", "Kingdom", "Bridge",
@@ -241,15 +241,15 @@ def _comic(r):
 
 
 def _books_terms(r):
-    if r.chance(0.6):                              # e-shop: balíky, výdajné boxy
+    if r.chance(0.6):                              # e-shop: parcels, parcel lockers
         return "web", "PARCEL-A" if r.chance(0.7) else "PARCEL-B", {"payment": "cod" if r.chance(0.2) else "prepaid"}
-    return "b2b", "BOOKVAN", {"route": f"S{1 + r.below(3)}"}   # kníhkupectvá: denný rozvoz po trasách
+    return "b2b", "BOOKVAN", {"route": f"S{1 + r.below(3)}"}   # bookshops: daily delivery along routes
 
 
 def _books_lines(r, channel, lpo):
-    if channel == "web":                           # väčšinou jedna kniha
+    if channel == "web":                           # mostly one book
         return 1 if r.chance(0.7) else (2 if r.chance(0.7) else r.randint(3, 4))
-    return r.randint(max(2, int(lpo)), max(3, int(lpo * 4)))      # kníhkupectvo dopĺňa regál
+    return r.randint(max(2, int(lpo)), max(3, int(lpo * 4)))      # bookshop restocks its shelf
 
 
 def _books_qty(r, channel):
@@ -264,8 +264,8 @@ BOOKS = Profile(
     categories=[("NOV", _novel, 40), ("KID", _kids, 15), ("CKB", _cook, 6), ("TRV", _guide, 6),
                 ("TXT", _textbook, 13), ("COM", _comic, 20)],
     company_ends=["Books", "Bookshop", "Bookstore", "Reading Room", "Library", "Book Corner", "Press"],
-    month_factor=[0.8, 0.8, 0.9, 0.9, 0.9, 0.85, 0.85, 1.05, 1.15, 1.1, 1.4, 1.6],   # škola v septembri, Vianoce
-    weekday_factor=[1.15, 1.05, 1.0, 1.0, 1.05, 0.7, 0.55],                          # e-shop aj cez víkend
+    month_factor=[0.8, 0.8, 0.9, 0.9, 0.9, 0.85, 0.85, 1.05, 1.15, 1.1, 1.4, 1.6],   # school in September, Christmas
+    weekday_factor=[1.15, 1.05, 1.0, 1.0, 1.05, 0.7, 0.55],                          # e-shop also at weekends
     zones=(Zone("A", "Book shelving", 8, 30, 6, 1.0, 2.6, 0.35, 0.0), Zone("B", "Bulk pallets", 2, 12, 4, 2.7, 4.0,
                                                                                      1.5, 1.5)),
     overflow_zone="B",
@@ -280,10 +280,10 @@ BOOKS = Profile(
     templates=(("STORES", "Bookshop van", "carrier", "BOOKVAN"), ("WEB", "E-shop continuous", "continuous", None)),
     settings=(("pick_grouping", "parcel"), ("pick_group_key", "ship_to,ship_date,carrier")),
     pick_rules=[
-        # jednoriadkové výdajky e-shopu: spoločný zber na vozík a triedenie do balíkov (batch, docs/behaviour.md 3.5)
+        # single-line e-shop orders: batch picking onto a cart and sorting into parcels (batch, docs/behaviour.md 3.5)
         {"name": "Web single", "when": {"channel": "web", "lines_max": 1}, "pick": "batch", "cart": "BOOKCART",
          "max_orders": 20, "sort_at": "SORT-01", "grouping": "pick", "wave": "WEB"},
-        # viac výdajok toho istého zákazníka v jeden deň u jedného prepravcu = jeden spoločný balík
+        # several orders of the same customer on one day with one carrier = one shared parcel
         {"name": "Web multi", "when": {"channel": "web"}, "pick": "cluster", "cart": "TOTE6", "grouping": "parcel",
          "wave": "WEB"},
         {"name": "Bookshop", "when": {"channel": "b2b"}, "pick": "discrete", "cart": "BOOKCART", "grouping": "pick",
@@ -292,7 +292,7 @@ BOOKS = Profile(
     ],
     popularity_offset=8, lines=_books_lines, qty=_books_qty, new_release_share=0.06)
 
-# ------------------------------------------------------------------ fashion: e-shop s oblečením
+# ------------------------------------------------------------------ fashion: clothing e-shop
 
 _COLOURS = ["black", "white", "navy", "grey", "beige", "olive", "red", "blue", "green", "brown"]
 _MODELS = ["Arla", "Bodo", "Cleo", "Dara", "Elio", "Fina", "Gael", "Hedi", "Ines", "Joni", "Kito", "Lena", "Milo",
@@ -317,7 +317,7 @@ _ACCESSORY = _garment(["Scarf", "Cap", "Belt", "Socks 3-pack", "Gloves"], ["one 
 
 
 def _fashion_terms(r):
-    if r.chance(0.92):                             # zákazníci e-shopu: kuriér, výdajné boxy
+    if r.chance(0.92):                             # e-shop customers: courier, parcel lockers
         x = r.random()
         carrier = "PARCEL-A" if x < 0.5 else ("PARCEL-B" if x < 0.8 else "LOCKER")
         return "web", carrier, {"payment": "cod" if r.chance(0.25) else "prepaid"}
@@ -342,7 +342,7 @@ FASHION = Profile(
     categories=[("TOP", _TOP, 35), ("BTM", _BOTTOM, 20), ("HNG", _HANGING, 15), ("SHO", _SHOES, 15),
                 ("ACC", _ACCESSORY, 15)],
     company_ends=["Boutique", "Store", "Fashion", "Concept Store", "Outlet", "Studio"],
-    month_factor=[1.25, 0.8, 0.9, 1.0, 1.0, 0.9, 1.15, 0.9, 1.0, 1.0, 1.45, 1.5],   # výpredaje, Black Friday, Vianoce
+    month_factor=[1.25, 0.8, 0.9, 1.0, 1.0, 0.9, 1.15, 0.9, 1.0, 1.0, 1.45, 1.5],   # sales, Black Friday, Christmas
     weekday_factor=[1.25, 1.1, 1.0, 1.0, 0.95, 0.8, 0.9],
     zones=(Zone("A", "Folded shelving", 7, 25, 5, 1.0, 2.6, 0.4, 0.0), Zone("H", "Hanging garments", 3, 25, 2, 1.2,
                                                                                 3.0, 1.0, 0.0)),
@@ -368,7 +368,7 @@ FASHION = Profile(
                                   ("DEFECT", "Defective")),
     damaged_share=0.1)
 
-# ------------------------------------------------------------------ food: potraviny (šarže s dátumom spotreby)
+# ------------------------------------------------------------------ food: groceries (lots with expiry date)
 
 _BRANDS = ["Alma", "Borka", "Cerro", "Delmo", "Elva", "Frisa", "Gorna", "Hala", "Ilka", "Jura", "Kova", "Luma"]
 
@@ -413,11 +413,11 @@ def _frozen(r):
 
 def _food_terms(r):
     x = r.random()
-    if x < 0.55:                                   # predajne: rozvoz po trasách v pevných časoch
+    if x < 0.55:                                   # stores: delivery along routes at fixed times
         return "b2b", "FOODVAN", {"route": f"T{1 + r.below(4)}", "segment": "store"}
-    if x < 0.9:                                    # reštaurácie: menšie výdajky na tej istej trase
+    if x < 0.9:                                    # restaurants: smaller orders on the same route
         return "horeca", "FOODVAN", {"route": f"T{1 + r.below(4)}", "segment": "restaurant"}
-    return "counter", None, None                   # cash & carry: zákazník si príde sám
+    return "counter", None, None                   # cash & carry: the customer comes in person
 
 
 def _food_lines(r, channel, lpo):
@@ -435,7 +435,7 @@ FOOD = Profile(
     categories=[("DRY", _dry, 35), ("BEV", _drink, 15), ("DAI", _dairy, 20), ("DEL", _deli, 15),
                 ("FRZ", _frozen, 15)],
     company_ends=["Market", "Grocery", "Bistro", "Restaurant", "Food Store", "Deli", "Canteen", "Hotel"],
-    month_factor=[0.9, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.1, 1.0, 1.0, 1.05, 1.3],   # leto nápoje, Vianoce
+    month_factor=[0.9, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.1, 1.0, 1.0, 1.05, 1.3],   # summer drinks, Christmas
     weekday_factor=[1.1, 1.0, 1.0, 1.05, 1.2, 0.6, 0.0],
     zones=(Zone("D", "Dry goods", 6, 20, 4, 1.2, 3.0, 0.5, 0.0), Zone("C", "Chilled", 2, 15, 4, 1.2, 2.8, 0.5, 0.0),
            Zone("F", "Frozen", 2, 12, 4, 1.2, 2.8, 0.5, 0.0)),
@@ -450,7 +450,7 @@ FOOD = Profile(
     pick_rules=[
         {"name": "Cash and carry", "when": {"channel": "counter"}, "pick": "discrete", "wave": "CONT", "priority": 90},
         {"name": "Restaurant", "when": {"channel": "horeca"}, "pick": "cluster", "cart": "CRATE6", "wave": "ROUTES"},
-        # predajne: suchý sklad, chladiareň a mrazák zbierajú naraz, spoja sa pri expedícii; mrazené posledné (P6)
+        # stores: dry store, cooler and freezer pick at once, merged at dispatch; frozen last (P6)
         {"name": "Store by unit", "when": {"channel": "b2b"}, "pick": "discrete", "cart": "ROLL",
          "split_by": {"space_level": "unit"}, "split_mode": "merge", "merge_at": "MERGE-01",
          "last_parts": ["FRZR"], "wave": "ROUTES"},
@@ -458,10 +458,10 @@ FOOD = Profile(
     ],
     popularity_offset=2, lines=_food_lines, qty=_food_qty,
     shelf_life={"DRY": (240, 720), "BEV": (180, 365), "DAI": (8, 21), "DEL": (6, 14), "FRZ": (180, 540)},
-    short_dated=0.3, demand_scale=4.0,     # predajne 5–15 riadkov po 1–4 baleniach
+    short_dated=0.3, demand_scale=4.0,     # stores 5–15 lines of 1–4 packs each
     units=(("DRYS", "Dry store", ("D",)), ("COLD", "Cold room", ("C",)), ("FRZR", "Freezer", ("F",))))
 
-# ------------------------------------------------------------------ pallet: paletová distribúcia (kartóny a palety)
+# ------------------------------------------------------------------ pallet: pallet distribution (cartons and pallets)
 
 def _carton(kinds, kg, litres, steps):
     def make(r):
@@ -482,16 +482,16 @@ _CANS = _carton([("Canned tomatoes", "400 g"), ("Canned beans", "400 g"), ("Tuna
 
 def _sack(r):
     name = r.choice(["Cat litter 10 kg", "Charcoal 5 kg", "Garden soil 50 l", "Wood pellets 15 kg", "Road salt 25 kg"])
-    return f"{r.choice(_BRANDS)} {name}", (5.0, 25.0), (8.0, 50.0), 1, "R"      # vrece, celá paleta z regálu VZV
+    return f"{r.choice(_BRANDS)} {name}", (5.0, 25.0), (8.0, 50.0), 1, "R"      # sack, full pallet by forklift
 
 
 def _pallet_terms(r):
     x = r.random()
-    if x < 0.65:                                   # predajne: nakládka na trasu, kartóny
+    if x < 0.65:                                   # stores: loading onto a route, cartons
         return "b2b", "TRUCK", {"route": f"L{1 + r.below(3)}", "segment": "store"}
-    if x < 0.9:                                    # veľkoobchody: celé palety na tej istej nakládke
+    if x < 0.9:                                    # wholesalers: full pallets on the same loading
         return "wholesale", "TRUCK", {"route": f"L{1 + r.below(3)}", "segment": "wholesale"}
-    return "counter", None, None                   # odber vlastnou dodávkou
+    return "counter", None, None                   # pickup by own van
 
 
 def _pallet_lines(r, channel, lpo):
@@ -501,7 +501,7 @@ def _pallet_lines(r, channel, lpo):
 
 
 def _pallet_qty(r, channel):
-    if channel == "wholesale":                     # celá paleta = 20 alebo 40 kartónov (balenie artikla chýba, P2)
+    if channel == "wholesale":                     # full pallet = 20 or 40 cartons (item pack size missing, P2)
         return r.choice([20, 40]) if r.chance(0.6) else r.randint(5, 15)
     return r.randint(1, 10) if channel == "b2b" else r.randint(1, 5)
 
@@ -533,7 +533,7 @@ PALLET = Profile(
     ],
     popularity_offset=2, lines=_pallet_lines, qty=_pallet_qty, demand_scale=8.0)
 
-# ------------------------------------------------------------------ electronics: elektronika (drobné, veľké, klietka)
+# ------------------------------------------------------------------ electronics: electronics (small, large, cage)
 
 def _gadget(kinds, kg, litres, zone):
     def make(r):
@@ -553,13 +553,13 @@ _APPL = _gadget(["Kettle", "Vacuum cleaner", "Coffee machine", "Microwave", "Air
 
 def _electronics_terms(r):
     x = r.random()
-    if x < 0.75:                                   # e-shop: viac prepravcov, výdajné boxy, nákladná doprava
+    if x < 0.75:                                   # e-shop: multiple carriers, parcel lockers, freight transport
         y = r.random()
         carrier = "PARCEL-A" if y < 0.45 else "PARCEL-B" if y < 0.7 else "LOCKER" if y < 0.85 else "FREIGHT"
         return "web", carrier, {"payment": "cod" if r.chance(0.2) else "prepaid"}
-    if x < 0.9:                                    # firmy
+    if x < 0.9:                                    # companies
         return "b2b", "PARCEL-A", {"segment": "company"}
-    return "counter", None, None                   # osobný odber v predajni
+    return "counter", None, None                   # self-pickup in the store
 
 
 def _electronics_lines(r, channel, lpo):
@@ -578,7 +578,7 @@ ELECTRONICS = Profile(
     categories=[("CBL", _CABLE, 30), ("PER", _PERIPH, 20), ("PHN", _PHONE, 12), ("LAP", _LAPTOP, 8),
                 ("MON", _MONITOR, 10), ("TV", _TV, 8), ("APL", _APPL, 12)],
     company_ends=["Electronics", "IT Services", "Office", "Systems", "Tech", "Media"],
-    month_factor=[0.9, 0.8, 0.85, 0.85, 0.9, 0.9, 0.85, 0.9, 1.0, 1.05, 1.5, 1.6],   # Black Friday, Vianoce
+    month_factor=[0.9, 0.8, 0.85, 0.85, 0.9, 0.9, 0.85, 0.9, 1.0, 1.05, 1.5, 1.6],   # Black Friday, Christmas
     weekday_factor=[1.2, 1.1, 1.0, 1.0, 1.0, 0.8, 0.9],
     zones=(Zone("S", "Small goods shelving", 5, 25, 5, 1.0, 2.6, 0.4, 0.0),
            Zone("L", "Large goods", 3, 12, 3, 2.7, 4.0, 1.5, 1.5), Zone("K", "Secure cage", 2, 10, 5, 1.0, 2.4, 0.4, 0.0)),

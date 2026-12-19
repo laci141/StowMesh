@@ -1,13 +1,13 @@
-"""Najkratšie cesty po úrovniach skladu (docs/behaviour.md 3.5).
+"""Shortest paths by the levels of the warehouse (docs/behaviour.md 3.5).
 
-Hranica celku = uzly jeho podstromu, ktorých sa dotýka hrana vedúca von z celku. Pre každý celok sa predpočíta
-tabuľka najkratších ciest hranica–hranica (stav = uzol + spôsob presunu) iba po hranách vnútri celku; počíta sa
-nad vlastnými uzlami celku a tabuľkami jeho podcelkov. Tabuľka sa drží podľa odtlačku obsahu podstromu (uzly,
-hrany, hranica, odtlačky podcelkov) a rýchlostí spôsobov presunu, nie podľa verzie modelu — po zmene modelu sa
-prepočíta iba zmenený celok a celky nad ním (tie už len nad hotovými tabuľkami podcelkov).
+The border of an area = the nodes of its subtree touched by an edge leading out of the area. For every area a table of
+shortest paths border–border (state = node + travel mode) is precomputed only along edges inside the area; it is computed
+over the area's own nodes and the tables of its sub-areas. The table is kept by a fingerprint of the subtree's content (nodes,
+edges, border, fingerprints of sub-areas) and the speeds of travel modes, not by the model version — after a model change only
+the changed area and the areas above it are recomputed (those only over the finished tables of sub-areas).
 
-Cesta medzi dvoma uzlami sa hľadá v grafe, kde sú celky na ceste od koreňa k obom uzlom otvorené (ich uzly
-a hrany) a ostatné celky nahradené svojimi tabuľkami. Výsledok je rovnaký ako Dijkstra nad celým grafom.
+A path between two nodes is searched in a graph where the areas on the way from the root to both nodes are open (their nodes
+and edges) and the other areas are replaced by their tables. The result is the same as Dijkstra over the whole graph.
 """
 import hashlib
 import heapq
@@ -16,13 +16,13 @@ from collections import OrderedDict, deque
 INF = float("inf")
 _TABLES = OrderedDict()
 _MAX_TABLES = 20000
-computed = deque(maxlen=1000)   # celky, ktorých tabuľka sa naposledy počítala (testy: nič zbytočne)
+computed = deque(maxlen=1000)   # areas whose table was computed most recently (tests: nothing needlessly)
 
 
 class Cells:
     def __init__(self, parent, node_space, transfer, arcs, speed):
-        """parent {celok: nadradený alebo None}, node_space {uzol: celok alebo None}, transfer {uzol: s alebo
-        None}, arcs [(z, do, metre, sekundy, spôsoby alebo None)] orientované, speed(spôsob) v m/s."""
+        """parent {area: parent or None}, node_space {node: area or None}, transfer {node: s or
+        None}, arcs [(from, to, metres, seconds, modes or None)] directed, speed(mode) in m/s."""
         self.parent, self.node_space, self.transfer, self.speed = parent, node_space, transfer, speed
         self._chains, self._digests, self._paths = {}, {}, OrderedDict()
         self.children, self.own = {}, {}
@@ -43,7 +43,7 @@ class Cells:
                     self.boundary.setdefault(s, set()).add(n)
 
     def chain(self, s):
-        """Celok a jeho nadradené až po najvyšší (bez koreňa None)."""
+        """An area and its parents up to the highest (without the root None)."""
         ch = self._chains.get(s)
         if ch is None:
             ch, x = [], s
@@ -70,7 +70,7 @@ class Cells:
         return h
 
     def _cell(self, n, open_):
-        """Zatvorený celok, ktorého tabuľkou sa z uzla n pokračuje (None = uzol leží v otvorenom celku)."""
+        """The closed area whose table continues from node n (None = the node lies in an open area)."""
         prev = None
         for s in self.chain(self.node_space[n]):
             if s in open_:
@@ -105,7 +105,7 @@ class Cells:
         return dist
 
     def table(self, c, modes):
-        """Najkratšie cesty hranica–hranica vnútri celku c: {(uzol, i): {(uzol, j): (sekundy, metre)}}."""
+        """Shortest paths border–border inside area c: {(node, i): {(node, j): (seconds, metres)}}."""
         key = (self.digest(c), tuple((m, self.speed(m)) for m in modes))
         t = _TABLES.get(key)
         if t is not None:
@@ -124,7 +124,7 @@ class Cells:
         return t
 
     def path(self, a, b, modes):
-        """(sekundy, metre) z uzla a do uzla b, začína a končí sa prvým spôsobom; None = nedá sa doraziť."""
+        """(seconds, metres) from node a to node b, starting and ending with the first mode; None = cannot be reached."""
         open_ = frozenset({None, *self.chain(self.node_space[a]), *self.chain(self.node_space[b])})
         key = (a, open_, modes)
         dist = self._paths.get(key)

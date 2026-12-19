@@ -1,5 +1,6 @@
-"""Učenie EAN (Z75): neznámy čiarový kód zo skenu sa po potvrdení obsluhou priradí k artiklu — iba artiklu systému,
-ktorého doklady vznikajú v Stowmeshi (adaptér none alebo doc_source wms); kmeň z ERP posiela kódy sám."""
+"""Learning EAN (Z75): an unknown scanned barcode is assigned to an item after the operator confirms — only to an item
+of a system whose documents are made in Stowmesh (adapter none or doc_source wms); ERP master data
+sends codes itself."""
 
 import pytest
 
@@ -33,7 +34,7 @@ def learn(w, item_id, barcode, ctx=None):
 
 
 def found(w, code):
-    """Artikle, ktoré nájde sken kódu (ako GET /items)."""
+    """Items found by a code scan (like GET /items)."""
     p = {}
     with w.db.connect() as c:
         return c.column(f"SELECT DISTINCT item_id FROM {S}.item_barcode WHERE barcode IN "
@@ -44,13 +45,13 @@ def test_receiver_learns_unknown_ean(lb):
     w = lb
     it = save(w, sku="SKRUTKA-M8", name="Skrutka M8")
     assert found(w, "8580000000123") == []
-    r = learn(w, it, "]E08580000000123")                     # identifikátor symbológie zo skenera preč
+    r = learn(w, it, "]E08580000000123")                     # symbology identifier from the scanner removed
     assert r == {"item_id": it, "barcode": "8580000000123", "added": True}
     assert found(w, "8580000000123") == [it]
     with w.db.connect() as c:
         row = c.one(f"SELECT learned_by, learned_at FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": it})
     assert row.learned_by == w.worker and row.learned_at is not None
-    # opakovaný sken toho istého kódu (aj ako GTIN-14 alebo GS1) nič nepridá
+    # a repeated scan of the same code (also as GTIN-14 or GS1) adds nothing
     assert learn(w, it, "08580000000123")["added"] is False
     assert learn(w, it, "(01)08580000000123")["added"] is False
     with w.db.connect() as c:
@@ -84,13 +85,13 @@ def test_ambiguous_codes_refused(lb):
     b = save(w, sku="KLINEC-70", name="Klinec 70")
     with w.db.begin() as c:
         _insert(c, "tag_import", dict(code="KOD12345", source="dochadzka", imported_by=w.clerk), returning=False)
-    for code, err in (("5900000000019", "duplicate_doc"),      # kód iného artikla
-                      ("05900000000019", "duplicate_doc"),     # ten istý GTIN v inom tvare
-                      ("KLINEC-50", "duplicate_doc"),          # SKU iného artikla
-                      ("A-01", "duplicate_doc"),               # kód lokácie
-                      ("kod12345", "duplicate_doc"),           # prevzatý štítok (Z72)
-                      ("TG0000000018", "bad_payload"),         # tvar vlastnej nálepky
-                      ("123", "bad_payload"),                  # krátky
+    for code, err in (("5900000000019", "duplicate_doc"),      # code of another item
+                      ("05900000000019", "duplicate_doc"),     # the same GTIN in another form
+                      ("KLINEC-50", "duplicate_doc"),          # SKU of another item
+                      ("A-01", "duplicate_doc"),               # location code
+                      ("kod12345", "duplicate_doc"),           # taken-over label (Z72)
+                      ("TG0000000018", "bad_payload"),         # form of our own tag
+                      ("123", "bad_payload"),                  # short
                       ("", "bad_payload")):
         with pytest.raises(DomainError) as e:
             learn(w, b, code)
@@ -100,10 +101,10 @@ def test_ambiguous_codes_refused(lb):
 
 def test_only_items_with_local_documents(lb):
     w = lb
-    with pytest.raises(DomainError) as e:                       # kmeň aj kódy posiela ERP
+    with pytest.raises(DomainError) as e:                       # ERP sends master data and codes
         learn(w, w.x, "8590000000017")
     assert e.value.code == "erp_owner"
-    # kmeň iba na čítanie (Dochádzka bez EAN), doklady v Stowmeshi: EAN sa učí pri preskladnení
+    # master data read-only (Dochádzka without EAN), documents in Stowmesh: EAN is learned at restocking
     assert learn(w, w.att_item, "8590000000024")["added"] is True
     with pytest.raises(DomainError) as e:
         learn(w, 999999, "8590000000031")
@@ -115,8 +116,8 @@ def test_only_items_with_local_documents(lb):
 
 
 def test_master_sync_keeps_learned_codes(lb):
-    """Z79: Dochádzka (kmeň bez EAN) posiela artikel znova pri každej zmene ceny — naučený EAN musí ostať, aj keď
-    správa nesie prázdny alebo iný zoznam kódov; kódy kmeňa sa nahrádzajú ako doteraz."""
+    """Z79: Dochádzka (master data without EAN) sends the item again at every price change — a learned EAN stays even
+    when the message carries an empty or other list of codes; master data codes are replaced as before."""
     from stowmesh.core import Ctx
     from stowmesh.inbox import accept
     w = lb
@@ -146,7 +147,7 @@ def test_master_sync_keeps_learned_codes(lb):
     assert [(r.barcode, r.learned_by) for r in codes(it)] == [("5900000000026", w.worker)]
     with w.db.connect() as c:
         assert check(c).get("22_learned_barcode") is None
-    # kancelária (save_item, kmeň v Stowmeshi) spravuje všetky kódy — aj zle naučený kód môže odobrať
+    # the office (save_item, master data in Stowmesh) manages all codes — it may remove a wrongly learned code too
     own = save(w, sku="PILA", name="Píla")
     learn(w, own, "5900000000033")
     w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, item_id=own, sku="PILA", name="Píla", barcodes=[])
@@ -157,7 +158,7 @@ def test_invariant_catches_learned_code_shared_with_other_item(lb):
     w = lb
     a = save(w, sku="LEP-1", name="Lepidlo 1")
     learn(w, a, "8591111111111")
-    with w.db.begin() as c:                                     # zápis mimo príkazov
+    with w.db.begin() as c:                                     # writing outside the commands
         _insert(c, "item_barcode", dict(item_id=w.y, barcode="8591111111111"), returning=False)
     try:
         with w.db.connect() as c:

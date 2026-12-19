@@ -1,11 +1,12 @@
-"""Nálezy J1–J3 (docs/decisions.md; ôsma code review publikovaného kódu) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings J1–J3 (docs/decisions.md; eighth code review of the published code) — regression tests. Both dialects,
+checker per module.
 
-J1: neuvoľnená výdajka po novej verzii potvrdila short s vlastným tovarom voľným a späť ho dostala až
-    v dorezervovaní po kroku — v tej medzere ho mohla vziať výdajka s nižšou prioritou alebo výdajka vypadla
-    z uvoľňovanej vlny. J2: stav preskočil allocated → short → allocated a výsledok v inboxe ostal short.
-J3: _near_first pri leaving None a process_replan podľa zastávok výdajky (testy v test_space.py), dlhé číslo
-    v chybovej správe H4.
+J1: an order not yet released confirmed short after a new version while its own goods were free, and got them back only
+    in the re-allocation after the step — in that gap an order with lower priority could take them, or the order fell
+    out of the wave being released. J2: the state jumped allocated → short → allocated and the result in the
+    inbox stayed short.
+J3: _near_first with leaving None and process_replan by the order's stops (tests in test_space.py), a long number
+    in the error message H4.
 """
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -24,12 +25,12 @@ def _history(w, order_id):
                                        "AND entity_id = %(o)s ORDER BY id", o=order_id)]
 
 
-# ------------------------------------------------------------------ J1, J2: vlastný tovar bez súpera hneď
+# ------------------------------------------------------------------ J1, J2: own goods without a rival at once
 
 def test_J1_unreleased_version_keeps_uncontested_goods(world):
-    """Neuvoľnená C (priorita 10) drží X na L; ERP nahradí riadok 1 riadkom 3. Výdajka short s nižšou prioritou
-    (5) nie je súper — C si tovar ponechá v tej istej transakcii: verzia vráti allocated, v histórii nie je short
-    (predtým short a allocated až po dorezervovaní v ďalšej transakcii)."""
+    """Unreleased C (priority 10) holds X on L; ERP replaces line 1 with line 3. A short order with lower priority
+    (5) is not a rival — C keeps the goods in the same transaction: the version returns allocated, history has no short
+    (before: short, and allocated only after re-allocation in another transaction)."""
     w = world
     iid = _item(w, "V13J1")
     L = _loc(w, "V13J1-01", 10)
@@ -50,16 +51,16 @@ def test_J1_unreleased_version_keeps_uncontested_goods(world):
 
 @pytest.mark.parametrize("rival", ["earlier", "due", "later"])
 def test_J1_equal_priority_rival_ranks_like_refill(world, rival):
-    """Výdajka short s rovnakou prioritou je súper, ak by ju dorezervovanie obslúžilo skôr: založená pred C
-    (nižšie id), alebo s termínom, keď C termín nemá — vtedy tovar dostane ona a C ostane short (H1). Založená po C
-    bez termínu súperom nie je — C si tovar ponechá."""
+    """A short order with the same priority is a rival if re-allocation would serve it first: created before C
+    (lower id), or with a due date when C has none — then it gets the goods and C stays short (H1). Created after C
+    without a due date it is not a rival — C keeps the goods."""
     w = world
     code = f"V13J1{rival.upper()}"
     _item(w, code)
     L = _loc(w, f"{code}-01", 10)
     head = {"due_at": datetime.now(timezone.utc) + timedelta(hours=4)} if rival == "due" else {}
     doc = w.next_doc("V13R")
-    if rival == "earlier":                   # súper má nižšie id, rezervuje sa až po C
+    if rival == "earlier":                   # the rival has a lower id, it is allocated only after C
         other = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc,
                      erp_doc_no=doc, lines=[("1", code, 2)], priority=20)["order_id"]
     w.received_stock(code, 2, to=L)
@@ -80,8 +81,8 @@ def test_J1_equal_priority_rival_ranks_like_refill(world, rival):
 
 
 def test_J1_own_replan_is_not_rival(world):
-    """Požiadavka na preplánovanie cudzej rezervácie artikla je súper (test_review_v12 H1); otvorená požiadavka
-    vlastnej rezervácie C súperom nie je — nový riadok 3 dostane tovar, ktorý C pustila z riadku 1."""
+    """A replan request of another order's allocation of the item is a rival (test_review_v12 H1); an open request
+    of C's own allocation is not a rival — the new line 3 gets the goods C let go from line 1."""
     from tests.test_review_v10 import _alloc, _replan
     w = world
     iid = _item(w, "V13J1O")
@@ -99,7 +100,7 @@ def test_J1_own_replan_is_not_rival(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ J3: chybová správa H4
+# ------------------------------------------------------------------ J3: error message H4
 
 def test_J3_long_number_shortened_in_error(monkeypatch):
     tiny = "0." + "0" * 400 + "1"
@@ -107,7 +108,7 @@ def test_J3_long_number_shortened_in_error(monkeypatch):
     with pytest.raises(ValueError) as e:
         _env_number("STOWMESH_TICK_SECONDS", None, 0, upper=86400, least=1)
     msg = str(e.value)
-    assert "príliš malé" in msg and "(403 znakov)" in msg and len(msg) < 120, msg
+    assert "too small" in msg and "(403 characters)" in msg and len(msg) < 120, msg
     monkeypatch.setenv("STOWMESH_TICK_SECONDS", "1e3")
-    with pytest.raises(ValueError, match=r"= '1e3': musí byť číslo"):
+    with pytest.raises(ValueError, match=r"= '1e3': must be a number"):
         _env_number("STOWMESH_TICK_SECONDS", None, 0, upper=86400, least=1)

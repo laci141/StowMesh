@@ -1,64 +1,64 @@
-"""Nálezy K (docs/decisions.md) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave sa otočí na regresný
-(assert opisuje dnešné chybné správanie, komentár „chyba: správne …“ hovorí, čo má platiť).
+"""K findings (docs/decisions.md) — the test PASSES WHILE THE BUG EXISTS; after the fix it flips to a regression test
+(the assert describes today's wrong behaviour, a comment "bug: correct …" says what should hold).
 
-K1 (vysoké, OPRAVENÉ — regresný test): množstvo s viac ako 3 desatinnými miestami prešlo — DB ho zaokrúhlila v každom
-    stĺpci inak (zásoba zdroja 1 − 0,0005 = 1,000, cieľ + 0,001, pohyb 0,001). Teraz core.quantity → bad_qty (doména,
-    inbox) a 422 v API.
-K3 (vysoké, OPRAVENÉ — regresný test): pád medzi commitom príkazu a zápisom výsledku správy z ERP — opakované
-    doručenie výdajky našlo doklad a poslalo ho ako zmenu s tým istým ID kroku (step_conflict, bez order.ack).
-    Teraz sa zopakuje ten istý create_* (run vráti uložený výsledok) a order.ack odíde.
-K2 (vysoké, OPRAVENÉ — regresný test): správa so zlými údajmi (duplicitné erp_line_id, neexistujúci sklad, priorita
-    mimo rozsahu, dlhé SKU) skončila výnimkou a zablokovala process_pending. Teraz rejected bad_payload, neznáma
-    chyba failed s počítadlom, process_pending pokračuje; unikátnosť sa opakuje najviac raz.
-K4, K20, K21, K22 (dorovnanie stavov s ERP, Z34 — ZRUŠENÉ s dorovnaním): bod acked_through pri potvrdení mimo
-    poradia, sklad v správach, odmietnuté dorovnanie uviazne v sent, zásoba „čaká na prepočet“. Rozhodnutie:
-    žiadne automatické opravné doklady do ERP; zásobu s ERP porovnáva nástroj mimo WMS. Regresný test
-    overí, že dorovnanie (príkazy, tabuľky, inbox, acked_through) vo WMS nie je.
-K6 (vysoké, OPRAVENÉ — regresný test): resend_receipt_part na časť, ktorá je ešte vo fronte (queued), pridal ďalšiu
-    správu receipt.progress — ERP dostalo príjem viackrát. Teraz iba z rejected a iba kancelária/vedúci a každé
-    odoslanie má vlastné číslo a kľúč receipt_part:<id>:<send_no>.
-K18 (stredné, OPRAVENÉ — regresný test): receipt.closed (agregát inbound_order) predbehol poslednú receipt.progress
-    (agregát receipt_part). Teraz sú správy časti pod príjemkou; odmietnutá časť (inbox nack aj outbox nack bez
-    opakovania) má odmietnutú správu, ktorá receipt.closed zdrží, a resend pošle tú istú správu znova.
-K5 (vysoké, OPRAVENÉ — regresný test): správa odmietnutá nack bez opakovania pustila ďalšie správy dokladu
-    (shipment.confirmed bez pick.confirmed). Teraz ich zdrží, kým kancelária nedá requeue alebo resolve (O2).
-K7 (vysoké, OPRAVENÉ — regresný test): upsert_item (nový artikel z ERP) nepremapoval riadky otvorených dokladov
-    v stave error. Teraz ich priradí (open) a ERP dostane order.ack.
-K25 (nízke, súbeh doručenia OPRAVENÝ — regresný test): to isté doručenie naraz dalo 2–3× order.ack; súbežné v1 a v2
-    novej výdajky skončili duplicate_doc. Teraz _finish zamyká správu a prehratá verzia sa uplatní ako zmena.
-    Zvyšok K25 (OPRAVENÝ): odpoveď ERP na časť nesie číslo odoslania (staršie = superseded), ack/nack vyžadujú
-    token prenájmu (test_outbox::test_K25_lease_token), správy majú obálku a nenesú interné item_id.
-K8 (vysoké, OPRAVENÉ — regresný test): krížový sken (tovar rezervovaný pre inú výdajku) — process_replan zrušil celú
-    cudziu rezerváciu a zapísal ju ako nedodanú. Teraz si rezervácie vymenia iba potrebné množstvo.
-K9 (vysoké, OPRAVENÉ — regresný test): výdajka uviazla v picking, keď sa požiadavka na preplánovanie stala
-    bezpredmetnou. Teraz process_replan vždy posunie výdajku a kontrolór hlási výdajku bez ničoho otvoreného.
-K15 (stredné, OPRAVENÉ — regresný test): druhé „Nenašiel som“ na L1 sa uplatnilo na novú rezerváciu na L2.
-    Teraz not_at_location.
-K14 (stredné, OPRAVENÉ — regresný test): odpis manka z inventúry (count_shortage) sa stratil, keď medzi čítaním
-    rezervácií a zámkom výdajka B zarezervovala tú istú zásobu. Teraz čakajúci odpis nie je voľný na rezerváciu
-    a zmena množiny rezervácií po zámkoch = Retry.
-K19 (stredné, OPRAVENÉ — regresný test): storno pred dokladom skončilo rejected not_found a doklad v1 potom prešiel.
-K16 (stredné, OPRAVENÉ — regresný test): vychystanie z karantény — sken lokácie mimo storage/pick sa prijal ako
-    vychystanie. Teraz not_pickable.
-K10 + K17 (stredné, OPRAVENÉ — regresný test): storno počas výmeny nálepiek nechalo otvorenú rezerváciu na zrušenej
-    výdajke; na PG výmena čakala na zámok cudzej výdajky (FOR UPDATE vs. KEY SHARE kontroly FK). Teraz core.lock_open
-    (po zámkoch over množinu, inak Retry) a na PG FOR NO KEY UPDATE.
-K26 (nízke, OPRAVENÉ — regresný test): opakovanie odmietnutého kroku s tým istým ID zapísalo signály znova
-    a vrátilo replan_ids: []; SQL Server 3960 sa neopakoval. Ďalej unpick zamyká zásobu jedným zámkom podľa id,
-    putaway s nálepkou a výmena nálepiek dajú Retry, kontrolór má 12_replan_closed_allocation a 13_task_line_item
-    (test_db_guards). Token relácie (api_token) má cudzí kľúč na reláciu s jej zariadením a používateľom.
-K12 (stredné, OPRAVENÉ — regresný test): token adaptéra ERP2 čítal výdajku ERP1 s menom a adresou odberateľa,
-    skladové čítania, inbox/process všetkých ERP a process_replan. Teraz auth.staff (skladové čítania bez tokenu
-    adaptéra), auth.erp_scope a 404 na doklady cudzieho ERP, inbox/process iba svojho ERP.
-K13 (stredné, OPRAVENÉ — regresný test): PIN sa dal hádať naprieč loginmi z jedného zariadenia a 429 aj čas
-    prezradili, či login existuje. Teraz pin_throttle na login (aj neexistujúci) a zariadenie, PBKDF2 naprázdno,
-    PIN aspoň 6 znakov.
-K11 (stredné, OPRAVENÉ — regresný test): rovnaké ID kroku z iného zariadenia vrátilo cudzí výsledok a skladník
-    mohol vopred obsadiť krok budúcej správy z ERP. Teraz client_command (step_scope, client_step_id): priestor
-    zariadenia, kroky inboxu v priestore 0.
-K23 (nízke, OPRAVENÉ — regresný test): /v1/work/count bez kontroly roly a loginy v /v1/movements pre všetkých.
-K24 (nízke, OPRAVENÉ — regresný test): CHECK/dĺžka/rozsah → 500, zoznamy bez limitu, log „NoneType: None“,
-    PIN nezrušil relácie, print_tags s device_id z tela, /v1/parcels/² → 500.
+K1 (high, FIXED — regression test): a quantity with more than 3 decimal places passed — the DB rounded it differently
+    in each column (source stock 1 − 0.0005 = 1.000, target + 0.001, movement 0.001). Now core.quantity → bad_qty
+    (domain, inbox) and 422 in the API.
+K3 (high, FIXED — regression test): a crash between the command commit and writing the ERP message result — a repeated
+    delivery of the order found the document and sent a change with the same step ID (step_conflict, no order.ack).
+    Now the same create_* is repeated (run returns the stored result) and order.ack goes out.
+K2 (high, FIXED — regression test): a message with bad data (duplicate erp_line_id, nonexistent warehouse, priority
+    out of range, long SKU) ended with an exception and blocked process_pending. Now rejected bad_payload, an unknown
+    error is failed with a counter, process_pending continues; uniqueness is retried at most once.
+K4, K20, K21, K22 (state reconciliation with ERP, Z34 — DROPPED with reconciliation): acked_through point on
+    out-of-order confirmation, warehouse in messages, rejected reconciliation stuck in sent, stock "awaiting recount".
+    Decision: no automatic correction documents to ERP; stock is compared with ERP by a tool outside the WMS. The
+    regression test verifies that reconciliation (commands, tables, inbox, acked_through) is not in the WMS.
+K6 (high, FIXED — regression test): resend_receipt_part on a part still in the queue (queued) added another
+    receipt.progress message — ERP got the receipt several times. Now only from rejected and only office/supervisor, and
+    each send has its own number and key receipt_part:<id>:<send_no>.
+K18 (medium, FIXED — regression test): receipt.closed (aggregate inbound_order) overtook the last receipt.progress
+    (aggregate receipt_part). Now part messages are under the receipt document; a rejected part (inbox nack or outbox
+    nack without retry) has a rejected message that holds back receipt.closed, and resend sends the same message again.
+K5 (high, FIXED — regression test): a message rejected by nack without retry let further document messages through
+    (shipment.confirmed without pick.confirmed). Now they are held until the office does requeue or resolve (O2).
+K7 (high, FIXED — regression test): upsert_item (new item from ERP) did not remap lines of open documents
+    in error state. Now it assigns them (open) and ERP gets order.ack.
+K25 (low, delivery race FIXED — regression test): the same delivery at once gave 2–3× order.ack; concurrent v1 and v2
+    of a new order ended duplicate_doc. Now _finish locks the message and the losing version is applied as a change.
+    Rest of K25 (FIXED): the ERP reply to a part carries the send number (older = superseded), ack/nack require
+    a lease token (test_outbox::test_K25_lease_token), messages have an envelope and carry no internal item_id.
+K8 (high, FIXED — regression test): cross scan (goods allocated to another order) — process_replan cancelled the whole
+    foreign allocation and recorded it as undelivered. Now the allocations swap only the needed quantity.
+K9 (high, FIXED — regression test): an order got stuck in picking when the replan request became
+    moot. Now process_replan always advances the order and the checker reports an order with nothing open.
+K15 (medium, FIXED — regression test): a second "Not found" on L1 was applied to the new allocation on L2.
+    Now not_at_location.
+K14 (medium, FIXED — regression test): a count shortage write-off (count_shortage) was lost when, between reading
+    allocations and the lock, order B allocated the same stock. Now a pending write-off is not free for allocation
+    and a change of the allocation set after the locks = Retry.
+K19 (medium, FIXED — regression test): a cancel before the document got rejected not_found and document v1 then passed.
+K16 (medium, FIXED — regression test): picking from quarantine — a scan of a location outside storage/pick was accepted
+    as picking. Now not_pickable.
+K10 + K17 (medium, FIXED — regression test): a cancel during a tag swap left an open allocation on the cancelled
+    order; on PG the swap waited for the lock of a foreign order (FOR UPDATE vs. KEY SHARE of the FK check). Now
+    core.lock_open (after the locks verify the set, otherwise Retry) and FOR NO KEY UPDATE on PG.
+K26 (low, FIXED — regression test): repeating a rejected step with the same ID wrote the signals again
+    and returned replan_ids: []; SQL Server 3960 was not retried. Also unpick locks stock with one lock by id,
+    putaway with a tag and tag swap give Retry, the checker has 12_replan_closed_allocation and 13_task_line_item
+    (test_db_guards). The session token (api_token) has a foreign key to the session with its device and user.
+K12 (medium, FIXED — regression test): the ERP2 adapter token read an ERP1 order with customer name and address,
+    warehouse reads, inbox/process of all ERPs and process_replan. Now auth.staff (warehouse reads without an adapter
+    token), auth.erp_scope and 404 on documents of a foreign ERP, inbox/process only of its own ERP.
+K13 (medium, FIXED — regression test): a PIN could be guessed across logins from one device, and 429 and timing
+    revealed whether a login exists. Now pin_throttle per login (even nonexistent) and device, dummy PBKDF2,
+    PIN at least 6 characters.
+K11 (medium, FIXED — regression test): the same step ID from another device returned a foreign result and a worker
+    could pre-occupy the step of a future ERP message. Now client_command (step_scope, client_step_id): device
+    scope, inbox steps in scope 0.
+K23 (low, FIXED — regression test): /v1/work/count without a role check, and logins in /v1/movements for everyone.
+K24 (low, FIXED — regression test): CHECK/length/range → 500, lists without a limit, log "NoneType: None",
+    PIN did not revoke sessions, print_tags with device_id from the body, /v1/parcels/² → 500.
 """
 import uuid
 from decimal import Decimal
@@ -77,11 +77,11 @@ from tests.dbs import fresh_db
 S = "stowmesh"
 
 
-# ------------------------------------------------------------------ pomocníci
+# ------------------------------------------------------------------ helpers
 
 @pytest.fixture
 def own(world, request):
-    """Vlastná databáza pre test, ktorého chyba pokazí spoločný stav (kontrolór, inbox)."""
+    """Own database for a test whose bug would break the shared state (checker, inbox)."""
     name = "sm_review_v5_" + request.node.originalname.split("_")[1].lower()
     db = fresh_db(world.dialect, db=name)
     install(db)
@@ -134,7 +134,7 @@ def _picked_order(w, code, qty):
 
 
 def _erp(w):
-    """Odosielateľ správ z ERP do inboxu (používateľ s rolou integration); jeden na databázu."""
+    """Sender of ERP messages to the inbox (user with the integration role); one per database."""
     if not hasattr(w, "v5_send"):
         with w.db.begin() as c:
             u = _insert(c, "app_user", dict(login="erp-v5", display_name="ERP"))
@@ -149,7 +149,7 @@ def _erp(w):
 
 
 def _drain(w):
-    """ERP spracuje (potvrdí) všetko, čo je vo fronte."""
+    """ERP processes (confirms) everything in the queue."""
     while True:
         f = outbox.fetch(w.db, w.erp, limit=500)
         if not f["messages"]:
@@ -160,18 +160,18 @@ def _drain(w):
 # ------------------------------------------------------------------ K1
 
 def test_K1_qty_with_more_than_three_decimals(world, own):
-    """Regresia K1: množstvo s viac ako 3 desatinnými miestami, nekonečné, nečíselné alebo mimo rozsahu stĺpca
-    skončí bad_qty — nikdy tovar z ničoho ani chyba databázy (500)."""
+    """K1 regression: a quantity with more than 3 decimal places, infinite, non-numeric or out of column range
+    ends with bad_qty — never goods out of nothing nor a database error (500)."""
     w = own
     st = w.received_stock("X100", 1)["stock_id"]
     for bad in ("0.0005", "1.0001", "NaN", "Infinity", "-1", "0", "abc", "1000000.001", True):
         with pytest.raises(DomainError) as e:
             w.do("putaway", stock_id=st, to_location_id=w.a1, qty=bad)
         assert e.value.code == "bad_qty", bad
-    w.do("putaway", stock_id=st, to_location_id=w.a1, qty="0.5000")       # nuly navyše nevadia
+    w.do("putaway", stock_id=st, to_location_id=w.a1, qty="0.5000")       # extra zeros do not matter
     assert w.stock(w.dock, w.x) == (Decimal("0.500"), Decimal(0))
     assert w.stock(w.a1, w.x) == (Decimal("0.500"), Decimal(0))
-    for bad in ("0.0004", "1e7"):                                       # predtým CHECK stĺpca → 500
+    for bad in ("0.0004", "1e7"):                                       # previously column CHECK → 500
         with pytest.raises(DomainError) as e:
             w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=f"V5-K1-{bad}",
                  erp_doc_no="K1", lines=[("1", "X100", bad)])
@@ -185,8 +185,8 @@ def test_K1_qty_with_more_than_three_decimals(world, own):
 
 
 def test_K1_count_above_row_limit(world, own):
-    """Regresia K1 (capability review #68): počet nad limit riadku zásoby (naskenovaný kód namiesto čísla) skončí
-    bad_qty pri zadaní; prebytok, ktorý by riadok zásoby prelial, skončí bad_qty pri ukončení — nie CHECK (500)."""
+    """K1 regression (capability review #68): a count over the stock-line limit (scanned code instead of a number) ends
+    with bad_qty on entry; a surplus overflowing the stock line ends with bad_qty on finish — not CHECK (500)."""
     w = own
     loc = _loc(w, "K1-CNT")
     cnt = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
@@ -198,9 +198,9 @@ def test_K1_count_above_row_limit(world, own):
     w.do("finish_location", count_id=cnt, location_id=loc)
     assert w.stock(loc, w.x) == (Decimal(600000), Decimal(0))
     cnt = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
-    w.do("count_scan", count_id=cnt, location_id=loc, item_id=w.x, qty="1200000")   # rozdiel 600 000 prejde
+    w.do("count_scan", count_id=cnt, location_id=loc, item_id=w.x, qty="1200000")   # a difference of 600 000 passes
     with pytest.raises(DomainError) as e:
-        w.do("finish_location", count_id=cnt, location_id=loc)                      # riadok by mal 1 200 000
+        w.do("finish_location", count_id=cnt, location_id=loc)                      # the line would hold 1 200 000
     assert e.value.code == "bad_qty"
     w.do("count_scan", count_id=cnt, location_id=loc, item_id=w.x, qty="600000", mode="set")
     w.do("finish_location", count_id=cnt, location_id=loc)
@@ -210,7 +210,7 @@ def test_K1_count_above_row_limit(world, own):
 
 
 def test_K1_api_rejects_qty_precision(world, own):
-    """API: množstvo s viac ako 3 desatinnými miestami alebo nekonečné = 422 ešte pred doménou."""
+    """API: a quantity with more than 3 decimal places or infinite = 422 before reaching the domain."""
     from tests.test_api import Api
     world, api = own, Api(own)
     jano = api.login(api.rf1, "jano", "123456")
@@ -223,14 +223,14 @@ def test_K1_api_rejects_qty_precision(world, own):
     assert r.status_code == 422, r.text
     r = api.cmd("create_outbound_order", api.erp, warehouse_id=world.wh, erp_system_id=world.erp,
                 erp_doc_id="V5-K1-API", erp_doc_no="K1", lines=[["1", "X100", "2000000"]])
-    assert (r.status_code, r.json()["error"]) == (422, "bad_qty"), r.text   # rozsah overí doména
+    assert (r.status_code, r.json()["error"]) == (422, "bad_qty"), r.text   # the range is checked by the domain
 
 
 # ------------------------------------------------------------------ K3
 
 def test_K3_inbox_redelivery_after_crash_before_finish(world, monkeypatch):
-    """Regresia K3: príkaz domény sa commitne, proces spadne pred _finish; správa ostane received. Opakované
-    doručenie výdajky vráti applied a pošle order.ack, process_pending pri príjemke tiež."""
+    """K3 regression: a domain command commits, the process dies before _finish; the message stays received. A repeated
+    delivery of the order returns applied and sends order.ack, process_pending does the same for a receipt document."""
     w = world
     send = _erp(w)
 
@@ -248,7 +248,7 @@ def test_K3_inbox_redelivery_after_crash_before_finish(world, monkeypatch):
     acks = _q(w, f"SELECT id FROM {S}.outbox_message WHERE aggregate_kind = 'outbound_order' "
                  "AND aggregate_id = %(o)s AND message_type = 'order.ack'", o=oid)
     assert len(acks) == 1
-    assert send("outbound_order", "upsert", "V5-B1-O", 1, out)["replayed"] is True   # ďalšie doručenie: uložený výsledok
+    assert send("outbound_order", "upsert", "V5-B1-O", 1, out)["replayed"] is True   # next delivery: stored result
     assert len(_q(w, f"SELECT id FROM {S}.outbox_message WHERE aggregate_kind = 'outbound_order' "
                      "AND aggregate_id = %(o)s AND message_type = 'order.ack'", o=oid)) == 1
 
@@ -269,8 +269,8 @@ def test_K3_inbox_redelivery_after_crash_before_finish(world, monkeypatch):
 # ------------------------------------------------------------------ K19
 
 def test_K19_cancel_before_upsert_is_tombstone(world):
-    """Regresia K19: storno v2 príde skôr ako doklad v1 — storno je applied (náhrobok) a v1 potom superseded;
-    výdajka v sklade nevznikne a nejde na rezerváciu."""
+    """K19 regression: cancel v2 arrives before document v1 — the cancel is applied (tombstone) and v1 then superseded;
+    no order is created in the warehouse and it does not go to allocation."""
     w = world
     send = _erp(w)
     r = send("outbound_order", "cancel", "V5-K19", 2, {"reason": "zákazník zrušil"})
@@ -280,7 +280,7 @@ def test_K19_cancel_before_upsert_is_tombstone(world):
     assert r["status"] == "superseded"
     rows = _q(w, f"SELECT o.status, (SELECT COUNT(*) FROM {S}.outbound_line l WHERE l.order_id = o.id) AS n "
                  f"FROM {S}.outbound_order o WHERE o.erp_doc_id = 'V5-K19'")
-    assert [(r.status, r.n) for r in rows] == [("cancelled", 0)]   # náhrobok je zrušená výdajka bez riadkov (M6)
+    assert [(r.status, r.n) for r in rows] == [("cancelled", 0)]   # tombstone = cancelled order without lines (M6)
 
 
 # ------------------------------------------------------------------ K2
@@ -297,20 +297,20 @@ POISON = [
 
 
 def test_K2_poison_message_blocks_inbox(world, own, monkeypatch):
-    """Regresia K2: zlé údaje skončia rejected (bad_payload), neznáma chyba failed s počítadlom pokusov
-    a process_pending pokračuje ďalšou správou; failed sa po odstránení príčiny dospracuje."""
+    """K2 regression: bad data ends rejected (bad_payload), an unknown error failed with an attempt counter
+    and process_pending continues with the next message; failed is completed once the cause is removed."""
     w = own
     send = _erp(w)
     for kind, doc, payload, code in POISON:
         r = send(kind, "upsert", doc, 1, payload)
         assert (r["status"], r["result"]["error"]) == ("rejected", code), (doc, r)
-    # neznáma chyba pri spracovaní (chyba v kóde, výpadok) → failed, nie výnimka
+    # unknown error during processing (bug in code, outage) → failed, not an exception
     real = inbox.HANDLERS["outbound_order"]
     monkeypatch.setitem(inbox.HANDLERS, "outbound_order", lambda *a: 1 / 0)
     r = send("outbound_order", "upsert", "V5-B2-BUG", 1, {"warehouse_code": "W1", "erp_doc_no": "B",
                                                          "lines": [["1", "X100", "1"]]})
     assert (r["status"], r["attempts"]) == ("failed", 1)
-    # správna správa uložená tesne pred pádom servera (čaká na process_pending)
+    # a valid message stored just before the server crash (waits for process_pending)
     with w.db.begin() as c:
         _insert(c, "inbox_message", dict(erp_system_id=w.erp, doc_kind="outbound_order", action="upsert",
                                                 erp_doc_id="V5-B2-OK", erp_version=1, payload=inbox._canon(
@@ -320,7 +320,7 @@ def test_K2_poison_message_blocks_inbox(world, own, monkeypatch):
                         lambda db, ctx, m, p: (1 / 0) if m.erp_doc_id == "V5-B2-BUG" else real(db, ctx, m, p))
     done = {r["message_id"]: r["status"] for r in inbox.process_pending(w.db, w.ictx)}
     assert sorted(done.values()) == ["applied", "failed"]
-    monkeypatch.setitem(inbox.HANDLERS, "outbound_order", real)          # príčina odstránená
+    monkeypatch.setitem(inbox.HANDLERS, "outbound_order", real)          # cause removed
     inbox.process_pending(w.db, w.ictx)
     st = {r.erp_doc_id: (r.status, r.attempts) for r in _q(w, f"SELECT erp_doc_id, status, attempts FROM {S}.inbox_message")}
     assert st == {doc: ("rejected", 0) for _, doc, _, _ in POISON} | {"V5-B2-BUG": ("applied", 2),
@@ -330,7 +330,7 @@ def test_K2_poison_message_blocks_inbox(world, own, monkeypatch):
 
 
 def test_K2_unique_violation_retried_once(world, own, monkeypatch):
-    """Porušenie unikátnosti je súbeh iba raz — druhé už je duplicitný údaj (DomainError duplicate), nie 6 pokusov."""
+    """Uniqueness violation is a race only once — the second is duplicate data (DomainError duplicate), not 6 tries."""
     import stowmesh.domain as dom
     from stowmesh.db import IntegrityError
     w = own
@@ -349,8 +349,8 @@ def test_K2_unique_violation_retried_once(world, own, monkeypatch):
 
 
 def test_K2_bad_envelope_is_bad_payload(world, own):
-    """Obálka správy mimo stĺpca (erp_doc_id > 64 znakov, erp_version > INT) je trvalá chyba údajov:
-    bad_payload (4xx), nie chyba databázy (500) ani zavádzajúce not_found."""
+    """A message envelope outside the column (erp_doc_id > 64 characters, erp_version > INT) is a permanent data error:
+    bad_payload (4xx), not a database error (500) nor a misleading not_found."""
     from pydantic import ValidationError
     from stowmesh.api.erp import InboxMessage
     w = own
@@ -363,15 +363,15 @@ def test_K2_bad_envelope_is_bad_payload(world, own):
         assert e.value.code == "bad_payload", (doc[:10], ver, e.value)
         with pytest.raises(ValidationError):
             InboxMessage(doc_kind="outbound_order", action="upsert", erp_doc_id=doc, erp_version=ver, payload=p)
-    r = send("outbound_order", "upsert", "X" * 64, 1, p)             # hraničná dĺžka prejde
+    r = send("outbound_order", "upsert", "X" * 64, 1, p)             # boundary length passes
     assert r["status"] == "applied"
 
 
 # ------------------------------------------------------------------ K4, K20, K21, K22
 
 def test_K4_K20_K21_K22_reconciliation_removed(world, own):
-    """Regresia: dorovnanie stavov s ERP je zo WMS vypustené (02 Z61) — žiadne príkazy reconcile_*, tabuľky
-    reconciliation*, správa stock.reconcile, druh inboxu reconciliation ani bod acked_through vo fetch/ack."""
+    """Regression: state reconciliation with ERP is dropped from the WMS (02 Z61) — no reconcile_* commands, no tables
+    reconciliation*, stock.reconcile message, reconciliation inbox kind nor acked_through point in fetch/ack."""
     w = own
     send = _erp(w)
     assert not [n for n in COMMANDS if n.startswith("reconcile")]
@@ -391,8 +391,8 @@ def test_K4_K20_K21_K22_reconciliation_removed(world, own):
 # ------------------------------------------------------------------ K6
 
 def test_K6_resend_only_rejected_receipt_part(world):
-    """Časť príjmu je vo fronte (ERP ju ešte nevidelo): opätovné odoslanie sa odmietne a správa ostane jedna.
-    Skladník znova posielať nesmie; odmietnutú časť kancelária pošle znova raz."""
+    """A receipt part is in the queue (ERP has not seen it yet): a resend is refused and there stays one message.
+    A warehouse worker must not resend; the office resends a rejected part once."""
     w = world
     _item(w, "V5B5")
     doc = w.next_doc("V5P")
@@ -412,29 +412,29 @@ def test_K6_resend_only_rejected_receipt_part(world):
     assert progress() == 1
     w.do("reject_receipt_part", part_id=part, reason="chýba cena")
     with pytest.raises(DomainError) as e:
-        w.do("resend_receipt_part", part_id=part)                       # skladník
+        w.do("resend_receipt_part", part_id=part)                       # warehouse worker
     assert e.value.code == "forbidden"
     r = w.do("resend_receipt_part", ctx=w.clerk_ctx, part_id=part)
     assert (r["status"], r["send_no"]) == ("queued", 2)
     with pytest.raises(DomainError) as e:
         w.do("resend_receipt_part", ctx=w.clerk_ctx, part_id=part)
     assert e.value.code == "bad_state"
-    assert progress() == 1                                              # tá istá správa ide znova (O2, K18)
+    assert progress() == 1                                              # the same message goes again (O2, K18)
     keys = []
     while f := outbox.fetch(w.db, w.erp, limit=500)["messages"]:
         outbox.ack(w.db, w.erp, f)
         keys += [m["idempotency_key"] for m in f
                  if m["message_type"] == "receipt.progress" and m["payload"]["part_id"] == part]
-    assert keys == [f"receipt_part:{part}:2"]                           # ERP rozpozná nové odoslanie
+    assert keys == [f"receipt_part:{part}:2"]                           # ERP recognizes the new send
     w.do("ack_receipt_part", part_id=part)
     _drain(w)
     w.do("close_receipt", order_id=o["order_id"], confirm_discrepancies=True)
 
 
 def test_K6_seen_part_rejected_only_by_erp_answer(world):
-    """ERP časť dostalo (fetch): kancelária ju bez odpovede ERP odmietnuť nesmie — resend by ten istý príjem poslal
-    znova. Odpoveď ERP pre iné ako aktuálne odoslanie tiež nie. Až nack ERP na odoslanie 1 dovolí resend; ERP
-    dostane 5 ks v odoslaní 1 (odmietnuté) a 5 ks v odoslaní 2 — zaúčtované iba raz."""
+    """ERP got the part (fetch): the office must not reject it without an ERP reply — resend would send the same receipt
+    again. Nor may an ERP reply for other than the current send. Only an ERP nack on send 1 allows resend; ERP
+    gets 5 pcs in send 1 (rejected) and 5 pcs in send 2 — posted only once."""
     w = world
     send = _erp(w)
     _item(w, "V5B5S")
@@ -469,8 +469,8 @@ def test_K6_seen_part_rejected_only_by_erp_answer(world):
 
 
 def test_K6_requeued_dead_part_still_counts_as_handed(world):
-    """Správa časti príjmu zomrela po 10 vydaniach bez potvrdenia — ERP ju mohlo zaúčtovať. Requeue príznak
-    „ERP ju dostalo" nezruší (návrh 10 §2): kancelária ju bez odpovede ERP neodmietne, resend nepôjde."""
+    """A receipt part message died after 10 deliveries without confirmation — ERP may have posted it. Requeue does not
+    clear the "ERP got it" flag (proposal 10 §2): the office will not reject it without an ERP reply, resend fails."""
     w = world
     _erp(w)
     _item(w, "V5B5D")
@@ -483,7 +483,7 @@ def test_K6_requeued_dead_part_still_counts_as_handed(world):
     mid = _q(w, f"SELECT id FROM {S}.outbox_message WHERE message_type = 'receipt.progress' "
                 "AND aggregate_id = %(o)s", o=o["order_id"])[0].id
     got = outbox.fetch(w.db, w.erp, limit=500)["messages"]
-    assert mid in [m["id"] for m in got]                                # ERP dostalo odoslanie 1, bez ack
+    assert mid in [m["id"] for m in got]                                # ERP got send 1, no ack
     with w.db.begin() as c:
         c.execute(f"UPDATE {S}.outbox_message SET attempts = %(n)s, next_attempt_at = created_at WHERE id = %(id)s",
                   {"n": outbox.MAX_ATTEMPTS, "id": mid})
@@ -500,13 +500,13 @@ def test_K6_requeued_dead_part_still_counts_as_handed(world):
     while f := outbox.fetch(w.db, w.erp, limit=500)["messages"]:
         outbox.ack(w.db, w.erp, f)
         keys += [m["idempotency_key"] for m in f if m["id"] == mid]
-    assert keys == [f"receipt_part:{part}:1"]                           # requeue = to isté odoslanie, nie nové
+    assert keys == [f"receipt_part:{part}:1"]                           # requeue = the same send, not a new one
 
 
 # ------------------------------------------------------------------ K18
 
 def test_K18_receipt_closed_waits_for_last_part(world):
-    """Posledná časť príjmu dostane nack s opakovaním; receipt.closed sa ERP nevydá, kým časť nie je vybavená."""
+    """The last receipt part gets a nack with retry; receipt.closed is not released to ERP until the part is settled."""
     w = world
     _item(w, "V5K18")
     doc = w.next_doc("V5R")
@@ -517,16 +517,16 @@ def test_K18_receipt_closed_waits_for_last_part(world):
     w.do("close_receipt", order_id=o["order_id"])
 
     def mine(f):
-        """Správy tejto príjemky; ostatné (iné testy v spoločnej DB) ERP hneď potvrdí."""
+        """Messages of this receipt document; others (other tests in the shared DB) ERP confirms immediately."""
         out = [m for m in f["messages"] if m["aggregate_id"] == o["order_id"]
                and m["aggregate_kind"] == "inbound_order"]
         outbox.ack(w.db, w.erp, [m for m in f["messages"] if m not in out])
         return out
     first = mine(outbox.fetch(w.db, w.erp, limit=500))
-    assert [m["message_type"] for m in first] == ["receipt.progress"]   # receipt.closed čaká za časťou
+    assert [m["message_type"] for m in first] == ["receipt.progress"]   # receipt.closed waits behind the part
     prog = first[0]
     outbox.nack(w.db, w.erp, prog["id"], "ERP nebeží", lease_token=prog["lease_token"])
-    with w.db.begin() as c:                                             # opakovanie hneď na rade
+    with w.db.begin() as c:                                             # retry due immediately
         c.execute(f"UPDATE {S}.outbox_message SET next_attempt_at = created_at WHERE id = %(id)s",
                   {"id": prog["id"]})
     again = mine(outbox.fetch(w.db, w.erp, limit=500))
@@ -540,7 +540,7 @@ def test_K18_receipt_closed_waits_for_last_part(world):
 
 
 def _mine(w, kind, agg):
-    """Vydané správy dokladu; ostatné (iné testy v spoločnej DB) ERP hneď potvrdí."""
+    """Released document messages; others (other tests in the shared DB) ERP confirms immediately."""
     f = outbox.fetch(w.db, w.erp, limit=500)["messages"]
     out = [m for m in f if (m["aggregate_kind"], m["aggregate_id"]) == (kind, agg)]
     outbox.ack(w.db, w.erp, [m for m in f if m not in out])
@@ -560,9 +560,9 @@ def _receipt_closed(w, code):
 
 
 def test_K18_rejected_part_blocks_receipt_closed(world):
-    """ERP správu časti doručenú prijme, potom časť odmietne cez inbox: správa je rejected a receipt.closed čaká.
-    Outbox requeue/resolve časti nejde (rozhoduje príkaz časti); resend pošle tú istú správu (to isté seq) s novým
-    číslom odoslania a až po nej príde receipt.closed."""
+    """ERP accepts the delivered part message, then rejects the part via the inbox: the message is rejected and
+    receipt.closed waits. Outbox requeue/resolve of the part is not possible (the part command decides); resend sends
+    the same message (same seq) with a new send number and only after it does receipt.closed arrive."""
     w = world
     send = _erp(w)
     _item(w, "V5K18R")
@@ -571,7 +571,7 @@ def test_K18_rejected_part_blocks_receipt_closed(world):
     outbox.ack(w.db, w.erp, [prog])
     send("receipt_part", "nack", str(part), 1, {"reason": "chýba cena"})
     assert _q(w, f"SELECT status FROM {S}.outbox_message WHERE id = %(i)s", i=prog["id"])[0].status == "rejected"
-    assert _mine(w, "inbound_order", oid) == []                         # receipt.closed čaká
+    assert _mine(w, "inbound_order", oid) == []                         # receipt.closed waits
     for fn in (lambda: outbox.requeue(w.db, None, prog["id"]),
                lambda: outbox.resolve(w.db, prog["id"], "ručne", user_id=w.clerk_ctx.user_id)):
         with pytest.raises(DomainError) as e:
@@ -587,13 +587,13 @@ def test_K18_rejected_part_blocks_receipt_closed(world):
 
 
 def test_K18_outbox_nack_rejects_part_office_confirms(world):
-    """Outbox nack bez opakovania na receipt.progress odmietne aj časť (jeden kanál). Kancelária príjem zaúčtuje
-    v ERP ručne a časť potvrdí: správa je resolved a receipt.closed ide ďalej."""
+    """Outbox nack without retry on receipt.progress also rejects the part (one channel). The office posts the receipt
+    in ERP manually and confirms the part: the message is resolved and receipt.closed goes on."""
     w = world
     _item(w, "V5K18N")
     oid, prog = _receipt_closed(w, "V5K18N")
     part = prog["payload"]["part_id"]
-    with pytest.raises(DomainError):                                    # bez ctx nie je komu zapísať odmietnutie
+    with pytest.raises(DomainError):                                    # no ctx = nobody to record the rejection
         outbox.nack(w.db, w.erp, prog["id"], "chýba cena", lease_token=prog["lease_token"], retry=False)
     r = outbox.nack(w.db, w.erp, prog["id"], "chýba cena", lease_token=prog["lease_token"], retry=False,
                     ctx=w.clerk_ctx)
@@ -610,8 +610,8 @@ def test_K18_outbox_nack_rejects_part_office_confirms(world):
 # ------------------------------------------------------------------ K5
 
 def test_K5_rejected_message_blocks_document(world):
-    """ERP odmietne pick.confirmed (nack bez opakovania): shipment.confirmed tej výdajky čaká, kým kancelária
-    nerozhodne. requeue = poslať znova (poradie ostane), resolve = vyriešené ručne v ERP (s poznámkou)."""
+    """ERP rejects pick.confirmed (nack without retry): shipment.confirmed of that order waits until the office
+    decides. requeue = send again (order is kept), resolve = resolved manually in ERP (with a note)."""
     w = world
     _item(w, "V5K5")
     w.received_stock("V5K5", 4, to=_loc(w, "V5K5-01"))
@@ -625,12 +625,12 @@ def test_K5_rejected_message_blocks_document(world):
                            retry=False)["status"] == "rejected"
         w.do("close_parcel", parcel_id=pid)
         w.do("pack_order", order_id=oid)
-        assert _mine(w, "outbound_order", oid) == []                    # shipment.confirmed čaká za odmietnutou
+        assert _mine(w, "outbound_order", oid) == []                    # shipment.confirmed waits behind the rejection
         return oid, pick
 
     oid, pick = picked_and_packed()
     outbox.requeue(w.db, None, pick["id"])
-    assert [m["message_type"] for m in _mine(w, "outbound_order", oid)] == ["pick.confirmed"]   # znova, v poradí
+    assert [m["message_type"] for m in _mine(w, "outbound_order", oid)] == ["pick.confirmed"]   # again, in order
     _drain(w)
 
     oid, pick = picked_and_packed()
@@ -646,10 +646,10 @@ def test_K5_rejected_message_blocks_document(world):
     _drain(w)
 
 
-# ------------------------------------------------------------------ K25 (obsah a číslo odoslania)
+# ------------------------------------------------------------------ K25 (content and send number)
 
 def test_K25_messages_without_internal_ids(world):
-    """pick.confirmed nesie kód artikla v ERP, nie interné item_id skladu; správa má obálku."""
+    """pick.confirmed carries the ERP item code, not the internal warehouse item_id; the message has an envelope."""
     w = world
     _item(w, "V5K25I")
     w.received_stock("V5K25I", 1, to=_loc(w, "V5K25I-01"))
@@ -662,9 +662,9 @@ def test_K25_messages_without_internal_ids(world):
     assert (m["schema_version"], m["idempotency_key"]) == (1, str(m["id"]))
 
 def test_K25_receipt_part_answer_by_send_no(world):
-    """Časť odmietnutá (send_no 1), kancelária ju pošle znova (send_no 2). Neskoré potvrdenie prvého odoslania
-    (ack v1) sa neuplatní (superseded, časť čaká ďalej); ack v3 neexistujúceho odoslania je chyba údajov;
-    ack v2 časť potvrdí."""
+    """Part rejected (send_no 1), the office resends it (send_no 2). A late confirmation of the first send
+    (ack v1) is not applied (superseded, the part keeps waiting); ack v3 of a nonexistent send is a data error;
+    ack v2 confirms the part."""
     w = world
     send = _erp(w)
     _item(w, "V5K25P")
@@ -691,8 +691,8 @@ def test_K25_receipt_part_answer_by_send_no(world):
 # ------------------------------------------------------------------ K7
 
 def test_K7_upsert_item_remaps_error_lines(world):
-    """Výdajka a príjemka prídu s kódom, ktorý sklad ešte nepozná (riadok error); potom ERP pošle artikel.
-    Riadky otvorených dokladov sa premapujú (item_id, stav open), ERP dostane order.ack a nová verzia prejde."""
+    """An order and a receipt document arrive with a code the warehouse does not know yet (line error); then ERP sends
+    the item. Open document lines are remapped (item_id, state open), ERP gets order.ack and a new version passes."""
     w = world
     send = _erp(w)
     _drain(w)
@@ -726,16 +726,16 @@ def test_K7_upsert_item_remaps_error_lines(world):
         assert check(c) == {}
 
 
-# ------------------------------------------------------------------ K25 (súbeh doručenia)
+# ------------------------------------------------------------------ K25 (delivery race)
 
 def test_K25_concurrent_delivery(world, monkeypatch):
-    """To isté doručenie trikrát naraz = jedno order.ack; v1 a v2 novej výdajky naraz = doklad vo verzii 2
-    (kto prehrá založenie, uplatní sa ako zmena; staršia verzia skončí superseded)."""
+    """The same delivery three times at once = one order.ack; v1 and v2 of a new order at once = document in version 2
+    (whoever loses the creation is applied as a change; the older version ends superseded)."""
     import time
     from tests.test_concurrency_v4 import ROUNDS, _parallel
     real_emit = inbox.emit
 
-    def slow_emit(*a, **kw):          # rozšíri okno medzi čítaním stavu správy a zápisom výsledku v _finish
+    def slow_emit(*a, **kw):          # widens the gap between reading message state and writing the result in _finish
         time.sleep(0.2)
         return real_emit(*a, **kw)
     monkeypatch.setattr(inbox, "emit", slow_emit)
@@ -776,8 +776,8 @@ def test_K25_concurrent_delivery(world, monkeypatch):
 # ------------------------------------------------------------------ K8
 
 def test_K8_cross_scan_swaps_only_needed_qty(world):
-    """A má 10 ks rezervovaných na L, B 1 ks na M. Skladník B vezme 1 ks na L (krížový sken) — preplánuje sa
-    iba 1 ks rezervácie A (výmena s B), nie celá; A nie je nedodaná a B krok zopakuje."""
+    """A has 10 pcs allocated on L, B 1 pc on M. Picker B takes 1 pc on L (cross scan) — only 1 pc of allocation A
+    is replanned (swap with B), not all of it; A is not undelivered and B repeats the step."""
     w = world
     iid = _item(w, "V5C1")
     L, M = _loc(w, "V5C1-01", 10), _loc(w, "V5C1-02", 20)
@@ -789,14 +789,14 @@ def test_K8_cross_scan_swaps_only_needed_qty(world):
     assert (r["status"], r["code"]) == ("pending_replan", "reserved_by_other")
     res = [w.do("process_replan", ctx=w.boss_ctx, request_id=rid) for rid in r["replan_ids"]]
     assert [Decimal(x["swapped"]) for x in res] == [1]
-    # A si vymenila 1 ks s B: 9 ks na L, 1 ks na M; nikto nie je nedodaný
+    # A swapped 1 pc with B: 9 pcs on L, 1 pc on M; nobody is undelivered
     ln = _q(w, f"SELECT qty_allocated, qty_short FROM {S}.outbound_line WHERE id = %(l)s", l=la)[0]
     assert (ln.qty_allocated, ln.qty_short) == (10, 0)
     assert w.stock(L, iid) == (Decimal(10), Decimal(10)) and w.stock(M, iid) == (Decimal(1), Decimal(1))
-    r = w.do("pick", task_id=_task(w, lb), qty=1, parcel_id=pb, location_id=L)      # B zopakuje krok
+    r = w.do("pick", task_id=_task(w, lb), qty=1, parcel_id=pb, location_id=L)      # B repeats the step
     assert r.get("status") != "pending_replan", r
     assert _q(w, f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", o=ob)[0].status == "picked"
-    assert w.stock(M, iid) == (Decimal(1), Decimal(1))                                # zvyšok A čaká na M
+    assert w.stock(M, iid) == (Decimal(1), Decimal(1))                                # the rest of A waits on M
     for oid in (ob, oa):
         w.do("cancel_order", order_id=oid, reason="koniec testu")
     with w.db.connect() as c:
@@ -806,8 +806,8 @@ def test_K8_cross_scan_swaps_only_needed_qty(world):
 # ------------------------------------------------------------------ K9
 
 def test_K9_order_stuck_in_picking_after_moot_replan(world):
-    """B naskenuje miesto rezervované pre A (replan pre rezerváciu A); A potom vychysta celú rezerváciu.
-    process_replan už nemá čo robiť — výdajka A má prejsť do picked; dnes ostane picking a nedá sa zabaliť."""
+    """B scans a location allocated to A (replan for allocation A); A then picks the whole allocation.
+    process_replan has nothing left to do — order A should move to picked; today it stays picking, cannot be packed."""
     w = world
     _item(w, "V5C2")
     a, b = _loc(w, "V5C2-01", 10), _loc(w, "V5C2-02", 20)
@@ -830,8 +830,8 @@ def test_K9_order_stuck_in_picking_after_moot_replan(world):
 
 
 def test_K9_moot_replan_moves_order(world):
-    """Požiadavka not_found na rezerváciu, ktorú skladník medzitým celú vychystal: výdajka prejde do picked
-    hneď pri vychystaní a process_replan požiadavku len uzavrie."""
+    """A not_found request for an allocation the picker has meanwhile picked in full: the order moves to picked
+    right at picking and process_replan just closes the request."""
     from stowmesh.core import Replan, add_replan
     from stowmesh.domain import _allowed
     w = world
@@ -853,8 +853,8 @@ def test_K9_moot_replan_moves_order(world):
 # ------------------------------------------------------------------ K15
 
 def test_K15_second_not_found_applies_to_new_location(world):
-    """Regresia K15: prvé „Nenašiel som“ na L1 presunie rezerváciu na L2. Druhé (dvojité ťuknutie, stále na L1)
-    sa odmietne (not_at_location) a neuplatní sa na L2 — rezervácia na L2 ostane, kontrola aj signál iba na L1."""
+    """K15 regression: the first "Not found" on L1 moves the allocation to L2. The second (double tap, still on L1)
+    is refused (not_at_location) and not applied to L2 — the allocation on L2 stays, check and signal only on L1."""
     w = world
     _item(w, "V5C4")
     L1, L2 = _loc(w, "V5C4-01", 10), _loc(w, "V5C4-02", 20)
@@ -865,7 +865,7 @@ def test_K15_second_not_found_applies_to_new_location(world):
     r = w.do("pick_short", task_id=t, location_id=L1)
     assert Decimal(r["reallocated"]) == 2
     with pytest.raises(DomainError) as e:
-        w.do("pick_short", task_id=t, location_id=L1)                  # rezervácia je už na L2
+        w.do("pick_short", task_id=t, location_id=L1)                  # the allocation is already on L2
     assert e.value.code == "not_at_location" and e.value.data["location_id"] == L2
     open_qty = _q(w, f"SELECT SUM(a.qty - a.picked_qty - a.short_qty) AS q FROM {S}.allocation a "
                      f"JOIN {S}.stock s ON s.id = a.stock_id WHERE a.outbound_line_id = %(ln)s AND s.location_id = %(loc)s",
@@ -882,12 +882,12 @@ def test_K15_second_not_found_applies_to_new_location(world):
 # ------------------------------------------------------------------ K14
 
 def test_K14_count_shortage_lost_on_race(world, monkeypatch):
-    """Inventúra našla 1 ks z 4 (všetky rezervované pre A) — čaká odpis 3 ks. process_replan prečíta rezervácie
-    (A), a kým zamkne výdajky, A sa zruší a B zarezervuje tie isté 4 ks. Súbeh je prevedený deterministicky:
-    zrušenie A a rezervácia B bežia v iných spojeniach tesne pred prvým zámkom (to isté poradie ako dve vlákna).
-    Regresný: B si čakajúci odpis nezarezervuje (dostane 1 ks) a 3 ks sa odpíšu z voľnej zásoby — od S1 to spraví už
-    dorezervovanie po storne (spracuje otvorené požiadavky artikla), inak process_replan po zámkoch zistí inú množinu
-    rezervácií a zopakuje sa."""
+    """A count found 1 pc of 4 (all allocated to A) — a write-off of 3 pcs is pending. process_replan reads allocations
+    (A), and before it locks the orders, A is cancelled and B allocates the same 4 pcs. The race is made deterministic:
+    cancelling A and allocating B run in other connections just before the first lock (same order as two threads).
+    Regression: B does not allocate the pending write-off (gets 1 pc) and 3 pcs are written off free stock — since S1
+    re-allocation after cancel does it (processes open item requests), otherwise process_replan after the locks finds
+    a different allocation set and retries."""
     w = world
     iid = _item(w, "V5C5")
     L = _loc(w, "V5C5-01", 10)
@@ -895,7 +895,7 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
     oa, _, _ = _order(w, [("1", "V5C5", 4)])
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[L])["count_id"]
     w.do("count_scan", count_id=cid, location_id=L, item_id=iid, qty=1)
-    with w.deferred_replans():                                      # súbeh sa robí na ručnom process_replan (M1)
+    with w.deferred_replans():                                      # the race is done on a manual process_replan (M1)
         w.do("finish_location", count_id=cid, location_id=L)
     req = _q(w, f"SELECT id, writeoff_qty FROM {S}.replan_request WHERE status = 'open' AND reason = 'count_shortage' "
                 "AND location_id = %(l)s", l=L)[0]
@@ -903,9 +903,9 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
 
     orig, between = outbound_mod.lock_ids, {}
 
-    def lock_ids(c, table, ids):       # S3: požiadavka sa zamyká až po výdajkách — súbeh ide pred prvý zámok
+    def lock_ids(c, table, ids):       # S3: request locked only after the orders — the race goes before the first lock
         if table == "outbound_order" and not between:
-            between["busy"] = True                       # dorezervovanie po storne volá lock_ids tiež
+            between["busy"] = True                       # re-allocation after cancel calls lock_ids too
             between["cancel"] = w.do("cancel_order", ctx=w.clerk_ctx, order_id=oa, reason="storno")["status"]
             between["b"] = _order(w, [("1", "V5C5", 4)], release=False)[0]
         return orig(c, table, ids)
@@ -913,12 +913,12 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
     res = w.do("process_replan", ctx=w.boss_ctx, request_id=req.id)
     monkeypatch.undo()
     assert between["cancel"] == "cancelled"
-    assert res["status"] == "done"          # S1: odpis spraví už dorezervovanie po storne, inak process_replan
+    assert res["status"] == "done"          # S1: re-allocation after cancel does the write-off, else process_replan
     assert Decimal(res.get("written_off", 3)) == 3 and res.get("lines", []) == []
     assert _q(w, f"SELECT status FROM {S}.replan_request WHERE id = %(r)s", r=req.id)[0].status == "done"
     assert w.stock(L, iid) == (Decimal(1), Decimal(1))
     assert _q(w, f"SELECT qty_allocated FROM {S}.outbound_line WHERE order_id = %(o)s",
-              o=between["b"])[0].qty_allocated == 1                 # čakajúci odpis 3 ks si B nezarezervovala
+              o=between["b"])[0].qty_allocated == 1                 # B did not allocate the pending 3 pcs write-off
     with w.db.connect() as c:
         assert check(c) == {}
     w.do("cancel_order", order_id=between["b"], reason="koniec testu")
@@ -927,8 +927,8 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
 # ------------------------------------------------------------------ K16
 
 def test_K16_pick_from_quarantine_location(world):
-    """Rezervácia je na bežnom mieste; skladník naskenuje karanténu s tým istým artiklom — vychystanie má byť
-    odmietnuté; dnes sa tovar z karantény dostane do balíka."""
+    """The allocation is on a regular location; the picker scans quarantine with the same item — picking should be
+    refused; today goods from quarantine get into the parcel."""
     w = world
     _item(w, "V5C8")
     L = _loc(w, "V5C8-01", 10)
@@ -953,11 +953,11 @@ def test_K16_pick_from_quarantine_location(world):
 # ------------------------------------------------------------------ K10 + K17
 
 def test_K10_cancel_races_tag_swap(world, monkeypatch):
-    """Storno výdajky X prečíta jej rezerváciu x (nálepka K1) a kým ju zamkne, skladník výdajky Y vezme tovar
-    z K1 — výmena nálepiek (Z31) uzavrie x a založí x' pre X na nálepke K2, bez zámku výdajky X. Súbeh je prevedený
-    deterministicky: výmena beží v inom spojení medzi čítaním a zámkom rezervácií storna. Regresný: storno po
-    zámkoch zistí inú množinu rezervácií, zopakuje sa a uvoľní aj x'; bez K17 (PG FOR UPDATE) by výmena čakala
-    na zámok výdajky X (kontrola FK) a test by uviazol."""
+    """Cancel of order X reads its allocation x (tag K1) and before locking it, the picker of order Y takes goods
+    from K1 — the tag swap (Z31) closes x and creates x' for X on tag K2, without locking order X. The race is made
+    deterministic: the swap runs in another connection between reading and locking the cancel's allocations. Regression:
+    the cancel after the locks finds a different allocation set, retries and frees x' too; without K17 (PG FOR UPDATE)
+    the swap would wait for the lock of order X (FK check) and the test would hang."""
     import stowmesh.core as core_mod
     w = world
     iid = _item(w, "V5K10")
@@ -995,8 +995,8 @@ def test_K10_cancel_races_tag_swap(world, monkeypatch):
 # ------------------------------------------------------------------ K26
 
 def test_K26_rejected_step_repeated_with_same_id(world):
-    """Čítačka zopakuje odmietnutý krok s tým istým ID (výpadok siete): signály sa nezapíšu znova a opakovanie
-    vráti tie isté otvorené požiadavky na preplánovanie (predtým 3× other_location_pick a replan_ids: [])."""
+    """The scanner repeats a rejected step with the same ID (network outage): signals are not written again and the
+    repeat returns the same open replan requests (previously 3× other_location_pick and replan_ids: [])."""
     w = world
     iid = _item(w, "V5K26")
     L, M, E = _loc(w, "V5K26-01", 10), _loc(w, "V5K26-02", 20), _loc(w, "V5K26-03", 30)
@@ -1015,14 +1015,14 @@ def test_K26_rejected_step_repeated_with_same_id(world):
     assert first[0]["replan_ids"] and first[1]["replan_ids"] == first[2]["replan_ids"] == first[0]["replan_ids"]
     assert signals("other_location_pick", M) == 1
 
-    # odmietnutie bez preplánovania (prázdne miesto): rovnaké ID 3× = jeden signál found_here
+    # rejection without replan (empty location): the same ID 3× = one found_here signal
     step2 = uuid.uuid4()
     for _ in range(3):
         with pytest.raises(DomainError) as e:
             w.step("pick", step2, task_id=_task(w, lb), qty=1, parcel_id=pb, location_id=E)
         assert e.value.code == "insufficient_stock"
     assert signals("found_here", E) == 1
-    # to isté ID s opravenými údajmi (skladník naskenoval správne miesto) nie je step_conflict
+    # the same ID with corrected data (the worker scanned the right location) is not step_conflict
     r = w.step("pick", step2, task_id=_task(w, lb), qty=1, parcel_id=pb, location_id=M)
     assert r["order_status"] == "picked"
     for rid in first[0]["replan_ids"]:
@@ -1034,7 +1034,7 @@ def test_K26_rejected_step_repeated_with_same_id(world):
 
 
 def test_K26_mssql_snapshot_conflict_is_retryable():
-    """SQL Server 3960 (konflikt zápisu pri SNAPSHOT) je to isté ako PG 40001 — transakcia sa zopakuje."""
+    """SQL Server 3960 (write conflict under SNAPSHOT) is the same as PG 40001 — the transaction is retried."""
     import pymssql
     from stowmesh.db import DatabaseError, is_retryable
     assert is_retryable(DatabaseError(pymssql.OperationalError(3960, b"Snapshot isolation transaction aborted")))
@@ -1044,8 +1044,8 @@ def test_K26_mssql_snapshot_conflict_is_retryable():
 # ------------------------------------------------------------------ K12
 
 def test_K12_adapter_reads_only_own_erp(world, own):
-    """Regresia K12: token adaptéra ERP2 nevidí doklady ERP1 (meno, adresa odberateľa), nesmie do skladových
-    čítaní, inbox/process spracuje iba správy svojho ERP a process_replan adaptér nesmie."""
+    """K12 regression: the ERP2 adapter token does not see ERP1 documents (customer name, address), may not use
+    warehouse reads, inbox/process handles only its own ERP's messages and the adapter may not run process_replan."""
     from tests.test_api_erp import Erp
     w, api = own, Erp(own)
     r = api.msg(api.adapter, "outbound_order", "upsert", "V5-K12", 1, warehouse_code="W1", erp_doc_no="V5-K12",
@@ -1056,14 +1056,14 @@ def test_K12_adapter_reads_only_own_erp(world, own):
     assert api.get("/v1/outbound-orders", api.adapter2).json()["rows"] == []
     assert api.get("/v1/outbound-orders", api.adapter2, erp_system_id=w.erp).status_code == 403
     assert [x["order_id"] for x in api.get("/v1/outbound-orders", api.adapter).json()["rows"]] == [oid]
-    assert api.get("/v1/outbound-orders", api.office).status_code == 200              # kancelária vidí všetko
+    assert api.get("/v1/outbound-orders", api.office).status_code == 200              # the office sees everything
     for path, params in (("/v1/stock", {}), ("/v1/movements", {"item_id": w.x}), ("/v1/work/pick", {}),
                          ("/v1/waves", {"warehouse_id": w.wh}), ("/v1/parcels/1", {}), ("/v1/shipments/1", {})):
         r = api.get(path, api.adapter, **params)
         assert (r.status_code, r.json()["error"]) == (403, "erp_adapter"), path
     assert api.get("/v1/stock", api.office).status_code == 200
 
-    with w.db.begin() as c:                                                    # správa ERP1 ostala po páde prijatá
+    with w.db.begin() as c:                                                    # ERP1 message still received after crash
         c.execute(f"UPDATE {S}.inbox_message SET status = 'received', processed_at = NULL, line_results = NULL "
                   "WHERE erp_doc_id = 'V5-K12'")
     assert api.post("/v1/inbox/process", api.adapter2).json() == {"processed": []}
@@ -1077,9 +1077,9 @@ def test_K12_adapter_reads_only_own_erp(world, own):
 # ------------------------------------------------------------------ K13
 
 def test_K13_pin_guessing_and_login_existence(world, own, monkeypatch):
-    """Regresia K13: neexistujúci login sa správa rovnako ako existujúci (počíta pokusy, 429 po piatich, PBKDF2
-    naprázdno); jedno zariadenie po PIN_DEVICE_FAILURES chybách naprieč loginmi zablokuje prihlásenie na ňom,
-    nie loginy na iných zariadeniach; PIN kratší ako 6 znakov sa nedá nastaviť."""
+    """K13 regression: a nonexistent login behaves like an existing one (counts attempts, 429 after five, dummy
+    PBKDF2); one device after PIN_DEVICE_FAILURES failures across logins blocks sign-in on it,
+    not logins on other devices; a PIN shorter than 6 characters cannot be set."""
     from stowmesh.api import auth
     from stowmesh.api.auth import issue_token, register_device, set_pin
     from tests.test_api import Api
@@ -1096,18 +1096,18 @@ def test_K13_pin_guessing_and_login_existence(world, own, monkeypatch):
     rf3 = issue_token(w.db, "RF-03")
     expected = [(401, "bad_login")] * 5 + [(429, "pin_locked")]
     assert codes(api.rf1, "jano") == expected
-    assert codes(rf3, "nikto") == expected                          # neexistujúci login: rovnaká odpoveď
-    assert len(hashed) == 10                                       # PBKDF2 aj pre neexistujúci login
+    assert codes(rf3, "nikto") == expected                          # nonexistent login: same response
+    assert len(hashed) == 10                                       # PBKDF2 also for a nonexistent login
 
     for dev in ("RF-04", "RF-05"):
         register_device(w.db, dev)
     rf4, rf5 = issue_token(w.db, "RF-04"), issue_token(w.db, "RF-05")
-    for k in range(auth.PIN_DEVICE_FAILURES):                       # hádanie naprieč loginmi z jedného zariadenia
+    for k in range(auth.PIN_DEVICE_FAILURES):                       # guessing across logins from one device
         assert codes(rf4, f"hadam{k}", n=1) == [(401, "bad_login")]
     assert codes(rf4, "ucto", "567890", n=1) == [(429, "device_locked")]
-    api.login(rf5, "ucto", "567890")                                # na inom zariadení sa ucto prihlási
+    api.login(rf5, "ucto", "567890")                                # ucto signs in on another device
 
-    # vlastné úspešné prihlásenie medzi pokusmi nemaže limit zariadenia (inak neobmedzené hádanie naprieč loginmi)
+    # an own successful sign-in between attempts does not reset the device limit (else unlimited guessing across logins)
     register_device(w.db, "RF-06")
     rf6 = issue_token(w.db, "RF-06")
     got, half = [], (auth.PIN_DEVICE_FAILURES - 1) // 2
@@ -1120,7 +1120,7 @@ def test_K13_pin_guessing_and_login_existence(world, own, monkeypatch):
     assert got == [(401, "bad_login")] * auth.PIN_DEVICE_FAILURES + [(429, "device_locked")]
     assert codes(rf6, "ucto", "567890", n=1) == [(429, "device_locked")]
 
-    # chyby staršie ako okno PIN_LOCK_MINUTES sa nesčítajú (preklepy z minulej zmeny nezamknú čítačku)
+    # failures older than the PIN_LOCK_MINUTES window are not summed (typos from the last shift do not lock the scanner)
     register_device(w.db, "RF-07")
     rf7 = issue_token(w.db, "RF-07")
     for i in range(auth.PIN_DEVICE_FAILURES - 1):
@@ -1130,21 +1130,21 @@ def test_K13_pin_guessing_and_login_existence(world, own, monkeypatch):
                   "WHERE subject = %(s)s", {"s": auth._device_subject(c.scalar(
                       f"SELECT id FROM {auth.S}.device WHERE code = 'RF-07'"))})
     assert codes(rf7, "hadamZ", n=1) == [(401, "bad_login")]
-    for _ in range(auth.PIN_DEVICE_FAILURES + 1):                   # úspešné prihlásenia zariadenie nezamknú
+    for _ in range(auth.PIN_DEVICE_FAILURES + 1):                   # successful sign-ins do not lock the device
         api.login(rf7, "ucto", "567890")
 
     with pytest.raises(ValueError):
         set_pin(w.db, "jano", "1234")
-    set_pin(w.db, "jano", "654321")                                 # nový PIN zruší zámok loginu
+    set_pin(w.db, "jano", "654321")                                 # a new PIN clears the login lock
     api.login(api.rf1, "jano", "654321")
 
 
 # ------------------------------------------------------------------ K11
 
 def test_K11_step_id_bound_to_device(world, own):
-    """Regresia K11: ID kroku patrí zariadeniu — rovnaký krok z iného zariadenia nedostane cudzí výsledok (kódy
-    nálepiek) ani názov cudzieho príkazu; kroky správ z ERP sú vo vlastnom priestore, takže skladník nimi nemôže
-    vopred obsadiť krok budúcej správy."""
+    """K11 regression: a step ID belongs to the device — the same step from another device gets no foreign result
+    (tag codes) nor a foreign command name; ERP message steps are in their own scope, so a worker cannot use them
+    to pre-occupy the step of a future message."""
     from stowmesh.domain import run
     w = own
     with w.db.begin() as c:
@@ -1162,7 +1162,7 @@ def test_K11_step_id_bound_to_device(world, own):
     send = _erp(w)
     with w.db.connect() as c:
         nxt = (c.scalar(f"SELECT MAX(id) FROM {S}.inbox_message") or 0) + 1
-    taken = uuid.uuid5(inbox.STEP_NS, f"inbox:{nxt}")                # predvídateľné ID kroku budúcej správy
+    taken = uuid.uuid5(inbox.STEP_NS, f"inbox:{nxt}")                # predictable step ID of the future message
     run(w.db, Ctx(user_id=w.worker, device_id=w.device, client_step_id=taken), "print_tags", warehouse_id=w.wh,
         count=1)
     r = send("item", "upsert", "V5-K11", 1, {"sku": "V5-K11", "name": "K11"})
@@ -1170,8 +1170,8 @@ def test_K11_step_id_bound_to_device(world, own):
 
 
 def test_K26_api_token_session_of_same_device_and_user(world, own):
-    """Regresia K26 (zvyšok): token relácie patrí zariadeniu a používateľovi tej relácie — databáza odmietne
-    token, ktorý by reláciu jedného zariadenia pripísal inému zariadeniu alebo používateľovi."""
+    """K26 regression (rest): a session token belongs to the device and user of that session — the database refuses
+    a token that would assign one device's session to another device or user."""
     from stowmesh.db import IntegrityError
     w = own
     with w.db.begin() as c:
@@ -1189,8 +1189,8 @@ def test_K26_api_token_session_of_same_device_and_user(world, own):
 # ------------------------------------------------------------------ K23
 
 def test_K23_count_list_and_movement_logins_by_role(world, own):
-    """Regresia K23: zoznam na prepočet (/v1/work/count) prezrádza podozrivé miesta — skladník bez inventúry dostane
-    403; v histórii pohybov vidí, čo sa stalo, ale nie kto (user_id, login, device_id), to vidia iba roly signálov."""
+    """K23 regression: the recount list (/v1/work/count) reveals suspicious locations — a worker without count gets
+    403; in movement history they see what happened but not who (user_id, login, device_id); only signal roles do."""
     from stowmesh.api.auth import issue_token
     from tests.test_api_reads import Reader
     w, rd = own, Reader(own)
@@ -1217,9 +1217,9 @@ def test_K23_count_list_and_movement_logins_by_role(world, own):
 # ------------------------------------------------------------------ K24
 
 def test_K24_api_details(world, own, caplog):
-    """Regresia K24: hodnota mimo stĺpca alebo CHECK je 422 invalid_value (nie 500), zoznamy majú hornú hranicu,
-    print_tags neberie zariadenie z tela, /v1/parcels/² je 422, nový PIN odhlási používateľa a neočakávaná chyba
-    sa zaloguje so stack trace (nie „NoneType: None“)."""
+    """K24 regression: a value outside the column or CHECK is 422 invalid_value (not 500), lists have an upper limit,
+    print_tags does not take the device from the body, /v1/parcels/² is 422, a new PIN signs the user out and an
+    unexpected error is logged with a stack trace (not "NoneType: None")."""
     import logging
 
     from stowmesh.api.auth import set_pin
@@ -1254,7 +1254,7 @@ def test_K24_api_details(world, own, caplog):
     with caplog.at_level(logging.ERROR, logger="stowmesh.api"):
         client = type(api.client)(api.client.app, raise_server_exceptions=False)
         assert client.get("/v1/_k24_boom").status_code == 500
-    rec = [r for r in caplog.records if "neočakávaná chyba" in r.getMessage()]
+    rec = [r for r in caplog.records if "unexpected error" in r.getMessage()]
     assert rec and rec[0].exc_info and rec[0].exc_info[0] is RuntimeError
 
     set_pin(w.db, "jano", "654321")

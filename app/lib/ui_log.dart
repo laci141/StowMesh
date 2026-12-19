@@ -233,12 +233,14 @@ class UiLog with WidgetsBindingObserver {
     add('scan', {'code': secret ? '[${code.length}]' : code, 'source': source, 'sym': symbology}, screen);
   }
 
-  /// One server call. The login body only with the login (never the PIN).
+  /// One server call. The login body only with the login (never the PIN); a new PIN of a user without its body.
   void api(String method, Uri uri, Object? body, int status, int ms, [ApiException? error]) {
     if (uri.path.endsWith('/v1/ui-events')) return;
     Object? sent = body;
     if (uri.path.endsWith('/v1/auth/login') && body is Map) {
       sent = body['badge'] != null ? {'badge': '[${'${body['badge']}'.length}]'} : {'login': body['login']};
+    } else if (uri.path.startsWith('/v1/users/') && uri.path.endsWith('/pin')) {
+      sent = null;
     }
     add('api', {
       'm': method,
@@ -346,10 +348,11 @@ class UiLog with WidgetsBindingObserver {
     final (at, t0, what, fingers) = down;
     final moved = (e.position - at).distance;
     final far = max(_far.remove(e.pointer) ?? 0, moved);
+    final secret = _secret.contains(currentScreen());
     add('tap', {
-      ...?what,
-      'x': at.dx.round(),
-      'y': at.dy.round(),
+      ...?(secret ? hidePin(what) : what),
+      if (!secret) 'x': at.dx.round(),
+      if (!secret) 'y': at.dy.round(),
       'mv': moved.round(),
       if (far.round() > moved.round()) 'far': far.round(),
       'ms': _clock().difference(t0).inMilliseconds,
@@ -357,6 +360,20 @@ class UiLog with WidgetsBindingObserver {
       if (cancelled) 'cancel': true,
     });
   }
+
+  /// A tap on the connect or login screen tells only which kind of key it was: a digit of the PIN or code is neither
+  /// in the key ("login.key.7" → "login.key") nor in the text, and the place of the finger is not recorded at all.
+  @visibleForTesting
+  static Map<String, Object?>? hidePin(Map<String, Object?>? what) => what == null
+      ? null
+      : {
+          for (final MapEntry(:key, :value) in what.entries)
+            key: switch ((key, value)) {
+              ('key', String v) => v.replaceFirst(RegExp(r'\.\d+$'), ''),
+              ('label' || 'tip', String v) when v.contains(RegExp(r'\d')) => '•',
+              _ => value,
+            },
+        };
 
   static bool _named(Widget w) =>
       w is ButtonStyleButton ||

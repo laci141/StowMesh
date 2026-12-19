@@ -1,5 +1,5 @@
-"""Kmeň na webe (W6): artikle skladu bez ERP (založenie, úprava, vyradenie), artikle z ERP iba na čítanie, lokácie
-(náhľad, rozloženie regálov, zoznam kódov, všetko alebo nič), tlač štítkov do PDF a oprávnenia."""
+"""Master data on the web (W6): items without ERP (create, edit, retire), items from ERP read-only, locations
+(preview, rack layout, list of codes, all or nothing), printing labels to PDF, and permissions."""
 import re
 
 import pytest
@@ -59,14 +59,14 @@ def test_create_item_once(wm):
     assert r.status_code == 303 and r.headers["location"] == f"/web/item/{it.id}?done=item_created"
     assert (it.category, float(it.min_qty)) == ("Spojovací", 50)
     assert "purchase_price" not in page.text and "Nákupná cena" not in page.text     # Z85: sklad ceny nevedie
-    r = wm.c.post("/web/items-new", data=form)                        # druhé odoslanie: nič nové
+    r = wm.c.post("/web/items-new", data=form)                        # second sending: nothing new
     assert r.headers["location"].startswith(f"/web/item/{it.id}")
-    form["step"] = step_of(wm.c.get("/web/items-new").text)          # nový formulár s tým istým SKU
+    form["step"] = step_of(wm.c.get("/web/items-new").text)          # a new form with the same SKU
     r = wm.c.post("/web/items-new", data=form)
     assert r.status_code == 400 and "už existuje" in r.text
     detail = wm.c.get(f"/web/item/{it.id}?done=item_created").text
     assert "Artikel je založený." in detail and f"/web/item/{it.id}/edit" in detail
-    page = wm.c.get("/web/items?q=8590000000017")                     # hľadanie aj podľa čiarového kódu
+    page = wm.c.get("/web/items?q=8590000000017")                     # search by barcode too
     assert "LANO-12" in page.text and "X-100" not in page.text
     wm.lano = it.id
 
@@ -83,7 +83,7 @@ def test_edit_and_retire_item(wm):
     assert r.headers["location"] == f"/web/item/{wm.lano}?done=item_saved"
     it = item_row(wm, "LANO-12")
     assert (it.name, it.min_qty, it.is_active) == ("Lano 12 mm modré", None, False)
-    assert "LANO-12" not in wm.c.get("/web/items").text                  # vyradený len s „aj vyradené“
+    assert "LANO-12" not in wm.c.get("/web/items").text                  # a retired one only with "also retired"
     assert "LANO-12" in wm.c.get("/web/items?all=1").text
 
 
@@ -98,8 +98,9 @@ def test_erp_item_read_only(wm):
 
 
 def test_v_p3_item_handling_by_supervisor(wm):
-    """V-P3: kusy v balení a kritickú položku nastaví vedúci na webe pri artikli z ERP (ERP ich často nemá);
-    zlé číslo sa ukáže pri formulári. Smie každý, kto smie na web (skladník z čítačky nie — test_spec_pick)."""
+    """V-P3: pieces in a pack and a critical item are set by the supervisor on the web for an item from ERP (ERP often
+    lacks them); a bad number is shown at the form. Anyone allowed on the web may (a picker on the scanner
+    may not — test_spec_pick)."""
     c = logged(wm, "web_vedko", "112233")
     page = c.get(f"/web/item/{wm.x}")
     assert 'action="/web/item/%d/handling"' % wm.x in page.text
@@ -116,15 +117,15 @@ def test_v_p3_item_handling_by_supervisor(wm):
         r = c.post(f"/web/item/{wm.x}/handling", data={**form, "step": step_of(page), "pack_qty": bad})
         assert r.status_code == 400 and words in r.text, bad
     r = c.post(f"/web/item/{wm.x}/handling", data={"csrf": csrf(c), "step": step_of(page), "pack_qty": ""})
-    assert r.status_code == 303                                          # prázdne = nebalí sa, bez kritickej
+    assert r.status_code == 303                                          # empty = not packed, not critical
     with wm.db.connect() as k:
         it = k.one(f"SELECT pack_qty, critical FROM {S}.item WHERE id = %(i)s", {"i": wm.x})
     assert (it.pack_qty, bool(it.critical)) == (None, False)
 
 
 def test_p4_2_short_reasons_codebook(wm):
-    """P4.2: vedúci vedie číselník dôvodov manka na webe — pridá, premenuje, vypne; zlý vstup ostane vo formulári;
-    opätovné odoslanie toho istého formulára nič nezdvojí."""
+    """P4.2: the supervisor keeps shortage reasons on the web — adds, renames, turns off; bad input stays in the
+    form; sending the same form again duplicates nothing."""
     c = logged(wm, "web_vedko", "112233")
     page = c.get("/web/short-reasons")
     assert page.status_code == 200 and "Číselník je prázdny" in page.text and "/web/short-reasons" in page.text
@@ -132,11 +133,11 @@ def test_p4_2_short_reasons_codebook(wm):
             "is_active": "1"}
     r = c.post("/web/short-reasons", data=form)
     assert r.status_code == 303 and r.headers["location"] == "/web/short-reasons?done=saved", r.text
-    assert c.post("/web/short-reasons", data=form).status_code == 303              # znova: to isté
+    assert c.post("/web/short-reasons", data=form).status_code == 303              # again: the same
     page = c.get("/web/short-reasons?done=saved").text
     assert "Uložené." in page and 'value="Zlý tovar na mieste"' in page and "ZLY_TOVAR" in page
     r = c.post("/web/short-reasons", data={"csrf": csrf(c), "step": step_of(page), "code": "ZLY_TOVAR",
-                                           "name": "Iný tovar"})                     # bez is_active = vypnúť
+                                           "name": "Iný tovar"})                     # without is_active = turn off
     assert r.status_code == 303
     with wm.db.connect() as k:
         row = k.one(f"SELECT name, is_active FROM {S}.short_reason WHERE code = 'ZLY_TOVAR'")
@@ -147,8 +148,8 @@ def test_p4_2_short_reasons_codebook(wm):
 
 
 def test_p3_3_items_search_by_other_codes(wm):
-    """P3.3: zoznam artiklov na webe nájde artikel aj podľa ďalšieho kódu (OE s medzerami a pomlčkou), karta artikla
-    ukáže ďalšie kódy s druhom."""
+    """P3.3: the item list on the web finds an item by another code too (OE with spaces and a dash), the item card
+    shows the other codes with their kind."""
     w = wm
     with w.db.connect() as k:
         it = k.one(f"SELECT i.sku, i.name, r.erp_system_id, r.erp_code FROM {S}.item i "
@@ -181,10 +182,10 @@ def test_locations_preview_then_create(wm):
     def count():
         with wm.db.connect() as conn:
             return conn.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE code LIKE 'B-%' OR code LIKE 'C-%'")
-    assert count() == 0                                               # náhľad nič nezaložil
+    assert count() == 0                                               # the preview created nothing
     r = c.post("/web/locations-new", data=form | {"action": "create"})
     assert r.status_code == 200 and "Založených 12 lokácií" in r.text and count() == 12
-    r = c.post("/web/locations-new", data=form | {"action": "create"})   # druhé odoslanie: ten istý výsledok
+    r = c.post("/web/locations-new", data=form | {"action": "create"})   # second sending: the same result
     assert r.status_code == 200 and count() == 12
     page = c.get("/web/locations?zone=B")
     assert "B-02-3" in page.text and "A-01" not in page.text
@@ -231,7 +232,7 @@ def test_labels(wm):
 
 
 def test_new_tags_once_per_form(wm):
-    assert "Nálepky — nové čísla" not in wm.c.get("/web/labels").text            # kancelária nálepky nepridelí
+    assert "Nálepky — nové čísla" not in wm.c.get("/web/labels").text            # the office does not give out tags
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "step": step_of(wm.c.get("/web/labels").text),
                                        "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)})
     assert r.status_code == 400 and "oprávnenie" in r.text
@@ -244,7 +245,7 @@ def test_new_tags_once_per_form(wm):
         with wm.db.connect() as conn:
             return conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
     assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3
-    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3    # to isté odoslanie = tie isté čísla
+    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3    # the same sending = the same numbers
 
 
 def test_pages_need_login(wm):

@@ -1,10 +1,10 @@
-"""Web pre kanceláriu (/web/): prehľady a práca so skladom v prehliadači.
+"""Web for the office (/web/): overviews and work with the warehouse in a browser.
 
-Prihlásenie loginom a PIN — tie isté účty a ten istý limit hádania PIN ako aplikácia čítačky (počítadlo na login
-a na IP adresu namiesto zariadenia). Každé prihlásenie založí vlastné zariadenie druhu 'pc' (web-…) s reláciou
-a tokenom ako na čítačke; token relácie nesie cookie sm_web (HttpOnly, SameSite=Lax). Do webu smie iba rola
-office, supervisor alebo admin. Formuláre chráni dvojitá CSRF cookie (sm_csrf + skryté pole).
-Voliteľné jednotné prihlásenie z iného systému: sso.py a docs/web-sso.md.
+Sign-in with login and PIN — the same accounts and the same PIN guessing limit as the scanner app (counter per login
+and per IP address instead of per device). Every sign-in creates its own device of kind 'pc' (web-…) with a
+session and a token like on a scanner; the cookie sm_web carries the session token (HttpOnly, SameSite=Lax). Only
+the roles office, supervisor and admin may enter. Forms are protected by a double CSRF cookie (sm_csrf + hidden field).
+Optional single sign-on from another system: sso.py and docs/web-sso.md.
 """
 import hmac
 import json
@@ -22,6 +22,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.concurrency import run_in_threadpool
 
 from ..core import S, insert
+from ..i18n import tr
 from ..api import auth as A
 from .icons import icon
 from .prefix import WebPrefix, clean_prefix
@@ -32,6 +33,14 @@ HERE = Path(__file__).parent
 WEB_ROLES = frozenset({"office", "supervisor", "admin"})
 SESSION_COOKIE, CSRF_COOKIE = "sm_web", "sm_csrf"
 MAX_FORM = 64 * 1024
+WEB_LANG = "sk"     # the templates are in Slovak; messages of the domain are shown in the same language
+
+
+def say(text):
+    """A message of the domain (Msg, DomainError, ApiError, ValueError(Msg)) in the language of the web."""
+    if isinstance(text, Exception):
+        text = getattr(text, "msg", None) or (text.args[0] if text.args else str(text))
+    return tr(text, WEB_LANG)
 
 env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]),
                   trim_blocks=True, lstrip_blocks=True)
@@ -74,10 +83,10 @@ class WebUser:
     name: str
 
 
-# ------------------------------------------------------------------ pomocné
+# ------------------------------------------------------------------ helpers
 
 def client_ip(request):
-    """IP prehliadača; za reverznou proxy na tom istom stroji posledná adresa z X-Forwarded-For."""
+    """IP of the browser; behind a reverse proxy on the same machine the last address of X-Forwarded-For."""
     host = request.client.host if request.client else "-"
     if host in ("127.0.0.1", "::1"):
         fwd = request.headers.get("x-forwarded-for")
@@ -87,7 +96,7 @@ def client_ip(request):
 
 
 def safe_next(value, prefix=""):
-    """Kam po prihlásení: iba cesta vnútri webu (žiadna cudzia adresa). Cestu s podcestou proxy vráti bez nej."""
+    """Where to go after sign-in: only a path inside the web (nothing foreign), without the proxy prefix."""
     if value and prefix and value.startswith(prefix + "/web/"):
         value = value[len(prefix):]
     if value and value.startswith("/web/") and "//" not in value and "\\" not in value:
@@ -96,7 +105,7 @@ def safe_next(value, prefix=""):
 
 
 async def read_form(request, multi=()):
-    """Pole formulára → prvá hodnota; polia v multi → zoznam všetkých hodnôt (zaškrtávacie políčka)."""
+    """Form field -> first value; fields in multi -> list of all values (checkboxes)."""
     body = await request.body()
     if len(body) > MAX_FORM:
         return {}
@@ -124,7 +133,7 @@ def render(request, template, status=200, **ctx):
 
 
 def current_user(request):
-    """Prihlásený človek webu, inak None (bez cookie, vypršaná relácia, chýba rola)."""
+    """The signed-in person of the web, else None (no cookie, expired session, missing role)."""
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         return None
@@ -144,7 +153,7 @@ def to_login(request):
 
 
 def open_web_session(request, user_id, login_name, via, source=None, extra=None):
-    """Založí zariadenie prehliadača a reláciu; zapíše web_login. Vráti token relácie."""
+    """Creates the browser device and a session; writes web_login. Returns the session token."""
     st = request.app.state
     with st.db.begin() as c:
         dev = insert(c, "device", dict(code=f"web-{secrets.token_hex(8)}", kind="pc"))
@@ -172,7 +181,7 @@ def logged_in(request, token, nxt):
     return resp
 
 
-# ------------------------------------------------------------------ prihlásenie PIN
+# ------------------------------------------------------------------ PIN sign-in
 
 def _pin_login(request, login_name, pin):
     """(token, None) alebo (None, text chyby)."""
@@ -191,7 +200,7 @@ def _pin_login(request, login_name, pin):
     with db.connect() as c:
         roles = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
     if not roles & WEB_ROLES:
-        with db.begin() as c:                        # PIN bol správny: limit hádania sa mu nezapočíta
+        with db.begin() as c:                        # the PIN was right: it does not count against the guessing limit
             A.forgive_attempt(c, u.login, source)
         refuse(request, u.id, "no_role", {"via": "pin"})
         return None, "Do webu skladu má prístup iba kancelária a vedúci skladu."
@@ -239,7 +248,7 @@ async def logout(request: Request):
     return resp
 
 
-# ------------------------------------------------------------------ stránky
+# ------------------------------------------------------------------ pages
 
 @router.get("/")
 def home(request: Request):
@@ -257,7 +266,7 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import master, new_goods, orders, picking, reports, sso, tag_returns   # noqa: F401 — zaregistrujú svoje stránky na router
+    from . import master, new_goods, orders, picking, reports, sso, tag_returns   # noqa: F401 — register their pages
     app.include_router(router)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

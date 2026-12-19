@@ -74,7 +74,7 @@ never opens the date picker there (S01 was met on the phone only).
 ## Findings
 
 A fault the simulator finds becomes a test in `found_by_sim_test.dart`, red until the fix, skipped with
-`nález Sxx — oprava v main` so that `flutter test` passes; the release gate refuses a skipped test, so a finding
+`finding Sxx — fix in main` so that `flutter test` passes; the release gate refuses a skipped test, so a finding
 cannot be shipped unnoticed. Until the fix the simulator logs it as a "known finding" and goes on; the fix removes
 both.
 

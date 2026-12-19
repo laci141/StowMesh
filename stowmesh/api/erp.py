@@ -1,10 +1,10 @@
-"""Výmena správ s ERP cez HTTP: inbox (doklady a potvrdenia z ERP) a outbox (správy pre ERP).
+"""Message exchange with the ERP over HTTP: inbox (documents and confirmations from the ERP) and outbox (messages for the ERP).
 
-Adaptér ERP volá API služobným účtom s rolou integration, ktorého token je viazaný na jeho systém ERP
-(python -m stowmesh.api service … --erp KÓD): vidí a mení iba správy svojho systému. Kancelária a vedúci
-smú správy prezerať, dospracovať zaseknutý inbox, vrátiť mŕtvu alebo odmietnutú správu do fronty alebo ju
-uzavrieť ako vyriešenú ručne v ERP (resolve).
-Logika je v doméne (stowmesh/inbox.py, stowmesh/outbox.py); tu je iba overenie prístupu a tvar požiadaviek.
+The ERP adapter calls the API with a service account with the role integration whose token is bound to its ERP system
+(python -m stowmesh.api service … --erp CODE): it sees and changes only messages of its system. The office and the supervisor
+may view messages, finish a stuck inbox, return a dead or rejected message to the queue or
+close it as resolved manually in the ERP (resolve).
+The logic is in the domain (stowmesh/inbox.py, stowmesh/outbox.py); here is only the access check and the shape of requests.
 """
 import json
 
@@ -22,27 +22,27 @@ WATCH = frozenset(("office", "supervisor"))
 
 
 def adapter(who: Principal = Depends(user)) -> Principal:
-    """Adaptér ERP: rola integration a token viazaný na systém ERP."""
+    """ERP adapter: the role integration and a token bound to an ERP system."""
     if "integration" not in who.roles:
-        raise ApiError(403, "forbidden", "Výmenu správ s ERP smie iba rola integration")
+        raise ApiError(403, "forbidden", "Only the role integration may exchange messages with the ERP")
     if who.erp_system_id is None:
-        raise ApiError(403, "erp_binding_required", "Token adaptéra nie je viazaný na systém ERP (service --erp)")
+        raise ApiError(403, "erp_binding_required", "The adapter token is not bound to an ERP system (service --erp)")
     return who
 
 
 def watcher(who: Principal = Depends(user)) -> Principal:
-    """Prezeranie správ: adaptér (iba svoj systém ERP), kancelária a vedúci (všetky)."""
+    """Viewing messages: the adapter (only its ERP system), the office and the supervisor (all)."""
     if not (who.roles & WATCH or ("integration" in who.roles and who.erp_system_id is not None)):
-        raise ApiError(403, "forbidden", "Správy ERP vidí adaptér ERP, kancelária alebo vedúci")
+        raise ApiError(403, "forbidden", "ERP messages are seen by the ERP adapter, the office or the supervisor")
     return who
 
 
 def _scope(who, erp_system_id):
-    """Systém ERP, na ktorý sa dotaz obmedzí: adaptér vždy svoj, kancelária voliteľne."""
+    """The ERP system the query is limited to: the adapter always its own, the office optionally."""
     if who.roles & WATCH:
         return erp_system_id
     if erp_system_id is not None and erp_system_id != who.erp_system_id:
-        raise ApiError(403, "forbidden", "Adaptér vidí iba správy svojho systému ERP")
+        raise ApiError(403, "forbidden", "The adapter sees only messages of its ERP system")
     return who.erp_system_id
 
 
@@ -61,7 +61,7 @@ class InboxMessage(BaseModel):
     payload: dict = Field(default_factory=dict)
 
 
-@router.post("/inbox", summary="Správa z ERP — uloží sa a hneď spracuje (opakované doručenie je neškodné)")
+@router.post("/inbox", summary="A message from the ERP — stored and processed at once (a repeated delivery is harmless)")
 def inbox_post(body: InboxMessage, request: Request, who: Principal = Depends(adapter)):
     return inbox.accept(request.app.state.db, who.ctx(None), erp_system_id=who.erp_system_id,
                         doc_kind=body.doc_kind, action=body.action, erp_doc_id=body.erp_doc_id,
@@ -79,7 +79,7 @@ def _inbox_row(r, payload=None):
     return out
 
 
-@router.get("/inbox", summary="Prijaté správy z ERP (stav, druh, doklad)")
+@router.get("/inbox", summary="Received messages from the ERP (state, kind, document)")
 def inbox_list(request: Request, who: Principal = Depends(watcher), erp_system_id: int | None = None,
                status: str | None = None, doc_kind: str | None = None, erp_doc_id: str | None = None,
                after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
@@ -95,18 +95,18 @@ def inbox_list(request: Request, who: Principal = Depends(watcher), erp_system_i
     return {"rows": [_inbox_row(r) for r in rows], "next_after_id": nxt}
 
 
-@router.get("/inbox/{message_id}", summary="Jedna prijatá správa s obsahom a výsledkom")
+@router.get("/inbox/{message_id}", summary="One received message with its content and result")
 def inbox_get(message_id: int, request: Request, who: Principal = Depends(watcher)):
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT {INBOX_COLS}, m.payload FROM {S}.inbox_message m WHERE m.id = %(id)s", {"id": message_id})
     if r is None or _scope(who, None) not in (None, r.erp_system_id):
-        raise ApiError(404, "not_found", f"Správa {message_id} neexistuje")
+        raise ApiError(404, "not_found", "Message {id} does not exist", id=message_id)
     return _inbox_row(r, r.payload)
 
 
-@router.post("/inbox/process", summary="Dospracuje správy, ktoré ostali prijaté bez výsledku (po páde servera)")
+@router.post("/inbox/process", summary="Finishes messages that stayed received without a result (after a server crash)")
 def inbox_process(request: Request, who: Principal = Depends(watcher)):
-    """Adaptér dospracuje iba správy svojho systému ERP (K12), kancelária a vedúci všetky."""
+    """The adapter finishes only messages of its ERP system (K12), the office and the supervisor all."""
     return {"processed": inbox.process_pending(request.app.state.db, who.ctx(None),
                                                erp_system_id=_scope(who, None))}
 
@@ -116,14 +116,14 @@ def inbox_process(request: Request, who: Principal = Depends(watcher)):
 class Fetch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     limit: int = Field(50, ge=1, le=500)
-    types: list[str] | None = Field(None, max_length=50, description="Iba tieto typy správ (napr. pick.confirmed)")
-    lease_s: int = Field(outbox.LEASE, ge=0, le=3600, description="Kým nepotvrdíte, správa sa nevydá znova")
+    types: list[str] | None = Field(None, max_length=50, description="Only these message types (e.g. pick.confirmed)")
+    lease_s: int = Field(outbox.LEASE, ge=0, le=3600, description="Until you confirm, the message is not handed out again")
 
 
 class Lease(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: int
-    lease_token: str = Field(min_length=1, max_length=32, description="lease_token správy z fetch")
+    lease_token: str = Field(min_length=1, max_length=32, description="lease_token of the message from fetch")
 
 
 class Ack(BaseModel):
@@ -133,55 +133,55 @@ class Ack(BaseModel):
 
 class Nack(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    lease_token: str = Field(min_length=1, max_length=32, description="lease_token správy z fetch")
+    lease_token: str = Field(min_length=1, max_length=32, description="lease_token of the message from fetch")
     error: str = Field(min_length=1, max_length=2000)
-    retry: bool = Field(True, description="true = skúsiť neskôr, false = ERP správu odmieta (rejected)")
+    retry: bool = Field(True, description="true = try later, false = the ERP rejects the message (rejected)")
 
 
-@router.post("/outbox/fetch", summary="Vyzdvihnutie správ pre ERP (prenájom; potvrdiť cez ack)")
+@router.post("/outbox/fetch", summary="Picking up messages for the ERP (a lease; confirm with ack)")
 def outbox_fetch(body: Fetch, request: Request, who: Principal = Depends(adapter)):
     r = outbox.fetch(request.app.state.db, who.erp_system_id, limit=body.limit, types=body.types, lease=body.lease_s)
     return {**r, "messages": [row_out(m) | {"payload": m["payload"]} for m in r["messages"]]}
 
 
-@router.post("/outbox/ack", summary="ERP správy spracovalo")
+@router.post("/outbox/ack", summary="The ERP processed the messages")
 def outbox_ack(body: Ack, request: Request, who: Principal = Depends(adapter)):
     return outbox.ack(request.app.state.db, who.erp_system_id, [m.model_dump() for m in body.messages])
 
 
-@router.post("/outbox/{message_id}/nack", summary="ERP správu nespracovalo (skúsiť neskôr alebo odmietnuté)")
+@router.post("/outbox/{message_id}/nack", summary="The ERP did not process the message (try later or rejected)")
 def outbox_nack(message_id: int, body: Nack, request: Request, who: Principal = Depends(adapter)):
     return outbox.nack(request.app.state.db, who.erp_system_id, message_id, body.error, lease_token=body.lease_token,
                        retry=body.retry, ctx=who.ctx(None))
 
 
-@router.post("/outbox/{message_id}/requeue", summary="Mŕtvu alebo odmietnutú správu vráti do fronty")
+@router.post("/outbox/{message_id}/requeue", summary="Returns a dead or rejected message to the queue")
 def outbox_requeue(message_id: int, request: Request, who: Principal = Depends(user)):
     if not who.roles & WATCH:
-        raise ApiError(403, "forbidden", "Vrátiť správu do fronty smie kancelária alebo vedúci")
+        raise ApiError(403, "forbidden", "Only the office or the supervisor may return a message to the queue")
     return outbox.requeue(request.app.state.db, None, message_id)
 
 
 class Resolve(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    note: str = Field(min_length=1, max_length=500, description="Čo sa v ERP urobilo ručne")
+    note: str = Field(min_length=1, max_length=500, description="What was done manually in the ERP")
 
 
 @router.post("/outbox/{message_id}/resolve",
-             summary="Odmietnutú alebo mŕtvu správu kancelária vyriešila ručne v ERP — uvoľní ďalšie správy dokladu")
+             summary="The office resolved a rejected or dead message manually in the ERP — releases further messages of the document")
 def outbox_resolve(message_id: int, body: Resolve, request: Request, who: Principal = Depends(user)):
     if not who.roles & WATCH:
-        raise ApiError(403, "forbidden", "Vyriešiť správu smie kancelária alebo vedúci")
+        raise ApiError(403, "forbidden", "Only the office or the supervisor may resolve a message")
     return outbox.resolve(request.app.state.db, message_id, body.note, user_id=who.user_id)
 
 
 @router.post("/outbox/{message_id}/settle",
-             summary="Adaptér: ERP odmietnutú správu medzitým vybavilo samo (vlastné opakovanie v ERP) — uzavrie ju")
+             summary="Adapter: the ERP settled a rejected message itself meanwhile (own repeating in the ERP) — closes it")
 def outbox_settle(message_id: int, body: Resolve, request: Request, who: Principal = Depends(adapter)):
     return outbox.settle(request.app.state.db, who.erp_system_id, message_id, body.note, user_id=who.user_id)
 
 
-@router.get("/outbox", summary="Správy pre ERP (stav, typ) — prehľad, nevydáva ich")
+@router.get("/outbox", summary="Messages for the ERP (state, type) — an overview, does not hand them out")
 def outbox_list(request: Request, who: Principal = Depends(watcher), erp_system_id: int | None = None,
                 status: str | None = None, message_type: str | None = None,
                 after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):

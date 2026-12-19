@@ -6,14 +6,19 @@ import 'package:http/http.dart' as http;
 import 'ui_log.dart';
 import 'version.dart';
 
-/// Error from the server ({"error": code, "message": text}) or from the network (status 0).
+/// Language the app asks the server to write its messages in (Accept-Language); the app sets it to its own language.
+String? apiLanguage;
+
+/// Error from the server ({"error": code, "message": text, "lang": language of the text}) or from the network
+/// (status 0). [lang] is null when the server did not say (servers before 0.2.0+37 wrote Slovak only).
 class ApiException implements Exception {
-  ApiException(this.status, this.code, this.message, [this.data]);
+  ApiException(this.status, this.code, this.message, [this.data, this.lang]);
 
   final int status;
   final String code;
   final String message;
   final Object? data;
+  final String? lang;
 
   bool get isNetwork => status == 0;
 
@@ -120,6 +125,7 @@ class ApiClient {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
         'Accept': 'application/json',
+        'Accept-Language': ?apiLanguage,
         'User-Agent': appUserAgent,
       };
 
@@ -156,7 +162,7 @@ class ApiClient {
     }
     if (body is Map<String, dynamic> && body['error'] is String) {
       throw ApiException(r.statusCode, body['error'] as String, '${body['message'] ?? ''}',
-          body['data'] ?? body['fields']);
+          body['data'] ?? body['fields'], body['lang'] is String ? body['lang'] as String : null);
     }
     throw ApiException(r.statusCode, 'http_${r.statusCode}', 'HTTP ${r.statusCode}');
   }

@@ -1,8 +1,8 @@
-"""Z81: inventúra s kontrolou — pri ukončení miesta najprv rozhodnúť o nezadaných artikloch
-(nenašiel som / zatiaľ preskočiť), potom nesediace počty spočítať ešte raz naslepo. Tri rôzne čísla = neistý
-artikel: zásoba sa nemení a prepočíta ho niekto iný.
+"""Z81: count with a check — when finishing a place, first decide about the unentered items
+(not found / skip for now), then count mismatching quantities once more blind. Three different numbers = uncertain
+item: stock does not change and someone else recounts it.
 
-Starý WMS ticho sčítal 2 + 3 = 5, keď skladník chcel prepísať; tu nesediaci súčet vždy zastaví ukončenie."""
+The old WMS silently summed 2 + 3 = 5 when the worker meant to overwrite; here a mismatching sum stops finishing."""
 import pytest
 
 from stowmesh.domain import Ctx, DomainError, _insert
@@ -61,7 +61,7 @@ def test_difference_is_written_only_after_a_matching_second_count(w):
     cid = _count(w, loc)
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=4)
     e = _refused(w, "count_check", "finish_location", count_id=cid, location_id=loc)
-    assert e.data["items"] == [{"item_id": w.y, "sku": "Y-200", "tag_code": None}]       # bez množstiev (naslepo)
+    assert e.data["items"] == [{"item_id": w.y, "sku": "Y-200", "tag_code": None}]       # without quantities (blind)
     assert w.stock(loc, w.y)[0] == 5
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=4, mode="check")
     res = w.do("finish_location", count_id=cid, location_id=loc)
@@ -70,14 +70,14 @@ def test_difference_is_written_only_after_a_matching_second_count(w):
 
 
 def test_add_instead_of_set_is_caught(w):
-    """2 ks v škatuli, neskôr tá istá škatuľa nájdená znova a zadané 3 — pripočítané na 5, hoci sú 3."""
+    """2 pcs in a box, later the same box found again and 3 entered — added up to 5 although there are 3."""
     loc = _loc(w, "K-03")
     w.received_stock("Y200", 3, to=loc)
     cid = _count(w, loc)
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=2)
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=3, mode="add", from_qty=2)
     _refused(w, "count_check", "finish_location", count_id=cid, location_id=loc)
-    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=3, mode="check")   # = stav: prvý bol omyl
+    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=3, mode="check")   # = book: first was wrong
     res = w.do("finish_location", count_id=cid, location_id=loc)
     assert res["status"] == "done" and res["changes"] == []
     assert w.stock(loc, w.y)[0] == 3
@@ -92,15 +92,15 @@ def test_three_different_numbers_keep_stock_and_send_someone_else(w):
     res = w.do("finish_location", count_id=cid, location_id=loc)
     assert res["status"] == "incomplete" and res["changes"] == []
     assert res["uncertain"] == [{"item_id": w.y, "sku": "Y-200", "tag_code": None}]
-    assert w.stock(loc, w.y)[0] == 5                                   # zásoba sa nemení dvakrát
+    assert w.stock(loc, w.y)[0] == 5                                   # stock does not change twice
     e = _entry(w, loc, w.y)
-    assert (e.outcome, e.qty_counted, e.check_qty, e.expected_qty) == ("uncertain", 7, 6, 5)   # pomocný signál
+    assert (e.outcome, e.qty_counted, e.check_qty, e.expected_qty) == ("uncertain", 7, 6, 5)   # auxiliary signal
     with w.db.connect() as c:
         rc = c.one(f"SELECT * FROM {S}.count_location WHERE id = %(r)s", {"r": e.recount_location_id})
         kind = c.scalar(f"SELECT kind FROM {S}.count_doc WHERE id = %(d)s", {"d": rc.count_id})
         covered = c.scalar(f"SELECT last_counted_at FROM {S}.location_last_count WHERE location_id = %(l)s", {"l": loc})
     assert (rc.status, rc.scope, rc.item_id, rc.location_id, kind) == ("pending", "item", w.y, loc, "recount")
-    assert covered is None                                             # miesto nie je spočítané celé
+    assert covered is None                                             # the place is not fully counted
     _refused(w, "other_counter", "count_scan", count_id=rc.count_id, location_id=loc, item_id=w.y, qty=5)
     _refused(w, "other_counter", "finish_location", count_id=rc.count_id, location_id=loc)
     other = _counter(w, "fero")
@@ -136,7 +136,7 @@ def test_missing_items_must_be_decided_first(w):
     _refused(w, "bad_qty", "count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=1, mode="not_found")
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=0, mode="not_found")
     _refused(w, "bad_state", "count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=0, mode="not_found")
-    e = _refused(w, "count_check", "finish_location", count_id=cid, location_id=loc)   # „nenašiel som“ je kontrola
+    e = _refused(w, "count_check", "finish_location", count_id=cid, location_id=loc)   # „not found“ is a check
     assert [i["item_id"] for i in e.data["items"]] == [w.y]
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=4, mode="check")
     res = w.do("finish_location", count_id=cid, location_id=loc)
@@ -146,7 +146,7 @@ def test_missing_items_must_be_decided_first(w):
 
 
 def test_partial_count_skips_items_without_any_trace(w):
-    """Nemusí počítať celé miesto — stačia všetky kusy vybraných artiklov, ostatné zatiaľ preskočí."""
+    """Need not count the whole place — all pieces of the selected items suffice, the rest is skipped for now."""
     loc = _loc(w, "K-07")
     w.received_stock("X100", 3, to=loc)
     w.received_stock("Y200", 5, to=loc)

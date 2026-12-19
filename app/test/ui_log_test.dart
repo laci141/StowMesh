@@ -47,12 +47,15 @@ void main() {
       api.post('/v1/commands/pick', token: 's', body: {'task_id': 5, 'qty': 1}),
       throwsA(isA<ApiException>()),
     );
+    await api.post('/v1/users/fero/pin', token: 's', body: {'pin': '987654'});
     await api.post('/v1/ui-events', token: 's', body: {'events': []});
     final d = [for (final e in uiLog.queue) e['d'] as Map];
     expect(uiLog.queue.map((e) => e['k']).toSet(), {'api'});
-    expect(d.map((x) => x['p']), ['/v1/auth/login', '/v1/items', '/v1/commands/pick']);
+    expect(d.map((x) => x['p']), ['/v1/auth/login', '/v1/items', '/v1/commands/pick', '/v1/users/fero/pin']);
     expect(d[0]['body'], '{"login":"jano"}');
+    expect(d[3].containsKey('body'), false);
     expect(jsonEncode(uiLog.queue), isNot(contains('123456')));
+    expect(jsonEncode(uiLog.queue), isNot(contains('987654')));
     expect((d[1]['q'], d[1]['st']), ('code=4251475129659', 202));
     expect((d[2]['st'], d[2]['err'], d[2]['msg']), (409, 'wrong_item', 'Iný artikel'));
     expect(d[2]['body'], contains('"task_id":5'));
@@ -217,6 +220,44 @@ void main() {
     expect((taps[3]['key'], taps[3]['cancel']), ('ask.yes', true));
   });
 
+  // pilot 18.12.2026: the record of a session held the whole PIN ("tap login.key.9 '9'" …) and the place of every tap
+  testWidgets('a tap on the login keypad tells no digit of the PIN: no digit in key or text, no place', (tester) async {
+    final log = UiLog();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [log.observer],
+        builder: (context, child) => log.wrap(child!),
+        home: const LoginScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    log.queue.clear();
+
+    await tester.tap(find.byKey(const Key('login.key.7')));
+    await tester.tap(find.byKey(const Key('login.key.back')));
+    await tester.tap(find.byKey(const Key('login.key.7')));
+    await tester.pump();
+    final taps = [
+      for (final e in log.queue)
+        if (e['k'] == 'tap') e['d'] as Map,
+    ];
+    expect(taps, hasLength(3));
+    expect(log.queue.every((e) => e['s'] == 'LoginScreen'), true);
+    expect(taps[0]['key'], 'login.key');
+    expect(taps[0]['label'], '•');
+    expect(taps[1]['key'], 'login.key.back');
+    expect(taps.every((t) => !t.containsKey('x') && !t.containsKey('y')), true);
+    expect(taps.every((t) => !'${t['key']} ${t['label']} ${t['tip']}'.contains('7')), true);
+
+    expect(UiLog.hidePin({'w': 'FilledButton', 'key': 'login.key.42', 'label': 'PIN 42', 'tip': 'clear'}), {
+      'w': 'FilledButton',
+      'key': 'login.key',
+      'label': '•',
+      'tip': 'clear',
+    });
+    expect(UiLog.hidePin(null), null);
+  });
+
   test('keypad keys and app faults are recorded; the fault with the top of the stack', () {
     final log = UiLog();
     log.key('5');
@@ -253,4 +294,18 @@ void main() {
     );
     expect(jsonEncode(log.queue.single['d']).length, lessThanOrEqualTo(2000));
   });
+}
+
+/// Stands in for the login screen of the app: a keypad keyed like lib/screens/login.dart.
+class LoginScreen extends StatelessWidget {
+  const LoginScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        for (final k in ['7', 'back']) FilledButton(key: Key('login.key.$k'), onPressed: () {}, child: Text(k)),
+      ],
+    ),
+  );
 }

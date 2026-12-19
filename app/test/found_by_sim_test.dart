@@ -125,7 +125,7 @@ void main() {
 
   // S04 (count simulator): the counter says "finish anyway?" yes, the place is finished on the server but the answer
   // is lost (Retry). They press Back; the list does not load (a 500 page) and still shows the old round. They open the
-  // place again from it and count it all: every entry is refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo".
+  // place again from it and count it all: every entry is refused with "Location 101 has no open round in count 9".
   // Nothing says the place was finished meanwhile and has a new round; they count on, refused again and again.
   group('S04', () {
     testWidgets('S04 entries into a round finished meanwhile lead back to the list instead of a refusal each', (
@@ -213,7 +213,7 @@ void main() {
 
   // S05 (receive simulator): the receiver closes the receipt, it is closed on the server but the answer is lost
   // (Retry). They press Back; the list does not load (a 500 page) and still shows PR-7. They open it again and go on
-  // receiving: every receipt is refused with "Príjemka PR-7 je closed" (the status word in English), and nothing says
+  // receiving: every receipt is refused with "Receipt PR-7 is closed" (the status word in English), and nothing says
   // the receipt was closed meanwhile. The same as S04 in counting.
   group('S05', () {
     testWidgets('S05 receiving into a receipt closed meanwhile leads back to the list instead of a refusal each', (

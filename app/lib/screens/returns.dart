@@ -385,10 +385,19 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     }
   }
 
+  /// The return did not load (a lost answer when it opened): without its reasons nothing can be received, so
+  /// "Retry" loads it again (systematic flow, 19.12.2026).
+  @override
+  bool get canReload => _lines == null && !busy;
+
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (_lines == null) {
+      await _load();
+      if (mounted && _lines != null) setState(() => error = null);
+    }
   }
 
   String _prompt() => switch (_stage) {

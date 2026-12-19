@@ -20,7 +20,8 @@ class App extends InheritedNotifier<Session> {
 }
 
 /// Text of an error for the person on the floor. The server's own message is more exact (it names the place, the
-/// quantity …) but it is written in the server language; other languages get the translation of the error code.
+/// quantity …); it is used when the server wrote it in the language of the app, otherwise the translation of the
+/// error code is shown.
 String errorText(T t, Object e) {
   final text = _errorText(t, e);
   uiLog.error(text, e is ApiException ? e.code : null); // every error the person sees, in the record of the app use
@@ -34,9 +35,10 @@ String _errorText(T t, Object e) {
     final key = 'err.${e.code}';
     const always = {'bad_login', 'invalid_token', 'internal', 'invalid_request'};   // no useful detail from the server
     final known = t.has(key);
-    if (known && (always.contains(e.code) || t.lang != T.serverLanguage || e.message.isEmpty)) return t(key);
-    // a code newer than this app: never show the server-language text to someone working in another language
-    if (e.message.isNotEmpty && t.lang == T.serverLanguage) return e.message;
+    final ownLanguage = e.message.isNotEmpty && (e.lang ?? T.legacyServerLanguage) == t.lang;
+    if (known && (always.contains(e.code) || !ownLanguage)) return t(key);
+    // a code newer than this app: never show a text in another language than the person works in
+    if (ownLanguage) return e.message;
     return t('err.unknown_code', {'code': e.code});
   }
   return '$e';

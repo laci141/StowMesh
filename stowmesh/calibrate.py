@@ -1,16 +1,18 @@
-"""Kalibrácia modelu priestoru z časov skenov (docs/behaviour.md 3.5).
+"""Calibration of the space model from scan times (docs/behaviour.md 3.5).
 
-Pick = tovar vzatý z regálu (picksim.SHELF_TAKE: aj zber na vozík, nie pick z vozíka do balíka na triedení či
-spojení). Prechod = dva po sebe idúce picky toho istého skladníka v tej istej jazde (bez jazdy v tej istej výdajke) na rôznych
-miestach, najviac max_gap_s od seba. Skutočné sekundy = čas prvého picku na novom mieste − čas posledného picku na
-predošlom; model = cesta podľa modelu priestoru + zastávka na novom mieste (rovnaký výpočet ako pri trase jazdy).
+Pick = goods taken from a shelf (picksim.SHELF_TAKE: also collecting onto a cart, not a pick from a cart into a parcel
+at sorting or merging).
+A hop = two successive picks of the same picker in the same run (without a run, in the same order) on different
+places, at most max_gap_s apart. Actual seconds = time of the first pick on the new place − time of the last pick on
+the previous one; model = the path by the space model + the stop on the new place (the same computation as the route
+of a run).
 
-Celkový faktor = medián (skutočné / model) všetkých prechodov — ľudia sú pomalší či rýchlejší rovnomerne. Odchýlka
-skupiny = (súčet skutočných / súčet modelu) / faktor − 1. Skupiny: celok, v ktorom prechod prebehol (najmenší celok
-obsahujúci obe miesta), a hrany grafu na ceste prechodu. Nadbytok hrany = priemer (skutočné − faktor × model) cez
-prechody, ktoré ňou idú; návrh = sekundy hrany + nadbytok. Poradie: označené (aspoň min_hops prechodov a odchýlka
-aspoň threshold) a podľa nadbytku na prechod. Hrany, ktorými idú presne tie isté prechody, sa rozlíšiť nedajú.
-Nič sa nezapisuje; výsledok je deterministický.
+Overall factor = median (actual / model) of all hops — people are slower or faster evenly. Deviation of a group =
+(sum of actual / sum of model) / factor − 1. Groups: the area in which the hop happened (the smallest area containing
+both places), and the edges of the graph on the path of the hop. Excess of an edge = mean (actual − factor × model)
+over the hops that use it; proposal = seconds of the edge + excess. Order: flagged (at least min_hops hops and a
+deviation of at least threshold) and by excess per hop. Edges used by exactly the same hops cannot be told apart.
+Nothing is written; the result is deterministic.
 """
 import heapq
 import statistics
@@ -23,7 +25,7 @@ INF = float("inf")
 
 
 class _Graph:
-    """Celý graf s identitou hrán: najkratšia cesta (rovnaká ako route_cells) aj so zoznamom hrán."""
+    """The whole graph with edge identity: the shortest path (the same as route_cells) with its list of edges."""
 
     def __init__(self, c, wh, m, modes):
         self.m, self.modes = m, modes
@@ -69,7 +71,7 @@ class _Graph:
         return t
 
     def path(self, a, b):
-        """[(hrana, sekundy na nej)] z uzla a do uzla b (začína a končí sa prvým spôsobom)."""
+        """[(edge, seconds on it)] from node a to node b (starts and ends the first way)."""
         dist, prev = self._tree(a)
         if (b, 0) not in dist:
             return None
@@ -81,7 +83,7 @@ class _Graph:
         return out[::-1]
 
     def hop(self, la, lb):
-        """Ako route.Model.cost, navyše hrany cesty: (sekundy, [(hrana, sekundy)]) alebo None."""
+        """Like route.Model.cost, plus the edges of the path: (seconds, [(edge, seconds)]) or None."""
         m, m0 = self.m, self.modes[0]
         best, sid = None, la["space_id"]
         if sid is not None and sid == lb["space_id"] and sid in m.spaces:
@@ -110,7 +112,7 @@ def _lca(m, a, b):
 
 
 def _stops(c, wh, a, b):
-    """Zastávky dňa: po sebe idúce picky skladníka na tom istom mieste v tej istej jazde zlúčené do jednej."""
+    """Stops of a day: successive picks of a picker on the same place in the same run merged into one."""
     rows = c.all(f"""
 SELECT m.id, m.occurred_at, m.user_id, m.from_location_id AS loc, le.effective_id AS place, l.order_id,
        t.pick_run_id
@@ -140,11 +142,11 @@ def _group(acc, key, actual, model):
 
 
 def calibrate(c, wh, days=None, *, travel_mode=None, max_gap_s=600, min_hops=3, threshold=0.25, pairs=False):
-    """Prechody medzi pickmi dní histórie (None = všetky) vs. model priestoru: celkový faktor, odchýlka po celkoch
-    a po hranách; pairs=True pridá jednotlivé prechody."""
+    """Hops between picks of the history days (None = all) vs. the space model: overall factor, deviation per area
+    and per edge; pairs=True adds the single hops."""
     m = route.model(c, wh)
     if m is None:
-        raise DomainError("no_model", "Sklad nemá model priestoru (celky), niet čo kalibrovať")
+        raise DomainError("no_model", "The warehouse has no space model (areas), nothing to calibrate")
     days = picksim.history_days(c, wh) if days is None else [date.fromisoformat(d) if isinstance(d, str) else d
                                                              for d in days]
     tz = picksim._tz(c, wh)

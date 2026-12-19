@@ -1,4 +1,4 @@
-"""SVG ikony webu — podmnožina Lucide (https://lucide.dev, licencia ISC)."""
+"""SVG icons of the web - a subset of Lucide (https://lucide.dev, ISC licence)."""
 from markupsafe import Markup, escape
 
 _PATHS = {

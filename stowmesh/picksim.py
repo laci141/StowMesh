@@ -1,16 +1,16 @@
-"""Simulácia vychystávania nad históriou (docs/behaviour.md 3.5).
+"""Picking simulation over history (docs/behaviour.md 3.5).
 
-Deň histórie = výdajky, ktorých tovar sa v ten deň (miestny čas skladu) vychystal, s miestami, odkiaľ sa naozaj
-bral — pohyb z regálu (SHELF_TAKE): pick z miesta na vychystávanie alebo zber na vozík (move s riadkom výdajky);
-pick z vozíka do balíka sa preskočí, inak by batch a spojenie plánovali cestu k vozíku. Plánovač je ten istý ako pri uvoľnení vlny (waves.plan): pravidlá → zásielky
-→ jazdy podľa limitov → časti a poradie trasy. Pravidlá a nastavenia skladu sú vstup simulácie (None = platné);
-nič sa nezapisuje — nastavenia sa podstrčia spojeniu (core.setting), zmena modelu priestoru sa zapíše iba
-v transakcii simulácie a na konci sa vráti (model_input).
+A day of history = the orders whose goods were picked that day (local time of the warehouse), with the places they were really
+taken from — a movement from a shelf (SHELF_TAKE): a pick from a pick place or collecting onto a cart (move with an order line);
+a pick from a cart into a parcel is skipped, otherwise batch and merge would plan a way to the cart. The planner is the same as at wave release (waves.plan): rules → shipments
+→ runs by limits → parts and route order. Rules and warehouse settings are an input of the simulation (None = valid ones);
+nothing is written — the settings are slipped to the connection (core.setting), a change of the space model is written only
+in the transaction of the simulation and rolled back at the end (model_input).
 
-Uvoľnenie: výdajky sa uvoľňujú v intervaloch release_every_min od začiatku smeny (výdajka čaká na prvý interval
-po svojom vzniku), 0 = všetky naraz na začiatku smeny. N skladníkov berie jazdy ako „Ďalšiu prácu“: voľný
-skladník dostane uvoľnenú jazdu s najvyššou prioritou a najskorším termínom. Výdajka je v termíne, ak jej posledná
-jazda skončí najneskôr v due_at. Výsledok je deterministický (rovnaký na PG aj MSSQL).
+Release: orders are released in intervals release_every_min from the start of the shift (an order waits for the first interval
+after its creation), 0 = all at once at the start of the shift. N pickers take runs as "Next work": a free
+picker gets the released run with the highest priority and the earliest due date. An order is on time if its last
+run ends at due_at at the latest. The result is deterministic (the same on PG and MSSQL).
 """
 import heapq
 from contextlib import contextmanager
@@ -21,23 +21,23 @@ from zoneinfo import ZoneInfo
 from . import pickrules, route, waves
 from .core import S, D, DomainError, PICKABLE
 
-# tovar výdajky vzatý z regálu (alias m = stock_movement, le = location_effective miesta odkiaľ): pick rovno do
-# balíka alebo zber na vozík (outbound.to_cart, kind 'move'); pick z vozíka/miesta spojenia do balíka nie
+# goods of an order taken from a shelf (alias m = stock_movement, le = location_effective of the place from where): a pick straight into
+# a parcel or collecting onto a cart (outbound.to_cart, kind 'move'); not a pick from a cart/merge place into a parcel
 SHELF_TAKE = (f"m.kind IN ('pick', 'move') AND m.outbound_line_id IS NOT NULL "
               f"AND le.effective_kind IN ({', '.join(repr(k) for k in PICKABLE)})")
 
 
 @contextmanager
 def overrides(c, wh, settings):
-    """Nastavenia skladu ako vstup: setting() ich na tomto spojení vráti namiesto tabuľky setting (bez zápisu)."""
+    """Warehouse settings as an input: setting() returns them on this connection instead of the table setting (without writing)."""
     vals = {}
     for name, value in (settings or {}).items():
         if name not in waves.SETTINGS:
-            raise DomainError("bad_setting", f"Nastavenie {name} neexistuje")
+            raise DomainError("bad_setting", "Setting {name} does not exist", name=name)
         try:
             vals[(wh, name)] = waves.SETTINGS[name]("" if value is None else str(value).strip())
         except (ValueError, ArithmeticError):
-            raise DomainError("bad_setting", f"Nastavenie {name}: neplatná hodnota {value!r}") from None
+            raise DomainError("bad_setting", "Setting {name}: invalid value {raw}", name=name, raw=repr(value)) from None
     old = getattr(c, "setting_overrides", None)
     c.setting_overrides = {**(old or {}), **vals}
     try:
@@ -48,9 +48,9 @@ def overrides(c, wh, settings):
 
 @contextmanager
 def model_input(c, wh, change):
-    """Model priestoru ako vstup: zmena v tvare import_space_model ({"model": …, "scope": …} alebo ich zoznam) sa
-    zapíše iba v transakcii tohto spojenia a na konci sa vráti — v databáze nič neostane. Spojenie nesmie mať
-    rozrobenú prácu (vráti sa aj tá); kým simulácia beží, zmenené riadky modelu sú zamknuté."""
+    """The space model as an input: a change in the shape of import_space_model ({"model": …, "scope": …} or a list of them) is
+    written only in the transaction of this connection and rolled back at the end — nothing stays in the database. The connection must not have
+    work in progress (that is rolled back too); while the simulation runs, the changed rows of the model are locked."""
     if not change:
         yield
         return
@@ -58,7 +58,7 @@ def model_input(c, wh, change):
     try:
         for ch in (change if isinstance(change, list) else [change]):
             if not isinstance(ch, dict) or not set(ch) <= {"model", "csv", "scope"}:
-                raise DomainError("bad_input", "Model ako vstup: {model alebo csv, scope}")
+                raise DomainError("bad_input", "Model as an input: an object with model or csv and scope")
             import_space_model(c, None, warehouse_id=wh, model=ch.get("model"), csv=ch.get("csv"),
                                scope=ch.get("scope"))
         yield
@@ -67,7 +67,7 @@ def model_input(c, wh, change):
 
 
 def rule_list(c, wh, rules=None):
-    """Platné pravidlá alebo zadaná sada (rovnaký tvar ako v náhľade pravidiel)."""
+    """Valid rules or a given set (the same shape as in the rules preview)."""
     if rules is None:
         return pickrules.active(c, wh)
     return [{"id": -i, "seq": i, "name": n, "conditions": cond, "method": meth, "params": prm}
@@ -79,7 +79,7 @@ def _tz(c, wh):
 
 
 def history_days(c, wh):
-    """Dni (miestny čas skladu), v ktorých sa vychystávalo — od prvého po posledný."""
+    """Days (local time of the warehouse) on which picking happened — from the first to the last."""
     r = c.one(f"SELECT MIN(m.occurred_at) AS a, MAX(m.occurred_at) AS b FROM {S}.stock_movement m "
               f"JOIN {S}.location_effective le ON le.id = m.from_location_id "
               f"WHERE m.warehouse_id = %(w)s AND {SHELF_TAKE}", {"w": wh})
@@ -91,8 +91,8 @@ def history_days(c, wh):
 
 
 def day_tasks(c, wh, day, tz=None):
-    """Úlohy dňa z histórie v tvare waves._tasks (úloha = riadok výdajky, miesta = odkiaľ sa naozaj bral tovar)
-    a fakty výdajok; zóny a celky faktov sú z miest histórie (rezervácie sú už uzavreté)."""
+    """Tasks of a day from history in the shape of waves._tasks (task = order line, places = where the goods were really taken from)
+    and facts of the orders; zones and areas of the facts are from the places of history (the allocations are closed already)."""
     tz = tz or _tz(c, wh)
     a = datetime.combine(day, time(0), tz)
     rows = c.all(f"""
@@ -142,8 +142,8 @@ def _hhmm(v):
 
 
 def _schedule(runs, pickers, start):
-    """Jazdy skladníkom: voľný skladník berie uvoľnenú jazdu s najvyššou prioritou a najskorším termínom.
-    runs = [{ready, priority, due_at, estimated_s, orders}]; doplní start/end/picker."""
+    """Runs by pickers: a free picker takes the released run with the highest priority and the earliest due date.
+    runs = [{ready, priority, due_at, estimated_s, orders}]; fills in start/end/picker."""
     free = [(start, p) for p in range(pickers)]
     heapq.heapify(free)
     pending = sorted(range(len(runs)), key=lambda i: (runs[i]["ready"], i))
@@ -166,8 +166,8 @@ def _schedule(runs, pickers, start):
 
 def simulate_day(c, wh, day, *, rules=None, settings=None, model=None, pickers=1, shift_start="06:00",
                  release_every_min=60):
-    """Jeden deň histórie s danými pravidlami, nastaveniami a modelom priestoru (model_input): jazdy, riadky, metre,
-    sekundy práce, koniec práce pri N skladníkoch a výdajky v termíne. day = date alebo 'YYYY-MM-DD'."""
+    """One day of history with the given rules, settings and space model (model_input): runs, lines, metres,
+    seconds of work, end of work with N pickers and orders on time. day = date or 'YYYY-MM-DD'."""
     with model_input(c, wh, model):
         return _simulate_day(c, wh, day, rules, settings, pickers, shift_start, release_every_min)
 
@@ -176,7 +176,7 @@ def _simulate_day(c, wh, day, rules, settings, pickers, shift_start, release_eve
     if isinstance(day, str):
         day = date.fromisoformat(day)
     if int(pickers) < 1 or int(release_every_min) < 0:
-        raise DomainError("bad_input", "pickers ≥ 1 a release_every_min ≥ 0")
+        raise DomainError("bad_input", "pickers ≥ 1 and release_every_min ≥ 0")
     tz = _tz(c, wh)
     shift = datetime.combine(day, _hhmm(shift_start), tz)
     with overrides(c, wh, settings):
@@ -224,7 +224,7 @@ def _by_rule(runs):
 
 
 def simulate(c, wh, days=None, *, model=None, **kw):
-    """Viac dní (None = všetky dni histórie): výsledky po dňoch a súčet; model priestoru sa podstrčí raz pre všetky."""
+    """More days (None = all days of history): results per day and a sum; the space model is slipped in once for all."""
     with model_input(c, wh, model):
         days = history_days(c, wh) if days is None else days
         out = [simulate_day(c, wh, d, **kw) for d in days]

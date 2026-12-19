@@ -1,12 +1,12 @@
-"""Export do Excelu (P7) bez ďalšej knižnice: jeden hárok, hlavička tučne, ukotvená a s filtrom, čísla ako čísla,
-text ako text (inline reťazce — nič sa nespustí ako vzorec)."""
+"""Export to Excel (P7) without another library: one sheet, header bold, frozen and with a filter, numbers as numbers,
+text as text (inline strings — nothing runs as a formula)."""
 import io
 import re
 import zipfile
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
-_BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")     # XML ich nedovolí ani escapovať
+_BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")     # XML does not allow them, not even escaped
 
 _TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -58,7 +58,7 @@ def _cell(ref, v, style=""):
 
 
 def workbook(sheet, header, rows):
-    """Bajty .xlsx: header = názvy stĺpcov, rows = hodnoty (None prázdne, čísla ako čísla, ostatné text)."""
+    """Bytes of an .xlsx: header = column names, rows = values (None empty, numbers as numbers, the rest text)."""
     bold = ' s="1"'
     out = [f'<row r="1">{"".join(_cell(f"{_col(i)}1", h, bold) for i, h in enumerate(header))}</row>']
     for n, row in enumerate(rows, start=2):

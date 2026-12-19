@@ -1,16 +1,16 @@
-"""Záťažový test doménovej vrstvy na plných dátach (stowmesh_play) — hľadá slabé miesta, nie presné čísla výkonu.
+"""Load test of the domain layer on full data (stowmesh_play) — looks for weak spots, not exact performance numbers.
 
-Každé vlákno = jeden skladník s vlastnou čítačkou; všetky zdieľajú jeden zásobník spojení (Database, pool).
-Mix práce: výdajka (založenie, rezervácia, uvoľnenie, balík, vychystanie každej rezervácie), príjem (príjemka,
-príjem na lokáciu, potvrdenie ERP, zaskladnenie inam), inventúra lokácie a čítania. Časť riadkov výdajok ide na
-malú skupinu „horúcich“ artiklov, aby sa skladníci stretávali na tej istej zásobe.
+Each thread = one warehouse worker with their own scanner; all share one connection pool (Database, pool).
+Work mix: order (create, allocation, release, parcel, picking of every allocation), receipt (receipt document,
+receiving to a location, ERP confirmation, putaway elsewhere), location count and reads. Some order lines go to
+a small group of "hot" items so that workers collide on the same stock.
 
-Meria: operácie/s, latenciu každého príkazu (medián, p95, max; vrátane čakania na spojenie), opakovania transakcií
-(deadlock, serializácia, unikátnosť, Retry), čakanie na spojenie zo zásobníka, preťaženie (Overloaded) a chyby
-podľa kódu. Na konci voliteľne kontrolór invariantov.
+Measures: ops/s, latency of every command (median, p95, max; including waiting for a connection), transaction
+retries (deadlock, serialization, uniqueness, Retry), pool connection waits, overload (Overloaded) and errors
+by code. Optionally runs the invariant checker at the end.
 
-Mení databázu (zapisuje) — iba stowmesh_play, stowmesh_synth* alebo stowmesh_stress*; umelý sklad na test pripraví
-tools/synth.py bulk (napr. --size medium), potom --db stowmesh_synth.
+Modifies the database (writes) — only stowmesh_play, stowmesh_synth* or stowmesh_stress*; prepare a synthetic
+warehouse for the test with tools/synth.py bulk (e.g. --size medium), then --db stowmesh_synth.
 
     .venv\\Scripts\\python tools\\stress.py --dialect pg --workers 20 --seconds 60
     .venv\\Scripts\\python tools\\stress.py --dialect mssql --workers 40 --pool 20 --hot 0.8 --check
@@ -50,7 +50,7 @@ def _stats():
 _all, _all_lock = [], threading.Lock()
 
 
-# --------------------------------------------------------------- meranie bez zásahu do kódu Stowmeshu
+# --------------------------------------------------------------- measurement without touching Stowmesh code
 
 _orig_attempt = domain._attempt
 _orig_acquire = Database._acquire
@@ -82,7 +82,7 @@ domain._attempt = _attempt
 Database._acquire = _acquire
 
 
-# --------------------------------------------------------------- svet
+# --------------------------------------------------------------- world
 
 class Setup:
     def __init__(self, db, n_hot):
@@ -142,7 +142,7 @@ class Worker:
         pool = w.hot if (w.hot and self.rnd.random() < self.hot_share) else w.cold
         return self.rnd.choice(pool)
 
-    # ---- výdajka
+    # ---- order
     def outbound(self):
         w, rnd = self.w, self.rnd
         items = {self.item() for _ in range(rnd.randint(1, 4))}
@@ -175,7 +175,7 @@ class Worker:
             except DomainError:
                 continue
 
-    # ---- príjem
+    # ---- receipt
     def inbound(self):
         w, rnd = self.w, self.rnd
         item = self.item() if rnd.random() < 0.5 else rnd.choice(w.all_items)
@@ -188,7 +188,7 @@ class Worker:
         self.do("ack_receipt_part", part_id=part)
         self.do("putaway", stock_id=r["stock_id"], to_location_id=rnd.choice(w.locs), qty=qty)
 
-    # ---- inventúra lokácie, kde leží horúci artikel (súbeh s vychystávaním)
+    # ---- count of a location holding a hot item (race with picking)
     def count(self):
         w, rnd = self.w, self.rnd
         item = rnd.choice(w.hot) if w.hot else rnd.choice(w.all_items)
@@ -203,19 +203,19 @@ class Worker:
                          "GROUP BY item_id", {"l": loc})
         counted = {}
         for r in rows:
-            q = counted[r.item_id] = r.q - 1 if (r.q > 0 and rnd.random() < 0.2) else r.q   # 20 % manko 1 ks
+            q = counted[r.item_id] = r.q - 1 if (r.q > 0 and rnd.random() < 0.2) else r.q   # 20 % shortage of 1 pc
             self.do("count_scan", count_id=cid, location_id=loc, item_id=r.item_id, qty=q)
         try:
             self.do("finish_location", count_id=cid, location_id=loc)
         except DomainError as e:
             if e.code != "count_check":
                 raise
-            for it in e.data["items"]:                               # Z81: druhé počítanie naslepo, rovnaký počet
+            for it in e.data["items"]:                               # Z81: second blind count, same quantity
                 self.do("count_scan", count_id=cid, location_id=loc, item_id=it["item_id"], qty=counted[it["item_id"]],
                         mode="check")
             self.do("finish_location", count_id=cid, location_id=loc)
 
-    # ---- čítania
+    # ---- reads
     def read(self):
         st, w, rnd = _stats(), self.w, self.rnd
         item, loc = self.item(), rnd.choice(w.locs)
@@ -226,15 +226,15 @@ class Worker:
                     return c.all(sql, p)
             try:
                 timed(st, name, go)
-            except Exception:  # noqa: BLE001 — chyba je už zapísaná
+            except Exception:  # noqa: BLE001 — the error is already recorded
                 pass
-        q("čítanie:stav artikla", f"SELECT on_hand, allocated, available FROM {S}.item_stock WHERE item_id = %(i)s",
+        q("read:item stock", f"SELECT on_hand, allocated, available FROM {S}.item_stock WHERE item_id = %(i)s",
           {"i": item})
-        q("čítanie:obsah lokácie", f"SELECT item_id, qty, allocated_qty FROM {S}.stock WHERE location_id = %(l)s "
+        q("read:location content", f"SELECT item_id, qty, allocated_qty FROM {S}.stock WHERE location_id = %(l)s "
           "AND qty > 0", {"l": loc})
         top = "TOP 50 " if self.db.dialect == MS else ""
         lim = "" if self.db.dialect == MS else " LIMIT 50"
-        q("čítanie:pohyby artikla", f"SELECT {top}id, kind, qty, occurred_at FROM {S}.stock_movement WHERE item_id = %(i)s "
+        q("read:item movements", f"SELECT {top}id, kind, qty, occurred_at FROM {S}.stock_movement WHERE item_id = %(i)s "
           f"ORDER BY occurred_at DESC{lim}", {"i": item})
 
     def loop(self, deadline, mix):
@@ -243,14 +243,14 @@ class Worker:
             kind = self.rnd.choices(kinds, weights)[0]
             try:
                 getattr(self, kind)()
-                _stats()["lat"][f"scenár:{kind}"].append(0)
+                _stats()["lat"][f"scenario:{kind}"].append(0)
             except (DomainError, Overloaded, DatabaseError):
                 pass
-            except Exception as e:  # noqa: BLE001 — neočakávaná chyba = nález
-                _stats()["err"][f"scenár:{kind}:{type(e).__name__}:{str(e)[:90]}"] += 1
+            except Exception as e:  # noqa: BLE001 — unexpected error = finding
+                _stats()["err"][f"scenario:{kind}:{type(e).__name__}:{str(e)[:90]}"] += 1
 
 
-# --------------------------------------------------------------- výstup
+# --------------------------------------------------------------- output
 
 def pct(v, p):
     v = sorted(v)
@@ -266,21 +266,21 @@ def report(seconds, label):
         retry.update(st["retry"])
         wait.extend(st["wait"])
     print(f"\n=== {label}")
-    scen = {k: len(v) for k, v in lat.items() if k.startswith("scenár:")}
-    print("dokončené scenáre: " + ", ".join(f"{k[7:]} {n}" for k, n in sorted(scen.items())))
-    total = sum(len(v) for k, v in lat.items() if not k.startswith(("scenár:", "čítanie:")))
-    print(f"zápisové príkazy: {total} = {total / seconds:.1f}/s")
-    print(f"{'príkaz':28s} {'počet':>6s} {'za s':>6s} {'medián':>8s} {'p95':>8s} {'max':>8s}  [ms]")
+    scen = {k: len(v) for k, v in lat.items() if k.startswith("scenario:")}
+    print("finished scenarios: " + ", ".join(f"{k[9:]} {n}" for k, n in sorted(scen.items())))
+    total = sum(len(v) for k, v in lat.items() if not k.startswith(("scenario:", "read:")))
+    print(f"write commands: {total} = {total / seconds:.1f}/s")
+    print(f"{'command':28s} {'count':>6s} {'per s':>6s} {'median':>8s} {'p95':>8s} {'max':>8s}  [ms]")
     for k in sorted(lat, key=lambda k: -len(lat[k])):
-        if k.startswith("scenár:"):
+        if k.startswith("scenario:"):
             continue
         v = lat[k]
         print(f"{k:28s} {len(v):6d} {len(v) / seconds:6.1f} {statistics.median(v) * 1000:8.1f} "
               f"{pct(v, 0.95) * 1000:8.1f} {max(v) * 1000:8.1f}")
-    print(f"čakanie na spojenie: {len(wait)}×, p95 {pct(wait, .95) * 1000:.1f} ms, max {max(wait or [0]) * 1000:.0f} ms, "
+    print(f"connection waits: {len(wait)}×, p95 {pct(wait, .95) * 1000:.1f} ms, max {max(wait or [0]) * 1000:.0f} ms, "
           f"nad 100 ms: {sum(1 for x in wait if x > 0.1)}")
-    print("opakovania transakcií: " + (", ".join(f"{k} {n}" for k, n in retry.most_common()) or "žiadne"))
-    print("chyby: " + ("" if err else "žiadne"))
+    print("transaction retries: " + (", ".join(f"{k} {n}" for k, n in retry.most_common()) or "none"))
+    print("errors: " + ("" if err else "none"))
     for k, n in err.most_common(25):
         print(f"  {n:6d}  {k}")
 
@@ -293,21 +293,21 @@ def main():
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--pool", type=int, default=20)
     ap.add_argument("--pool-timeout", type=float, default=5.0)
-    ap.add_argument("--hot", type=float, default=0.3, help="podiel riadkov výdajok na horúce artikle")
+    ap.add_argument("--hot", type=float, default=0.3, help="share of order lines on hot items")
     ap.add_argument("--hot-items", type=int, default=20)
     ap.add_argument("--mix", default="outbound=50,inbound=20,count=5,read=25")
-    ap.add_argument("--check", action="store_true", help="na konci kontrolór invariantov")
+    ap.add_argument("--check", action="store_true", help="invariant checker at the end")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     if a.db != "stowmesh_play" and not a.db.startswith(("stowmesh_stress", "stowmesh_synth")):
-        sys.exit("zapisuje sa iba do stowmesh_play, stowmesh_synth* alebo stowmesh_stress*")
+        sys.exit("writes only into stowmesh_play, stowmesh_synth* or stowmesh_stress*")
     dialect = PG if a.dialect == "pg" else MS
     base = SERVERS[dialect].with_db(a.db)
     db = Database(dialect, **base.params, pool_size=a.pool, pool_timeout=a.pool_timeout)
     w = Setup(db, a.hot_items)
     mix = {k: float(v) for k, v in (x.split("=") for x in a.mix.split(","))}
-    label = (f"{a.dialect} {a.db}: {a.workers} skladníkov, zásobník {a.pool}, {a.seconds:.0f} s, "
-             f"horúce {a.hot:.0%} z {a.hot_items} artiklov, mix {a.mix}")
+    label = (f"{a.dialect} {a.db}: {a.workers} workers, pool {a.pool}, {a.seconds:.0f} s, "
+             f"hot {a.hot:.0%} of {a.hot_items} items, mix {a.mix}")
     print(label, flush=True)
     deadline = time.monotonic() + a.seconds
     ts = [threading.Thread(target=Worker(db, w, n, a.hot, random.Random(a.seed * 1000 + n)).loop,
@@ -317,12 +317,12 @@ def main():
     [t.join() for t in ts]
     elapsed = time.monotonic() - t0
     report(elapsed, label)
-    print(f"spojení otvorených zásobníkom: {db.opened}")
+    print(f"connections opened by the pool: {db.opened}")
     if a.check:
         t = time.monotonic()
         with db.connect() as c:
             found = check(c)
-        print(f"kontrolór invariantov ({time.monotonic() - t:.0f} s): {'OK' if not found else found}")
+        print(f"invariant checker ({time.monotonic() - t:.0f} s): {'OK' if not found else found}")
     db.close()
 
 

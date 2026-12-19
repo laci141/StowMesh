@@ -1,18 +1,18 @@
-"""Pravidlá vychystávania (docs/behaviour.md 3.5): podmienky na výdajku a akcia — spôsob zberu a jeho parametre.
+"""Picking rules (docs/behaviour.md 3.5): conditions on an order and an action — the picking method and its parameters.
 
-Sklad má jednu platnú sadu pravidiel. Pre výdajku platí prvé pravidlo, ktorého podmienky spĺňa; pravidlo bez
-podmienok je predvolené (musí byť posledné). Bez pravidiel platí DEFAULT: po výdajke, bez delenia.
+A warehouse has one valid set of rules. An order gets the first rule whose conditions it meets; a rule without
+conditions is the default (it must be the last). Without rules DEFAULT applies: by order, without splitting.
 
-Podmienky (všetky voliteľné, „a zároveň“):
-  channel, carrier, customer, kind     text alebo zoznam textov (pole výdajky z ERP; carrier = carrier_code)
-  attrs                                {pole: hodnota alebo zoznam} — ľubovoľné polia, ktoré dal adaptér do attrs
-  lines_min/max, qty_min/max           počet živých riadkov, kusov
-  volume_min/max, weight_min/max       objem (l) a hmotnosť (kg) z kmeňa artiklov
-  priority_min/max                     priorita výdajky
-  due_within_min                       termín odoslania je do N minút (bez termínu nesedí)
-  zones_any, zones_only                rezervácie výdajky ležia aspoň v jednej / iba v týchto zónach (kódy)
-  zones_min/max                        počet zón, ktorých sa výdajka dotkne
-  spaces_any, spaces_only              to isté pre celky priestorového modelu (kódy celkov)
+Conditions (all optional, "and at the same time"):
+  channel, carrier, customer, kind     a text or a list of texts (a field of the order from the ERP; carrier = carrier_code)
+  attrs                                {field: value or list} — any fields the adapter put into attrs
+  lines_min/max, qty_min/max           number of live lines, pieces
+  volume_min/max, weight_min/max       volume (l) and weight (kg) from the item master data
+  priority_min/max                     priority of the order
+  due_within_min                       the dispatch due date is within N minutes (without a due date it does not match)
+  zones_any, zones_only                the order's allocations lie in at least one / only in these zones (codes)
+  zones_min/max                        number of zones the order touches
+  spaces_any, spaces_only              the same for areas of the space model (area codes)
 Akcia: pick (discrete | cluster | batch) a parametre z PARAMS.
 """
 import json
@@ -33,30 +33,30 @@ CONDITIONS = (set(TEXT_COND) | {f"{n}_{e}" for n in NUM_COND for e in ("min", "m
 
 # parameter: (typ, popis)
 PARAMS = {
-    "wave": (str, "šablóna vlny (kód), ktorá výdajku uvoľní"),
-    "slots": (int, "počet priehradok vozíka (cluster)"),
-    "cart": (str, "typ vozíka (kód)"),
-    "max_orders": (int, "najviac výdajok v jazde"),
-    "max_lines": (int, "najviac riadkov v jazde"),
-    "max_volume_l": (Decimal, "najviac objemu v jazde (l)"),
-    "max_weight_kg": (Decimal, "najviac hmotnosti v jazde (kg)"),
-    "max_minutes": (Decimal, "najdlhší odhadovaný čas jazdy (min)"),
-    "split_by": (object, "delenie jazdy po celkoch: 'zone' alebo {'space_level': názov úrovne}"),
-    "split_mode": (str, "pass = postupne (jeden balík ide z celku do celku), merge = súbežne + spojenie"),
-    "merge_at": (str, "lokácia spojenia častí (kód)"),
-    "sort_at": (str, "lokácia triedenia pri batch (kód)"),
-    "grouping": (str, "úroveň zlučovania zásielok (najviac nastavenie skladu pick_grouping)"),
+    "wave": (str, "wave template (code) that releases the order"),
+    "slots": (int, "number of slots of the cart (cluster)"),
+    "cart": (str, "cart type (code)"),
+    "max_orders": (int, "at most orders in a run"),
+    "max_lines": (int, "at most lines in a run"),
+    "max_volume_l": (Decimal, "at most volume in a run (l)"),
+    "max_weight_kg": (Decimal, "at most weight in a run (kg)"),
+    "max_minutes": (Decimal, "longest estimated time of a run (min)"),
+    "split_by": (object, "splitting a run by areas: 'zone' or {'space_level': level name}"),
+    "split_mode": (str, "pass = one after another (one parcel goes from area to area), merge = in parallel + merge"),
+    "merge_at": (str, "location where the parts are merged (code)"),
+    "sort_at": (str, "sorting location in batch (code)"),
+    "grouping": (str, "merge level of shipments (at most the warehouse setting pick_grouping)"),
     "priority": (int, "priorita jaziel (0–100)"),
-    "travel_mode": (str, "spôsob presunu jazdy (kód)"),
-    "start": (str, "lokácia začiatku jazdy (kód)"),
-    "end": (str, "lokácia konca jazdy (kód)"),
+    "travel_mode": (str, "travel mode of the run (code)"),
+    "start": (str, "start location of the run (code)"),
+    "end": (str, "end location of the run (code)"),
     "sequence": (list, "obmedzenia poradia: heavy_first, fragile_last, no_return"),
-    "last_parts": (list, "celky / zóny (kódy podľa split_by), ktorých časť ide posledná (napr. mrazené): "
-                         "pri pass na konci reťaze, pri merge sa uvoľní až po odovzdaní ostatných častí"),
+    "last_parts": (list, "areas / zones (codes by split_by) whose part goes last (e.g. frozen): "
+                         "with pass at the end of the chain, with merge released only after the other parts are handed over"),
 }
 SEQUENCE = ("heavy_first", "fragile_last", "no_return")
 
-DEFAULT = {"id": None, "seq": 0, "name": "predvolené", "conditions": {}, "method": "discrete", "params": {}}
+DEFAULT = {"id": None, "seq": 0, "name": "default", "conditions": {}, "method": "discrete", "params": {}}
 
 
 def _load(v):
@@ -67,7 +67,7 @@ def db_now(c):
     return c.scalar(f"SELECT {NOW[c.dialect]}")
 
 
-# ------------------------------------------------------------------ kontrola pri uložení
+# ------------------------------------------------------------------ check when saving
 
 def _num(v, typ, where, errors):
     try:
@@ -75,7 +75,7 @@ def _num(v, typ, where, errors):
     except (TypeError, ValueError, InvalidOperation):
         x = None
     if x is None or not x.is_finite() or x < 0 or (typ is int and x != x.to_integral_value()):
-        errors.append(f"{where}: {v!r} nie je nezáporné {'celé ' if typ is int else ''}číslo")
+        errors.append(f"{where}: {v!r} is not a non-negative {'whole ' if typ is int else ''}number")
         return None
     return int(x) if typ is int else x
 
@@ -83,7 +83,7 @@ def _num(v, typ, where, errors):
 def _texts(v, where, errors):
     vals = v if isinstance(v, list) else [v]
     if not vals or not all(isinstance(x, (str, int)) and str(x).strip() for x in vals):
-        errors.append(f"{where}: očakávam text alebo zoznam textov")
+        errors.append(f"{where}: expected a text or a list of texts")
         return None
     out = [str(x).strip() for x in vals]
     return out if isinstance(v, list) else out[0]
@@ -100,12 +100,12 @@ def _codes(c, table, wh, codes, col="code"):
 def _check_conditions(c, wh, cond, where, errors):
     out = {}
     if not isinstance(cond, dict):
-        errors.append(f"{where}: podmienky musia byť objekt")
+        errors.append(f"{where}: conditions must be an object")
         return out
     for k, v in cond.items():
         w = f"{where}.{k}"
         if k not in CONDITIONS:
-            errors.append(f"{w}: neznáma podmienka (povolené: {', '.join(sorted(CONDITIONS))})")
+            errors.append(f"{w}: unknown condition (allowed: {', '.join(sorted(CONDITIONS))})")
         elif k in TEXT_COND:
             x = _texts(v, w, errors)
             if x is not None:
@@ -116,11 +116,11 @@ def _check_conditions(c, wh, cond, where, errors):
                 table = "zone" if k.startswith("zones") else "space"
                 missing = set(x) - _codes(c, table, wh, set(x))
                 if missing:
-                    errors.append(f"{w}: neznáme {'zóny' if table == 'zone' else 'celky'} {', '.join(sorted(missing))}")
+                    errors.append(f"{w}: unknown {'zones' if table == 'zone' else 'areas'} {', '.join(sorted(missing))}")
                 out[k] = x
         elif k == "attrs":
             if not isinstance(v, dict) or not v:
-                errors.append(f"{w}: očakávam objekt {{pole: hodnota}}")
+                errors.append(f"{w}: expected an object {{field: value}}")
                 continue
             out[k] = {}
             for ak, av in v.items():
@@ -134,7 +134,7 @@ def _check_conditions(c, wh, cond, where, errors):
     for n in NUM_COND:
         lo, hi = out.get(f"{n}_min"), out.get(f"{n}_max")
         if lo is not None and hi is not None and lo > hi:
-            errors.append(f"{where}: {n}_min je väčšie ako {n}_max")
+            errors.append(f"{where}: {n}_min is greater than {n}_max")
     return out
 
 
@@ -145,22 +145,22 @@ def _check_params(c, wh, rule, where, errors):
             continue
         w = f"{where}.{k}"
         if k not in PARAMS:
-            errors.append(f"{w}: neznámy parameter (povolené: {', '.join(sorted(PARAMS))})")
+            errors.append(f"{w}: unknown parameter (allowed: {', '.join(sorted(PARAMS))})")
             continue
         typ = PARAMS[k][0]
         if typ in (int, Decimal):
             x = _num(v, typ, w, errors)
             if x is not None:
                 if x <= 0 and k != "priority":
-                    errors.append(f"{w}: musí byť kladné")
+                    errors.append(f"{w}: must be positive")
                 elif k == "priority" and x > 100:
-                    errors.append(f"{w}: priorita je 0–100")
+                    errors.append(f"{w}: the priority is 0–100")
                 else:
                     out[k] = int(x) if typ is int else str(x)
         elif typ is str:
             x = _texts(v, w, errors)
             if isinstance(x, list):
-                errors.append(f"{w}: očakávam jeden text")
+                errors.append(f"{w}: expected one text")
             elif x is not None:
                 out[k] = x
         elif k == "split_by":
@@ -169,12 +169,12 @@ def _check_params(c, wh, rule, where, errors):
             elif isinstance(v, dict) and set(v) == {"space_level"} and isinstance(v["space_level"], str):
                 out[k] = {"space_level": v["space_level"].strip()}
             else:
-                errors.append(f"{w}: 'zone' alebo {{space_level: názov}}")
+                errors.append(f"{w}: 'zone' or {{space_level: name}}")
         elif k == "sequence":
             vals = v if isinstance(v, list) else [v]
             bad = [x for x in vals if x not in SEQUENCE]
             if bad:
-                errors.append(f"{w}: neznáme obmedzenie {bad} (povolené: {', '.join(SEQUENCE)})")
+                errors.append(f"{w}: unknown constraint {bad} (allowed: {', '.join(SEQUENCE)})")
             else:
                 out[k] = list(vals)
         elif k == "last_parts":
@@ -185,93 +185,93 @@ def _check_params(c, wh, rule, where, errors):
 
 
 def _check_refs(c, wh, params, method, where, errors):
-    """Odkazy pravidla na kmeňové dáta skladu a súvislosti parametrov."""
+    """References of a rule to the warehouse master data and the relations of parameters."""
     if "grouping" in params:
         g = params["grouping"]
         if g not in GROUPING:
-            errors.append(f"{where}.grouping: {g} (povolené: {', '.join(GROUPING)})")
+            errors.append(f"{where}.grouping: {g} (allowed: {', '.join(GROUPING)})")
         elif GROUPING.index(g) > GROUPING.index(setting(c, wh, "pick_grouping")):
-            errors.append(f"{where}.grouping: {g} je viac, ako dovoľuje nastavenie skladu pick_grouping "
+            errors.append(f"{where}.grouping: {g} is more than the warehouse setting pick_grouping allows "
                           f"({setting(c, wh, 'pick_grouping')})")
     if "split_mode" in params and params["split_mode"] not in SPLIT_MODES:
-        errors.append(f"{where}.split_mode: {params['split_mode']} (povolené: {', '.join(SPLIT_MODES)})")
+        errors.append(f"{where}.split_mode: {params['split_mode']} (allowed: {', '.join(SPLIT_MODES)})")
     if "split_mode" in params and "split_by" not in params:
-        errors.append(f"{where}.split_mode bez split_by")
+        errors.append(f"{where}.split_mode without split_by")
     if params.get("split_mode") == "merge" and "merge_at" not in params:
-        errors.append(f"{where}: súbežné delenie (merge) potrebuje miesto spojenia merge_at")
+        errors.append(f"{where}: parallel splitting (merge) needs a merge place merge_at")
     if "merge_at" in params and params.get("split_mode") != "merge":
-        errors.append(f"{where}.merge_at: iba pri split_mode merge")
+        errors.append(f"{where}.merge_at: only with split_mode merge")
     if method == "batch" and "sort_at" not in params:
         errors.append(f"{where}: batch potrebuje miesto triedenia sort_at")
     if "sort_at" in params and method != "batch":
-        errors.append(f"{where}.sort_at: iba pri batch")
+        errors.append(f"{where}.sort_at: only with batch")
     if "slots" in params and method != "cluster":
-        errors.append(f"{where}.slots: priehradky má iba cluster")
+        errors.append(f"{where}.slots: only cluster has slots")
     if method == "batch" and params.get("grouping") == "parcel":
-        errors.append(f"{where}: batch triedi do balíkov výdajok — spoločný balík zásielky (parcel) použi s cluster")
+        errors.append(f"{where}: batch sorts into parcels of orders — use a common parcel of a shipment (parcel) with cluster")
     if "last_parts" in params:
         if "split_by" not in params:
-            errors.append(f"{where}.last_parts bez split_by")
+            errors.append(f"{where}.last_parts without split_by")
         else:
             table = "zone" if params["split_by"] == "zone" else "space"
             unknown = set(params["last_parts"]) - _codes(c, table, wh, set(params["last_parts"]))
             if unknown:
-                errors.append(f"{where}.last_parts: neznáme {'zóny' if table == 'zone' else 'celky'} "
+                errors.append(f"{where}.last_parts: unknown {'zones' if table == 'zone' else 'areas'} "
                               f"{', '.join(sorted(unknown))}")
     locs = {params[k] for k in ("merge_at", "sort_at", "start", "end") if k in params}
     missing = locs - _codes(c, "location", wh, locs)
     if missing:
-        errors.append(f"{where}: neznáme lokácie {', '.join(sorted(missing))}")
+        errors.append(f"{where}: unknown locations {', '.join(sorted(missing))}")
     if "wave" in params and not _codes(c, "wave_template", wh, {params["wave"]}):
-        errors.append(f"{where}.wave: šablóna vlny {params['wave']} neexistuje")
+        errors.append(f"{where}.wave: wave template {params['wave']} does not exist")
     if "cart" in params and not c.scalar(f"SELECT COUNT(*) FROM {S}.cart_type WHERE code = %(c)s",
                                          {"c": params["cart"]}):
-        errors.append(f"{where}.cart: typ vozíka {params['cart']} neexistuje")
+        errors.append(f"{where}.cart: cart type {params['cart']} does not exist")
     if "travel_mode" in params and not c.scalar(f"SELECT COUNT(*) FROM {S}.travel_mode WHERE code = %(c)s",
                                                 {"c": params["travel_mode"]}):
-        errors.append(f"{where}.travel_mode: spôsob presunu {params['travel_mode']} neexistuje")
+        errors.append(f"{where}.travel_mode: travel mode {params['travel_mode']} does not exist")
     level = params.get("split_by", {}).get("space_level") if isinstance(params.get("split_by"), dict) else None
     if level and not c.scalar(f"SELECT COUNT(*) FROM {S}.space WHERE warehouse_id = %(w)s AND level_name = %(l)s",
                               {"w": wh, "l": level}):
-        errors.append(f"{where}.split_by: úroveň celkov {level} v priestorovom modeli nie je")
+        errors.append(f"{where}.split_by: the level of areas {level} is not in the space model")
 
 
 def normalize(c, wh, rules):
-    """Skontroluje sadu pravidiel; vráti [(name, conditions, method, params)] alebo DomainError so všetkými chybami."""
+    """Checks a set of rules; returns [(name, conditions, method, params)] or a DomainError with all errors."""
     errors = []
     if not isinstance(rules, list):
-        raise DomainError("bad_rules", "Pravidlá musia byť zoznam", data={"errors": ["nie je zoznam"]})
+        raise DomainError("bad_rules", "Rules must be a list", data={"errors": ["not a list"]})
     out = []
     for i, r in enumerate(rules, 1):
         where = f"pravidlo {i}"
         if not isinstance(r, dict):
-            errors.append(f"{where}: musí byť objekt")
+            errors.append(f"{where}: must be an object")
             continue
         name = str(r.get("name") or "").strip()
         if not name:
-            errors.append(f"{where}: chýba name")
+            errors.append(f"{where}: name is missing")
         elif len(name) > 100:
-            errors.append(f"{where}: name má najviac 100 znakov")
+            errors.append(f"{where}: name has at most 100 characters")
         where = f"pravidlo {i} ({name})" if name else where
         method = r.get("pick", "discrete")
         if method not in METHODS:
-            errors.append(f"{where}.pick: {method} (povolené: {', '.join(METHODS)})")
+            errors.append(f"{where}.pick: {method} (allowed: {', '.join(METHODS)})")
         cond = _check_conditions(c, wh, r.get("when") or {}, f"{where}.when", errors)
         params = _check_params(c, wh, r, where, errors)
         _check_refs(c, wh, params, method, where, errors)
         out.append((name, cond, method, params))
     defaults = [i for i, (_, cond, _, _) in enumerate(out, 1) if not cond]
     if defaults and defaults[0] != len(out):
-        errors.append(f"pravidlo {defaults[0]} nemá podmienky (predvolené) — pravidlá za ním by sa nikdy nepoužili")
+        errors.append(f"rule {defaults[0]} has no conditions (default) — the rules after it would never be used")
     if errors:
-        raise DomainError("bad_rules", f"Pravidlá majú chyby ({len(errors)})", data={"errors": errors})
+        raise DomainError("bad_rules", "The rules have errors ({n})", n=len(errors), data={"errors": errors})
     return out
 
 
-# ------------------------------------------------------------------ platné pravidlá a výber
+# ------------------------------------------------------------------ valid rules and choice
 
 def active(c, wh, at=None):
-    """Platná sada pravidiel skladu v čase at (None = teraz), zoradená podľa seq."""
+    """The valid set of rules of the warehouse at time at (None = now), sorted by seq."""
     at = at or db_now(c)
     rows = c.all(f"SELECT id, seq, name, conditions, method, params FROM {S}.pick_rule "
                  "WHERE warehouse_id = %(w)s AND valid_from <= %(t)s AND (valid_to IS NULL OR valid_to > %(t)s) "
@@ -283,8 +283,8 @@ def active(c, wh, at=None):
 
 
 def uses_runs(c):
-    """Skladá niektorý sklad jazdy z viac ako jednej výdajky alebo ich delí po zónach (cluster, batch, split_by),
-    uvoľňuje prácu priebežne alebo ju prideľuje vedúci? Inak je jazda iba iný pohľad na výdajku."""
+    """Does some warehouse build runs from more than one order or split them by zones (cluster, batch, split_by),
+    release work continuously or have it assigned by the supervisor? Otherwise a run is just another view of an order."""
     for wh in c.column(f"SELECT id FROM {S}.warehouse"):
         if setting(c, wh, "pick_release") != "manual" or setting(c, wh, "pick_assign") != "pull":
             return True
@@ -338,7 +338,7 @@ def choose(rules, f, now):
     return dict(DEFAULT)
 
 
-# ------------------------------------------------------------------ fakty o výdajke
+# ------------------------------------------------------------------ facts about an order
 
 def chunks(ids, n=900):
     ids = list(ids)
@@ -347,7 +347,7 @@ def chunks(ids, n=900):
 
 
 def order_facts(c, order_ids):
-    """Fakty pre podmienky pravidiel a kľúč zásielky: hlavička z ERP, súčty živých riadkov, zóny a celky rezervácií."""
+    """Facts for the conditions of rules and the shipment key: the header from the ERP, sums of live lines, zones and areas of allocations."""
     out, trees = {}, {}
     for part in chunks(sorted(set(order_ids))):
         p = {}
@@ -387,13 +387,13 @@ SELECT DISTINCT a.order_id, a.warehouse_id, z.code AS zone, le.space_id
 
 
 def space_tree(c, wh):
-    """Celky skladu {id: {code, parent_id, level_name}}."""
+    """Areas of the warehouse {id: {code, parent_id, level_name}}."""
     return {r.id: dict(r) for r in c.all(f"SELECT id, code, parent_id, level_name FROM {S}.space "
                                          "WHERE warehouse_id = %(w)s", {"w": wh})}
 
 
 def ancestors(tree, space_id):
-    """Celok a všetky nadradené (od najmenšieho)."""
+    """An area and all its parents (from the smallest)."""
     out, seen = [], set()
     while space_id is not None and space_id not in seen:
         seen.add(space_id)
@@ -403,7 +403,7 @@ def ancestors(tree, space_id):
 
 
 def group_key(f, fields, tz):
-    """Kľúč zásielky z polí výdajky (pick_group_key). Chýbajúce pole = výdajka sa nezlučuje (vlastný kľúč)."""
+    """Shipment key from the fields of an order (pick_group_key). A missing field = the order is not merged (its own key)."""
     key = []
     for name in fields:
         if name == "ship_date":

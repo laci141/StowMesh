@@ -1,9 +1,9 @@
-"""MCP server (Model Context Protocol, JSON-RPC 2.0 cez HTTP POST /mcp) pre front nového tovaru (Z86).
+"""MCP server (Model Context Protocol, JSON-RPC 2.0 over HTTP POST /mcp) for the queue of new goods (Z86).
 
-Asistent AI za človeka z kancelárie prezrie čakajúci nový tovar s fotkami, nájde podobné artikle a riadok spracuje
-alebo zamietne. Prihlásenie je bežný token používateľa (Authorization: Bearer …, napr. `python -m stowmesh.api
-service MCP-PETER peter`) — MCP smie presne to, čo ten používateľ cez /v1 (roly príkazov z commands.ROLES).
-Spracovanie má režim preview (nič nezapíše, povie, čo sa stane) a apply. Session ani initialize netreba.
+An AI assistant on behalf of a person from the office reviews waiting new goods with photos, finds similar items and processes
+or rejects the row. Login is a usual user token (Authorization: Bearer …, e.g. `python -m stowmesh.api
+service MCP-OFFICE office`) — MCP may exactly what that user may through /v1 (roles of commands from commands.ROLES).
+Processing has a preview mode (writes nothing, tells what will happen) and apply. Neither a session nor initialize is needed.
 """
 import base64
 import json
@@ -188,7 +188,7 @@ def _handle(request, who, msg):
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid request")
     rid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
-    if "id" not in msg:                                   # notifikácia (notifications/initialized …) — bez odpovede
+    if "id" not in msg:                                   # a notification (notifications/initialized …) — without an answer
         return None
     if method == "initialize":
         result = {"protocolVersion": params.get("protocolVersion") or PROTOCOL, "capabilities": {"tools": {}},
@@ -210,7 +210,7 @@ def _handle(request, who, msg):
     return {"jsonrpc": "2.0", "id": rid, "result": result}
 
 
-@router.post("/mcp", summary="MCP server (JSON-RPC 2.0): front nového tovaru pre asistenta AI")
+@router.post("/mcp", summary="MCP server (JSON-RPC 2.0): the queue of new goods for an AI assistant")
 async def mcp(request: Request, who: Principal = Depends(staff)):
     try:
         body = json.loads(await request.body())

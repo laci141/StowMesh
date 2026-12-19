@@ -1,30 +1,30 @@
-"""Hromadné naplnenie Stowmeshu históriou skladu — spoločná časť pre prevod histórie z iného systému
-aj umelý sklad (synth.py).
+"""Bulk filling of Stowmesh with warehouse history — shared part for migrating history from another system
+and the synthetic warehouse (synth.py).
 
-Zdroj (Source) dodá kmeňové dáta a históriu v neutrálnom tvare (kódy, nie id); Builder z nej zostaví riadky
-tabuliek: doklady, prehranie histórie v čase (zásoba po dávkach, vychystávanie FIFO z dávok na lokácii), výdajky po
-prehraní a voliteľne záverečnú inventúru na cieľový stav. Riadky idú na disk po dávkach a load_db ich načíta
-hromadne (COPY na PostgreSQL, bulk_copy na SQL Serveri). verify spustí kontrolór invariantov a porovná zásobu
-s cieľom.
+The Source provides master data and history in a neutral form (codes, not ids); the Builder assembles table rows
+from it: documents, replay of history over time (stock by lots, FIFO picking from lots at a location), outbound orders
+after replay and optionally a final count to the target state. Rows go to disk in batches and load_db loads them
+in bulk (COPY on PostgreSQL, bulk_copy on SQL Server). verify runs the invariant checker and compares stock
+with the target.
 
-Rozhranie zdroja (atribúty a metódy, ktoré Builder volá v tomto poradí):
-    warehouse (kód, názov), owner (kód, názov), erp (kód, adaptér), hold_codes [(kód, názov)], zones [(kód, názov)],
+Source interface (attributes and methods the Builder calls, in this order):
+    warehouse (code, name), owner (code, name), erp (code, adapter), hold_codes [(code, name)], zones [(code, name)],
     default_zone, uom, lang, migration_login, no_pick_reason, go_live, closing, stats (Counter),
-    voliteľne return_reasons [(kód, názov)]
-    master()   -> items {kód: (názov, kg, litre, aktívny, vznik)}, barcodes [(kód, EAN)],
-                  locations {kód: (zóna, aktívna, vznik[, druh])}, users {login: (meno, [roly])}
-    inbound()  -> [{"doc", "kind", "created", "lines": {č. riadku: (kód, očakávané)},
-                    "puts": [(čas, č. riadku, lokácia, kusy, login)],
-                    pri vratke (kind customer_return) voliteľne "returns": {č. riadku: (dôvod, stav tovaru)}
-                    a "hold": {č. riadku: kód blokovania} — blokovaný tovar sa nevydá ani nevyrovná inventúrou}]
-    outbound() -> ([{"doc", "created", "shipped", "ship_to", "lines": {poradie: (kód, objednané, id riadku v ERP)},
-                     "picks": [(čas, poradie, lokácia, kód, kusy, login, označenie balíka)] v časovom poradí,
-                     voliteľne "cancel_reason" a hlavička "channel", "carrier_code", "due_at", "attrs"}],
-                   {označenie: SSCC})
-    moves()    -> [(čas, odkiaľ, kam, kód, kusy, login)]
-    counts()   -> voliteľné: [(čas, lokácia, kód, rozdiel kusov (+/−), login)] — inventúry počas histórie
-    target()   -> None (bez záverečnej inventúry) alebo ({(lokácia, kód): kusy}, {(lokácia, kód): dátum FIFO})
-Časy sú miestne (bez časovej zóny); zapisujú sa s posunom pre Bratislavu (letný čas EÚ).
+    optionally return_reasons [(code, name)]
+    master()   -> items {code: (name, kg, litres, active, created)}, barcodes [(code, EAN)],
+                  locations {code: (zone, active, created[, kind])}, users {login: (name, [roles])}
+    inbound()  -> [{"doc", "kind", "created", "lines": {line no.: (code, expected)},
+                    "puts": [(time, line no., location, pcs, login)],
+                    for a return (kind customer_return) optionally "returns": {line no.: (reason, goods condition)}
+                    and "hold": {line no.: hold code} — held goods are neither issued nor adjusted by a count}]
+    outbound() -> ([{"doc", "created", "shipped", "ship_to", "lines": {seq: (code, ordered, line id in ERP)},
+                     "picks": [(time, seq, location, code, pcs, login, parcel label)] in time order,
+                     optionally "cancel_reason" and header "channel", "carrier_code", "due_at", "attrs"}],
+                   {label: SSCC})
+    moves()    -> [(time, from, to, code, pcs, login)]
+    counts()   -> optional: [(time, location, code, difference in pcs (+/−), login)] — counts during the history
+    target()   -> None (no final count) or ({(location, code): pcs}, {(location, code): FIFO date})
+Times are local (no time zone); they are written with the offset for Bratislava (EU summer time).
 """
 import io
 import json
@@ -46,7 +46,7 @@ from tests.dbs import SERVERS, fresh_db
 Q3 = Decimal("0.001")
 WH, OWNER, ERP, MIGRATION = 1, 1, 1, 1
 
-# poradie = poradie načítania (cudzie kľúče); stĺpce = presne to, čo nesie riadok
+# order = load order (foreign keys); columns = exactly what the row carries
 COLS = {
     "warehouse": "id code name",
     "setting": "warehouse_id name value",
@@ -92,7 +92,7 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-# ------------------------------------------------------------------ čas: miestny čas skladu (Bratislava)
+# ------------------------------------------------------------------ time: local warehouse time (Bratislava)
 
 _TZ = {1: timezone(timedelta(hours=1)), 2: timezone(timedelta(hours=2))}
 
@@ -103,7 +103,7 @@ def _last_sunday(y, m):
 
 
 def local(dt):
-    """Miestny čas → s posunom (letný čas EÚ: posledná nedeľa marca 2:00 – posledná nedeľa októbra 3:00)."""
+    """Local time → with offset (EU summer time: last Sunday of March 2:00 – last Sunday of October 3:00)."""
     summer = datetime.combine(_last_sunday(dt.year, 3), dtime(2)) <= dt < datetime.combine(_last_sunday(dt.year, 10),
                                                                                          dtime(3))
     return dt.replace(tzinfo=_TZ[2 if summer else 1])
@@ -117,10 +117,10 @@ def dstr(v):
     return format(v.normalize(), "f")
 
 
-# ------------------------------------------------------------------ zápis riadkov na disk (po dávkach)
+# ------------------------------------------------------------------ writing rows to disk (in batches)
 
 class Out:
-    """Riadky tabuliek: po dávkach do súboru (pickle zachová typy pre COPY aj bulk_copy)."""
+    """Table rows: in batches to a file (pickle keeps types for both COPY and bulk_copy)."""
 
     def __init__(self, rows_dir):
         self.dir = rows_dir
@@ -173,10 +173,10 @@ def read_meta(rows_dir):
         return pickle.load(f)
 
 
-# ------------------------------------------------------------------ zostavenie dát
+# ------------------------------------------------------------------ building the data
 
 class Builder:
-    """Kmeňové dáta → doklady → prehranie histórie (zásoba po dávkach) → záverečná inventúra → riadky tabuliek."""
+    """Master data → documents → history replay (stock by lots) → final count → table rows."""
 
     def __init__(self, src, rows_dir):
         self.src = src
@@ -185,7 +185,7 @@ class Builder:
         self.go_live = src.go_live
         self.stats = src.stats
 
-    # ---------- kmeňové dáta
+    # ---------- master data
 
     def master(self):
         o, src = self.o, self.src
@@ -213,16 +213,16 @@ class Builder:
         for code, bc in barcodes:
             o.add("item_barcode", self.items[code], bc)
 
-        # poradie trasy podľa kódu lokácie
+        # route order by location code
         self.loc = {}
         for seq, code in enumerate(sorted(locations), 1):
             lid = self.loc[code] = o.id("location")
-            zone, active, created, *kind = locations[code]               # voliteľne druh (quarantine, …)
+            zone, active, created, *kind = locations[code]               # optionally kind (quarantine, …)
             clean = "".join(ch if (ch.isascii() and ch.isalnum()) or ch == "-" else "-" for ch in code)[:20]
             o.add("location", lid, WH, self.zones.get(zone, self.zones[src.default_zone]), clean,
                   kind[0] if kind else "storage", seq * 10, active, local(created))
 
-        # skladníci a čítačka na každého
+        # warehouse workers and a scanner for each
         self.users = {}
         for login in sorted(users):
             uid, did = o.id("app_user"), o.id("device")
@@ -244,7 +244,7 @@ class Builder:
     def user(self, login):
         return self.users[login]
 
-    # ---------- príjemky: celé doklady vopred (prehranie potrebuje dávky a časti príjmu)
+    # ---------- receipts: whole documents up front (replay needs lots and receiving parts)
 
     def inbound(self):
         o = self.o
@@ -260,7 +260,7 @@ class Builder:
             oid = o.id("inbound_order")
             line_nums = sorted({n for _, n, _, _, _ in plist}, key=lambda n: (len(n), n))
             line_ids = {n: o.id("inbound_line") for n in line_nums}
-            # časti príjmu: jedna za deň príjmu, poslaná a potvrdená ERP po poslednom zaskladnení dňa
+            # receiving parts: one per receiving day, sent and confirmed by ERP after the last putaway of the day
             days = defaultdict(list)
             for r in plist:
                 days[r[0].date()].append(r)
@@ -282,14 +282,14 @@ class Builder:
             received = defaultdict(Decimal)
             status = {n: "open" for n in line_nums}
             line_hist = {n: [(None, "open", created)] for n in line_nums}
-            hold = doc.get("hold") or {}                 # č. riadku -> blokovanie (poškodený tovar z vratky)
+            hold = doc.get("hold") or {}                 # line no. -> hold (damaged goods from a return)
             for t, n, b, q, u in plist:
                 code, expected = lines[n]
                 item = self.item(code)
                 pid = part_ids[t.date()]
                 if (n, pid) not in lots:
                     lid = lots[(n, pid)] = o.id("lot")
-                    la = (doc.get("lot_attrs") or {}).get(n)     # napr. dátum spotreby dávky
+                    la = (doc.get("lot_attrs") or {}).get(n)     # e.g. lot expiry date
                     o.add("lot", lid, item, line_ids[n], pid, local(confirmed[pid]), local(t), t.date(),
                           (doc.get("best_before") or {}).get(n), json.dumps(la, sort_keys=True) if la else "{}", False)
                     self.lot_received[lid] = t
@@ -301,7 +301,7 @@ class Builder:
                     status[n] = to
                 events.append((t, 0, ("R", lots[(n, pid)], b, item, q, u, line_ids[n], pid, hold.get(n))))
             diff = False
-            ret = doc.get("returns") or {}               # vratka: č. riadku -> (dôvod, stav tovaru)
+            ret = doc.get("returns") or {}               # return: line no. -> (reason, goods condition)
             for no, n in enumerate(line_nums, 1):
                 code, expected = lines[n]
                 exp = min(q3(expected), Decimal(1000000))
@@ -320,10 +320,10 @@ class Builder:
                         {"erp_doc_id": po, "lines": [{"erp_line_id": n, "expected": dstr(q3(lines[n][1])),
                                                       "received": dstr(received[n]), "status": status[n]}
                                                      for n in line_nums]})
-        self.stats["príjemky"] = len(docs)
+        self.stats["receipts"] = len(docs)
         return events
 
-    # ---------- výdajky: id dokladov, riadkov a balíkov vopred; rezervácie a pohyby pri prehrávaní
+    # ---------- outbound orders: ids of documents, lines and parcels up front; allocations and moves during replay
 
     def outbound(self):
         o = self.o
@@ -339,9 +339,9 @@ class Builder:
             for seq in sorted(lines, key=lambda x: (len(x), x)):
                 self.line_ids[(ps, seq)] = o.id("outbound_line")
             parcel_of = {}
-            for t, seq, b, code, q, u, tl in d["picks"]:           # zdroj ich dáva v časovom poradí
+            for t, seq, b, code, q, u, tl in d["picks"]:           # the source gives them in time order
                 if seq not in lines or lines[seq][0] != code:
-                    self.stats["vychystania iného artikla ako riadok (vynechané)"] += 1
+                    self.stats["picks of another item than the line (skipped)"] += 1
                     continue
                 if tl not in parcel_of:
                     sscc = sscc_of.get(tl)
@@ -354,14 +354,14 @@ class Builder:
                     self.parcels_of[ps].append((parcel_of[tl], sscc))
                 events.append((t, 2, ("P", ps, seq, b, self.item(code), q, u, parcel_of[tl])))
             d["picks"] = None
-        self.stats["SSCC vymyslené (balík bez SSCC v zdroji)"] = synthetic
+        self.stats["SSCC invented (parcel without SSCC in the source)"] = synthetic
         return events
 
     def moves(self):
         return [(t, 1, ("M", src, dst, self.item(code), q, u)) for t, src, dst, code, q, u in self.src.moves()]
 
     def counts(self):
-        """Inventúry počas histórie (zdroj ich dať nemusí): rozdiel na lokácii, jeden doklad za deň."""
+        """Counts during the history (optional in the source): difference at a location, one document per day."""
         by_day = defaultdict(list)
         for r in getattr(self.src, "counts", list)():
             by_day[r[0].date()].append(r)
@@ -378,19 +378,19 @@ class Builder:
                 events.append((t, 1, ("C", loc, self.item(code), q, u, cid)))
         return events
 
-    # ---------- prehranie histórie v čase
+    # ---------- replay of history over time
 
     def replay(self, events):
         o = self.o
-        self.stock = {}                  # id → [artikel, dávka, lokácia, balík, kusy, move_seq, rezervácie, zmena]
-        self.by_key = {}                 # (lokácia, balík, dávka) → id riadku zásoby
-        self.pool = defaultdict(deque)   # (lokácia, artikel) → riadky zásoby s kusmi, FIFO
-        self.allocs = defaultdict(list)  # (doklad, poradie) → [(rezervácia, riadok zásoby, kusy, čas, skladník, dávka)]
+        self.stock = {}                  # id → [item, lot, location, parcel, pcs, move_seq, allocations, change]
+        self.by_key = {}                 # (location, parcel, lot) → stock row id
+        self.pool = defaultdict(deque)   # (location, item) → stock rows with pcs, FIFO
+        self.allocs = defaultdict(list)  # (document, seq) → [(allocation, stock row, pcs, time, worker, lot)]
         self.parcel_rows = defaultdict(list)
         self.parcel_times = {}
         self.moves_rows = []
         events.sort(key=lambda e: (e[0], e[1]))
-        log(f"prehrávam {len(events)} udalostí")
+        log(f"replaying {len(events)} events")
         for t, _, ev in events:
             if ev[0] == "R":
                 _, lot, b, item, q, u, line_id, part_id, hold = ev
@@ -410,7 +410,7 @@ class Builder:
                     self.add(to, x, t)
                     self.move(t, "move", item, lot, x, sid, to, from_loc=sloc, to_loc=dloc, user=uid, device=did,
                               step=step)
-                self.stats["presuny"] += 1
+                self.stats["moves"] += 1
             elif ev[0] == "C":
                 _, b, item, q, u, cid = ev
                 loc = self.location(b)
@@ -424,8 +424,8 @@ class Builder:
                     sid = self.row(item, lot, loc, None)
                     self.add(sid, q, t)
                     self.move(t, "count", item, lot, q, None, sid, to_loc=loc, count_id=cid, user=uid, device=did)
-                self.stats["inventúra počas histórie: rozdiely"] += 1
-                self.stats["inventúra počas histórie: kusy"] += int(q)
+                self.stats["counts during history: differences"] += 1
+                self.stats["counts during history: pieces"] += int(q)
             else:
                 _, ps, seq, b, item, q, u, pid = ev
                 loc = self.location(b)
@@ -444,7 +444,7 @@ class Builder:
                         self.parcel_rows[pid].append(to)
                 ft = self.parcel_times.get(pid)
                 self.parcel_times[pid] = (min(ft[0], t), max(ft[1], t)) if ft else (t, t)
-                self.stats["vychystania"] += 1
+                self.stats["picks"] += 1
 
     def row(self, item, lot, loc, parcel, hold=None, t=None):
         key = (loc, parcel, lot, hold)
@@ -456,14 +456,14 @@ class Builder:
 
     def add(self, sid, q, t):
         r = self.stock[sid]
-        if r[2] is not None and r[4] == 0 and r[8] is None:     # blokovaný tovar sa nevydáva ani neinventarizuje
+        if r[2] is not None and r[4] == 0 and r[8] is None:     # held goods are neither issued nor counted
             self.pool[(r[2], r[0])].append(sid)
         r[4] += q
         r[5] += 1
         r[7] = t
 
     def take(self, loc, item, q, t):
-        """FIFO z dávok na lokácii; čo chýba, pribudne počiatočným stavom k dátumu spustenia."""
+        """FIFO from lots at the location; whatever is missing is added as opening stock as of the go-live date."""
         out = []
         dq = self.pool[(loc, item)]
         while q > 0 and dq:
@@ -481,12 +481,12 @@ class Builder:
             lot = self.new_lot(item, self.go_live, self.go_live.date())
             sid = self.row(item, lot, loc, None)
             r = self.stock[sid]
-            r[5], r[7] = 2, t                          # počiatočný stav a hneď výdaj
+            r[5], r[7] = 2, t                          # opening stock and immediate issue
             self.move(self.go_live, "opening", item, lot, q, None, sid, to_loc=loc, migration_id=MIGRATION,
                       user=self.migr)
             out.append((sid, lot, q))
-            self.stats["počiatočný stav: riadky"] += 1
-            self.stats["počiatočný stav: kusy"] += int(q)
+            self.stats["opening stock: rows"] += 1
+            self.stats["opening stock: pieces"] += int(q)
         return out
 
     def new_lot(self, item, when, fifo):
@@ -502,7 +502,7 @@ class Builder:
                                 outbound_line_id, allocation_id, inbound_line_id, receipt_part_id, count_id,
                                 migration_id, user, device, step, to_hold))
 
-    # ---------- výdajky po prehraní: rezervácie, množstvá, stavy, balíky, odoslanie
+    # ---------- outbound orders after replay: allocations, quantities, states, parcels, shipping
 
     def outbound_write(self):
         o = self.o
@@ -515,7 +515,7 @@ class Builder:
             ship_to = json.dumps(ship_to, ensure_ascii=False)
             head = (d.get("channel"), d.get("carrier_code"), local(d["due_at"]) if d.get("due_at") else None,
                     json.dumps(d["attrs"], sort_keys=True, ensure_ascii=False) if d.get("attrs") else None)
-            if not times:                                  # nič sa nevychystalo → výdajka zrušená
+            if not times:                                  # nothing was picked → outbound order cancelled
                 why = d.get("cancel_reason") or self.src.no_pick_reason
                 tn = created if created.year >= 2020 else (shipped or self.src.closing)
                 tc = max(shipped or tn, tn + timedelta(minutes=1))
@@ -528,7 +528,7 @@ class Builder:
                     o.add("outbound_line", lid, oid, no, seq[:64], normalize_code(code)[:64], self.item(code),
                           max(ordered, Decimal(1)), 0, 0, 0, "cancelled", why)
                     self.hist("outbound_line", lid, [(None, "open", tn), ("open", "cancelled", tc)], reason=why)
-                self.stats["výdajky zrušené (nič nevychystané)"] += 1
+                self.stats["orders cancelled (nothing picked)"] += 1
                 continue
             first, last = min(times), max(times)
             t_new = created if created.year >= 2020 and created <= first - timedelta(minutes=10) \
@@ -551,7 +551,7 @@ class Builder:
                 al = al_of[seq]
                 picked = sum((a[2] for a in al), Decimal(0))
                 if ordered <= 0 and picked == 0:
-                    self.stats["riadky výdajok s množstvom 0 (vynechané)"] += 1
+                    self.stats["order lines with quantity 0 (skipped)"] += 1
                     continue
                 ordered = min(max(ordered, picked), Decimal(1000000))
                 short = ordered - picked
@@ -593,7 +593,7 @@ class Builder:
                         r[7] = t_ship
             self.outbox("shipment.confirmed", "outbound_order", oid, 2, t_ship, {"erp_doc_id": ps, "parcels": sscc})
 
-    # ---------- záverečná inventúra: zásoba = cieľ zo zdroja (bez cieľa iba zapamätá výsledný stav)
+    # ---------- final count: stock = target from the source (without a target only remembers the resulting state)
 
     def closing(self):
         o = self.o
@@ -615,7 +615,7 @@ class Builder:
             loc, item = k
             if have > want:
                 need = have - want
-                for sid in self.pool[k]:                    # manko: najstaršie dávky prvé
+                for sid in self.pool[k]:                    # shortage: oldest lots first
                     r = self.stock[sid]
                     x = min(r[4], need)
                     if x <= 0:
@@ -627,21 +627,21 @@ class Builder:
                     need -= x
                     if need == 0:
                         break
-                self.stats["záverečná inventúra: manko (lokácia, artikel)"] += 1
-                self.stats["záverečná inventúra: manko kusy"] += int(have - want)
+                self.stats["final count: shortage (location, item)"] += 1
+                self.stats["final count: shortage pieces"] += int(have - want)
             elif want > have:
                 lot = self.new_lot(item, t1, (fifo.get(k) or t1).date())
                 sid = self.row(item, lot, loc, None)
                 self.add(sid, want - have, t1)
                 self.move(t1, "count", item, lot, want - have, None, sid, to_loc=loc, count_id=cid, user=self.migr)
-                self.stats["záverečná inventúra: prebytok (lokácia, artikel)"] += 1
-                self.stats["záverečná inventúra: prebytok kusy"] += int(want - have)
+                self.stats["final count: surplus (location, item)"] += 1
+                self.stats["final count: surplus pieces"] += int(want - have)
         self.target = dict(target)
         for item, _lot, loc, _parcel, q, *_rest, hold, _held in self.stock.values():
-            if hold and loc is not None and q:                 # blokovaný tovar ostane, ako bol prijatý
+            if hold and loc is not None and q:                 # held goods stay as received
                 self.target[(loc, item)] = self.target.get((loc, item), Decimal(0)) + q
 
-    # ---------- spoločné
+    # ---------- shared
 
     def hist(self, entity, eid, steps, user=None, device=None, reason=None):
         for frm, to, t in steps:
@@ -659,30 +659,30 @@ class Builder:
         for sid, (item, lot, loc, parcel, q, mseq, nalloc, upd, hold, held) in self.stock.items():
             o.add("stock", sid, WH, item, lot, loc, parcel, q, 0, mseq, mseq + nalloc, local(upd), hold,
                   local(held) if held else None)
-        self.moves_rows.sort(key=lambda r: r[0])           # id pohybu rastie s časom ako v prevádzke
+        self.moves_rows.sort(key=lambda r: r[0])           # move id grows with time as in production
         for r in self.moves_rows:
             t, kind, item, lot, sfrom, sto, q, floc, fpar, tloc, tpar, ol, al, il, rp, cnt, mig, user, dev, step, th = r
             o.add("stock_movement", o.id("stock_movement"), local(t), WH, kind, item, lot, sfrom, sto, q, floc, fpar,
                   tloc, tpar, ol, al, il, rp, cnt, mig, "scan", user, dev, step, th)
-            self.stats[f"pohyby: {kind}"] += 1
+            self.stats[f"movements: {kind}"] += 1
         self.moves_rows = None
 
     def build(self):
-        log("kmeňové dáta")
+        log("master data")
         self.master()
         events = self.inbound()
-        log(f"príjemky: {self.stats['príjemky']}")
+        log(f"receipts: {self.stats['receipts']}")
         events += self.outbound()
-        log(f"výdajky: {len(self.order_ids)}, riadky: {len(self.line_ids)}")
+        log(f"outbound orders: {len(self.order_ids)}, lines: {len(self.line_ids)}")
         events += self.moves()
         events += self.counts()
         self.replay(events)
         del events
-        log("výdajky po prehraní")
+        log("outbound orders after replay")
         self.outbound_write()
-        log("záverečná inventúra")
+        log("final count")
         self.closing()
-        log("zásoba a pohyby")
+        log("stock and moves")
         self.finish()
         self.o.close()
         with open(os.path.join(self.rows_dir, "_meta.pkl"), "wb") as f:
@@ -693,7 +693,7 @@ class Builder:
         return self
 
 
-# ------------------------------------------------------------------ načítanie do databázy
+# ------------------------------------------------------------------ loading into the database
 
 def _pg_text(v):
     if v is None:
@@ -713,14 +713,14 @@ def _ms_value(v):
     if isinstance(v, uuid.UUID):
         return str(v)
     if isinstance(v, date) and not isinstance(v, datetime):
-        return datetime.combine(v, dtime())             # bulk_copy pozná iba datetime (stĺpec DATE ho oreže)
+        return datetime.combine(v, dtime())             # bulk_copy knows only datetime (a DATE column truncates it)
     if isinstance(v, datetime) and v.tzinfo is not None:
-        return v.astimezone(timezone.utc)                # bulk_copy posun zahodí: miestny čas by sa uložil ako UTC
+        return v.astimezone(timezone.utc)                # bulk_copy drops the offset: local time would be stored as UTC
     return v
 
 
 def load_db(dialect, name, rows_dir, quiet=False):
-    """Nová databáza name, schéma a hromadné načítanie riadkov z rows_dir."""
+    """New database name, schema and bulk loading of rows from rows_dir."""
     db = fresh_db(dialect, name)
     if dialect == MS:
         with SERVERS[MS].connect(autocommit=True) as c:
@@ -729,7 +729,7 @@ def load_db(dialect, name, rows_dir, quiet=False):
 
 
 def load_into(db, rows_dir, quiet=False):
-    """Schéma a hromadné načítanie riadkov do existujúcej prázdnej databázy (stačí vlastník databázy)."""
+    """Schema and bulk loading of rows into an existing empty database (database owner is enough)."""
     t0 = time.time()
     dialect = db.dialect
     install(db)
@@ -752,7 +752,7 @@ def load_into(db, rows_dir, quiet=False):
                     buf.write("\n")
                 buf.seek(0)
                 cur.copy_expert(f"COPY stowmesh.{table} ({', '.join(cols)}) FROM STDIN", buf)
-            elif dialect == MY:                           # PyMySQL zloží executemany do viacriadkových INSERT
+            elif dialect == MY:                           # PyMySQL folds executemany into multi-row INSERTs
                 cur.executemany(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
                                 [[_my_param(v) for v in r] for r in chunk])
             else:
@@ -763,7 +763,7 @@ def load_into(db, rows_dir, quiet=False):
         raw.commit()
         if n and not quiet:
             log(f"  {dialect} {table}: {n} riadkov ({time.time() - t1:.0f} s)")
-    # počítadlá id za načítanými riadkami
+    # id counters past the loaded rows
     if dialect == PG:
         cur.execute("SELECT table_name FROM information_schema.columns WHERE table_schema = 'stowmesh' "
                     "AND column_name = 'id' AND is_identity = 'YES'")
@@ -773,7 +773,7 @@ def load_into(db, rows_dir, quiet=False):
         raw.commit()
         raw.autocommit = True
         cur.execute("VACUUM ANALYZE")
-    elif dialect == MS:                                   # MariaDB: AUTO_INCREMENT sa za vložené id posunie sám
+    elif dialect == MS:                                   # MariaDB: AUTO_INCREMENT advances past inserted ids by itself
         cur.execute("SELECT OBJECT_NAME(object_id) FROM sys.identity_columns "
                     "WHERE OBJECT_SCHEMA_NAME(object_id) = 'stowmesh'")
         for (t,) in cur.fetchall():
@@ -784,26 +784,26 @@ def load_into(db, rows_dir, quiet=False):
         untrusted = sorted({t for (t,) in cur.fetchall()})
         for t in untrusted:
             if not quiet:
-                log(f"  {dialect} {t}: overenie obmedzení (WITH CHECK)")
+                log(f"  {dialect} {t}: constraint validation (WITH CHECK)")
             cur.execute(f"ALTER TABLE stowmesh.{t} WITH CHECK CHECK CONSTRAINT ALL")
         raw.commit()
-        for t in COLS:                                    # sp_updatestats smie iba sysadmin / dbo, nie db_owner
+        for t in COLS:                                    # only sysadmin / dbo may run sp_updatestats, not db_owner
             cur.execute(f"UPDATE STATISTICS stowmesh.{t}")
         raw.commit()
         cur.execute("SELECT file_id FROM sys.database_files WHERE type = 1")
         log_file = cur.fetchone()[0]
         raw.commit()
     raw.close()
-    if dialect == MS:                                     # log narástol pri hromadnom načítaní; mimo transakcie
+    if dialect == MS:                                     # log grew during the bulk load; outside a transaction
         with db.connect(autocommit=True) as c:
             c.execute(f"DBCC SHRINKFILE ({log_file}, 256)")
     if not quiet:
-        log(f"{dialect}: načítané za {time.time() - t0:.0f} s")
+        log(f"{dialect}: loaded in {time.time() - t0:.0f} s")
     return db
 
 
-def verify(dialect, db, target, label="cieľ"):
-    """Kontrolór invariantov a zásoba na lokáciách = cieľ {(lokácia, artikel): kusy}. Vráti (ok, nálezy)."""
+def verify(dialect, db, target, label="target"):
+    """Invariant checker and stock at locations = target {(location, item): pcs}. Returns (ok, findings)."""
     t0 = time.time()
     with db.connect() as c:
         bad, slow = {}, []
@@ -823,7 +823,7 @@ def verify(dialect, db, target, label="cieľ"):
     have = {(r.location_id, r.item_id): Decimal(r.q) for r in rows}
     want = {k: v for k, v in target.items() if v > 0}
     diff = {k for k in set(have) | set(want) if have.get(k, 0) != want.get(k, 0)}
-    log(f"{dialect}: najpomalšie kontroly: " + ", ".join(f"{n} {t:.0f} s" for t, n in sorted(slow)[::-1][:4]))
-    log(f"{dialect}: invarianty {'OK' if not bad else bad}; zásoba vs {label}: {len(want)} (lokácia, artikel), "
-        f"rozdielov {len(diff)}; veľkosť {size} ({time.time() - t0:.0f} s)")
+    log(f"{dialect}: slowest checks: " + ", ".join(f"{n} {t:.0f} s" for t, n in sorted(slow)[::-1][:4]))
+    log(f"{dialect}: invariants {'OK' if not bad else bad}; stock vs {label}: {len(want)} (location, item), "
+        f"differences {len(diff)}; size {size} ({time.time() - t0:.0f} s)")
     return not bad and not diff, {"invariants": bad, "stock_diff": sorted(diff)[:10]}

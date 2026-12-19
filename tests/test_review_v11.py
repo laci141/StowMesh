@@ -1,12 +1,12 @@
-"""Nálezy T1–T6 (docs/decisions.md; šiesta code review publikovaného kódu) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings T1–T6 (docs/decisions.md; sixth code review of the published code) — regression tests. Both dialects,
+checker after the module.
 
-T1: kontrola hĺbky tela posielala každé telo s viac ako 66 zátvorkami cez json.loads a prechod v Pythone.
-T2: nová verzia uvoľnenej výdajky nevidela tovar, ktorý sama práve uvoľnila — riadok ostal natrvalo short.
-T3: dorezervovanie jedného artikla rezervovalo celú výdajku, aj artikel so súperiacou požiadavkou.
-T4: nová verzia rušila požiadavky na preplánovanie po riadkoch (dve verzie naraz sa zamkli krížom).
-T5: premenné prostredia prijímali 1e-400, -0, 1e3 … a obrovský parameter dal anglickú chybu.
-T6: tabuľka chýb v docs/http-api.md, Content-Type pri kontrole tela, dvojité hlásenie chyby v plánovači.
+T1: the body depth check sent every body with more than 66 brackets through json.loads and a Python traversal.
+T2: a new version of a released order did not see the goods it had just freed — the line stayed short for good.
+T3: re-allocation of one item allocated the whole order, including an item with a competing request.
+T4: a new version cancelled replanning requests line by line (two concurrent versions deadlocked).
+T5: environment variables accepted 1e-400, -0, 1e3 … and a huge parameter gave an English error.
+T6: error table in docs/http-api.md, Content-Type in the body check, duplicate error reporting in the planner.
 """
 import json
 import random
@@ -21,18 +21,18 @@ S = "stowmesh"
 
 
 def _lines(w, order_id):
-    """{erp_line_id: (stav, rezervované, nedodané)}"""
+    """{erp_line_id: (state, allocated, undelivered)}"""
     return {r.erp_line_id: (r.status, r.qty_allocated, r.qty_short) for r in _q(
         w, f"SELECT erp_line_id, status, qty_allocated, qty_short FROM {S}.outbound_line WHERE order_id = %(o)s",
         o=order_id)}
 
 
-# ------------------------------------------------------------------ T2: nová verzia uvoľnenej výdajky
+# ------------------------------------------------------------------ T2: new version of a released order
 
 def test_T2_released_order_new_line_gets_own_stock(world):
-    """Uvoľnená výdajka C: ERP nahradí riadok 1 (X, 2 ks) riadkom 3 (X, 2 ks). Riadok 3 dostane tovar, ktorý C
-    práve pustila — aj keď čaká výdajka short s vyššou prioritou (predtým riadok 3 natrvalo short 2 a C odišla do
-    ERP ako vychystaná s mankom)."""
+    """Released order C: the ERP replaces line 1 (X, 2 pcs) with line 3 (X, 2 pcs). Line 3 gets the goods C has
+    just let go — even when a short order with higher priority waits (previously line 3 stayed short 2 and C went to
+    the ERP as picked with a shortage)."""
     w = world
     iid = _item(w, "V11T2")
     L = _loc(w, "V11T2-01", 10)
@@ -50,8 +50,8 @@ def test_T2_released_order_new_line_gets_own_stock(world):
 
 
 def test_T2_released_order_moves_qty_between_lines(world):
-    """Presun množstva medzi riadkami toho istého artikla (3 + 1 → 1 + 3): oba riadky plne rezervované, nič
-    nedodané (predtým riadok 2 short 2, hoci 2 ks ležali voľné)."""
+    """Moving quantity between lines of the same item (3 + 1 → 1 + 3): both lines fully allocated, nothing
+    undelivered (previously line 2 short 2 although 2 pcs lay free)."""
     w = world
     iid = _item(w, "V11T2B")
     L = _loc(w, "V11T2B-01", 10)
@@ -66,32 +66,32 @@ def test_T2_released_order_moves_qty_between_lines(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ T5: prísne premenné prostredia
+# ------------------------------------------------------------------ T5: strict environment variables
 
 def test_T5_strict_environment_numbers(world, monkeypatch):
-    """1e-400 a -0 už potichu nevypnú limit nečinnosti; 1e3, 1_000, medzery, znamienko, iné číslice a True sú
-    chyba; obrovský parameter má slovenskú správu; STOWMESH_POOL_SIZE rovnako."""
+    """1e-400 and -0 no longer silently disable the idle limit; 1e3, 1_000, spaces, sign, other digits and True are
+    an error; a huge parameter has a Slovak message; same for STOWMESH_POOL_SIZE."""
     import pytest
     from stowmesh.api import create_app
     from stowmesh.api.__main__ import database
     for raw in ("1e-400", "-0", "1e3", "1_000", " 5 ", "+5", "٥", "５", "inf", "nan", ""):
         monkeypatch.setenv("STOWMESH_IDLE_MINUTES", raw)
-        with pytest.raises(ValueError, match="musí byť číslo"):
+        with pytest.raises(ValueError, match="must be a number"):
             create_app(world.db)
     monkeypatch.setenv("STOWMESH_IDLE_MINUTES", "45")
     assert create_app(world.db).state.idle_minutes == 45
     monkeypatch.delenv("STOWMESH_IDLE_MINUTES")
-    with pytest.raises(ValueError, match="musí byť číslo"):
+    with pytest.raises(ValueError, match="must be a number"):
         create_app(world.db, idle_minutes=True)
-    with pytest.raises(ValueError, match="^idle_minutes = 1000.*príliš veľké"):
+    with pytest.raises(ValueError, match="^idle_minutes = 1000.*too large"):
         create_app(world.db, idle_minutes=10 ** 400)
     monkeypatch.setenv("STOWMESH_POOL_SIZE", "1e3")
-    with pytest.raises(ValueError, match="STOWMESH_POOL_SIZE = '1e3': musí byť číslo"):
+    with pytest.raises(ValueError, match="STOWMESH_POOL_SIZE = '1e3': must be a number"):
         database()
 
 
 def test_T6_tick_reports_failed_replan_once(world, monkeypatch):
-    """Chyba process_replan, ktorú plánovač už zapísal v prechode požiadaviek, sa pri dorezervovaní nezapíše znova."""
+    """A process_replan error already logged by the planner in the request pass is not logged again in re-allocation."""
     import stowmesh.domain as domain
     from stowmesh.core import DomainError
     w = world
@@ -121,11 +121,11 @@ def test_T6_tick_reports_failed_replan_once(world, monkeypatch):
     _clean(w)
 
 
-# ------------------------------------------------------------------ T3, T4: dorezervovanie a rušenie požiadaviek
+# ------------------------------------------------------------------ T3, T4: re-allocation and request cancellation
 
 def test_T3_refill_takes_only_its_items(world):
-    """Uvoľnená výdajka A má súperiacu požiadavku pre artikel Y a Y leží voľný. Príjem artikla X dorezervuje
-    výdajku S iba v X — Y ostane pre požiadavku A (predtým si S vzala aj Y a A skončila short 2)."""
+    """Released order A has a competing request for item Y and Y lies free. Receipt of item X re-allocates
+    order S only in X — Y stays for request A (previously S also took Y and A ended short 2)."""
     w = world
     _item(w, "V11T3X")
     iy = _item(w, "V11T3Y")
@@ -135,7 +135,7 @@ def test_T3_refill_takes_only_its_items(world):
     os_, (sx, sy), _ = _order(w, [("1", "V11T3X", 1), ("2", "V11T3Y", 2)], release=False, priority=90)
     rid = _replan(w, L, iy, _alloc(w, la), "expired")
     with w.deferred_replans():
-        assert w.received_stock("V11T3Y", 2, to=M)["refilled"] == []      # Y čaká na požiadavku A
+        assert w.received_stock("V11T3Y", 2, to=M)["refilled"] == []      # Y waits for request A
         r = w.received_stock("V11T3X", 1, to=N)
     assert r["refilled"] == [{"order_id": os_, "status": "short"}], r
     assert _status(w, "outbound_line", sx) == "allocated" and _status(w, "outbound_line", sy) == "short"
@@ -148,8 +148,8 @@ def test_T3_refill_takes_only_its_items(world):
 
 
 def test_T4_version_cancels_replans_once(world, monkeypatch):
-    """Nová verzia, ktorá zruší dva riadky s požiadavkami, zruší požiadavky jedným volaním so zámkami v poradí id
-    (predtým po riadkoch — dve verzie naraz sa zamkli krížom, 40P01)."""
+    """A new version cancelling two lines with requests cancels the requests in one call with locks in id order
+    (previously line by line — two concurrent versions deadlocked, 40P01)."""
     import stowmesh.orders as orders
     w = world
     ia, ib = _item(w, "V11T4A"), _item(w, "V11T4B")
@@ -172,20 +172,20 @@ def test_T4_version_cancels_replans_once(world, monkeypatch):
     _clean(w)
 
 
-# ------------------------------------------------------------------ T1: hĺbka tela v C
+# ------------------------------------------------------------------ T1: body depth in C
 
 def _reference(body):
-    """Doterajšia kontrola (json.loads + celý prechod bad_text)."""
+    """The previous check (json.loads + full bad_text traversal)."""
     try:
         return bad_text(json.loads(body), MAX_DEPTH + 1)
     except ValueError:
         return None
     except RecursionError:
-        return f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+        return f"The data is nested deeper than {MAX_DEPTH} levels"
 
 
 def _guard(body):
-    """To, čo rozhodne InputGuard: lacné testy v slučke, pri podozrení _body_problem."""
+    """What InputGuard decides: cheap tests in the loop, _body_problem on suspicion."""
     from stowmesh.api import errors
     text, deep = errors._needs_check(body)
     if text or (deep and not errors._depth_ok(body)):
@@ -194,8 +194,8 @@ def _guard(body):
 
 
 def _random_body(rnd):
-    """Telo pri hranici hĺbky: reťazce so zátvorkami, úvodzovkami a spätnými lomkami, občas escape NUL alebo
-    polovica páru, občas porušené."""
+    """A body at the depth limit: strings with brackets, quotes and backslashes, sometimes an escaped NUL or
+    a surrogate half, sometimes malformed."""
     plain = ['"a"', '"[["', '"\\\\"', '"\\"[{"', '"x\\\\\\"]"', '1', 'null', '"\\u0022["', '"}}}"']
     text = ['"\\u0000"', '"\\ud83d"', '"\\ud83d\\ude00"', '"\\\\u0000"']
     target = rnd.randint(60, 70)
@@ -220,26 +220,26 @@ def _random_body(rnd):
 
 
 def test_T1_depth_test_matches_full_check():
-    """Rýchly test hĺbky dá na 3 000 náhodných telách pri hranici tú istú odpoveď ako json.loads + bad_text."""
+    """The fast depth test gives the same answer as json.loads + bad_text on 3 000 random bodies at the limit."""
     rnd = random.Random(11)
     seen = set()
-    deep = f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+    deep = f"The data is nested deeper than {MAX_DEPTH} levels"
     for _ in range(3000):
         body = _random_body(rnd)
         expected = _reference(body)
         got = _guard(body)
         try:
             json.loads(body)
-        except ValueError:                   # H2: neplatné hlboké telo bez podozrivého textu môže dostať aj hĺbku
+        except ValueError:                   # H2: an invalid deep body without suspicious text may also get depth
             assert got in (expected, deep), body[:300]
             continue
         assert got == expected, body[:300]
         seen.add(expected)
-    assert len(seen) == 4                    # v pokuse sú všetky odpovede: v poriadku, NUL, polovica páru, hĺbka
+    assert len(seen) == 4                    # the trial covers all responses: OK, NUL, surrogate half, depth
 
 
 def test_T1_shallow_body_without_python_walk(monkeypatch):
-    """Plytké telo s miliónom zátvoriek: bez json.loads aj bez prechodu bad_text (predtým 4,5 MB `{}` = 1,5 s CPU)."""
+    """A shallow body with a million brackets: no json.loads, no bad_text pass (previously 4.5 MB `{}` = 1.5 s CPU)."""
     from stowmesh.api import errors
 
     def boom(*a, **k):
@@ -252,7 +252,7 @@ def test_T1_shallow_body_without_python_walk(monkeypatch):
 
 
 def test_T1_small_body_checked_in_loop(monkeypatch):
-    """Telo do 1 MB s mnohými zátvorkami sa zmeria v slučke bez vlákna; vlákno dostane iba hlboké telo."""
+    """A body up to 1 MB with many brackets is measured in the loop without a thread; only a deep body gets a thread."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import stowmesh.api.errors as errors
@@ -277,7 +277,7 @@ def test_T1_small_body_checked_in_loop(monkeypatch):
 
 
 def test_T1_duplicate_key_does_not_hide_depth(monkeypatch):
-    """Hlboká hodnota zdvojeného kľúča (json.loads ju zahodí) je hlboké telo s escape aj bez neho."""
+    """A deep value of a duplicate key (json.loads drops it) is a deep body with and without escapes."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import stowmesh.api.errors as errors
@@ -295,8 +295,8 @@ def test_T1_duplicate_key_does_not_hide_depth(monkeypatch):
 
 
 def test_T1_T6_non_json_body_not_checked(world, api):
-    """Telo s Content-Type text/plain: plytké aj hlboké dostane od koncového bodu tú istú odpoveď (predtým
-    plytké invalid_request a hlboké invalid_value)."""
+    """A body with Content-Type text/plain: shallow and deep get the same response from the endpoint (previously
+    shallow invalid_request and deep invalid_value)."""
     head = {"Authorization": f"Bearer {api.erp}", "Content-Type": "text/plain"}
     codes = set()
     for x in ("1", _deep(80)):

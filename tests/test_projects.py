@@ -1,4 +1,4 @@
-"""Výdaj na projekt (Z74): číselník projektov a dôvod výdaja, ktorý projekt vyžaduje. Z85: cena sa nezapisuje."""
+"""Issue to a project (Z74): project list and an issue reason that requires a project. Z85: price is not recorded."""
 import json
 
 import pytest
@@ -74,9 +74,9 @@ def test_reason_requires_project(pj):
     with w.db.connect() as c:
         assert c.scalar(f"SELECT p.code FROM {S}.stock_issue i JOIN {S}.project p ON p.id = i.project_id "
                         "WHERE i.id = %(i)s", {"i": r["issue_id"]}) == "HALA-20"
-    assert issue(w, it, 1, reason="SAMPLE")["project"] is None                # dôvod bez projektu
+    assert issue(w, it, 1, reason="SAMPLE")["project"] is None                # reason without a project
     assert issue(w, it, 1, reason="SAMPLE", project="HALA-20")["project"] == "HALA-20"
-    # premenovanie dôvodu bez project_required povinnosť nezmení; výslovne ju vypne
+    # renaming a reason without project_required does not change the requirement; explicitly turns it off
     w.do("upsert_issue_reason", ctx=w.clerk_ctx, code="PROJ", name="Na zákazku")
     with pytest.raises(DomainError) as e:
         issue(w, it, 1)
@@ -86,7 +86,7 @@ def test_reason_requires_project(pj):
 
 
 def test_issue_has_no_price(pj):
-    """Z85: sklad ceny nevedie — výdaj nezapíše cenu ani vtedy, keď v artikli ostala stará cena z čias Z74."""
+    """Z85: the warehouse keeps no prices — an issue records no price even if the item kept an old price from Z74."""
     w = pj
     it = save(w, sku="SENZOR", name="Tlakový senzor")
     with w.db.begin() as c:

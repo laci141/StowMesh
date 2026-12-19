@@ -56,7 +56,7 @@ void main() {
     expect(prompt(tester), 'Skontroluj počet a potvrď');
   });
 
-  testWidgets('phone without a scanner: big SCAN until the item, not in the count step (Peter 18.12.)', (tester) async {
+  testWidgets('phone without a scanner: big SCAN until the item, not in the count step (18.12.)', (tester) async {
     final (server, hub) = await openOrder(tester);
     await scan(tester, hub, '000000000000000123', ScanSource.camera);
     await scan(tester, hub, 'A-01-02', ScanSource.camera);
@@ -261,7 +261,7 @@ void main() {
 
   testWidgets('out of order: an item of another row that does not lie at the scanned place is refused at the scan',
       (tester) async {
-    // pilot 18.12., Q4: B11999 scanned at 3BB04E1 went to Potvrdiť and was refused only by the server
+    // pilot 18.12., Q4: B11999 scanned at 3BB04E1 went to Confirm and was refused only by the server
     final (server, hub) = await openOrder(tester, twoRows()..stock.removeWhere((s) => s['item_id'] == 41));
     await scan(tester, hub, '000000000000000123');
     await scan(tester, hub, 'A-01-02');

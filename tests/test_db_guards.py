@@ -1,5 +1,5 @@
-"""Čo databáza odmietne aj pri ručnom SQL mimo programu (05, časť 4, skupiny A–C) a čo pri obídení programu
-odhalí kontrolór invariantov (skupina D). Ten istý zoznam na PostgreSQL aj SQL Serveri."""
+"""What the database rejects even with manual SQL outside the program (05, part 4, groups A–C) and what the invariant
+checker reveals when the program is bypassed (group D). The same list on PostgreSQL and SQL Server."""
 import uuid
 from datetime import datetime, timezone
 
@@ -15,7 +15,7 @@ NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
 
 @pytest.fixture(scope="module")
 def st(world):
-    """Stav: X na A-01 (10 ks, výdajka si rezervovala 6, 2 už vychystané do balíka), Y na A-02 (5 ks, 2 rezervované)."""
+    """State: X on A-01 (10 pcs, an order allocated 6, 2 picked into a parcel), Y on A-02 (5 pcs, 2 allocated)."""
     w = world
     with w.db.begin() as c:
         wh2 = _insert(c, "warehouse", dict(code="W2", name="Druhý sklad"))
@@ -58,7 +58,7 @@ def classify(dialect, err):
     o = err.orig
     if dialect == "postgresql":
         if o.pgcode == "42501":
-            return "immutable" if "nemenná" in str(o) else "denied"
+            return "immutable" if "immutable table" in str(o) else "denied"
         return {"23514": "check", "23503": "fk", "23505": "unique"}.get(o.pgcode, o.pgcode)
     if dialect == "mariadb":     # 1644 = SIGNAL triggera nemennosti
         num = o.args[0]
@@ -76,7 +76,7 @@ def classify(dialect, err):
     return f"{num}: {msg[:200]}"
 
 
-A = [  # (názov, očakávané, SQL, ako aplikácia)
+A = [  # (name, expected, SQL, as the application)
     ("mnozstvo_99999999_R20", "check", "UPDATE {S}.stock SET qty = 99999999 WHERE id = %(sy)s"),
     ("zaporna_zasoba", "check", "UPDATE {S}.stock SET qty = -1 WHERE id = %(sy)s"),
     ("zostatok_pod_rezervovane", "check", "UPDATE {S}.stock SET qty = 1 WHERE id = %(sy)s"),
@@ -173,7 +173,7 @@ A = [  # (názov, očakávané, SQL, ako aplikácia)
                                             "VALUES (%(wh)s, %(zone2)s, 'Z01', 'storage')"),
     ("mapovanie_na_neexistujuci_artikel", "fk", "INSERT INTO {S}.erp_item_ref (erp_system_id, owner_id, erp_code, "
                                                 "item_id) VALUES (%(erp)s, %(owner)s, 'Q', 999999)"),
-    # B: nemennosť (aj pre administrátora) a práva aplikačnej roly
+    # B: immutability (also for the administrator) and permissions of the application role
     ("zmena_pohybu_B4", "immutable", "UPDATE {S}.stock_movement SET qty = 1"),
     ("zmazanie_pohybu_B4", "immutable", "DELETE FROM {S}.stock_movement"),
     ("zmena_historie_stavov", "immutable", "UPDATE {S}.status_history SET reason = 'x'"),
@@ -196,17 +196,17 @@ def test_database_rejects(world, st, case):
         pytest.skip("MariaDB: databázové roly schéma nezakladá (hosting dá jeden účet) — práva drží iba aplikácia")
     with world.db.connect() as conn:
         if as_app:
-            conn.discard()                    # EXECUTE AS ostáva v relácii — spojenie sa nevráti do zásobníka
+            conn.discard()                    # EXECUTE AS stays in the session — connection not returned to the pool
             conn.execute("SET LOCAL ROLE stowmesh_app" if world.dialect == "postgresql"
                          else "EXECUTE AS USER = 'app_test'")
         with pytest.raises(DatabaseError) as err:
-            for stmt in sql.split("; ") if world.dialect == "mariadb" else [sql]:   # MariaDB: jeden príkaz naraz
+            for stmt in sql.split("; ") if world.dialect == "mariadb" else [sql]:   # MariaDB: one statement at a time
                 conn.execute(stmt.format(S=S), st)
     assert classify(world.dialect, err.value) == kind, str(err.value.orig)[:300]
 
 
 def _as_reader(world, sql):
-    """Príkaz pod účtom stowmesh_read (každý na vlastnom spojení — PG po chybe zruší celú transakciu)."""
+    """Statement as stowmesh_read (each on its own connection — PG aborts the whole transaction on error)."""
     if world.dialect == "mariadb":
         pytest.skip("MariaDB: rolu stowmesh_read schéma nezakladá")
     if world.dialect == "mssql":
@@ -251,7 +251,7 @@ def _replan_on_closed_allocation(c, st):
     c.execute(f"UPDATE {S}.allocation SET status = 'cancelled', cancel_reason = 'x' WHERE id = %(ax)s", st)
 
 
-D = [  # skupina D: ručný SQL prejde, kontrolór ho do rána nájde
+D = [  # group D: manual SQL passes, the checker finds it by morning
     ("presun_rezervacie", "1_stock_allocated", "UPDATE {S}.allocation SET stock_id = %(px)s WHERE id = %(ax)s"),
     ("priamy_zapis_rezervovaneho", "1_stock_allocated", "UPDATE {S}.stock SET allocated_qty = 0 WHERE id = %(sy)s"),
     ("priamy_zapis_vychystaneho", "2_line_sums", "UPDATE {S}.outbound_line SET qty_picked = 0 WHERE id = %(lx)s"),
@@ -284,7 +284,7 @@ D = [  # skupina D: ručný SQL prejde, kontrolór ho do rána nájde
 @pytest.mark.parametrize("case", D, ids=[c[0] for c in D])
 def test_checker_finds_bypass(world, st, case):
     name, expected, action = case
-    with world.db.connect() as conn:          # bez commit — na konci sa všetko vráti späť
+    with world.db.connect() as conn:          # no commit — everything is rolled back at the end
         assert check(conn) == {}
         if callable(action):
             action(conn, st)

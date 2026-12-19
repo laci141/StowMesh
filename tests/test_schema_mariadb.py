@@ -1,7 +1,7 @@
-"""MariaDB schéma (design/schema.mariadb.sql) sa správa ako PostgreSQL tam, kde MariaDB nemá rovnaký prostriedok:
-čiastočné unikátne indexy (generované neviditeľné stĺpce), UNIQUE NULLS NOT DISTINCT, JSON objekt, REGEXP s
-rozlišovaním veľkých písmen aj v databáze s predvoleným porovnávaním bez rozlíšenia (hosting), nemennosť triggermi
-a CHECK na stĺpci AUTO_INCREMENT (trigger)."""
+"""The MariaDB schema (design/schema.mariadb.sql) behaves like PostgreSQL where MariaDB lacks the same feature:
+partial unique indexes (generated invisible columns), UNIQUE NULLS NOT DISTINCT, JSON object, case-sensitive REGEXP
+even in a database with a case-insensitive default collation (hosting), immutability via triggers
+and CHECK on an AUTO_INCREMENT column (trigger)."""
 import uuid
 
 import pytest
@@ -15,7 +15,7 @@ DB = "sm_my_schema"
 
 @pytest.fixture(scope="module")
 def db():
-    # hosting zakladá databázy s utf8mb4_general_ci — schéma si porovnávanie textov určí sama (utf8mb4_bin)
+    # hosting creates databases with utf8mb4_general_ci — the schema sets its own text collation (utf8mb4_bin)
     with SERVERS[MY].connect(autocommit=True) as c:
         c.execute(f"DROP DATABASE IF EXISTS {DB}")
         c.execute(f"CREATE DATABASE {DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
@@ -52,7 +52,7 @@ def test_unique_text_is_case_sensitive_like_postgresql(db):
 
 @pytest.mark.parametrize("value", ["[1]", "{", "5"])
 def test_json_column_must_be_object(db, value):
-    """Neplatný JSON aj JSON, ktorý nie je objekt, = porušené obmedzenie (ako ISJSON na SQL Serveri), nie chyba funkcie."""
+    """Invalid JSON and non-object JSON = violated constraint (like ISJSON on SQL Server), not a function error."""
     with pytest.raises(IntegrityError, match="space_inner_params_json"):
         run(db, "INSERT INTO stowmesh.space (warehouse_id, code, name, level_name, inner_params) "
                 "VALUES (1, 'SJ', 'n', 'l', %(v)s)", {"v": value})
@@ -65,10 +65,10 @@ def test_space_cannot_be_its_own_parent(db):
 
 
 def test_open_session_unique_per_device_only_while_open(db):
-    """work_session_open: PG čiastočný index WHERE ended_at IS NULL."""
+    """work_session_open: PG partial index WHERE ended_at IS NULL."""
     ins = "INSERT INTO stowmesh.work_session (user_id, device_id, ended_at) VALUES (1, 1, %(e)s)"
     run(db, ins, {"e": None})
-    run(db, ins, {"e": "2099-01-01 10:00:00"})   # ended_at >= started_at (now) — pevný dátum v minulosti test časom zhodí
+    run(db, ins, {"e": "2099-01-01 10:00:00"})   # ended_at >= started_at (now) — a fixed past date would fail later
     run(db, ins, {"e": "2099-01-01 11:00:00"})
     with pytest.raises(IntegrityError) as e:
         run(db, ins, {"e": None})
@@ -76,7 +76,7 @@ def test_open_session_unique_per_device_only_while_open(db):
 
 
 def test_stock_place_key_treats_null_as_equal(db):
-    """stock_place_key: PG UNIQUE NULLS NOT DISTINCT — druhý riadok s rovnakým miestom bez blokovania nevznikne."""
+    """stock_place_key: PG UNIQUE NULLS NOT DISTINCT — a second row with the same place and no hold is not created."""
     ins = "INSERT INTO stowmesh.stock (warehouse_id, item_id, lot_id, location_id, qty) VALUES (1, 1, 1, 1, 5)"
     run(db, ins)
     with pytest.raises(IntegrityError) as e:
@@ -100,7 +100,7 @@ def test_movements_and_history_are_immutable(db, sql, table, col):
         c.execute("INSERT INTO stowmesh.stock_movement (warehouse_id, kind, item_id, lot_id, stock_to_id, qty, "
                   "to_location_id, migration_id, user_id, client_step_id) "
                   "VALUES (1, 'opening', 1, 1, 1, 5, 1, 1, 1, %(u)s)", {"u": uuid.uuid4()})
-    with pytest.raises(DatabaseError, match="nemenná"):
+    with pytest.raises(DatabaseError, match="immutable table"):
         run(db, sql.format(t=table, c=col))
 
 

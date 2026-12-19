@@ -40,7 +40,7 @@ class _Entry {
   final String command; // shown only to people allowed to call this command ('' = read only, everybody)
   final WidgetBuilder open;
   final Future<int> Function(Session s)? waiting; // how much work waits (number on the tile)
-  final String? countKey; // text of that number, e.g. home.pick → "3 úlohy"
+  final String? countKey; // text of that number, e.g. home.pick → "3 tasks"
 }
 
 Future<int> _rows(Session s, String path, [Map<String, Object?>? query]) async =>
@@ -85,7 +85,7 @@ final _entries = [
     (s) => _rows(s, '/v1/work/parcel-checks'),
     'home.pcheck',
   ),
-  _Entry('menu.history', StowActivity.shelf, Icons.history, '', (_) => const MyHistoryScreen()), // Peter 18.12.
+  _Entry('menu.history', StowActivity.shelf, Icons.history, '', (_) => const MyHistoryScreen()), // 18.12.
   _Entry(
     'menu.putaway',
     StowActivity.putaway,
@@ -154,7 +154,7 @@ final _entries = [
 ];
 
 /// [style] made smaller when the longest word of [text] would not fit [width] at the device font size — a long
-/// word ("Vychystávanie") would otherwise break in the middle.
+/// word (e.g. the Slovak for "Picking") would otherwise break in the middle.
 TextStyle _fitWords(BuildContext context, String text, TextStyle style, double width) {
   final full = Theme.of(context).textTheme.bodyMedium!.merge(style); // as the Text in the Card will draw it
   var need = 0.0;
@@ -238,7 +238,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
             UpdateBanner(key: _update),
             if (s.notice != null) _notice(context, s),
             // Two tiles per row, as tall as the longer one needs: a larger font on the device grows the tile
-            // instead of cutting its text off (pilot Zebra 11.12.: "Miesto spojenia / nič nečaká").
+            // instead of cutting its text off (pilot Zebra 11.12.: "Connection point / nothing waiting").
             for (var i = 0; i < entries.length; i += 2)
               Padding(
                 padding: EdgeInsets.fromLTRB(16, i == 0 ? 16 : 12, 16, i + 2 >= entries.length ? 16 : 0),

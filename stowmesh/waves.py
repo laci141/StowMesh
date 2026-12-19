@@ -1,13 +1,13 @@
-"""Vlny, jazdy a pravidlá vychystávania (docs/behaviour.md 3.5): nastavenia skladu, pravidlá, šablóny vĺn, uvoľnenie vlny,
-stavba jaziel a ich pridelenie skladníkom.
+"""Waves, runs and picking rules (docs/behaviour.md 3.5): warehouse settings, rules, wave templates, wave release,
+building runs and assigning them to pickers.
 
-Postup: výdajky v stave allocated čakajú v zásobníku. Vlna ich uvoľní naraz (ručne, v časoch šablóny, pri počte,
-podľa odvozu prepravcu, alebo priebežne, keď si skladník pýta prácu). Pri uvoľnení sa pre každú výdajku vyberie
-pravidlo (pickrules), výdajky sa zlúčia do zásielok (kľúč pick_group_key, úroveň zlučovania), zabalia do jaziel
-podľa limitov (priehradky, riadky, objem, hmotnosť, čas), jazda sa podľa pravidla rozdelí po zónach alebo celkoch
-priestorového modelu a jej úlohy sa zoradia podľa trasy (route). Úloha ostáva riadkom výdajky s pevným ID.
+Flow: orders in state allocated wait in the pool. A wave releases them at once (manually, at template times, at a count,
+by the carrier's departure, or continuously when a picker asks for work). At release a rule is chosen for every order
+(pickrules), the orders are merged into shipments (key pick_group_key, merge level), packed into runs
+by limits (slots, lines, volume, weight, time), a run is split by the rule into zones or areas
+of the space model and its tasks are sorted by the route (route). A task stays an order line with a fixed ID.
 
-Zámky: výdajky -> riadky -> úlohy -> jazdy -> vlna (podľa id).
+Locks: orders -> lines -> tasks -> runs -> wave (by id).
 """
 import json
 import logging
@@ -16,7 +16,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
-from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Retry, _history, in_list, insert, lock, lock_ids,
+from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
                    new_status, normalize_code, one, quantity, sets, set_status, setting, update)
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
@@ -24,14 +24,14 @@ from .runs import LIVE, new_run
 COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
             "take_next_run", "assign_run", "leave_run", "start_run")
-INTERNAL = ("tick_abandoned", "tick_template")     # časti plánovača (wave_tick), nie sú v API
+INTERNAL = ("tick_abandoned", "tick_template")     # parts of the scheduler (wave_tick), not in the API
 
 log = logging.getLogger("stowmesh.waves")
 
 _LIVE_SQL = "('open', 'assigned', 'in_progress')"
 
 
-# ------------------------------------------------------------------ nastavenia skladu
+# ------------------------------------------------------------------ warehouse settings
 
 def _int_range(lo, hi=None):
     def check(v):
@@ -89,47 +89,49 @@ def _put_setting(c, wh, name, value):
 
 
 def set_setting(c, ctx, *, warehouse_id, name, value):
-    """Nastavenie skladu (docs/behaviour.md 6, core.DEFAULTS). Hodnota sa overí podľa druhu nastavenia;
-    zúženie pick_grouping pod úroveň, ktorú používajú platné pravidlá, sa odmietne."""
+    """A warehouse setting (docs/behaviour.md 6, core.DEFAULTS). The value is checked by the kind of the setting;
+    narrowing pick_grouping below the level used by valid rules is refused."""
     if name not in SETTINGS:
-        raise DomainError("bad_setting", f"Nastavenie {name} neexistuje alebo sa nemení týmto príkazom")
-    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, f"Sklad {warehouse_id}")
+        raise DomainError("bad_setting", "Setting {name} does not exist or is not changed by this command", name=name)
+    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
     raw = "" if value is None else str(value).strip()
     try:
         v = SETTINGS[name](raw)
     except (ValueError, ArithmeticError):
-        raise DomainError("bad_setting", f"Nastavenie {name}: neplatná hodnota {raw!r}") from None
+        raise DomainError("bad_setting", "Setting {name}: invalid value {raw}", name=name, raw=repr(raw)) from None
     if name in ("route_start", "route_end", "return_damaged_hold", "receipt_damaged_hold") and v:
         table, col = ("hold_code", "code") if name.endswith("_damaged_hold") else ("location", "code")
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
-            raise DomainError("bad_setting", f"Nastavenie {name}: {v} neexistuje")
+            raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "hold_erp_codes":
         for code in filter(None, v.split(",")):
             if not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(v)s", {"v": code}):
-                raise DomainError("bad_setting", f"Nastavenie {name}: kód blokovania {code} neexistuje")
+                raise DomainError("bad_setting", "Setting {name}: hold code {code} does not exist", name=name,
+                                  code=code)
     if name == "pick_grouping":
         for r in pickrules.active(c, warehouse_id):
             g = r["params"].get("grouping")
             if g and GROUPING.index(g) > GROUPING.index(v):
-                raise DomainError("bad_setting", f"Pravidlo {r['name']} zlučuje na úrovni {g} — najprv ho zmeň")
+                raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
+                                  g=g)
     _put_setting(c, warehouse_id, name, v)
     return {"warehouse_id": warehouse_id, "name": name, "value": v}
 
 
-# ------------------------------------------------------------------ pravidlá, šablóny, rozsah práce
+# ------------------------------------------------------------------ rules, templates, scope of work
 
 def set_pick_rules(c, ctx, *, warehouse_id, rules, reason, valid_from=None):
-    """Nová sada pravidiel vychystávania (docs/behaviour.md 3.5) — celá naraz. Platí od valid_from (predvolene hneď);
-    doterajšia sada platí do valid_from. Jazdy, ktoré už vznikli, dobehnú podľa svojich pravidiel."""
+    """A new set of picking rules (docs/behaviour.md 3.5) — all at once. Valid from valid_from (by default now);
+    the previous set is valid until valid_from. Runs that already exist finish by their rules."""
     if not reason or not str(reason).strip():
-        raise DomainError("reason_required", "Zmena pravidiel vyžaduje dôvod")
-    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, f"Sklad {warehouse_id}")
+        raise DomainError("reason_required", "A change of the rules needs a reason")
+    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
     norm = pickrules.normalize(c, warehouse_id, rules)
     now = db_now(c)
     vf = valid_from or now
     if vf < now - timedelta(minutes=5):
-        raise DomainError("bad_rules", "Pravidlá nemôžu platiť spätne", data={"errors": ["valid_from je v minulosti"]})
+        raise DomainError("bad_rules", "Rules cannot be valid in the past", data={"errors": ["valid_from is in the past"]})
     p = {"w": warehouse_id, "t": vf}
     rs = c.scalar(f"SELECT COALESCE(MAX(rule_set), 0) + 1 FROM {S}.pick_rule WHERE warehouse_id = %(w)s", p)
     c.execute(f"UPDATE {S}.pick_rule SET valid_to = CASE WHEN valid_from > %(t)s THEN valid_from ELSE %(t)s END "
@@ -147,7 +149,7 @@ def _times(v):
     for t in str(v).split(","):
         t = t.strip()
         if len(t) != 5 or t[2] != ":" or not (t[:2] + t[3:]).isdigit() or int(t[:2]) > 23 or int(t[3:]) > 59:
-            raise DomainError("bad_template", f"Čas {t!r} nie je HH:MM")
+            raise DomainError("bad_template", "Time {t} is not HH:MM", t=repr(t))
         out.append(t)
     return sorted(set(out))
 
@@ -157,27 +159,27 @@ def _days(v):
         return None
     d = "".join(sorted(set(str(v).strip())))
     if not d or any(ch not in "1234567" for ch in d):
-        raise DomainError("bad_template", "Dni sú číslice 1 (pondelok) až 7 (nedeľa)")
+        raise DomainError("bad_template", "Days are the digits 1 (Monday) to 7 (Sunday)")
     return d
 
 
 def upsert_wave_template(c, ctx, *, warehouse_id, code, name, release_mode, times=None, days=None, min_orders=None,
                          max_wait_min=None, lead_min=None, carrier_code=None, is_active=True):
-    """Šablóna vlny (docs/behaviour.md 3.5): manual, scheduled (times „HH:MM,…“), count (min_orders a/alebo
-    max_wait_min), continuous (jazda pri „Ďalšia práca“), carrier (čas odoslania z dokladu, inak odvozy prepravcu
-    carrier_code — mínus lead_min)."""
+    """A wave template (docs/behaviour.md 3.5): manual, scheduled (times "HH:MM,…"), count (min_orders and/or
+    max_wait_min), continuous (a run at "Next work"), carrier (the dispatch time from the document, otherwise the
+    departures of carrier carrier_code — minus lead_min)."""
     code = str(code).strip()
     if not code or len(code) > 20:
-        raise DomainError("bad_template", "Kód šablóny má 1–20 znakov")
+        raise DomainError("bad_template", "A template code has 1–20 characters")
     if release_mode not in ("manual", "scheduled", "count", "continuous", "carrier"):
-        raise DomainError("bad_template", f"Neznámy spôsob uvoľnenia {release_mode}")
+        raise DomainError("bad_template", "Unknown release mode {mode}", mode=release_mode)
     tm = ",".join(_times(times)) if times else None
     if release_mode == "scheduled" and not tm:
-        raise DomainError("bad_template", "Uvoľnenie v čase potrebuje times")
+        raise DomainError("bad_template", "Release at times needs times")
     if release_mode == "count" and not (min_orders or max_wait_min):
-        raise DomainError("bad_template", "Uvoľnenie pri počte potrebuje min_orders alebo max_wait_min")
+        raise DomainError("bad_template", "Release at a count needs min_orders or max_wait_min")
     if release_mode == "carrier" and not carrier_code:
-        raise DomainError("bad_template", "Uvoľnenie podľa odvozu potrebuje carrier_code")
+        raise DomainError("bad_template", "Release by departure needs carrier_code")
     vals = dict(name=str(name).strip(), release_mode=release_mode, times=tm, days=_days(days),
                 min_orders=min_orders, max_wait_min=max_wait_min, lead_min=lead_min, carrier_code=carrier_code,
                 is_active=bool(is_active))
@@ -191,11 +193,11 @@ def upsert_wave_template(c, ctx, *, warehouse_id, code, name, release_mode, time
 
 
 def set_carrier_departures(c, ctx, *, warehouse_id, carrier_code, times, days=None, lead_min=60):
-    """Plán odvozov prepravcu (docs/behaviour.md 3.5): nahradí jeho doterajšie časy. Použije sa pre výdajky bez
-    času odoslania z ERP (due_at) a pre šablóny vĺn podľa odvozu."""
+    """A carrier's departure plan (docs/behaviour.md 3.5): replaces its previous times. Used for orders without
+    a dispatch time from the ERP (due_at) and for wave templates by departure."""
     carrier_code = str(carrier_code).strip()
     if not carrier_code:
-        raise DomainError("bad_template", "Chýba prepravca")
+        raise DomainError("bad_template", "The carrier is missing")
     c.execute(f"DELETE FROM {S}.carrier_departure WHERE warehouse_id = %(w)s AND carrier_code = %(c)s",
               {"w": warehouse_id, "c": carrier_code})
     tm = _times(times) if times else []
@@ -206,8 +208,8 @@ def set_carrier_departures(c, ctx, *, warehouse_id, carrier_code, times, days=No
 
 
 def set_work_scope(c, ctx, *, user_id, warehouse_id, zone_codes=None, space_codes=None):
-    """Kde smie skladník brať jazdy (zóny, celky priestorového modelu); prázdne = všade."""
-    one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s", {"u": user_id}, f"Používateľ {user_id}")
+    """Where a picker may take runs (zones, areas of the space model); empty = everywhere."""
+    one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s", {"u": user_id}, Msg("User {id}", id=user_id))
     c.execute(f"DELETE FROM {S}.work_scope WHERE user_id = %(u)s AND warehouse_id = %(w)s",
               {"u": user_id, "w": warehouse_id})
     for col, table, codes in (("zone_id", "zone", zone_codes or []), ("space_id", "space", space_codes or [])):
@@ -215,18 +217,19 @@ def set_work_scope(c, ctx, *, user_id, warehouse_id, zone_codes=None, space_code
             rid = c.scalar(f"SELECT id FROM {S}.{table} WHERE warehouse_id = %(w)s AND code = %(c)s",
                            {"w": warehouse_id, "c": code})
             if rid is None:
-                raise DomainError("not_found", f"{'Zóna' if table == 'zone' else 'Celok'} {code} neexistuje")
+                raise DomainError("not_found", "Zone {code} does not exist" if table == "zone"
+                                  else "Area {code} does not exist", code=code)
             insert(c, "work_scope", {"user_id": user_id, "warehouse_id": warehouse_id, col: rid})
     return {"user_id": user_id, "zones": list(zone_codes or []), "spaces": list(space_codes or [])}
 
 
 def upsert_cart_type(c, ctx, *, code, name, slots, max_volume_l=None, max_weight_kg=None, travel_mode=None):
-    """Typ vozíka (docs/behaviour.md 3.5): počet priehradok, limity objemu a hmotnosti, spôsob presunu."""
+    """A cart type (docs/behaviour.md 3.5): number of slots, volume and weight limits, travel mode."""
     code = str(code).strip()
     if not code:
-        raise DomainError("bad_cart", "Chýba kód typu vozíka")
+        raise DomainError("bad_cart", "The cart type code is missing")
     if travel_mode and not c.scalar(f"SELECT COUNT(*) FROM {S}.travel_mode WHERE code = %(m)s", {"m": travel_mode}):
-        raise DomainError("not_found", f"Spôsob presunu {travel_mode} neexistuje")
+        raise DomainError("not_found", "Travel mode {mode} does not exist", mode=travel_mode)
     vals = dict(name=str(name).strip(), slots=int(slots), travel_mode=travel_mode,
                 **{k: None if v is None else quantity(v, maximum=MEASURE_MAX, what=k)
                    for k, v in (("max_volume_l", max_volume_l), ("max_weight_kg", max_weight_kg))})
@@ -241,7 +244,7 @@ def upsert_cart_type(c, ctx, *, code, name, slots, max_volume_l=None, max_weight
 # ------------------------------------------------------------------ stavba jaziel
 
 def _tasks(c, order_ids):
-    """Živé úlohy vychystania výdajok s miestami ich otvorených rezervácií."""
+    """Live pick tasks of orders with the places of their open allocations."""
     out = {}
     for part in chunks(order_ids):
         p = {}
@@ -272,7 +275,7 @@ SELECT t.id AS task_id, t.outbound_order_id AS order_id, t.item_id, le.effective
 
 
 def _part_key(c, wh, task, split_by, m):
-    """Celok, do ktorého úloha patrí pri delení jazdy (zóna alebo celok zadanej úrovne)."""
+    """The area a task belongs to when a run is split (a zone or an area of the given level)."""
     if split_by == "zone":
         return ("zone", task["zone_id"])
     level = split_by["space_level"]
@@ -281,7 +284,7 @@ def _part_key(c, wh, task, split_by, m):
 
 
 def _last_parts(c, wh, split_by, codes):
-    """Id celkov / zón z last_parts pravidla (časti, ktoré idú posledné)."""
+    """Ids of areas / zones from last_parts of the rule (parts that go last)."""
     if not split_by or not codes:
         return set()
     p = {"w": wh}
@@ -311,10 +314,10 @@ def _limits(c, rule, method):
 
 
 def _units(c, wh, orders, facts, rule):
-    """Zásielky (výdajky s rovnakým kľúčom) pri zlučovaní pick a vyššom, inak každá výdajka zvlášť."""
+    """Shipments (orders with the same key) when merging at pick and higher, otherwise each order on its own."""
     grouping = rule["params"].get("grouping", "none")
     if GROUPING.index(grouping) > GROUPING.index(setting(c, wh, "pick_grouping")):
-        grouping = setting(c, wh, "pick_grouping")          # nastavenie skladu medzitým zúžili
+        grouping = setting(c, wh, "pick_grouping")          # the warehouse setting was narrowed meanwhile
     if grouping == "none":
         return [[o] for o in orders], grouping
     fields = pickrules.group_fields(c, wh)
@@ -326,7 +329,7 @@ def _units(c, wh, orders, facts, rule):
 
 
 def _shipments(c, ctx, wh, units, grouping, facts):
-    """Zásielky uvoľnených výdajok (docs/behaviour.md 3.5); pri none výdajka zásielku nemá."""
+    """Shipments of released orders (docs/behaviour.md 3.5); with none an order has no shipment."""
     if grouping == "none":
         rows = [(None, u, None) for u in units]
     else:
@@ -337,8 +340,8 @@ def _shipments(c, ctx, wh, units, grouping, facts):
 
 
 def _pack(c, wh, units, tasks_by_order, facts, rule, method, lim):
-    """Výdajky (zásielky) do jaziel podľa limitov. Poradie: priorita, termín, poloha na trase; pri cluster a batch
-    sa do rozbehnutej jazdy pridá zásielka, ktorá ju predĺži najmenej (odhad route.estimate)."""
+    """Orders (shipments) into runs by limits. Order: priority, due date, position on the route; with cluster and batch
+    the shipment that lengthens a run in progress the least is added to it (estimate route.estimate)."""
     def info(unit):
         ts = [t for o in unit for t in tasks_by_order.get(o, [])]
         places = [pl for t in ts for pl in t["places"]]
@@ -378,7 +381,7 @@ def _pack(c, wh, units, tasks_by_order, facts, rule, method, lim):
                 break
             if len(cands) > 1 and route.model(c, wh) is not None:
                 base = [pl for x in cur for pl in x["places"]]
-                top = cands[:20]                        # najdôležitejšie zásielky; z nich tá s najmenšou zachádzkou
+                top = cands[:20]                        # the most important shipments; of them the one with the smallest detour
                 best = min(top, key=lambda u: (route.estimate(c, wh, base + u["places"],
                                                               rule["params"].get("travel_mode")), top.index(u)))
             else:
@@ -397,7 +400,7 @@ def _location_id(c, wh, code):
 
 
 def _order_tasks(c, wh, tasks, params, start_id=None):
-    """Úlohy jazdy v poradí trasy; vráti (úlohy, sekundy, metre). start_id = miesto, kde skladník práve stojí."""
+    """Tasks of a run in route order; returns (tasks, seconds, metres). start_id = the place where the picker stands now."""
     places = [pl for t in tasks for pl in t["places"]]
     classes = {}
     seqc = params.get("sequence") or []
@@ -423,9 +426,9 @@ def _order_tasks(c, wh, tasks, params, start_id=None):
 
 
 def resequence_run(c, run_id, from_location_id=None):
-    """Nové poradie zvyšných zastávok jazdy od miesta, kde skladník stojí (po „Neskôr“ a po preplánovaní,
-    docs/behaviour.md 3.5). Trasa sa vypočíta znova pre živé úlohy bez later_at; odložené idú na koniec v poradí
-    odloženia. Vráti [task_id] v novom poradí."""
+    """A new order of the remaining stops of a run from the place where the picker stands (after "Later" and after a replan,
+    docs/behaviour.md 3.5). The route is computed again for live tasks without later_at; postponed ones go to the end in the
+    order they were postponed. Returns [task_id] in the new order."""
     run = c.one(f"SELECT id, warehouse_id, rule_id, travel_mode FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id})
     if run is None:
         return []
@@ -448,7 +451,7 @@ def resequence_run(c, run_id, from_location_id=None):
 
 
 def build_runs(c, ctx, wave, orders):
-    """Jazdy pre uvoľnené výdajky vlny (zamknuté výdajky aj riadky). Vráti [run_id]."""
+    """Runs for the released orders of a wave (orders and lines locked). Returns [run_id]."""
     wh = wave.warehouse_id
     ids = [o.id for o in orders]
     facts = pickrules.order_facts(c, ids)
@@ -505,7 +508,7 @@ def _make_runs(c, ctx, wave, rule, method, params, pack, lim, m):
         ts2, sec, meters = _order_tasks(c, wh, ts, params)
         ordered_parts.append((key, ts2, sec, meters))
     last = _last_parts(c, wh, split_by, params.get("last_parts"))
-    # poradie častí: podľa trasy (prvá zastávka), časti bez celku nakoniec; last_parts (napr. mrazené) úplne na konci
+    # order of parts: by the route (first stop), parts without an area at the end; last_parts (e.g. frozen) at the very end
     ordered_parts.sort(key=lambda p: (p[0][1] in last, p[0][1] is None, min((t["walk_seq"] or 0) for t in p[1]),
                                       p[0][1] or 0))
     merge_mode = params.get("split_mode", "pass") == "merge"
@@ -523,7 +526,7 @@ def _make_runs(c, ctx, wave, rule, method, params, pack, lim, m):
             elif key[0] == "space":
                 vals["space_id"] = key[1]
             if prev is not None and (not merge_mode or key[1] in last):
-                vals["after_run_id"] = prev       # pri merge čaká posledná časť na odovzdanie ostatných (take_next_run)
+                vals["after_run_id"] = prev       # with merge the last part waits for the others to be handed over (take_next_run)
         rid = new_run(c, ctx, **vals)
         for i, t in enumerate(ts, 1):
             c.execute(f"UPDATE {S}.task SET pick_run_id = %(r)s, stop_seq = %(s)s, slot_no = %(n)s WHERE id = %(t)s",
@@ -534,10 +537,10 @@ def _make_runs(c, ctx, wave, rule, method, params, pack, lim, m):
 
 
 def preview(c, wh, *, template_code=None, rules=None):
-    """Náhľad bez zápisu (docs/behaviour.md 3.5): ako by platné alebo zadané pravidlá rozdelili zásobník do jaziel —
-    počet jaziel, výdajok, riadkov, čas a metre trasy (rovnaké poradie zastávok ako pri stavbe jazdy).
-    template_code obmedzí zásobník na výdajky tej šablóny. Pri zadaných pravidlách pribudne porovnanie
-    s platnými: current (súhrn platných) a diff (zadané − platné)."""
+    """Preview without writing (docs/behaviour.md 3.5): how the valid or given rules would split the pool into runs —
+    number of runs, orders, lines, time and metres of the route (the same order of stops as when building a run).
+    template_code limits the pool to the orders of that template. With given rules a comparison with the valid ones is
+    added: current (summary of the valid ones) and diff (given − valid)."""
     now = db_now(c)
     ids = c.column(f"SELECT id FROM {S}.outbound_order WHERE warehouse_id = %(w)s AND status = 'allocated' "
                    "AND wave_id IS NULL ORDER BY id", {"w": wh})
@@ -571,8 +574,8 @@ def _preview_plan(c, wh, rule_list, ids, facts, now, template_code, m):
 
 
 def plan(c, wh, rule_list, ids, facts, now, by_order, m):
-    """Jazdy bez zápisu (náhľad, simulácia picksim): pravidlá → zásielky → jazdy podľa limitov → časti a poradie
-    trasy, rovnako ako build_runs. by_order = {výdajka: [úlohy v tvare _tasks]}. Vráti zoznam jaziel."""
+    """Runs without writing (preview, picksim simulation): rules → shipments → runs by limits → parts and route
+    order, the same as build_runs. by_order = {order: [tasks in the form of _tasks]}. Returns a list of runs."""
     groups = {}
     for oid in ids:
         r = pickrules.choose(rule_list, facts[oid], now)
@@ -607,7 +610,7 @@ def plan(c, wh, rule_list, ids, facts, now, by_order, m):
 # ------------------------------------------------------------------ vlny
 
 def _pool(c, wh, template=None, rules=None, now=None):
-    """Výdajky v zásobníku (allocated, bez vlny), ktoré pravidlá posielajú do šablóny (None = bez šablóny)."""
+    """Orders in the pool (allocated, without a wave) that the rules send to the template (None = without a template)."""
     ids = c.column(f"SELECT id FROM {S}.outbound_order WHERE warehouse_id = %(w)s AND status = 'allocated' "
                    "AND wave_id IS NULL ORDER BY id", {"w": wh})
     if not ids:
@@ -621,16 +624,16 @@ def _pool(c, wh, template=None, rules=None, now=None):
 
 
 def _new_wave(c, ctx, wh, order_ids, *, template=None, mode="manual", cutoff=None, pool=False):
-    """pool=True: výdajky boli vybrané zo zásobníka bez zámku — keď sa niektorá medzitým zmenila (vzal ju iný
-    skladník, zrušili ju), transakcia sa zopakuje s novým zásobníkom (M10), nie chyba."""
+    """pool=True: the orders were chosen from the pool without a lock — when one of them changed meanwhile (another
+    picker took it, it was cancelled), the transaction is repeated with a new pool (M10), not an error."""
     orders = lock_ids(c, "outbound_order", order_ids)
     bad = [o.erp_doc_no for o in orders.values() if o.warehouse_id != wh or o.status != "allocated"
            or o.wave_id is not None]
     if pool and (bad or len(orders) != len(set(order_ids))):
         raise Retry()
     if bad or len(orders) != len(set(order_ids)):
-        raise DomainError("bad_state", "Do vlny patria iba rezervované výdajky skladu bez inej vlny: "
-                          + ", ".join(sorted(bad)) if bad else "Niektorá výdajka neexistuje")
+        raise DomainError("bad_state", "Only allocated orders of the warehouse without another wave belong in a wave: "
+                          "{docs}" if bad else "Some order does not exist", docs=", ".join(sorted(bad)))
     wid = insert(c, "wave", dict(warehouse_id=wh, template_id=template.id if template is not None else None,
                                  release_mode=mode, created_by=ctx.user_id, cutoff_at=cutoff))
     new_status(c, ctx, "wave", wid, "open")
@@ -641,21 +644,21 @@ def _new_wave(c, ctx, wh, order_ids, *, template=None, mode="manual", cutoff=Non
 
 
 def _release(c, ctx, wave_id, orders):
-    """Uvoľní otvorenú vlnu (výdajky zamknuté volajúcim): výdajky released, jazdy, vlna released."""
+    """Releases an open wave (orders locked by the caller): orders released, runs, wave released."""
     ok = [o for o in sorted(orders.values(), key=lambda o: o.id) if o.status == "allocated"]
     for o in orders.values():
         if o.status != "allocated":
             c.execute(f"UPDATE {S}.outbound_order SET wave_id = NULL WHERE id = %(o)s", {"o": o.id})
     if not ok:
-        raise DomainError("empty_wave", "Vo vlne nie je žiadna rezervovaná výdajka")
+        raise DomainError("empty_wave", "There is no allocated order in the wave")
     lines = []
     for part in chunks([o.id for o in ok]):
         p = {}
         lines += c.column(f"SELECT id FROM {S}.outbound_line WHERE order_id IN ({in_list('o', part, p)})", p)
     lock_ids(c, "outbound_line", lines)
-    w = lock(c, "wave", wave_id, "Vlna")
+    w = lock(c, "wave", wave_id, Msg("Wave"))
     if w.status != "open":
-        raise DomainError("bad_state", f"Vlna {w.wave_no} je {w.status}")
+        raise DomainError("bad_state", "Wave {no} is {status}", no=w.wave_no, status=w.status)
     for o in ok:
         set_status(c, ctx, "outbound_order", o.id, "allocated", "released")
     created = build_runs(c, ctx, w, ok)
@@ -672,21 +675,21 @@ def release_orders(c, ctx, wh, order_ids, *, template=None, mode="manual", cutof
 def _template(c, wh, code):
     t = c.one(f"SELECT * FROM {S}.wave_template WHERE warehouse_id = %(w)s AND code = %(c)s", {"w": wh, "c": code})
     if t is None:
-        raise DomainError("not_found", f"Šablóna vlny {code} neexistuje")
+        raise DomainError("not_found", "Wave template {code} does not exist", code=code)
     return t
 
 
 def create_wave(c, ctx, *, warehouse_id, order_ids=None, template_code=None, release=False):
-    """Vlna z vybraných výdajok, alebo zo všetkých výdajok zásobníka, ktoré pravidlá posielajú do šablóny.
-    release=True ju hneď uvoľní."""
+    """A wave from the chosen orders, or from all orders of the pool that the rules send to the template.
+    release=True releases it at once."""
     tpl = _template(c, warehouse_id, template_code) if template_code else None
     from_pool = order_ids is None
     if from_pool:
         if tpl is None:
-            raise DomainError("bad_wave", "Zadaj výdajky alebo šablónu vlny")
+            raise DomainError("bad_wave", "Give orders or a wave template")
         order_ids, _ = _pool(c, warehouse_id, tpl)
     if not order_ids:
-        raise DomainError("empty_wave", "Žiadna výdajka na vlnu")
+        raise DomainError("empty_wave", "No order for the wave")
     wid, orders = _new_wave(c, ctx, warehouse_id, order_ids, template=tpl, mode="manual", pool=from_pool)
     if release:
         return _release(c, ctx, wid, orders)
@@ -694,50 +697,51 @@ def create_wave(c, ctx, *, warehouse_id, order_ids=None, template_code=None, rel
 
 
 def _wave_orders(c, wave_id):
-    one(c, f"SELECT id FROM {S}.wave WHERE id = %(w)s", {"w": wave_id}, f"Vlna {wave_id}")
+    one(c, f"SELECT id FROM {S}.wave WHERE id = %(w)s", {"w": wave_id}, Msg("Wave {id}", id=wave_id))
     return lock_ids(c, "outbound_order", c.column(f"SELECT id FROM {S}.outbound_order WHERE wave_id = %(w)s",
                                                   {"w": wave_id}))
 
 
 def release_wave(c, ctx, *, wave_id):
-    """Uvoľní otvorenú vlnu: rezervované výdajky idú do práce, ostatné z vlny vypadnú (skipped)."""
+    """Releases an open wave: allocated orders go to work, the others drop out of the wave (skipped)."""
     return _release(c, ctx, wave_id, _wave_orders(c, wave_id))
 
 
 def unrelease_wave(c, ctx, *, wave_id):
-    """Vráti uvoľnenú vlnu, kým z nej nikto nič nevychystal: jazdy sa zrušia, výdajky sú znova rezervované."""
+    """Returns a released wave while nobody has picked anything from it: runs are cancelled, orders are allocated again."""
     orders = _wave_orders(c, wave_id)
     lines = []
     for part in chunks(sorted(orders)):
         p = {}
         lines += c.column(f"SELECT id FROM {S}.outbound_line WHERE order_id IN ({in_list('o', part, p)})", p)
     lock_ids(c, "outbound_line", lines)
-    w = lock(c, "wave", wave_id, "Vlna")
+    w = lock(c, "wave", wave_id, Msg("Wave"))
     if w.status != "released":
-        raise DomainError("bad_state", f"Vrátiť sa dá uvoľnená vlna (je {w.status})")
+        raise DomainError("bad_state", "Only a released wave can be returned (it is {status})", status=w.status)
     p = {"w": wave_id}
     if c.scalar(f"SELECT COUNT(*) FROM {S}.pick_run WHERE wave_id = %(w)s AND status NOT IN ('open', 'cancelled')", p) \
             or any(o.status != "released" for o in orders.values()):
-        raise DomainError("wave_started", "Z vlny sa už vychystáva — vrátiť sa nedá")
+        raise DomainError("wave_started", "Picking from the wave has started — it cannot be returned")
     run_ids = c.column(f"SELECT id FROM {S}.pick_run WHERE wave_id = %(w)s AND status = 'open' ORDER BY id", p)
     c.execute(f"UPDATE {S}.task SET pick_run_id = NULL, stop_seq = NULL, slot_no = NULL "
               f"WHERE pick_run_id IN (SELECT id FROM {S}.pick_run WHERE wave_id = %(w)s)", p)
     for rid in run_ids:
-        set_status(c, ctx, "pick_run", rid, "open", "cancelled", "vlna vrátená", extra={"done_at": DBNOW})
+        set_status(c, ctx, "pick_run", rid, "open", "cancelled", "wave returned", extra={"done_at": DBNOW})
     for o in sorted(orders.values(), key=lambda o: o.id):
         set_status(c, ctx, "outbound_order", o.id, "released", "allocated", extra={"shipment_id": None})
     for sid in sorted({o.shipment_id for o in orders.values() if o.shipment_id is not None}):
-        shipments.settle(c, ctx, sid)       # M23: vrátená výdajka už zásielku (ship_shipment ostatných) nedrží
+        shipments.settle(c, ctx, sid)       # M23: a returned order no longer holds the shipment (ship_shipment of the others)
     set_status(c, ctx, "wave", wave_id, "released", "open", extra={"released_at": None, "released_by": None})
     return {"wave_id": wave_id, "status": "open", "runs_cancelled": len(run_ids)}
 
 
 def cancel_wave(c, ctx, *, wave_id, reason):
-    """Zruší otvorenú (neuvoľnenú) vlnu; výdajky sa vrátia do zásobníka."""
+    """Cancels an open (unreleased) wave; the orders return to the pool."""
     orders = _wave_orders(c, wave_id)
-    w = lock(c, "wave", wave_id, "Vlna")
+    w = lock(c, "wave", wave_id, Msg("Wave"))
     if w.status != "open":
-        raise DomainError("bad_state", f"Zrušiť sa dá otvorená vlna (je {w.status}) — uvoľnenú najprv vráť")
+        raise DomainError("bad_state", "Only an open wave can be cancelled (it is {status}) — return a released one first",
+                          status=w.status)
     for part in chunks(sorted(orders)):
         p = {}
         c.execute(f"UPDATE {S}.outbound_order SET wave_id = NULL WHERE id IN ({in_list('o', part, p)})", p)
@@ -745,7 +749,7 @@ def cancel_wave(c, ctx, *, wave_id, reason):
     return {"wave_id": wave_id, "status": "cancelled"}
 
 
-# ------------------------------------------------------------------ plánovač (časy, počet, odvozy, opustené jazdy)
+# ------------------------------------------------------------------ scheduler (times, count, departures, abandoned runs)
 
 def _local(c, wh, now):
     tz = ZoneInfo(c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}))
@@ -761,7 +765,7 @@ def _slot_times(day, times, tz):
 
 
 def _departures(c, wh, carrier, local_now, tz, lead_override=None):
-    """Odvozy prepravcu dnes a zajtra: [(čas uvoľnenia, čas odvozu)]."""
+    """Departures of a carrier today and tomorrow: [(release time, departure time)]."""
     out = []
     rows = c.all(f"SELECT days, depart_time, lead_min FROM {S}.carrier_departure WHERE warehouse_id = %(w)s "
                  "AND carrier_code = %(c)s ORDER BY depart_time", {"w": wh, "c": carrier})
@@ -777,9 +781,9 @@ def _departures(c, wh, carrier, local_now, tz, lead_override=None):
 
 
 def _carrier_due(c, wh, t, rules, now, local, tz):
-    """Šablóna podľa odvozu (docs/behaviour.md 3.5): čas odoslania z dokladu (due_at) má prednosť — výdajka ide do
-    práce rezervu (lead_min šablóny, inak 60 min) pred ním; výdajky bez času idú s najbližším odvozom z plánu
-    prepravcu (carrier_departure), každý odvoz raz. Vráti [(termín vlny, výdajky)]."""
+    """A template by departure (docs/behaviour.md 3.5): the dispatch time from the document (due_at) wins — the order goes to
+    work a reserve (lead_min of the template, otherwise 60 min) before it; orders without a time go with the nearest departure
+    from the carrier's plan (carrier_departure), each departure once. Returns [(wave time, orders)]."""
     pool, facts = _pool(c, wh, t, rules, now)
     pool = [o for o in pool if facts[o]["carrier"] == t.carrier_code]
     lead = timedelta(minutes=t.lead_min if t.lead_min is not None else 60)
@@ -800,29 +804,29 @@ def _carrier_due(c, wh, t, rules, now, local, tz):
     return out
 
 
-REPLAN_SWEEP_MIN = 2         # plánovač vezme požiadavku na preplánovanie, ktorú nik nespracoval do 2 min (M1)
+REPLAN_SWEEP_MIN = 2         # the scheduler takes a replan request that nobody processed within 2 min (M1)
 
 
 def refill_ready_items(c, wh):
-    """U1: artikle, ktoré chýbajú neuvoľneným výdajkám short a majú rezervovateľnú zásobu (bez zámku)."""
+    """U1: items that unreleased short orders lack and that have allocatable stock (without a lock)."""
     from .outbound import _candidates
     items = c.column(f"SELECT DISTINCT l.item_id FROM {S}.outbound_line l JOIN {S}.outbound_order o "
                      f"ON o.id = l.order_id WHERE o.warehouse_id = %(w)s AND o.status = 'short' "
                      f"AND l.status IN ('open', 'short') ORDER BY l.item_id", {"w": wh})
     ready = set()
-    for k in range(0, len(items), 1000):              # SQL Server: najviac 2 100 parametrov v príkaze
+    for k in range(0, len(items), 1000):              # SQL Server: at most 2,100 parameters in a statement
         ready |= set(_candidates(c, wh, items[k:k + 1000]))
     return sorted(ready)
 
 
 def wave_tick(db, ctx, *, warehouse_id, now=None):
-    """Plánovač (každú minútu ho volá stowmesh/scheduler.py v procese API), v tomto poradí: opustené jazdy späť
-    do zásobníka, nespracované požiadavky na preplánovanie, dorezervovanie, uvoľnenie vĺn šablón v čase, pri počte
-    a podľa odvozov prepravcov. Každá časť je vlastná transakcia — chyba jednej ostatné nezastaví a je vo
-    výsledku (errors).
-    U1: výdajky short, pre ktorých artikle je rezervovateľná zásoba, dorezervuje (dorezervovanie po kroku sa mohlo
-    stratiť pádom medzi transakciami, alebo zásobu uvoľnilo storno inej výdajky).
-    now = čas pre skúšku (inak čas databázy)."""
+    """The scheduler (stowmesh/scheduler.py calls it every minute in the API process), in this order: abandoned runs back
+    to the pool, unprocessed replan requests, re-allocation, release of template waves at times, at a count
+    and by carriers' departures. Each part is its own transaction — an error of one does not stop the others and is in
+    the result (errors).
+    U1: short orders for whose items there is allocatable stock are re-allocated (re-allocation after a step may have been
+    lost by a crash between transactions, or stock was released by the cancellation of another order).
+    now = the time for a test (otherwise the database time)."""
     from .domain import refill_items, run
     wh = warehouse_id
     side = Ctx(user_id=ctx.user_id)
@@ -831,9 +835,9 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     def part(name, **kw):
         try:
             return run(db, side, name, **kw)
-        except Exception as e:  # noqa: BLE001 — U4: aj chyba databázy či kódu zastaví iba túto časť
+        except Exception as e:  # noqa: BLE001 — U4: even a database or code error stops only this part
             if not isinstance(e, DomainError):
-                log.exception("plánovač: sklad %s, %s %s", wh, name, kw)
+                log.exception("scheduler: warehouse %s, %s %s", wh, name, kw)
             out["errors"].append({"step": name, "id": kw.get("template_id") or kw.get("request_id"),
                                   "code": getattr(e, "code", "internal"), "message": str(e)})
             return None
@@ -848,17 +852,17 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
                  "mariadb": "NOW(6) - INTERVAL %(m)s MINUTE"}.get(c.dialect, "DATEADD(minute, -%(m)s, SYSDATETIMEOFFSET())")
         replans = c.column(f"SELECT id FROM {S}.replan_request WHERE warehouse_id = %(w)s AND status = 'open' "
                            f"AND created_at < {since} ORDER BY id", {"w": wh, "m": REPLAN_SWEEP_MIN})
-    # Y4: najprv preplánovanie — uvoľnená výdajka, ktorej chýba rezervácia, má prednosť pred dorezervovaním
-    # neuvoľnených výdajok (inak by voľný tovar vzala výdajka s nižšou prioritou a uvoľnená skončila s mankom)
+    # Y4: replanning first — a released order lacking an allocation goes before re-allocating
+    # unreleased orders (otherwise free goods would go to an order with a lower priority and the released one would end short)
     for rid in replans:
         if part("process_replan", request_id=rid) is not None:
             out["replans"].append(rid)
-    try:                                  # Y3: dorezervovanie je tiež len časť — chyba nezastaví šablóny
+    try:                                  # Y3: re-allocation is just a part too — an error does not stop the templates
         with db.connect() as c:
             ready = refill_ready_items(c, wh)
         out["refilled"] = refill_items(db, side, wh, ready, out["errors"])
     except Exception as e:  # noqa: BLE001
-        log.exception("plánovač: sklad %s, dorezervovanie", wh)
+        log.exception("scheduler: warehouse %s, re-allocation", wh)
         out["errors"].append({"step": "refill", "id": wh, "code": getattr(e, "code", "internal"), "message": str(e)})
     for tid in templates:
         res = part("tick_template", warehouse_id=wh, template_id=tid, now=now)
@@ -867,12 +871,12 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     return out
 
 
-wave_tick.outer = True       # run() ho volá bez vlastnej transakcie
+wave_tick.outer = True       # run() calls it without its own transaction
 
 
 def tick_abandoned(c, ctx, *, warehouse_id, now=None):
-    """Opustené jazdy späť do zásobníka. Jazda s odovzdaným vozíkom nie (M9): jej zvyšok čaká na spojenie,
-    iný skladník by ju nedokončil."""
+    """Abandoned runs back to the pool. Not a run with a handed-over cart (M9): its rest waits for the merge,
+    another picker would not finish it."""
     wh = warehouse_id
     now = now or db_now(c)
     out = {"abandoned": []}
@@ -880,7 +884,7 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
     for r in c.all(f"SELECT id, status FROM {S}.pick_run WHERE warehouse_id = %(w)s "
                    "AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL "
                    "AND COALESCE(last_seen_at, created_at) < %(t)s ORDER BY id", {"w": wh, "t": limit}):
-        run = lock(c, "pick_run", r.id, "Jazda")
+        run = lock(c, "pick_run", r.id, Msg("Run"))
         seen = run.last_seen_at or run.created_at
         if run.status in ("assigned", "in_progress") and run.cart_dropped_at is None and seen < limit:   # U12
             set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None})
@@ -889,11 +893,11 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
 
 
 def tick_template(c, ctx, *, warehouse_id, template_id, now=None):
-    """Jedna šablóna plánovača: uvoľnenie vlny v čase, pri počte alebo podľa odvozu prepravcu."""
+    """One scheduler template: release of a wave at a time, at a count or by the carrier's departure."""
     wh = warehouse_id
     now = now or db_now(c)
     out = {"released": []}
-    t = lock(c, "wave_template", template_id, "Šablóna vlny")
+    t = lock(c, "wave_template", template_id, Msg("Wave template"))
     if not t.is_active or t.warehouse_id != wh or t.release_mode not in ("scheduled", "count", "carrier"):
         return out
     local, tz = _local(c, wh, now)
@@ -957,7 +961,7 @@ SELECT DISTINCT le.zone_id, le.space_id
 
 
 def _claim(c, ctx, run_id, user_id):
-    """open -> assigned pre používateľa; False, ak ju medzitým vzal niekto iný."""
+    """open -> assigned for a user; False if somebody else took it meanwhile."""
     n = c.execute(f"UPDATE {S}.pick_run SET status = 'assigned', assigned_to = %(u)s, last_seen_at = {NOW[c.dialect]} "
                   "WHERE id = %(r)s AND status = 'open'", {"u": user_id, "r": run_id})
     if n != 1:
@@ -976,7 +980,7 @@ def _view(c, run_id):
 
 
 def _continuous(c, ctx, wh, user_id, travel_mode):
-    """Priebežné uvoľnenie: z výdajok zásobníka bez šablóny (alebo so šablónou continuous) postaví jednu jazdu."""
+    """Continuous release: builds one run from the orders of the pool without a template (or with a continuous template)."""
     conts = c.all(f"SELECT * FROM {S}.wave_template WHERE warehouse_id = %(w)s AND release_mode = 'continuous' "
                   "AND is_active = %(a)s ORDER BY id", {"w": wh, "a": True})
     pools = []
@@ -989,7 +993,7 @@ def _continuous(c, ctx, wh, user_id, travel_mode):
     for tpl, (pool, facts) in pools:
         if not pool:
             continue
-        # jedna jazda: pravidlo najdôležitejšej výdajky, výdajky toho istého pravidla do limitov jazdy
+        # one run: the rule of the most important order, orders of the same rule up to the limits of the run
         pool.sort(key=lambda o: (-facts[o]["priority"], facts[o]["due_at"] is None,
                                  facts[o]["due_at"] or now, o))
         rule = pickrules.choose(rules, facts[pool[0]], now)
@@ -1009,19 +1013,19 @@ def _continuous(c, ctx, wh, user_id, travel_mode):
 
 
 def _my_warehouse(c, user_id):
-    """Sklad čítačky, ktorá ho neposlala: jediný sklad z rozsahu práce, inak jediný sklad v systéme."""
+    """The warehouse of a scanner that did not send it: the only warehouse of the scope of work, otherwise the only warehouse in the system."""
     whs = c.column(f"SELECT DISTINCT warehouse_id FROM {S}.work_scope WHERE user_id = %(u)s", {"u": user_id})
     if len(whs) != 1:
         whs = c.column(f"SELECT id FROM {S}.warehouse", {})
     if len(whs) != 1:
-        raise DomainError("warehouse_required", "Zadaj sklad (warehouse_id) alebo nastav rozsah práce skladníka")
+        raise DomainError("warehouse_required", "Give the warehouse (warehouse_id) or set the picker's scope of work")
     return whs[0]
 
 
 def take_next_run(c, ctx, *, warehouse_id=None, travel_mode=None):
-    """„Ďalšia práca“ (pull): moja rozrobená jazda, inak najdôležitejšia voľná jazda, ktorú smiem (zóny/celky,
-    spôsob presunu, predchádzajúca časť hotová). Pri priebežnom uvoľnení sa jazda postaví zo zásobníka.
-    Bez skladu sa vezme sklad skladníka (_my_warehouse)."""
+    """"Next work" (pull): my run in progress, otherwise the most important free run I may take (zones/areas,
+    travel mode, previous part done). With continuous release the run is built from the pool.
+    Without a warehouse the picker's warehouse is taken (_my_warehouse)."""
     wh = warehouse_id if warehouse_id is not None else _my_warehouse(c, ctx.user_id)
     mine = c.all(f"SELECT id FROM {S}.pick_run WHERE warehouse_id = %(w)s AND assigned_to = %(u)s "
                  "AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL "
@@ -1057,14 +1061,14 @@ SELECT r.* FROM {S}.pick_run r
 
 
 def assign_run(c, ctx, *, run_id, user_id):
-    """Vedúci pridelí jazdu menovite (push); rozrobenú jazdu prevezme iný skladník."""
-    r = lock(c, "pick_run", run_id, "Jazda")
+    """The supervisor assigns a run by name (push); a run in progress is taken over by another picker."""
+    r = lock(c, "pick_run", run_id, Msg("Run"))
     if r.status not in LIVE:
-        raise DomainError("bad_state", f"Jazda {run_id} je {r.status}")
-    if r.cart_dropped_at is not None:           # M9: zvyšok čaká na spojenie, nový skladník by ho nedokončil
-        raise DomainError("bad_state", f"Jazda {run_id} už odovzdala vozík — čaká na spojenie")
+        raise DomainError("bad_state", "Run {id} is {status}", id=run_id, status=r.status)
+    if r.cart_dropped_at is not None:           # M9: the rest waits for the merge, a new picker would not finish it
+        raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
     one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s AND is_active = %(a)s", {"u": user_id, "a": True},
-        f"Používateľ {user_id}")
+        Msg("User {id}", id=user_id))
     if r.status == "open":
         set_status(c, ctx, "pick_run", r.id, "open", "assigned", extra={"assigned_to": user_id,
                                                                          "last_seen_at": DBNOW})
@@ -1074,42 +1078,42 @@ def assign_run(c, ctx, *, run_id, user_id):
 
 
 def leave_run(c, ctx, *, run_id):
-    """Skladník jazdu pustí (hotové úlohy ostávajú hotové), vráti sa do zásobníka."""
-    r = lock(c, "pick_run", run_id, "Jazda")
+    """The picker lets a run go (done tasks stay done), it returns to the pool."""
+    r = lock(c, "pick_run", run_id, Msg("Run"))
     if r.status not in ("assigned", "in_progress") or r.assigned_to != ctx.user_id:
-        raise DomainError("bad_state", f"Jazda {run_id} nie je tvoja rozrobená jazda")
+        raise DomainError("bad_state", "Run {id} is not your run in progress", id=run_id)
     if r.cart_dropped_at is not None:           # M9
-        raise DomainError("bad_state", f"Jazda {run_id} už odovzdala vozík — čaká na spojenie")
+        raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
     set_status(c, ctx, "pick_run", r.id, r.status, "open", extra={"assigned_to": None})
     return {"run_id": r.id, "status": "open"}
 
 
 def start_run(c, ctx, *, run_id, cart_code=None):
-    """Začiatok jazdy: skladník naskenuje vozík (lokácia druhu cart). Pri zbere na vozík (batch, spojenie) je vozík
-    povinný; vozík s typom musí sedieť s typom jazdy."""
-    r = lock(c, "pick_run", run_id, "Jazda")
+    """Start of a run: the picker scans the cart (a location of kind cart). When collecting onto a cart (batch, merge) the cart
+    is required; a cart with a type must match the type of the run."""
+    r = lock(c, "pick_run", run_id, Msg("Run"))
     if r.status not in ("assigned", "in_progress") or r.assigned_to != ctx.user_id:
-        raise DomainError("bad_state", f"Jazda {run_id} nie je tvoja")
+        raise DomainError("bad_state", "Run {id} is not yours", id=run_id)
     vals = {"last_seen_at": DBNOW}
     if cart_code:
         cart = c.one(f"SELECT id, kind, cart_type_code FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
                      {"w": r.warehouse_id, "c": str(cart_code).strip().upper()})
         if cart is None or cart.kind != "cart":
-            raise DomainError("bad_cart", f"{cart_code} nie je vozík")
+            raise DomainError("bad_cart", "{code} is not a cart", code=cart_code)
         if r.cart_type_code and cart.cart_type_code and cart.cart_type_code != r.cart_type_code:
-            raise DomainError("bad_cart", f"Jazda potrebuje vozík typu {r.cart_type_code}")
-        lock(c, "location", cart.id, "Vozík")      # dve jazdy naraz o ten istý vozík: druhá počká a uvidí prvú
+            raise DomainError("bad_cart", "The run needs a cart of type {type}", type=r.cart_type_code)
+        lock(c, "location", cart.id, Msg("Cart"))      # two runs at once for the same cart: the second waits and sees the first
         busy = c.scalar(f"SELECT COUNT(*) FROM {S}.pick_run WHERE cart_location_id = %(l)s AND id <> %(r)s "
                         f"AND status IN {_LIVE_SQL}", {"l": cart.id, "r": r.id})
         if busy:
-            raise DomainError("cart_busy", f"Vozík {cart_code} má iná rozbehnutá jazda")
+            raise DomainError("cart_busy", "Cart {code} has another run in progress", code=cart_code)
         if r.cart_location_id is not None and r.cart_location_id != cart.id:
             loaded = c.scalar(f"""
 SELECT COUNT(*) FROM {S}.task t JOIN {S}.allocation a ON a.task_id = t.id AND a.status = 'open'
   JOIN {S}.stock s ON s.id = a.stock_id JOIN {S}.location_effective le ON le.id = s.location_id
  WHERE t.pick_run_id = %(r)s AND le.effective_id = %(cart)s""", {"r": r.id, "cart": r.cart_location_id})
             if loaded:
-                raise DomainError("cart_has_goods", "Jazda má tovar na svojom vozíku — pokračuj s ním",
+                raise DomainError("cart_has_goods", "The run has goods on its cart — continue with it",
                                   data={"cart_location_id": r.cart_location_id})
         if cart.id != r.cart_location_id:
             left = c.all(f"SELECT s.item_id, SUM(s.qty) AS qty FROM {S}.stock s "
@@ -1117,10 +1121,10 @@ SELECT COUNT(*) FROM {S}.task t JOIN {S}.allocation a ON a.task_id = t.id AND a.
                          "WHERE le.effective_id = %(l)s AND s.qty > 0 GROUP BY s.item_id ORDER BY s.item_id",
                          {"l": cart.id})
             if left:
-                raise DomainError("cart_not_empty", f"Na vozíku {cart_code} je tovar — vráť ho na regál",
+                raise DomainError("cart_not_empty", "There are goods on cart {code} — return them to the shelf", code=cart_code,
                                   data={"items": [{"item_id": x.item_id, "qty": str(x.qty)} for x in left]})
         vals["cart_location_id"] = cart.id
     elif r.method == "batch" or r.merge_location_id is not None:
-        raise DomainError("cart_required", "Zber na vozík: naskenuj vozík")
+        raise DomainError("cart_required", "Collecting onto a cart: scan the cart")
     update(c, "pick_run", r.id, vals)
     return _view(c, r.id)

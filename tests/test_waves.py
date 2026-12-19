@@ -1,5 +1,5 @@
-"""Vlny, jazdy a pravidlá vychystávania (docs/behaviour.md 3.5, etapa 1): uvoľnenie, stavba jaziel podľa pravidiel, delenie
-po zónach, zlučovanie zásielok, pridelenie skladníkom, plánovač. Oba dialekty, kontrolór po module."""
+"""Waves, cart runs and picking rules (docs/behaviour.md 3.5, stage 1): release, building cart runs by rules, splitting
+by zones, consolidating shipments, assignment to pickers, scheduler. Both dialects, checker after the module."""
 import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -72,7 +72,7 @@ def _pick_all(w, run_id, parcels):
 
 @pytest.fixture(scope="module")
 def ww(world):
-    """Sklad pre vlny: zóny A a B, artikle a zásoba na lokáciách v poradí trasy."""
+    """Warehouse for waves: zones A and B, items and stock at locations in route order."""
     w = world
     w.office = Ctx(user_id=w.clerk)
     w.items = {code: _item(w, code) for code in ("W1", "W2", "W3", "W4", "W5")}
@@ -103,12 +103,12 @@ def test_release_single_order_is_wave_with_run_in_route_order(ww):
     tasks = _run_tasks(w, run.id)
     with w.db.connect() as c:
         items = [c.scalar(f"SELECT sku FROM {S}.item WHERE id = %(i)s", {"i": t.item_id}) for t in tasks]
-    assert items == ["W2", "W3", "W1"] and [t.stop_seq for t in tasks] == [1, 2, 3]   # poradie trasy (walk_seq)
+    assert items == ["W2", "W3", "W1"] and [t.stop_seq for t in tasks] == [1, 2, 3]   # route order (walk_seq)
     assert _wave(w, res["wave_id"]).status == "released"
 
     taken = w.do("take_next_run", warehouse_id=w.wh)
     assert (taken["run_id"], taken["taken"]) == (run.id, True)
-    assert w.do("take_next_run", warehouse_id=w.wh)["taken"] is False             # moja jazda ostáva moja
+    assert w.do("take_next_run", warehouse_id=w.wh)["taken"] is False             # my cart run stays mine
     pid = _parcel(w, oid)
     t1 = tasks[0]
     w.do("pick", task_id=t1.id, qty=1, parcel_id=pid)
@@ -131,7 +131,7 @@ def test_cluster_packs_orders_into_slots(ww):
         by_order = {}
         for t in tasks:
             by_order.setdefault(t.outbound_order_id, set()).add(t.slot_no)
-        assert all(len(s) == 1 for s in by_order.values())                     # výdajka = jedna priehradka
+        assert all(len(s) == 1 for s in by_order.values())                     # order = one compartment
         assert sorted(s.pop() for s in by_order.values()) == list(range(1, len(by_order) + 1))
         assert run.slots == len(by_order) and run.method == "cluster"
         sizes.append(len(by_order))
@@ -157,7 +157,7 @@ def test_split_by_zone_pass_runs_one_after_another(ww):
 
     got = w.do("take_next_run", warehouse_id=w.wh)
     assert got["run_id"] == first.id
-    assert w.do("take_next_run", w.ctx2, warehouse_id=w.wh)["run_id"] is None    # časť B čaká na časť A
+    assert w.do("take_next_run", w.ctx2, warehouse_id=w.wh)["run_id"] is None    # part B waits for part A
     pid = _parcel(w, oid)
     _pick_all(w, first.id, {oid: pid})
     assert w.do("take_next_run", w.ctx2, warehouse_id=w.wh)["run_id"] == second.id
@@ -178,7 +178,7 @@ def test_grouping_same_customer_into_one_run(ww):
     assert sorted(map(sorted, runs.values())) == [sorted([a, b]), [other]]
     together = next(r for r, o in runs.items() if a in o)
     slots = {t.outbound_order_id: t.slot_no for t in _run_tasks(w, together)}
-    assert slots[a] != slots[b]                                                   # balíky zvlášť
+    assert slots[a] != slots[b]                                                   # parcels separately
     parcels = {o: _parcel(w, o) for o in (a, b, other)}
     for rid in res["runs"]:
         _pick_all(w, rid, parcels)
@@ -215,12 +215,12 @@ def test_rules_validation(ww):
     w = ww
     with pytest.raises(DomainError) as e:
         _rules(w, [{"name": "Default", "pick": "discrete"}, {"name": "Neskôr", "when": {"lines_max": 1}}])
-    assert e.value.code == "bad_rules" and "nikdy" in " ".join(e.value.data["errors"])
+    assert e.value.code == "bad_rules" and "never" in " ".join(e.value.data["errors"])
     with pytest.raises(DomainError) as e:
         _rules(w, [{"name": "X", "when": {"colour": "red"}, "pick": "teleport", "slotz": 3}])
     errs = " | ".join(e.value.data["errors"])
     assert "colour" in errs and "teleport" in errs and "slotz" in errs
-    with pytest.raises(DomainError) as e:                                          # zlučovanie nad nastavením skladu
+    with pytest.raises(DomainError) as e:                                          # consolidation over wh setting
         _rules(w, [{"name": "Spolu", "pick": "cluster", "slots": 2, "grouping": "parcel"}])
     assert "pick_grouping" in " ".join(e.value.data["errors"])
     with pytest.raises(DomainError) as e:
@@ -250,7 +250,7 @@ def test_unrelease_and_cancel_wave(ww):
     res = w.do("create_wave", w.office, warehouse_id=w.wh, order_ids=[a, b])
     assert res["status"] == "open"
     with pytest.raises(DomainError) as e:
-        w.do("release", w.office, order_id=a)                                     # výdajka je vo vlne
+        w.do("release", w.office, order_id=a)                                     # the order is in a wave
     assert e.value.code == "bad_state"
     rel = w.do("release_wave", w.office, wave_id=res["wave_id"])
     assert len(rel["runs"]) == 2
@@ -268,7 +268,7 @@ def test_unrelease_and_cancel_wave(ww):
     for rid in res2["runs"]:
         _pick_all(w, rid, pid)
 
-    # vychystávaná vlna sa vrátiť nedá
+    # a wave being picked cannot be returned
     c3 = _order(w, [("1", "W3", 2)])
     r3 = w.do("release", w.office, order_id=c3)
     p3 = _parcel(w, c3)
@@ -297,16 +297,16 @@ def test_new_line_of_released_order_joins_its_run_and_cancel_closes(ww):
 def test_take_next_run_respects_scope_priority_and_leave(ww):
     w = ww
     _rules(w, [])
-    a = _order(w, [("1", "W4", 1)], priority=40)                                   # zóna B
-    b = _order(w, [("1", "W2", 1)], priority=80)                                   # zóna A
+    a = _order(w, [("1", "W4", 1)], priority=40)                                   # zone B
+    b = _order(w, [("1", "W2", 1)], priority=80)                                   # zone A
     res = w.do("create_wave", w.office, warehouse_id=w.wh, order_ids=[a, b], release=True)
     run_of = {_run_tasks(w, r)[0].outbound_order_id: r for r in res["runs"]}
     w.do("set_work_scope", Ctx(user_id=w.boss), user_id=w.picker2, warehouse_id=w.wh, zone_codes=["B"])
     got = w.do("take_next_run", w.ctx2, warehouse_id=w.wh)
-    assert got["run_id"] == run_of[a]                                             # iba zóna B
+    assert got["run_id"] == run_of[a]                                             # only zone B
     w.do("leave_run", w.ctx2, run_id=run_of[a])
     assert _run(w, run_of[a]).status == "open"
-    assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_of[b]        # vyššia priorita
+    assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_of[b]        # higher priority
     w.do("assign_run", Ctx(user_id=w.boss), run_id=run_of[a], user_id=w.picker2)
     assert _run(w, run_of[a]).assigned_to == w.picker2
     pa, pb = _parcel(w, a), _parcel(w, b)
@@ -327,30 +327,30 @@ def test_tick_abandons_and_releases_scheduled_and_count(ww):
                {"name": "Zvyšok", "pick": "discrete"}])
     with w.db.connect() as c:
         now = c.scalar(f"SELECT {NOW[w.dialect]}")
-    w.do("wave_tick", office, warehouse_id=w.wh, now=now)                       # dnešné 06:00 (ak už bolo) je preč
+    w.do("wave_tick", office, warehouse_id=w.wh, now=now)                       # today's 06:00 (if past) is gone
     shop = [_order(w, [("1", "W2", 1)], channel="shop") for _ in range(2)]
     post = [_order(w, [("1", "W1", 1)], channel="post") for _ in range(2)]
     r = w.do("wave_tick", office, warehouse_id=w.wh, now=now)
     fired = {x["template"] for x in r["released"]}
-    assert not fired                                                              # dve z troch, ráno ešte nie
+    assert not fired                                                              # two of three, not morning yet
     assert len(post) == 2
     shop.append(_order(w, [("1", "W2", 1)], channel="shop"))
     r = w.do("wave_tick", office, warehouse_id=w.wh, now=now)
     cnt = [x for x in r["released"] if x["template"] == "CNT"]
     assert cnt and cnt[0]["orders"] == 3 and cnt[0]["runs"] == 1
-    # ranná vlna: najbližší čas 06:00 po now (zajtra) — tick vtedy uvoľní obe výdajky
+    # morning wave: the next 06:00 after now (tomorrow) — the tick then releases both orders
     tomorrow = now + timedelta(days=1)
     r = w.do("wave_tick", office, warehouse_id=w.wh, now=tomorrow.replace(hour=12))
     am = [x for x in r["released"] if x["template"] == "AM"]
     assert am and am[0]["orders"] == 2
     r = w.do("wave_tick", office, warehouse_id=w.wh, now=tomorrow.replace(hour=12))
-    assert not [x for x in r["released"] if x["template"] == "AM"]               # ten istý čas sa neopakuje
+    assert not [x for x in r["released"] if x["template"] == "AM"]               # the same time does not repeat
 
     got = w.do("take_next_run", warehouse_id=w.wh)
     rid = got["run_id"]
     r = w.do("wave_tick", office, warehouse_id=w.wh, now=tomorrow.replace(hour=12) + timedelta(hours=2))
     assert rid in r["abandoned"] and _run(w, rid).status == "open"
-    # upratanie: všetko vychystať
+    # cleanup: pick everything
     with w.db.connect() as c:
         live = c.all(f"SELECT DISTINCT t.pick_run_id, t.outbound_order_id FROM {S}.task t "
                      "WHERE t.pick_run_id IS NOT NULL AND t.status IN ('open', 'in_progress')")
@@ -363,13 +363,13 @@ def test_tick_abandons_and_releases_scheduled_and_count(ww):
 
 
 def test_carrier_release_doc_time_first_then_departure_plan(ww):
-    """Šablóna podľa odvozu: čas odoslania z dokladu má prednosť (rezerva lead_min šablóny), výdajka bez času ide
-    s najbližším odvozom z plánu prepravcu; každý odvoz raz, iný prepravca nie."""
+    """Template by pickup: the dispatch time from the document takes precedence (template lead_min margin), an order
+    without a time goes with the next pickup from the carrier schedule; each pickup once, not another carrier."""
     w = ww
     office = w.office
     with w.db.connect() as c:
         tz = ZoneInfo(c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": w.wh}))
-    now = datetime(2030, 1, 7, 9, 0, tzinfo=tz)                                   # pondelok 9:00
+    now = datetime(2030, 1, 7, 9, 0, tzinfo=tz)                                   # Monday 9:00
     w.do("set_carrier_departures", office, warehouse_id=w.wh, carrier_code="GLS", times="14:00", lead_min=60)
     w.do("upsert_wave_template", office, warehouse_id=w.wh, code="GLS", name="GLS", release_mode="carrier",
          carrier_code="GLS", lead_min=90)
@@ -391,11 +391,11 @@ def test_carrier_release_doc_time_first_then_departure_plan(ww):
             out.append((_wave(w, x["wave_id"]).cutoff_at, ids))
         return out
 
-    got = tick(now)                                     # 10:00 − 90 min už je; plán 14:00 − 90 = 12:30 ešte nie
+    got = tick(now)                                     # 10:00 − 90 min has passed; schedule 14:00 − 90 = 12:30 not yet
     assert [ids for _, ids in got] == [[soon]] and got[0][0] == now + timedelta(minutes=60)
     got = tick(now.replace(hour=12, minute=45))
     assert [ids for _, ids in got] == [[plan]] and got[0][0] == now.replace(hour=14)
-    assert tick(now.replace(hour=12, minute=50)) == []                          # ten istý odvoz sa neopakuje
+    assert tick(now.replace(hour=12, minute=50)) == []                          # the same pickup does not repeat
     got = tick(now.replace(hour=13, minute=30))                                 # 15:00 − 90 min
     assert [ids for _, ids in got] == [[later]] and got[0][0] == now + timedelta(hours=6)
     with w.db.connect() as c:
@@ -422,7 +422,7 @@ def test_continuous_release_builds_run_on_demand(ww):
     got = w.do("take_next_run", warehouse_id=w.wh)
     assert got["taken"] and got["slots"] == 2
     orders = {t.outbound_order_id for t in _run_tasks(w, got["run_id"])}
-    assert orders == {oids[1], oids[2]}                                           # najvyššie priority
+    assert orders == {oids[1], oids[2]}                                           # highest priorities
     with w.db.connect() as c:
         assert c.scalar(f"SELECT release_mode FROM {S}.wave WHERE id = %(w)s", {"w": got["wave_id"]}) == "continuous"
         assert c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": oids[0]}) == "allocated"
@@ -435,8 +435,8 @@ def test_continuous_release_builds_run_on_demand(ww):
 
 
 def test_cart_type_limits_and_cart_check(ww):
-    """Typ vozíka: priehradky, objem a hmotnosť obmedzia jazdu; parameter pravidla má prednosť; start_run
-    pustí iba vozík správneho typu."""
+    """Cart type: compartments, volume and weight limit the cart run; the rule parameter takes precedence; start_run
+    accepts only a cart of the right type."""
     w = ww
     w.do("upsert_cart_type", w.office, code="V4", name="Vozík 4", slots=4, max_volume_l=20, max_weight_kg=10)
     w.do("upsert_cart_type", w.office, code="V2", name="Vozík 2", slots=2)
@@ -455,10 +455,10 @@ def test_cart_type_limits_and_cart_check(ww):
 
     cart = [{"name": "Vozík", "pick": "cluster", "cart": "V4"}]
     waves = []
-    for rules, item, n, sizes in ((cart, "W2", 6, [2, 4]),                       # 4 priehradky
+    for rules, item, n, sizes in ((cart, "W2", 6, [2, 4]),                       # 4 compartments
                                   (cart, "WK", 4, [2, 2]),                       # 10 kg = 2 × 4 kg
                                   (cart, "WL", 3, [1, 1, 1]),                    # 20 l < 2 × 15 l
-                                  ([dict(cart[0], max_weight_kg=20)], "WK", 5, [1, 4])):   # pravidlo > vozík
+                                  ([dict(cart[0], max_weight_kg=20)], "WK", 5, [1, 4])):   # rule > cart
         wave_id, runs, got = wave(rules, item, n)
         assert got == sizes, (item, got)
         waves.append((wave_id, runs))

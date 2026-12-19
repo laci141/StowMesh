@@ -34,7 +34,7 @@ class CountRow {
   final bool uncertain; // Z81: counted twice differently by a colleague — someone else counts it
   final Map<String, dynamic>? why; // why the item is counted again: reason, by whom, at which order
 
-  /// "After „Not found“ — J. Novák, order CV261216-P3 · Autodiely Horváth" (paper test 16.12.: a recount without a reason
+  /// "After „Not found“ — J. Novak, order CV261216-P3 · Autodiely Horvath" (paper test 16.12.: a recount without a reason
   /// looked like another place).
   String? whyText(T t) {
     final w = why;
@@ -485,7 +485,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       await _load();
       if (!mounted) return;
       setState(() => _toCheck = items);
-      // which items, not just how many (paper test 16.12.: "Nesedí počet: 1" — one what?)
+      // which items, not just how many (paper test 16.12.: "Count mismatch: 1" — one what?)
       warn(t('count.check_items', {'skus': [for (final i in items) '${i['sku'] ?? i['item_id']}'].join(', ')}));
     }
   }

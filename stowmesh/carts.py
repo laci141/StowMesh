@@ -1,24 +1,27 @@
-"""Zber na vozík a triedenie pri batch (docs/behaviour.md 3.5).
+"""Collecting onto a cart and sorting in batch picking (docs/behaviour.md 3.5).
 
-Zber: zastávka jazdy = miesto × artikel so súčtom cez výdajky jazdy. Skladník na zastávke naskenuje miesto
-(alebo nálepku) a zoberie súčet; tovar ide na vozík aj s rezerváciami jednotlivých úloh (outbound.to_cart).
-Keď zoberie menej, naplnia sa úlohy v poradí jazdy a zvyšok ostane na zastávke („Nenašiel som“ pre konkrétnu
-úlohu je pick_short ako dnes).
+Collecting: a stop of a run = place × item with the sum over the orders of the run. The picker at the stop scans the
+place (or the tag) and takes the sum; the goods go onto the cart with the allocations of the single tasks
+(outbound.to_cart).
+When they take less, the tasks are filled in the order of the run and the rest stays at the stop ("Not found" for a
+specific task is pick_short as before).
 
-Triedenie na mieste triedenia: sken artikla z vozíka → sort_targets povie výdajku, priehradku a balík; sken
-balíka → sort_item = pick z vozíka do balíka (až tu sa zvýši qty_picked a ERP dostane potvrdenie). Kus, ktorý na
-vozíku chýba, je manko na vozíku: pick_short úlohy s location_id vozíka (prepočet vozíka, zvyšok sa rezervuje
-inde) — rovnako ako manko na lokácii.
+Sorting at the sorting place: a scan of an item from the cart → sort_targets says the order, the slot and the parcel;
+a scan of the parcel → sort_item = a pick from the cart into the parcel (only here qty_picked goes up and the ERP gets
+the confirmation). A piece
+missing on the cart is a shortage on the cart: pick_short of the task with the cart's location_id (a recount of the
+cart, the rest is allocated
+elsewhere) — the same as a shortage on a location.
 
-Celky súbežne + spojenie (split_mode merge): každá časť zbiera do svojej prepravky (vozík), skladník ju
-odovzdá na mieste spojenia (drop_cart — jazda už nie je jeho rozrobená práca, „Ďalšia práca“ mu dá novú) a
-merge_order na mieste spojenia preloží tovar výdajky zo všetkých jej prepraviek do balíka. Výdajka je hotová až
-po spojení; kým niektorá časť nie je zozbieraná a odovzdaná, spojenie odmietne (parts_missing).
+Areas in parallel + merge (split_mode merge): each part collects into its own crate (cart), the picker hands it over
+at the merge place (drop_cart — the run is no longer their work in progress, "Next work" gives them a new one) and
+merge_order at the merge place moves the goods of the order from all its crates into the parcel. The order is done
+only after the merge; while some part is not collected and handed over, the merge refuses (parts_missing).
 """
 from decimal import Decimal
 
 from . import shipments
-from .core import DBNOW, S, DomainError, effective, find_tag, lock, one, parse_tag, quantity, signal, update
+from .core import DBNOW, S, DomainError, Msg, effective, find_tag, lock, one, parse_tag, quantity, signal, update
 from .outbound import _require_tag, cart_run, pick, to_cart
 
 COMMANDS = ("collect_stop", "sort_item", "drop_cart", "merge_order")
@@ -37,44 +40,45 @@ SELECT a.*, s.location_id, a.qty - a.picked_qty - a.short_qty AS rest, t.stop_se
 
 
 def collect_stop(c, ctx, *, run_id, item_id, qty, location_id=None, tag_code=None, entry_method="scan"):
-    """Zber súčtu artikla z miesta na vozík jazdy pre všetky jej úlohy na tomto mieste."""
+    """Collects the sum of an item from a place onto the cart of the run for all its tasks on this place."""
     q = quantity(qty)
-    run = cart_run(c, ctx, run_id, f"Jazda {run_id} nie je tvoja rozbehnutá jazda")
+    run = cart_run(c, ctx, run_id, Msg("Run {id} is not your run in progress", id=run_id))
     if tag_code:
         code = parse_tag(c, tag_code)
         tag = find_tag(c, code)
         if tag is None:
-            raise DomainError("unknown_tag", f"Nálepka {code} nie je v systéme")
+            raise DomainError("unknown_tag", "Tag {code} is not in the system", code=code)
         if tag.tag_item_id != item_id:
-            raise DomainError("wrong_item", f"Nálepka {code} patrí inému artiklu")
+            raise DomainError("wrong_item", "Tag {code} belongs to another item", code=code)
         src = tag.id
     elif location_id is not None:
         src = location_id
     else:
-        raise DomainError("location_required", "Naskenuj miesto zastávky")
+        raise DomainError("location_required", "Scan the place of the stop")
     rows = _stop_rows(c, run.id, src, item_id, run.cart_location_id)
     if not rows:
-        raise DomainError("nothing_here", "Jazda na tomto mieste tento artikel nezbiera",
+        raise DomainError("nothing_here", "The run does not collect this item at this place",
                           data={"run_id": run.id, "location_id": src})
     _require_tag(c, rows[0], tag_code, effective(c, src))
     total = sum((r.rest for r in rows), Decimal(0))
     if q > total:
-        raise DomainError("over_pick", f"Zastávka má na zber {total}, nie {q}", data={"stop_qty": str(total)})
+        raise DomainError("over_pick", "The stop has {total} to collect, not {q}", total=total, q=q,
+                          data={"stop_qty": str(total)})
 
-    plan, left = [], q                      # úlohy v poradí jazdy; ostatné počkajú
+    plan, left = [], q                      # tasks in the order of the run; the others wait
     for r in rows:
         if left <= 0:
             break
         x = min(r.rest, left)
         plan.append((r, x))
         left -= x
-    # zámky v poradí id výdajok, aby sa dve jazdy nezablokovali
+    # locks in the order of order ids, so that two runs do not block each other
     for oid in sorted({r.order_id for r, _ in plan}):
-        lock(c, "outbound_order", oid, "Výdajka")
+        lock(c, "outbound_order", oid, Msg("Order"))
     moves, ask = [], None
     for r, x in sorted(plan, key=lambda p: (p[0].order_id, p[0].id)):
         out = to_cart(c, ctx, r.task_id, r, x, run.cart_location_id, entry_method)
-        ask = out.get("ask")                # po poslednom presune platí stav miesta
+        ask = out.get("ask")                # after the last move the state of the place counts
         moves.append({"task_id": r.task_id, "order_id": r.order_id, "slot_no": r.slot_no, "qty": x,
                       "allocation_id": out["allocation_id"], "task_left": out["task_left"]})
     if entry_method == "manual":
@@ -105,18 +109,18 @@ SELECT a.id, a.task_id, a.order_id, a.qty - a.picked_qty - a.short_qty AS rest, 
 
 
 def _sort_run(c, run_id):
-    run = one(c, f"SELECT * FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id}, f"Jazda {run_id}")
+    run = one(c, f"SELECT * FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id}, Msg("Run {id}", id=run_id))
     if run.status not in ("assigned", "in_progress"):
-        raise DomainError("bad_state", f"Jazda {run_id} je {run.status}")
+        raise DomainError("bad_state", "Run {id} is {status}", id=run_id, status=run.status)
     if run.cart_location_id is None:
-        raise DomainError("cart_required", f"Jazda {run_id} nemá vozík")
+        raise DomainError("cart_required", "Run {id} has no cart", id=run_id)
     return run
 
 
 def sort_targets(c, run_id, item_id):
-    """Kam patrí artikel z vozíka jazdy: výdajky s priehradkou, množstvom a otvorenými balíkmi (poradie priehradok).
-    Množstvá sú text (ako v odpovediach príkazov), aby sa dali poslať aj v chybe."""
-    run = one(c, f"SELECT * FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id}, f"Jazda {run_id}")
+    """Where an item from the cart of a run belongs: orders with the slot, quantity and open parcels (order of slots).
+    Quantities are text (as in the answers of commands), so that they can be sent in an error too."""
+    run = one(c, f"SELECT * FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id}, Msg("Run {id}", id=run_id))
     if run.cart_location_id is None:
         return []
     out = {}
@@ -132,22 +136,23 @@ def sort_targets(c, run_id, item_id):
 
 
 def sort_item(c, ctx, *, run_id, item_id, parcel_id, qty=1, entry_method="scan"):
-    """Triedenie: kus artikla z vozíka jazdy do balíka výdajky (pick z vozíka). Balík musí patriť výdajke jazdy,
-    ktorá tento artikel na vozíku ešte má; inak chyba wrong_parcel so zoznamom, kam artikel patrí."""
+    """Sorting: a piece of an item from the cart of a run into a parcel of an order (a pick from the cart). The parcel
+    must belong to an order of the run that still has this item on the cart; otherwise the error wrong_parcel with a
+    list of where the item belongs."""
     q = quantity(qty)
     run = _sort_run(c, run_id)
     p = one(c, f"SELECT outbound_order_id, shipment_id, status FROM {S}.parcel WHERE id = %(p)s", {"p": parcel_id},
-            f"Balík {parcel_id}")
+            Msg("Parcel {id}", id=parcel_id))
     rows = _cart_rows(c, run, item_id, p.outbound_order_id, p.shipment_id) if p.status == "open" else []
     if not rows:
-        raise DomainError("wrong_parcel", "Tento artikel do tohto balíka nepatrí",
+        raise DomainError("wrong_parcel", "This item does not belong in this parcel",
                           data={"targets": sort_targets(c, run_id, item_id)})
     total = sum((r.rest for r in rows), Decimal(0))
     if q > total:
-        raise DomainError("over_pick", f"Výdajka má na vozíku na triedenie {total}, nie {q}",
+        raise DomainError("over_pick", "The order has {total} on the cart to sort, not {q}", total=total, q=q,
                           data={"order_qty": str(total)})
     left, out = q, None
-    for r in rows:                          # jeden riadok výdajky stačí takmer vždy; dva riadky toho istého artikla
+    for r in rows:                          # one order line is almost always enough; two lines of the same item
         if left <= 0:
             break
         x = min(r.rest, left)
@@ -169,28 +174,28 @@ SELECT DISTINCT t.id FROM {S}.task t
 
 
 def drop_cart(c, ctx, *, run_id, location_id):
-    """Skladník odovzdá zozbieranú prepravku/vozík na mieste spojenia (alebo triedenia) — naskenuje to miesto.
-    Všetko z regálov musí byť na vozíku (alebo skrátené „Nenašiel som“)."""
-    run = lock(c, "pick_run", run_id, "Jazda")
-    cart_run(c, ctx, run.id, f"Jazda {run_id} nie je tvoja rozbehnutá jazda")
+    """The picker hands over the collected crate/cart at the merge (or sorting) place — scans that place.
+    Everything from the shelves must be on the cart (or shortened by "Not found")."""
+    run = lock(c, "pick_run", run_id, Msg("Run"))
+    cart_run(c, ctx, run.id, Msg("Run {id} is not your run in progress", id=run_id))
     place = run.merge_location_id or run.sort_location_id
     if place is None:
-        raise DomainError("bad_state", f"Jazda {run_id} nemá miesto spojenia ani triedenia")
+        raise DomainError("bad_state", "Run {id} has no merge or sorting place", id=run_id)
     if location_id != place and effective(c, location_id).effective_id != place:
-        raise DomainError("wrong_location", "Vozík patrí na iné miesto", data={"location_id": place})
+        raise DomainError("wrong_location", "The cart belongs to another place", data={"location_id": place})
     left = _off_cart(c, run.id, run.cart_location_id)
     if left:
-        raise DomainError("not_collected", "Jazda má ešte tovar na regáloch", data={"tasks": left})
+        raise DomainError("not_collected", "The run still has goods on the shelves", data={"tasks": left})
     update(c, "pick_run", run.id, {"cart_dropped_at": DBNOW, "last_seen_at": DBNOW})
     return {"run_id": run.id, "cart_location_id": run.cart_location_id, "location_id": place}
 
 
 def merge_order(c, ctx, *, order_id, parcel_id, entry_method="scan"):
-    """Spojenie častí výdajky na mieste spojenia: všetok jej tovar z prepraviek jaziel do balíka (pick z vozíka).
-    Každá časť musí byť zozbieraná a vozík odovzdaný (alebo ho drží ten, kto spája)."""
+    """Merging the parts of an order at the merge place: all its goods from the crates of the runs into the parcel (a
+    pick from the cart). Every part must be collected and its cart handed over (or held by whoever merges)."""
     p = shipments.parcel_for(c, parcel_id, order_id)[0]
     if p.status != "open":
-        raise DomainError("bad_parcel", "Balík nie je otvorený balík tejto výdajky")
+        raise DomainError("bad_parcel", "The parcel is not an open parcel of this order")
     rows = c.all(f"""
 SELECT a.id, a.task_id, a.qty - a.picked_qty - a.short_qty AS rest, s.location_id, r.id AS run_id,
        r.cart_location_id, r.cart_dropped_at, r.assigned_to
@@ -202,12 +207,12 @@ SELECT a.id, a.task_id, a.qty - a.picked_qty - a.short_qty AS rest, s.location_i
    AND a.qty > a.picked_qty + a.short_qty
  ORDER BY a.id""", {"o": order_id})
     if not rows:
-        raise DomainError("nothing_to_merge", "Výdajka nemá čo spojiť")
+        raise DomainError("nothing_to_merge", "The order has nothing to merge")
     missing = sorted({r.run_id or 0 for r in rows
                       if r.cart_location_id is None or r.location_id != r.cart_location_id
                       or (r.cart_dropped_at is None and r.assigned_to != ctx.user_id)})
     if missing:
-        raise DomainError("parts_missing", "Niektorá časť výdajky ešte nie je na mieste spojenia",
+        raise DomainError("parts_missing", "Some part of the order is not at the merge place yet",
                           data={"runs": missing})
     total, out = 0, None
     for r in rows:

@@ -1,4 +1,4 @@
-"""Outbox pre ERP (stowmesh/outbox.py): prenájom, poradie v doklade, ack/nack/dead/requeue, súbeh dvoch adaptérov."""
+"""Outbox for ERP (stowmesh/outbox.py): lease, order within a document, ack/nack/dead/requeue, two adapters racing."""
 import itertools
 import threading
 
@@ -14,14 +14,14 @@ _n = itertools.count(1)
 
 @pytest.fixture
 def erp(world):
-    """Vlastný systém ERP pre každý test — testy sa navzájom neovplyvnia."""
+    """A separate ERP system for each test — tests do not affect each other."""
     with world.db.begin() as c:
         owner = c.scalar(f"SELECT owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": world.erp})
         return _insert(c, "erp_system", dict(code=f"OB{next(_n)}", adapter="test", owner_id=owner))
 
 
 def put(w, erp, *msgs):
-    """msgs: (typ, agregát) — seq pridelí emit; vráti id v poradí."""
+    """msgs: (type, aggregate) — emit assigns seq; returns ids in order."""
     with w.db.begin() as c:
         for mtype, agg in msgs:
             emit(c, erp, mtype, "outbound_order", agg, {"agg": agg})
@@ -33,7 +33,7 @@ def ids(r):
 
 
 def tok(r):
-    """id správy → lease_token z fetch."""
+    """message id → lease_token from fetch."""
     return {m["id"]: m["lease_token"] for m in r["messages"]}
 
 
@@ -42,11 +42,11 @@ def test_order_within_document_and_ack(world, erp):
     a1, a2, b1, c1 = put(w, erp, ("pick.confirmed", 1), ("shipment.confirmed", 1), ("pick.confirmed", 2),
                          ("pick.confirmed", 3))
     r = outbox.fetch(w.db, erp)
-    assert ids(r) == [a1, b1, c1]                                      # a2 čaká na a1
+    assert ids(r) == [a1, b1, c1]                                      # a2 waits for a1
     m0 = r["messages"][0]
     assert m0["payload"] == {"agg": 1} and m0["attempts"] == 1
     assert (m0["schema_version"], m0["idempotency_key"]) == (outbox.SCHEMA_VERSION, str(a1))
-    assert ids(outbox.fetch(w.db, erp)) == []                          # prenajaté
+    assert ids(outbox.fetch(w.db, erp)) == []                          # leased
     res = outbox.ack(w.db, erp, [{"id": a1, "lease_token": tok(r)[a1]}, {"id": 999999, "lease_token": "x"}])
     assert (res["acked"], res["unknown"]) == ([a1], [999999])
     assert outbox.ack(w.db, erp, [{"id": a1, "lease_token": tok(r)[a1]}])["already"] == [a1]
@@ -61,7 +61,7 @@ def test_nack_retry_reject_requeue(world, erp):
     r = outbox.nack(w.db, erp, b1, "ERP nebeží", lease_token=t[b1])
     assert r["status"] == "pending" and r["retry_in_s"] == 30
     assert outbox.nack(w.db, erp, c1, "Neznámy doklad", lease_token=t[c1], retry=False)["status"] == "rejected"
-    assert ids(outbox.fetch(w.db, erp)) == []                          # b1 čaká na ďalší pokus, c1 odmietnutá
+    assert ids(outbox.fetch(w.db, erp)) == []                          # b1 waits for retry, c1 rejected
     with pytest.raises(DomainError) as e:
         outbox.nack(w.db, erp, c1, "znova", lease_token=t[c1])
     assert e.value.code == "bad_state"
@@ -75,14 +75,14 @@ def test_nack_retry_reject_requeue(world, erp):
 
 
 def test_settle_by_erp_with_own_retry(world, erp):
-    """ERP vybavilo odmietnutú správu samo (vlastná fronta nespracovaných správ v ERP): adaptér ju uzavrie a uvoľní doklad.
-    Iba odmietnutú a iba svoju; mŕtvu ani nevybavenú nie."""
+    """ERP handled a rejected message itself (own queue of unprocessed messages): the adapter closes it, frees the doc.
+    Only a rejected one and only its own; neither a dead nor an unhandled one."""
     w = world
     a1, a2 = put(w, erp, ("pick.confirmed", 21), ("order.cancel.result", 21))
     t = tok(outbox.fetch(w.db, erp))
     who = w.clerk_ctx.user_id
     with pytest.raises(DomainError) as e:
-        outbox.settle(w.db, erp, a1, "vybavené v ERP", user_id=who)          # ešte prenajatá, nie odmietnutá
+        outbox.settle(w.db, erp, a1, "vybavené v ERP", user_id=who)          # still leased, not rejected
     assert e.value.code == "bad_state"
     outbox.nack(w.db, erp, a1, "ERP odmietlo", lease_token=t[a1], retry=False)
     with pytest.raises(DomainError) as e:
@@ -91,7 +91,7 @@ def test_settle_by_erp_with_own_retry(world, erp):
     with pytest.raises(DomainError):
         outbox.settle(w.db, erp, a1, " ", user_id=who)
     assert outbox.settle(w.db, erp, a1, "vybavené v ERP", user_id=who) == {"id": a1, "status": "resolved"}
-    assert ids(outbox.fetch(w.db, erp)) == [a2]                            # doklad sa uvoľnil
+    assert ids(outbox.fetch(w.db, erp)) == [a2]                            # the document was freed
     with pytest.raises(DomainError) as e:
         outbox.settle(w.db, erp, a1, "znova", user_id=who)
     assert e.value.code == "bad_state"
@@ -101,7 +101,7 @@ def test_lease_expiry_and_dead(world, erp):
     w = world
     (m,) = put(w, erp, ("pick.confirmed", 7))
     assert ids(outbox.fetch(w.db, erp, lease=0)) == [m]
-    again = outbox.fetch(w.db, erp, lease=0)                          # nepotvrdené -> príde znova
+    again = outbox.fetch(w.db, erp, lease=0)                          # unconfirmed -> comes again
     assert ids(again) == [m] and again["messages"][0]["attempts"] == 2
     with w.db.begin() as c:
         c.execute(f"UPDATE {S}.outbox_message SET attempts = %(a)s WHERE id = %(id)s",
@@ -109,7 +109,7 @@ def test_lease_expiry_and_dead(world, erp):
     r = outbox.fetch(w.db, erp)
     assert ids(r) == [] and r["dead"] == [m]
     (later,) = put(w, erp, ("shipment.confirmed", 7))[1:]
-    assert ids(outbox.fetch(w.db, erp)) == []                          # mŕtva správa blokuje ďalšie v doklade
+    assert ids(outbox.fetch(w.db, erp)) == []                          # a dead message blocks the next in the document
     outbox.requeue(w.db, erp, m)
     r = outbox.fetch(w.db, erp)
     assert ids(r) == [m]
@@ -118,8 +118,8 @@ def test_lease_expiry_and_dead(world, erp):
 
 
 def test_K25_lease_token(world, erp):
-    """Adaptér A si vyzdvihne správu, prenájom mu prepadne a správu vyzdvihne B. A ju už neodmietne ani
-    nepotvrdí (lease_lost); B ju potvrdí. Starý token neplatí ani po potvrdení."""
+    """Adapter A fetches a message, its lease expires and B fetches the message. A can no longer reject or
+    confirm it (lease_lost); B confirms it. The old token is invalid even after confirmation."""
     w = world
     (m,) = put(w, erp, ("pick.confirmed", 11))
     a = outbox.fetch(w.db, erp, lease=0)
@@ -163,7 +163,7 @@ def test_two_adapters_never_get_the_same_message(world, erp):
                 if not r["messages"]:
                     return
                 got[k] += ids(r)
-        except Exception as e:        # chyba vo vlákne by inak bola iba varovanie a test by prešiel
+        except Exception as e:        # an error in the thread would otherwise only be a warning and the test would pass
             errors.append(repr(e))
 
     threads = [threading.Thread(target=adapter, args=(k,)) for k in (0, 1)]

@@ -1,9 +1,11 @@
-"""Prehľad vychystávania pre kanceláriu (docs/decisions.md, K-1–V-C1): tabuľa výdajok po stavoch (K-1) a Problémy (K-3, P8.3–8.6).
+"""Picking overview for the office (docs/decisions.md, K-1–V-C1): board of orders by state (K-1) and Problems
+(K-3, P8.3–8.6).
 
-Tabuľa ukazuje výdajky, ktoré sa ešte vychystávajú alebo čakajú, a tie, ktoré boli hotové v zvolený deň. Problémy:
-manko na riadkoch, „Nenašiel som“ zo dňa, výdajky rozrobené dlhšie ako N hodín a chyby prenosu oboma smermi
-(správa do ERP odmietnutá alebo vzdaná, doklad z ERP nespracovaný, riadok výdajky s chybou). Nič sa tu nepočíta
-inak ako v API — priebeh je z outbound_order_progress, balíky z parcel, začiatok zo status_history.
+The board shows orders still being picked or waiting, and those finished on the chosen day. Problems: shortage
+on lines, "Not found" of the day, orders in progress longer than N hours and transfer errors in both directions
+(message to ERP rejected or given up, document from ERP not processed, order line with an error). Nothing here is
+computed differently than in the API — progress is from outbound_order_progress, parcels from parcel, start
+from status_history.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -24,21 +26,21 @@ from .reports import _date, _int, query_url, warehouses, zone_of
 
 BOARD_MAX = 1000
 PROBLEMS_MAX = 200
-PICKS_MAX = 50_000                    # vychystaní za deň pre skladníkov a grafy
-HOURS = (1, 2, 4, 8, 24, 48)          # „rozrobená dlhšie ako“ — výber na stránke
-INBOX_DAYS = 7                        # doklady z ERP, ktoré sa nespracovali, za posledných N dní
-STAGES = (                            # (kľúč, nadpis stĺpca, stavy výdajky)
+PICKS_MAX = 50_000                    # picks per day for the pickers and the charts
+HOURS = (1, 2, 4, 8, 24, 48)          # "in progress longer than" — choice on the page
+INBOX_DAYS = 7                        # documents from ERP not processed, over the last N days
+STAGES = (                            # (key, column title, order states)
     ("waiting", "Čaká", ("new", "allocated", "short", "released")),
     ("picking", "Vychystáva sa", ("picking",)),
     ("picked", "Vychystaná", ("picked",)),
     ("packed", "Zabalená", ("packed",)),
     ("done", "Hotová (deň)", ("confirmed", "shipped")),
 )
-HIGH = max(PRIORITIES)                # od tejto priority je výdajka „PRIORITA“ (ako v čítačke, V-L4)
+HIGH = max(PRIORITIES)                # from this priority an order is "PRIORITY" (as on the scanner, V-L4)
 
 
 def _scope(p, f):
-    """Výdajky na tabuli: rozpracované a hotové v zvolený deň (podľa poslednej zmeny)."""
+    """Orders on the board: in progress and finished on the chosen day (by the last change)."""
     where = [f"(o.status IN ({in_list('act', ACTIVE, p)}) OR "
              f"(o.status IN ('confirmed', 'shipped') AND o.updated_at >= %(d0)s AND o.updated_at < %(d1)s))"]
     if f.get("warehouse"):
@@ -74,7 +76,7 @@ SELECT {TOP[c.dialect]} {OUTBOUND},
         ordered = float(r.qty_ordered or 0)
         done = float(r.qty_picked or 0) + float(r.qty_short or 0)
         out.append(Row(r, customer=customers.get(r.order_id), picker=users.get(r.picker_id or r.pick_user_id),
-                       parts=split.get(r.order_id, []),                # V-D6: časti po celkoch
+                       parts=split.get(r.order_id, []),                # V-D6: parts by picking area
                        pct=min(100, round(100 * done / ordered)) if ordered else 0,
                        late=r.due_at is not None and r.status not in ("confirmed", "shipped") and _aware(r.due_at) < now))
     return out
@@ -129,7 +131,7 @@ def _aware(v):
 
 
 def _day(c, f, board, tz, now):
-    """K-2 skladníci a K-4 deň po hodinách: z vychystaní (stock_movement kind = pick) zvoleného dňa a skladu."""
+    """K-2 pickers and K-4 the day by hours: from picks (stock_movement kind = pick) of the chosen day and warehouse."""
     p = {"d0": f["d0"], "d1": f["d1"], "limit": PICKS_MAX}
     wh = ""
     if f.get("warehouse"):
@@ -174,7 +176,7 @@ SELECT h.changed_at FROM {S}.status_history h JOIN {S}.outbound_order o ON o.id 
     for uid in ids:
         x = people.get(uid)
         lines = len(x["lines"]) if x else 0
-        span = max(1.0, (x["last"] - x["first"]).total_seconds() / 3600) if x else 1.0   # tempo aspoň za hodinu
+        span = max(1.0, (x["last"] - x["first"]).total_seconds() / 3600) if x else 1.0   # pace over at least an hour
         rows.append(Row(user_id=uid, name=names.get(uid, f"#{uid}"), orders=working.get(uid, []),
                         last_at=last.get(uid), lines=lines, qty=x["qty"] if x else 0, per_hour=round(lines / span, 1)))
     rows.sort(key=lambda r: (-r.lines, r.name))
@@ -199,7 +201,7 @@ SELECT h.changed_at FROM {S}.status_history h JOIN {S}.outbound_order o ON o.id 
 
 
 def duration(since, now):
-    """„3 h 05 min“ / „12 min“ od začatia."""
+    """Like "3 h 05 min" or "12 min" since the start."""
     if since is None:
         return "—"
     m = max(0, int((now - _aware(since)).total_seconds() // 60))
@@ -233,7 +235,7 @@ def picking_page(request: Request):
                   self_url=query_url("/web/picking", params))
 
 
-# ------------------------------------------------------------------ celky vychystávania (V-D1, V-D5, V-D6)
+# ------------------------------------------------------------------ picking areas (V-D1, V-D5, V-D6)
 
 def _areas_page(request, me, status=200, errors=None, wh=None):
     with request.app.state.db.connect() as c:
@@ -265,10 +267,10 @@ def _areas_save(request, me, form):
     if form.get("what") == "help":
         _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="pick_help_places",
                     value=(form.get("pick_help_places") or "").strip())
-    elif form.get("what") == "parcel_check":                           # V-C1: blokovanie balíka s rozdielom
+    elif form.get("what") == "parcel_check":                           # V-C1: blocking a parcel with a difference
         _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="parcel_check_block",
                     value=(form.get("parcel_check_block") or "").strip())
-    elif form.get("what") == "low_qty":                                # Z30: otázka na zostatok pri ≤ N ks
+    elif form.get("what") == "low_qty":                                # Z30: question about the remainder at ≤ N pcs
         _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name="low_qty_confirm",
                     value=(form.get("low_qty_confirm") or "").strip())
     else:

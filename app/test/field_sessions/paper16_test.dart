@@ -38,7 +38,7 @@ void main() {
   testWidgets('paper test 16.12.: a run, three orders with parcels, counting with a check, language', (tester) async {
     final s = await FieldSession.start(tester, 'papierový test 16.12.', sheet());
 
-    await s.step('18:59', 'Moja jazda: Vziať ďalšiu jazdu, späť do menu, Vychystávanie', () async {
+    await s.step('18:59', 'My run: take the next run, back to the menu, Picking', () async {
       await s.tap('menu.run');
       await s.tap('run.take');
       expect(s.sent('take_next_run'), hasLength(1));
@@ -47,20 +47,20 @@ void main() {
       expect(find.byKey(const Key('pick.order.3')), findsOneWidget, reason: 'one tap on Picking did not open it');
     });
 
-    await s.step('19:09', 'výdajka P1, štítok zo hárku → nový balík', () async {
+    await s.step('19:09', 'issue P1, label from the sheet → new parcel', () async {
       await s.tap('pick.order.3');
       await s.scan('000000000000000057');
       expect(s.sent('open_parcel'), hasLength(1));
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('19:13', 'susedné miesto', () async {
+    await s.step('19:13', 'neighbouring location', () async {
       await s.scan('A-01-03');
       expect(s.message, 'Na A-01-03 BRZ-100 podľa evidencie nie je. Naskenuj A-01-02.');
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('19:17', 'správne miesto, artikel, „+“ „+“ „−“ „+“ pri úlohe 1 ks, Potvrdiť, otázka: Áno', () async {
+    await s.step('19:17', 'right location, item, „+“ „+“ „−“ „+“ on a 1 pc task, Potvrdiť, question: Áno', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       for (final i in [Icons.add, Icons.add, Icons.remove, Icons.add]) {
@@ -72,7 +72,7 @@ void main() {
       expect(s.sent('pick').single, containsPair('qty', '1'));
     });
 
-    await s.step('19:18', 'artikel na mieste, kde ho systém neeviduje — server ho po Potvrdiť odmietol', () async {
+    await s.step('19:18', 'item at a location where the system does not record it — the server refused it after Potvrdiť', () async {
       await s.scan('A-01-02'); // FIL-200 is not there
       expect(s.message, 'Na A-01-02 FIL-200 podľa evidencie nie je. Naskenuj B-05-01.');
       await s.scan('8580000000099');
@@ -80,7 +80,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('19:21', 'správne miesto, artikel, Potvrdiť, Áno → hotová, Uzavrieť balík', () async {
+    await s.step('19:21', 'right location, item, Potvrdiť, Áno → done, Uzavrieť balík', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       await s.tap('pick.confirm');
@@ -90,7 +90,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.3')), findsNothing);
     });
 
-    await s.step('19:22', 'výdajka P2: miesto namiesto štítka', () async {
+    await s.step('19:22', 'issue P2: a location instead of the label', () async {
       await s.tap('pick.order.4');
       await s.scan('A-01-02');
       expect(s.message, 'A-01-02 nie je štítok balíka (18 číslic)');
@@ -98,7 +98,7 @@ void main() {
       expect(s.sent('open_parcel'), hasLength(1));
     });
 
-    await s.step('19:23', 'štítok, miesto, cudzí artikel, správny artikel, Potvrdiť, Uzavrieť balík', () async {
+    await s.step('19:23', 'label, location, a foreign item, the right item, Potvrdiť, Uzavrieť balík', () async {
       await s.scan('000000000000000033');
       await s.scan('A-01-02');
       await s.scan('8580000000099');
@@ -111,7 +111,7 @@ void main() {
       expect(s.server.parcels['000000000000000033']!['status'], 'closed');
     });
 
-    await s.step('19:25', 'výdajka P3: štítok uzavretého balíka P2, potom nový štítok', () async {
+    await s.step('19:25', 'issue P3: label of the closed parcel of P2, then a new label', () async {
       await s.tap('pick.order.5');
       await s.scan('000000000000000033');
       expect(s.message, 'Balík …0033 patrí výdajke VY-P2');
@@ -121,7 +121,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('19:26', 'úloha 4 ks: 2 ks, potom 1 ks, zvyšok Nenašiel som, Uzavrieť balík', () async {
+    await s.step('19:26', 'task 4 pcs: 2 pcs, then 1 pc, the rest Nenašiel som, Uzavrieť balík', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       expect(s.qty(), '4');
@@ -147,7 +147,7 @@ void main() {
 
     await s.nothingLost();
 
-    await s.step('19:28', 'Inventúra: miesto, artikel 2 ks (systém má 3), Miesto spočítané → ešte raz 2 ks', () async {
+    await s.step('19:28', 'Stock count: location, item 2 pcs (system has 3), Miesto spočítané → 2 pcs once more', () async {
       s.server
         ..countCheck = true
         ..entries.removeWhere((e) => e['tag_code'] != null);
@@ -169,7 +169,7 @@ void main() {
       expect(s.message, 'Miesto A-01-02 je spočítané');
     });
 
-    await s.step('19:35', 'jazyk SK → English → Slovenčina', () async {
+    await s.step('19:35', 'language SK → English → Slovenčina', () async {
       await s.back();
       await s.tap('lang.button');
       await s.tap('lang.en');

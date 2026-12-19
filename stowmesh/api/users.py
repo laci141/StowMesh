@@ -1,7 +1,7 @@
-"""Z80: používatelia a ich roly pre správcu (rola admin) — zoznam a nastavenie PIN.
+"""Z80: users and their roles for the administrator (role admin) — the list and setting a PIN.
 
-Založenie a zmena používateľa je príkaz save_user (POST /v1/commands/save_user). PIN nejde cez príkaz: príkaz si
-ukladá odtlačok argumentov kroku, PIN nesmie byť nikde uložený inak ako odtlačkom PBKDF2.
+Creating and changing a user is the command save_user (POST /v1/commands/save_user). A PIN does not go through a command: a command
+stores a fingerprint of the step's arguments, a PIN must not be stored anywhere other than as a PBKDF2 fingerprint.
 """
 import logging
 
@@ -16,16 +16,16 @@ from .errors import ApiError
 
 log = logging.getLogger("stowmesh.api")
 
-router = APIRouter(prefix="/v1/users", tags=["správa"])
+router = APIRouter(prefix="/v1/users", tags=["administration"])
 
 
 def admin(who: Principal = Depends(user)) -> Principal:
     if "admin" not in who.roles:
-        raise ApiError(403, "forbidden", "Používateľov spravuje iba rola admin")
+        raise ApiError(403, "forbidden", "Users are managed only by the role admin")
     return who
 
 
-@router.get("", summary="Používatelia s rolami (iba admin); roles_assignable = roly, ktoré sa dajú nastaviť v aplikácii")
+@router.get("", summary="Users with roles (admin only); roles_assignable = roles that can be set in the app")
 def users(request: Request, who: Principal = Depends(admin)):
     with request.app.state.db.connect() as c:
         rows = c.all(f"SELECT id, login, display_name, is_active, "
@@ -46,7 +46,7 @@ class PinRequest(BaseModel):
     pin: str = Field(min_length=auth.PIN_MIN_LEN, max_length=32)
 
 
-@router.post("/{login}/pin", summary="Nový PIN používateľa (iba admin); odhlási ho zo všetkých zariadení")
+@router.post("/{login}/pin", summary="A new PIN of a user (admin only); logs them out of all devices")
 def set_pin(login: str, body: PinRequest, request: Request, who: Principal = Depends(admin)):
     db = request.app.state.db
     with db.connect() as c:
@@ -54,11 +54,11 @@ def set_pin(login: str, body: PinRequest, request: Request, who: Principal = Dep
         service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
                                              "AND role = 'integration'", {"u": u.id})
     if u is None:
-        raise ApiError(404, "not_found", f"Používateľ {login} neexistuje")
+        raise ApiError(404, "not_found", "User {login} does not exist", login=login)
     if service:
-        raise ApiError(409, "service_account", f"{login} je služobný účet — PIN nemá")
+        raise ApiError(409, "service_account", "{login} is a service account — it has no PIN", login=login)
     if not body.pin.isdigit():
-        raise ApiError(422, "bad_pin", "PIN sú iba číslice")
+        raise ApiError(422, "bad_pin", "A PIN is only digits")
     auth.set_pin(db, login, body.pin)
-    log.info("PIN nastavený: %s (správca %s)", login, who.user_id)
+    log.info("PIN set: %s (administrator %s)", login, who.user_id)
     return {"login": login, "pin_set": True}

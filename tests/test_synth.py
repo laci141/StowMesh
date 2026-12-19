@@ -1,5 +1,5 @@
-"""Umelý sklad (tools/synth.py): rovnaký seed = rovnaký sklad, vymyslené údaje majú správny tvar a scenár sa dá
-naplniť hromadne aj cez doménové príkazy na oboch databázach bez nálezu kontrolóra invariantov."""
+"""Synthetic warehouse (tools/synth.py): same seed = same warehouse, invented data has the right shape and the
+scenario can be loaded in bulk and through domain commands on both databases without invariant-checker findings."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -11,8 +11,8 @@ from stowmesh.db import MS, PG
 from tools import synth
 from tools.fill_builder import local
 
-# Odtlačok scenára tiny so seed 1. Zmení sa iba pri zámernej zmene generátora — vtedy zvýš GENERATOR_VERSION
-# a prepíš odtlačok. Rovnaký odtlačok na Windows aj Linuxe (CI) = generátor nezávisí od platformy.
+# Fingerprint of the tiny scenario with seed 1. Changes only on an intentional generator change — then bump
+# GENERATOR_VERSION and rewrite the fingerprint. Same fingerprint on Windows and Linux (CI) = platform independent.
 TINY_SEED1 = "dec8ef8f971991737f71a585b09750a9e94f02be14ae10d108af39cb63e6a608"
 
 
@@ -25,7 +25,7 @@ def test_same_seed_same_warehouse(tiny):
     assert tiny.digest == synth.generate(1, "tiny").digest == TINY_SEED1
     assert synth.generate(2, "tiny").digest != tiny.digest
     assert synth.generate(1, "tiny", ["days=4"]).digest != tiny.digest
-    # zmena prevádzky nezmení svet (ľudia, artikle, lokácie majú vlastné prúdy náhodných čísel)
+    # changing operations does not change the world (people, items, locations have their own random streams)
     other = synth.generate(1, "tiny", ["orders_per_day=30"])
     assert [w.display for w in other.world.workers] == [w.display for w in tiny.world.workers]
     assert [i.sku for i in other.world.items] == [i.sku for i in tiny.world.items]
@@ -38,7 +38,7 @@ def test_invented_data_shape():
     assert len(set(logins)) == len(logins) and all(x.isascii() and x.islower() for x in logins)
     people = [synth.person(synth.Rng(9, "t", k)) for k in range(300)]
     accented = sum(1 for f, s in people if not (f + s).isascii())
-    assert 0.2 < accented / len(people) < 0.5                     # asi tretina mien s diakritikou
+    assert 0.2 < accented / len(people) < 0.5                     # about a third of names with diacritics
     assert len({i.sku for i in w.items}) == len(w.items)
     eans = [e for i in w.items for e in i.eans]
     assert len(set(eans)) == len(eans)
@@ -47,8 +47,8 @@ def test_invented_data_shape():
     assert len(set(codes)) == len(codes) and all(len(c) <= 20 for c in codes)
     sscc = [s for o in sc.orders for s in o.sscc]
     assert len(set(sscc)) == len(sscc) and all(len(s) == 18 and synth.sscc18(s[:17]) == s for s in sscc)
-    # prevádzka obsahuje aj zrušenia, nové verzie dokladu, doplnenie z paletového miesta a nastrčené manká
-    assert sc.stats["výdajky zrušené (before)"] + sc.stats["výdajky zrušené (during)"] > 0
+    # operations also include cancellations, new document versions, pallet-slot replenishment and planted shortages
+    assert sc.stats["orders cancelled (before)"] + sc.stats["orders cancelled (during)"] > 0
     assert any(o.first_lines for o in sc.orders) and sc.shrink and sc.moves
 
 
@@ -58,15 +58,15 @@ def test_bulk_fill(tiny, dialect, tmp_path):
     ok, found = res[dialect]
     assert ok, found
     st = res["stats"]
-    assert "počiatočný stav: kusy" not in st                       # scenár je sám so sebou v súlade
-    # každý nastrčený kus sa nájde: prepočtom po „Nenašiel som“ počas histórie alebo záverečnou inventúrou
-    assert st.get("záverečná inventúra: manko kusy", 0) - st.get("inventúra počas histórie: kusy", 0) \
+    assert "opening stock: pieces" not in st                       # the scenario is consistent with itself
+    # every planted piece is found: by a recount after "Not found" during history or by the final count
+    assert st.get("final count: shortage pieces", 0) - st.get("counts during history: pieces", 0) \
         == sum(x[3] for x in tiny.shrink)
 
 
 def _morning_preview(db, dr):
-    """Ráno po scenári: ERP zarezervuje nočné výdajky a vedúci si pozrie náhľad platných pravidiel
-    a porovnanie s pravidlom „každá výdajka zvlášť“."""
+    """Morning after the scenario: ERP allocates the overnight orders and the supervisor views a preview of active rules
+    and a comparison with the "each order separately" rule."""
     with db.connect() as c:
         heads = c.all("SELECT erp_doc_no, channel, carrier_code, due_at, attrs FROM stowmesh.outbound_order "
                       "ORDER BY erp_doc_no")
@@ -76,7 +76,7 @@ def _morning_preview(db, dr):
     with db.connect() as c:
         cur = waves.preview(c, dr.wh)
         alt = waves.preview(c, dr.wh, rules=[{"name": "One by one", "pick": "discrete"}])
-        # vrátený tovar: dávky z vratiek — koľko kusov je blokovaných a koľko sa už znova vydalo
+        # returned goods: lots from returns — how many pieces are on hold and how many were already shipped again
         ret = ("SELECT l.id FROM stowmesh.lot l JOIN stowmesh.inbound_line il ON il.id = l.inbound_line_id "
                "JOIN stowmesh.inbound_order io ON io.id = il.order_id WHERE io.kind = 'customer_return'")
         returns = {"held": c.scalar(f"SELECT COALESCE(SUM(qty), 0) FROM stowmesh.stock WHERE hold_code IS NOT NULL "
@@ -87,7 +87,7 @@ def _morning_preview(db, dr):
                      f"WHERE s.hold_code IS NULL AND s.qty > s.allocated_qty AND s.lot_id IN ({ret}) ORDER BY s.id")
         free = back and c.scalar("SELECT SUM(qty - allocated_qty) FROM stowmesh.stock WHERE item_id = %(i)s "
                                  "AND hold_code IS NULL AND location_id IS NOT NULL", {"i": back[0].item_id})
-    if back:      # opätovné vydanie: výdajka na všetok voľný tovar artikla siahne aj na kusy z vratky
+    if back:      # reshipping: an order for all free stock of the item also takes pieces from the return
         o = dr.erp("create_outbound_order", warehouse_id=dr.wh, erp_system_id=dr.erp_id, erp_doc_id="REISSUE",
                    erp_doc_no="REISSUE", lines=[("1", back[0].sku, int(free))])
         dr.erp("allocate", order_id=o["order_id"])
@@ -101,15 +101,15 @@ def _morning_preview(db, dr):
                                                                       "diff")},
             "returns": {k: int(v) for k, v in returns.items()}, "fefo": _fefo(db, dr.sc),
             "scope": _work_scope(db, dr),
-            # ranná vlna sa odpracuje podľa pravidiel (E4: batch, spojenie, spoločné balíky); profil s klietkou
-            # má vlnu už rozdelenú medzi skladníkov v _work_scope
+            # the morning wave is worked by the rules (E4: batch, merge, shared parcels); the cage profile
+            # has the wave already split among workers in _work_scope
             "wave": None if dr.w.profile.restricted_zones else dr.work_wave(),
-            "history": _history_places(db, dr)}            # až po vlne (zber na vozík je v histórii)
+            "history": _history_places(db, dr)}            # only after the wave (cart picking is in history)
 
 
 def _scenario_created(c, dr, day, tz):
-    """U16: created_at výdajok je skutočný čas behu testu (DB now()), na PG a MSSQL iný. Pre simuláciu sa (bez commitu)
-    nahradí časom zo scenára: hodina a minúta vzniku na dni simulácie, staršie dni scenára o toľko dní skôr."""
+    """U16: created_at of orders is the real test run time (DB now()), different on PG and MSSQL. For simulation it is
+    replaced (no commit) by scenario time: creation hour and minute on sim days, older days that many days earlier."""
     created = {o.doc: o.created for o in dr.sc.orders}
     last = max(t.date() for t in created.values())
     for r in c.all("SELECT id, erp_doc_no FROM stowmesh.outbound_order WHERE warehouse_id = %(w)s", {"w": dr.wh}):
@@ -120,8 +120,8 @@ def _scenario_created(c, dr, day, tz):
 
 
 def _history_places(db, dr):
-    """Simulácia na histórii po rannej vlne: simulácia aj kalibrácia berú miesto, odkiaľ sa tovar vzal z regálu — pri zbere
-    na vozík (batch, spojenie) pohyb regál → vozík, nie pick z vozíka do balíka na triedení či spojení."""
+    """Simulation on history after the morning wave: simulation and calibration use the rack place goods came from —
+    for cart picking (batch, merge) the rack → cart move, not the pick from cart to parcel at sorting or merge."""
     wh = dr.wh
     with db.connect() as c:
         kind = dict((r.id, r.effective_kind) for r in c.all("SELECT id, effective_kind FROM stowmesh.location_effective"))
@@ -133,7 +133,7 @@ def _history_places(db, dr):
             "AND le.effective_kind = 'cart'"))
         _, by_order, _ = picksim.day_tasks(c, wh, day)
         tasks = [t for ts in by_order.values() for t in ts]
-        # hodinové uvoľňovanie (predvolené) podľa času vzniku zo scenára — na oboch databázach ten istý
+        # hourly release (default) by scenario creation time — the same on both databases
         _scenario_created(c, dr, day, picksim._tz(c, wh))
         sim = picksim.simulate_day(c, wh, day)
         one = picksim.simulate_day(c, wh, day, rules=[{"name": "One by one", "pick": "discrete"}])
@@ -149,9 +149,9 @@ def _history_places(db, dr):
 
 
 def _work_scope(db, dr):
-    """Rozsah práce (profil s klietkou): vedúci uvoľní ranné výdajky do vlny; skladník bez klietky berie „Ďalšiu
-    prácu“, kým nejaká je (vzatú jazdu vedúci prehodí na seba), a nesmie dostať jazdu s tovarom z klietky —
-    tie ostanú pre povereného skladníka."""
+    """Work scope (cage profile): the supervisor releases morning orders into a wave; a worker without cage access takes
+    "Next work" while there is any (the supervisor reassigns a taken run to himself) and must not get a run with cage
+    goods — those stay for the authorized worker."""
     prof = dr.w.profile
     if not prof.restricted_zones:
         return None
@@ -181,7 +181,7 @@ def _work_scope(db, dr):
     with db.connect() as c:
         runs = c.all("SELECT * FROM stowmesh.pick_run WHERE status = 'open' ORDER BY id")
         left = [zones(r.id) for r in runs]
-        # jazdy z klietky môžu čakať na predošlú časť (pass), preto rozsah práce priamo: poverený ich smie, druhý nie
+        # cage runs may wait for a previous part (pass), so check work scope directly: authorized may, the other not
         m = route.model(c, dr.wh)
         cage = [r for r, z in zip(runs, left) if z & k]
         allowed = {who: sum(1 for r in cage if waves._run_allowed(c, r, *waves._scope(c, dr.user[who][0], dr.wh),
@@ -198,8 +198,8 @@ def _lot_dates(db):
 
 
 def _fefo(db, sc):
-    """Rezervácie voči dátumu spotreby dávok podľa scenára (nezávisle od jadra, P1): koľko otvorených rezervácií
-    leží na dávke, ktorá expiruje neskôr než voľný použiteľný tovar toho artikla na regáli, a koľko na prošlej."""
+    """Allocations vs lot expiry dates per the scenario (independent of the core, P1): how many open allocations sit
+    on a lot expiring later than free usable stock of that item on the rack, and how many on an expired lot."""
     bb = {(d.doc, n): v for d in sc.inbound for n, v in d.best_before.items()}
     if not bb:
         return None
@@ -226,14 +226,14 @@ def _fefo(db, sc):
 
 
 def _rule_use(cur):
-    """Pravidlo -> najväčší počet výdajok v jednej jazde toho pravidla (náhľad)."""
+    """Rule -> largest number of orders in one cart run of that rule (preview)."""
     use = {}
     for x in cur["runs"]:
         use[x["rule"]] = max(use.get(x["rule"], 0), len(x["orders"]))
     return use
 
 
-# tiny s väčším zásobníkom: ráno musí byť výdajka b2b bez paletového tovaru (pravidlo „Garage route“)
+# tiny with a larger backlog: in the morning there must be a b2b order without pallet goods (rule "Garage route")
 DOMAIN_SET = ["orders_per_day=14"]
 
 
@@ -243,21 +243,21 @@ def test_domain_fill():
     pg, ms = res[PG], res[MS]
     for r in (pg, ms):
         assert r["invariants"] == {} and r["errors"] == {}, r
-        assert r["calls"]["ship_order"] > 0 and r["calls"]["nastrčené manko"] > 0
-    assert pg["calls"] == ms["calls"] and pg["found"] == ms["found"]      # rovnaký priebeh na oboch databázach
-    # hlavička výdajok z ERP (kanál, prepravca, čas odoslania, attrs) je v databáze, ako ju scenár vymyslel
+        assert r["calls"]["ship_order"] > 0 and r["calls"]["planted shortage"] > 0
+    assert pg["calls"] == ms["calls"] and pg["found"] == ms["found"]      # same course on both databases
+    # order header from ERP (channel, carrier, ship time, attrs) is in the database as the scenario invented it
     want = sorted((o.doc, o.channel, o.carrier, local(o.due_at).astimezone(timezone.utc).replace(tzinfo=None), o.attrs)
                   for o in tiny.orders)
     assert pg["then"]["heads"] == ms["then"]["heads"] == want
     assert {o.channel for o in tiny.orders} == {"b2b", "web", "counter"}
-    # náhľad: nočné výdajky v zásobníku, jazdy podľa pravidiel s časom aj metrami z priestorového modelu
+    # preview: overnight orders in the backlog, cart runs by rules with time and metres from the spatial model
     pv = pg["then"]
     cur, alt = pv["cur"], pv["alt"]
     assert pv["new"] >= 3 and cur["orders"] >= 3
     assert cur["runs"] and all(r["estimated_m"] > 0 and r["estimated_s"] > 0 for r in cur["runs"])
     assert {r["rule"] for r in cur["runs"]} <= {r["name"] for r in synth.PROFILES["parts"].pick_rules}
     assert cur["total_m"] == round(sum(r["estimated_m"] for r in cur["runs"]), 1)
-    # porovnanie: „každá výdajka zvlášť“ = jedna jazda na výdajku; rozdiel voči platným pravidlám
+    # comparison: "each order separately" = one cart run per order; difference vs the active rules
     assert alt["orders"] == cur["orders"] and len(alt["runs"]) == alt["orders"]
     assert alt["current"] == {"orders": cur["orders"], "runs": len(cur["runs"]), "total_s": cur["total_s"],
                               "total_m": cur["total_m"]}
@@ -269,7 +269,7 @@ def test_domain_fill():
         _check_core("parts", r)
 
 
-# Odtlačky tiny so seed 1 pre ostatné profily (tools/synth_profiles.py) — rovnaké na každej platforme
+# Fingerprints of tiny with seed 1 for the other profiles (tools/synth_profiles.py) — same on every platform
 PROFILE_SEED1 = {
     "campus": "a016e80db9103635f63cc71210ad9e6501af210542e7e1625c89df9f4e88fac1",
     "books": "fe8bf5acf301a2abdb3d67bbd868c497c46ee9acb1c707df3533dee17d571bdc",
@@ -278,56 +278,56 @@ PROFILE_SEED1 = {
     "pallet": "b5a651332941d1b4b6129408505eba67dc355474163822cc1ef9816d9ce0773f",
     "electronics": "d5861b22bdd96e4a8524c5fa14440d0345b32a675360418cec1f98118a878636",
 }
-# zmena veľkosti tiny, aby sa osobitosť profilu stihla prejaviť (vratky prídu až po odoslaní, poškodené sú zriedkavé,
-# zásobník má mať viac jednokusových výdajok, než má malý vozík priehradok)
-CART_PROFILES = {"books", "food"}     # ranná vlna zbiera na vozík (batch + triedenie, súbežné časti + spojenie)
+# tiny size change so the profile specifics have time to show (returns come only after shipping, damaged are rare,
+# the backlog should have more single-piece orders than the small cart has compartments)
+CART_PROFILES = {"books", "food"}     # morning wave picks onto a cart (batch + sorting, concurrent parts + merge)
 PROFILE_SET = {"fashion": ["days=6", "orders_per_day=16"], "electronics": ["days=6", "orders_per_day=14"],
-               "pallet": ["days=5", "orders_per_day=18"],   # ráno 2 výdajky jednej predajne (handling_unit)
-               "food": ["orders_per_day=14"],   # potraviny: prošlý tovar sa nevydá (P1), ráno musia byť 2 reštaurácie
-               "books": ["days=4", "orders_per_day=14"]}   # ráno 3 jednokusové web (batch), 2× dvojica výdajok
-                                                           # odberateľa u prepravcu v ten deň (spoločný balík)
-# čo musí scenár profilu obsahovať, aby preveril svoje osobitosti
+               "pallet": ["days=5", "orders_per_day=18"],   # morning: 2 orders of one store (handling_unit)
+               "food": ["orders_per_day=14"],   # food: expired goods are not shipped (P1), morning needs 2 restaurants
+               "books": ["days=4", "orders_per_day=14"]}   # morning: 3 single-piece web (batch), 2× a pair of orders
+                                                           # of a customer with one carrier that day (shared parcel)
+# what the profile scenario must contain to exercise its specifics
 PROFILE_STATS = {
-    "campus": ("vychystania v ďalšej budove", "výdajky kanál b2b"),
-    "books": ("výdajky s predobjednávkou", "výdajky kanál web", "výdajky kanál b2b"),
-    "fashion": ("vratky", "vratky: kusy späť na sklad", "vratky: poškodené kusy"),
-    "food": ("dávky s dátumom spotreby", "dávky so skrátenou trvanlivosťou", "výdajky kanál horeca"),
-    "pallet": ("výdajky kanál wholesale", "výdajky kanál b2b", "výdajky kanál counter"),
-    "electronics": ("vratky", "vratky: poškodené kusy", "výdajky kanál b2b", "výdajky kanál counter"),
+    "campus": ("picks in another building", "orders channel b2b"),
+    "books": ("orders with a preorder", "orders channel web", "orders channel b2b"),
+    "fashion": ("returns", "returns: pieces back to stock", "returns: damaged pieces"),
+    "food": ("lots with a use-by date", "lots with a short shelf life", "orders channel horeca"),
+    "pallet": ("orders channel wholesale", "orders channel b2b", "orders channel counter"),
+    "electronics": ("returns", "returns: damaged pieces", "orders channel b2b", "orders channel counter"),
 }
-# čo musí jadro s profilom naozaj urobiť; pravidlo sa nesmie stratiť v záchytnom „Other“
+# what the core must actually do with the profile; a rule must not get lost in the catch-all "Other"
 PROFILE_CORE = {
-    # pravidlo -> najmenší počet výdajok v jeho najväčšej jazde ranného náhľadu
+    # rule -> minimum number of orders in its largest cart run of the morning preview
     "rules": {
         "parts": {"Counter pickup": 1, "Garage route": 1, "Pallet goods": 1},
         "campus": {"Counter pickup": 1, "Second building": 1},
-        "books": {"Web single": 2, "Bookshop": 1},                  # cluster TOTE12 s viac výdajkami, kníhkupectvá
-        "fashion": {"Single item": 7, "Boutique": 1},               # TOTE16: viac výdajok, než má TOTE6 priehradok
+        "books": {"Web single": 2, "Bookshop": 1},                  # cluster TOTE12 with more orders, bookshops
+        "fashion": {"Single item": 7, "Boutique": 1},               # TOTE16: more orders than TOTE6 has compartments
         "food": {"Cash and carry": 1, "Restaurant": 2, "Store by unit": 1},
-        "pallet": {"Own pickup": 1, "Wholesale pallets": 1, "Store cartons": 2},   # zlučovanie handling_unit
+        "pallet": {"Own pickup": 1, "Wholesale pallets": 1, "Store cartons": 2},   # handling_unit merging
         "electronics": {"Store pickup": 1, "Business": 1, "Big goods": 1, "Web small": 2},
     },
-    # pravidlo -> najmenší počet častí jeho jazdy (delenie po celkoch)
-    "split_parts": {"food": {"Store by unit": 3},                        # suchý sklad, chladiareň, mrazák
+    # rule -> minimum number of parts of its cart run (split by units)
+    "split_parts": {"food": {"Store by unit": 3},                        # dry store, cooler, freezer
                     "pallet": {"Store cartons": 2},
-                    "electronics": {"Business": 3}},                    # drobné, veľké, klietka                      # podlahové miesta, potom regál VZV
-    # pravidlo -> najmenšia priemerná rýchlosť jazdy (m/s aj so zastaveniami): rýchlejšie než ručný vozík = VZV
+                    "electronics": {"Business": 3}},                    # small, large, cage                      # floor slots, then forklift rack
+    # rule -> minimum average cart-run speed (m/s incl. stops): faster than a hand cart = forklift
     "speed": {"pallet": {"Wholesale pallets": 1.0}},
-    # počty doménových krokov, ktoré musia nastať
+    # counts of domain steps that must occur
     "calls": {
-        # predobjednávka bez tovaru ostane short; v deň vydania ju dorezervuje sklad pri príjme (P4), nie ERP
-        # … a výdajky zákazníka u jedného prepravcu v jeden deň idú do spoločného balíka zásielky (parcel)
-        "books": ("predobjednávka: short", "predobjednávka: dorezervovaná", "spoločný balík zásielky"),
+        # a pre-order without stock stays short; on release day the warehouse allocates it at receipt (P4), not ERP
+        # … and a customer's orders with one carrier on one day go into a shared shipment parcel (parcel)
+        "books": ("preorder: short", "preorder: allocated later", "shared parcel of a shipment"),
         "fashion": ("receive_return",),
         "electronics": ("receive_return",),
-        "pallet": ("ship_shipment",),                                    # zásielka handling_unit odchádza naraz
+        "pallet": ("ship_shipment",),                                    # handling_unit shipment leaves at once
     },
-    # ranná vlna odpracovaná podľa pravidiel (E4): krok -> najmenší počet
+    # morning wave worked by the rules (E4): step -> minimum count
     "wave": {
-        "books": {"batch: jazdy": 1, "batch: výdajky": 2, "batch: roztriedené kusy": 2,   # batch + triedenie
-                  "spoločné balíky: kusy": 1},                                           # zlučovanie parcel
-        # súbežné časti suchý sklad / chladiareň / mrazák a spojenie; mrazené čaká na ostatné časti (P6)
-        "food": {"spojenie: časti": 3, "spojenie: výdajky": 1, "posledná časť": 1, "posledná časť čaká (kolá)": 1},
+        "books": {"batch: runs": 1, "batch: orders": 2, "batch: sorted pieces": 2,   # batch + sorting
+                  "shared parcels: pieces": 1},                                           # parcel merging
+        # concurrent parts dry store / cooler / freezer and merge; frozen waits for the other parts (P6)
+        "food": {"merge: parts": 3, "merge: orders": 1, "last part": 1, "last part waits (rounds)": 1},
     },
 }
 
@@ -338,9 +338,9 @@ def _check_core(profile, r):
         assert use.get(rule, 0) >= n, (rule, use)
     assert all(r["calls"].get(k, 0) > 0 for k in PROFILE_CORE["calls"].get(profile, ())), r["calls"]
     wave = r["then"]["wave"]
-    if wave is not None:                         # ranná vlna: všetky jazdy hotové, kontrolór bez nálezu
-        assert wave["invariants"] == {} and wave["steps"]["jazdy nehotové"] == 0, wave
-        assert wave["steps"].get("posledná časť pred ostatnými", 0) == 0, wave
+    if wave is not None:                         # morning wave: all cart runs done, checker without findings
+        assert wave["invariants"] == {} and wave["steps"]["runs not finished"] == 0, wave
+        assert wave["steps"].get("last part before the others", 0) == 0, wave
         for k, n in PROFILE_CORE["wave"].get(profile, {}).items():
             assert wave["steps"].get(k, 0) >= n, (k, wave)
     for rule, n in PROFILE_CORE["split_parts"].get(profile, {}).items():
@@ -349,21 +349,21 @@ def _check_core(profile, r):
         assert all(x["estimated_m"] / x["estimated_s"] > mps for x in r["then"]["cur"]["runs"] if x["rule"] == rule)
     fefo = r["then"]["fefo"]
     if synth.PROFILES[profile].shelf_life:
-        # P1 (FEFO): dávka so skrátenou trvanlivosťou prijatá neskôr sa rezervuje skôr než tovar, ktorý expiruje
-        # neskôr; prošlá dávka sa nerezervuje
+        # P1 (FEFO): a short-dated lot received later is allocated before goods that expire
+        # later; an expired lot is not allocated
         assert fefo["allocations"] > 0 and fefo["later_than_free"] == 0 and fefo["expired"] == 0, fefo
     else:
         assert fefo is None
     scope = r["then"]["scope"]
     if synth.PROFILES[profile].restricted_zones:
-        # skladník bez klietky dostal prácu, ale nikdy jazdu z klietky; tá ostala poverenému skladníkovi
+        # the worker without cage access got work but never a cage run; that stayed with the authorized worker
         assert scope["took"] > 0 and scope["took_restricted"] == 0 and scope["left_restricted"] > 0, scope
         assert scope["cleared_restricted"] == scope["left_restricted"] and scope["restricted_allowed"] == 0, scope
     else:
         assert scope is None
     ret = r["then"]["returns"]
     if synth.PROFILES[profile].returns:
-        # poškodený tovar z vratky je blokovaný, predajný je späť na sklade a znova sa vydá
+        # damaged goods from a return are on hold, sellable goods are back in stock and get shipped again
         assert ret["held"] > 0 and ret["sellable"] > 0 and ret.get("reissued", 0) > 0, ret
     else:
         assert ret == {"held": 0, "sellable": 0}, ret
@@ -381,7 +381,7 @@ def test_profile_tiny(profile, tmp_path):
                          then=_lot_dates)
         ok, found = res[dialect]
         assert ok, found
-        # dátum spotreby dávky z dodávky je v lot.best_before
+        # lot expiry date from the delivery is in lot.best_before
         assert res["then"][dialect] == dated
     res = synth.domain(sc, f"sm_test_{profile}_domain", then=_morning_preview)
     pg, ms = res[PG], res[MS]
@@ -392,20 +392,20 @@ def test_profile_tiny(profile, tmp_path):
     cur = pg["then"]["cur"]
     assert cur["runs"] and all(x["estimated_m"] > 0 for x in cur["runs"])
     assert {x["rule"] for x in cur["runs"]} <= {r["name"] for r in synth.PROFILES[profile].pick_rules}
-    # osobitosti profilu musia platiť na oboch databázach a dať rovnaký výsledok
+    # profile specifics must hold on both databases and give the same result
     for k in ("returns", "fefo", "scope", "wave", "history"):
         assert pg["then"][k] == ms["then"][k], k
-    # deň vlny v simulácii a kalibrácii má iba miesta na regáli, aj riadky zbierané na vozík (batch, spojenie)
+    # the wave day in simulation and calibration has only rack places, including cart-picked lines (batch, merge)
     h = pg["then"]["history"]
     assert set(h["place_kinds"]) <= set(PICKABLE) and set(h["stop_kinds"]) <= set(PICKABLE), h
     assert h["runs"] and h["meters"] and h["stops"], h
     assert h["carted_in_day"] == h["carted"], h
     if profile in CART_PROFILES:
         assert h["carted"] > 0, h
-    # porovnanie profilu s „každá výdajka zvlášť“ na tom istom dni histórie (docs/behaviour.md 3.5)
+    # comparison of the profile with "each order separately" on the same history day (docs/behaviour.md 3.5)
     one = h["one"]
     assert one["orders"] == h["orders"] and one["lines"] == h["lines"] and one["runs"] == one["orders"], h
-    # pravidlá profilu nie sú horšie než „každá výdajka zvlášť“; batch kníh ušetrí viac ako polovicu metrov
+    # profile rules are not worse than "each order separately"; book batching saves more than half the metres
     assert h["runs"] <= one["runs"] and h["meters"] <= one["meters"] and h["work_s"] <= one["work_s"], h
     if profile == "books":
         assert h["meters"] * 2 < one["meters"] and h["runs"] * 2 < one["runs"], h

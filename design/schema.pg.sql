@@ -1,12 +1,12 @@
--- Stowmesh — schéma v4 pre PostgreSQL 15+ (popis: docs/data-model.md, rozhodnutia Z…: docs/decisions.md).
--- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.mssql.sql a schema.mariadb.sql;
--- tests/test_schema_parity.py porovná katalógy všetkých troch databáz po inštalácii.
+-- Stowmesh — schema v4 for PostgreSQL 15+ (description: docs/data-model.md, decisions Z…: docs/decisions.md).
+-- Source of truth (nothing is generated). Make every change in schema.mssql.sql and schema.mariadb.sql too;
+-- tests/test_schema_parity.py compares the catalogs of all three databases after installing.
 
 CREATE SCHEMA IF NOT EXISTS stowmesh;
 
 CREATE SEQUENCE stowmesh.wave_no_seq START WITH 1;
 
--- Z31: kódy nálepiek iba z jednej číselnej rady (dve tlačiarne nedostanú rovnaký kód)
+-- Z31: tag codes only from one number sequence (two printers never get the same code)
 CREATE SEQUENCE stowmesh.tag_code_seq START WITH 1;
 
 CREATE TABLE stowmesh.warehouse (
@@ -19,7 +19,7 @@ CREATE TABLE stowmesh.warehouse (
     CONSTRAINT warehouse_code_key UNIQUE (code)
 );
 
--- Z21, Z30, Z31, Z35: nastavenia, ktoré si určí zákazník (percento priebežnej inventúry, prah prebytku, …)
+-- Z21, Z30, Z31, Z35: settings chosen by the customer (share of cycle counting, surplus threshold, …)
 CREATE TABLE stowmesh.setting (
     warehouse_id SMALLINT NOT NULL,
     name VARCHAR(40) NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE stowmesh.return_reason (
     CONSTRAINT return_reason_pkey PRIMARY KEY (code)
 );
 
--- Z63: dôvod výdaja bez dokladu z ERP (poškodené, vzorka, vlastná spotreba, strata …)
+-- Z63: reason of an issue without an ERP document (damaged, sample, own use, loss …)
 CREATE TABLE stowmesh.issue_reason (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -65,8 +65,8 @@ CREATE TABLE stowmesh.issue_reason (
     CONSTRAINT issue_reason_pkey PRIMARY KEY (code)
 );
 
--- P4.2: dôvod manka navyše k spôsobu (nenašiel som / menej na mieste) — poškodené, zlý tovar …;
--- číselník vedie vedúci, neaktívny dôvod čítačka neponúkne.
+-- P4.2: shortage reason on top of the kind (not found / less at the place) — damaged, wrong goods …;
+-- the list is kept by the supervisor, the scanner does not offer an inactive reason.
 CREATE TABLE stowmesh.short_reason (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -74,8 +74,8 @@ CREATE TABLE stowmesh.short_reason (
     CONSTRAINT short_reason_pkey PRIMARY KEY (code)
 );
 
--- Z74: projekt (zákazka), na ktorý sa vydáva tovar; zoznam vedie kancelária alebo ho posiela iný systém
--- (external_ref = id projektu v ňom). Neaktívny projekt sa na nový výdaj nepoužije.
+-- Z74: project (job) the goods are issued to; the list is kept by the office or sent by another system
+-- (external_ref = id of the project there). An inactive project is not used for a new issue.
 CREATE TABLE stowmesh.project (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     code VARCHAR(20) NOT NULL,
@@ -106,7 +106,7 @@ CREATE UNIQUE INDEX app_user_badge ON stowmesh.app_user (badge) WHERE badge IS N
 
 CREATE UNIQUE INDEX app_user_email ON stowmesh.app_user (email) WHERE email IS NOT NULL;
 
--- Z64: držiteľ výpožičky — meno (voľný text) a jedinečný identifikátor (osobné číslo, karta, IČO), voliteľne používateľ
+-- Z64: holder of a loan — name (free text) and a unique identifier (staff number, card, company ID), optionally a user
 CREATE TABLE stowmesh.borrower (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     ident VARCHAR(64) NOT NULL,
@@ -119,7 +119,7 @@ CREATE TABLE stowmesh.borrower (
     CONSTRAINT borrower_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id)
 );
 
--- Z56 (K13): chybné PIN na login (aj neexistujúci) a na zariadenie v okne do window_until; subject = 'login:…' alebo 'device:…'
+-- Z56 (K13): wrong PINs per login (also a non-existing one) and per device in the window until window_until; subject = 'login:…' or 'device:…'
 CREATE TABLE stowmesh.pin_throttle (
     subject VARCHAR(80) NOT NULL,
     failures SMALLINT DEFAULT '0' NOT NULL CONSTRAINT pin_throttle_failures_check CHECK (failures >= 0),
@@ -128,7 +128,7 @@ CREATE TABLE stowmesh.pin_throttle (
     CONSTRAINT pin_throttle_pkey PRIMARY KEY (subject)
 );
 
--- web: jednorazový priepustok jednotného prihlásenia (docs/web-sso.md) — jti sa prijme raz
+-- web: one-time single sign-on pass (docs/web-sso.md) — a jti is accepted once
 CREATE TABLE stowmesh.sso_pass (
     jti VARCHAR(128) NOT NULL,
     issuer VARCHAR(64) NOT NULL,
@@ -161,7 +161,7 @@ CREATE TABLE stowmesh.parcel_type (
     CONSTRAINT parcel_type_pkey PRIMARY KEY (code)
 );
 
--- docs/behaviour.md 3.5: spôsob presunu (pešo, vozík, VZV, auto …); zoznam si určí prevádzka
+-- docs/behaviour.md 3.5: way of moving (on foot, cart, forklift, car …); the list is chosen by the site
 CREATE TABLE stowmesh.travel_mode (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -170,7 +170,7 @@ CREATE TABLE stowmesh.travel_mode (
     CONSTRAINT travel_mode_ck1 CHECK (code ~ '^[A-Za-z0-9_]{1,20}$')
 );
 
--- docs/behaviour.md 3.5: typ vozíka (priehradky pri cluster, limity); vozík = lokácia druhu cart s typom
+-- docs/behaviour.md 3.5: cart type (compartments for cluster, limits); cart = location of kind cart with a type
 CREATE TABLE stowmesh.cart_type (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -257,9 +257,9 @@ CREATE TABLE stowmesh.work_session (
 
 CREATE UNIQUE INDEX work_session_open ON stowmesh.work_session (device_id) WHERE ended_at IS NULL;
 
--- API: prístupový token (v databáze iba SHA-256 odtlačok). Zariadenie bez používateľa sa smie iba prihlásiť;
--- s používateľom bez relácie = služobný účet (ERP, kancelária); s reláciou = človek prihlásený na zariadení.
--- erp_system_id: služobný účet adaptéra ERP smie inbox, outbox a doklady iba svojho systému ERP.
+-- API: access token (only its SHA-256 hash in the database). A device without a user may only sign in;
+-- with a user and no session = service account (ERP, office); with a session = a person signed in on a device.
+-- erp_system_id: the service account of an ERP adapter may use inbox, outbox and documents only of its own ERP system.
 CREATE TABLE stowmesh.api_token (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     token_hash CHAR(64) NOT NULL,
@@ -277,15 +277,15 @@ CREATE TABLE stowmesh.api_token (
     CONSTRAINT api_token_erp_system_id_fkey FOREIGN KEY(erp_system_id) REFERENCES stowmesh.erp_system (id),
     CONSTRAINT api_token_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
     CONSTRAINT api_token_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
-    -- Z57 (K26): token relácie patrí zariadeniu a používateľovi tej relácie
+    -- Z57 (K26): a session token belongs to the device and the user of that session
     CONSTRAINT api_token_session_id_fkey FOREIGN KEY(session_id, device_id, user_id)
         REFERENCES stowmesh.work_session (id, device_id, user_id)
 );
 
 CREATE INDEX api_token_session ON stowmesh.api_token (session_id);
 
--- docs/behaviour.md 3.5: šablóna vlny = kedy sa uvoľní (ručne, v časoch, pri počte, priebežne, podľa odvozu).
--- Ktoré výdajky do nej patria, určujú pravidlá vychystávania (pick_rule, parameter wave).
+-- docs/behaviour.md 3.5: wave template = when it is released (manually, at times, at a count, continuously, by pickup).
+-- Which orders belong to it is decided by the picking rules (pick_rule, parameter wave).
 CREATE TABLE stowmesh.wave_template (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -306,7 +306,7 @@ CREATE TABLE stowmesh.wave_template (
     CONSTRAINT wave_template_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
--- docs/behaviour.md 3.5: plán odvozov prepravcov (použije sa, keď doklad z ERP nemá čas odoslania)
+-- docs/behaviour.md 3.5: pickup plan of carriers (used when the ERP document has no shipping time)
 CREATE TABLE stowmesh.carrier_departure (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -321,7 +321,7 @@ CREATE TABLE stowmesh.carrier_departure (
     CONSTRAINT carrier_departure_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
--- docs/behaviour.md 3.5: vlna = skupina výdajok uvoľnená naraz (aj priebežné uvoľnenie zakladá vlnu — spätná stopa)
+-- docs/behaviour.md 3.5: wave = group of orders released at once (continuous release creates a wave too — a trace back)
 CREATE TABLE stowmesh.wave (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -349,9 +349,9 @@ CREATE TABLE stowmesh.wave (
 
 CREATE INDEX wave_live ON stowmesh.wave (warehouse_id, status) WHERE status IN ('open', 'released', 'picking');
 
--- docs/behaviour.md 3.5: zásielka = výdajky s rovnakým kľúčom (pick_group_key) pri zlučovaní pick a vyššom.
--- group_key = odtlačok kľúča (SHA-256); otvorená zásielka s kľúčom je najviac jedna, výdajky ďalších vĺn sa k nej
--- pridajú. handling_unit a parcel: zásielka odchádza celá naraz, carrier_doc_no = doklad prepravcu.
+-- docs/behaviour.md 3.5: shipment = orders with the same key (pick_group_key) when grouping is pick or higher.
+-- group_key = hash of the key (SHA-256); there is at most one open shipment per key, orders of later waves join
+-- it. handling_unit and parcel: the shipment leaves whole at once, carrier_doc_no = the carrier's document.
 CREATE TABLE stowmesh.shipment (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -372,9 +372,9 @@ CREATE TABLE stowmesh.shipment (
 
 CREATE UNIQUE INDEX shipment_open_key ON stowmesh.shipment (warehouse_id, group_key) WHERE status = 'open';
 
--- docs/behaviour.md 3.5: priestorový celok — strom ľubovoľnej hĺbky (areál → budova → hala → ulička …), úrovne si
--- sklad pomenuje sám (level_name). inner_rule = ako sa odvodí vnútro celku, kým ho sklad nezadá grafom:
--- graph (uzly a hrany), fixed (pevný čas/metre), sequence (walk_seq × krok), coords (súradnice lokácií a uzlov).
+-- docs/behaviour.md 3.5: space — a tree of any depth (site → building → hall → aisle …), the warehouse names the
+-- levels itself (level_name). inner_rule = how the inside of the space is derived until the warehouse gives a graph:
+-- graph (nodes and edges), fixed (fixed time/metres), sequence (walk_seq × step), coords (coordinates of locations and nodes).
 CREATE TABLE stowmesh.space (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -397,9 +397,9 @@ CREATE TABLE stowmesh.space (
 
 CREATE INDEX space_parent ON stowmesh.space (parent_id) WHERE parent_id IS NOT NULL;
 
--- Z29/Z31: nálepka (označený tovar) = lokácia druhu 'tag' vnorená v lokácii regálu; zónu a trasu má rodič.
--- Kód nálepky TG + 9 číslic z tag_code_seq + kontrolná číslica alebo prevzatý cudzí kód z tag_import (Z72);
--- iná lokácia tvar TG… mať nesmie (E14).
+-- Z29/Z31: tag (labelled goods) = location of kind 'tag' nested in a rack location; the parent has the zone and route.
+-- Tag code TG + 9 digits from tag_code_seq + a check digit, or a foreign code taken over from tag_import (Z72);
+-- no other location may have the form TG… (E14).
 CREATE TABLE stowmesh.location (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -442,15 +442,15 @@ CREATE TABLE stowmesh.location (
 
 CREATE INDEX location_space ON stowmesh.location (space_id) WHERE space_id IS NOT NULL;
 
--- E14: kód nálepky je jedinečný naprieč skladmi (štítok vytlačený pre jeden sklad použitý v inom)
+-- E14: a tag code is unique across warehouses (a label printed for one warehouse used in another)
 CREATE UNIQUE INDEX location_tag_code ON stowmesh.location (code) WHERE kind = 'tag';
 
--- nálepky pod lokáciou regálu (inventúra celej lokácie, vychystanie z ľubovoľnej nálepky)
+-- tags under a rack location (counting the whole location, picking from any tag)
 CREATE INDEX location_parent ON stowmesh.location (parent_id) WHERE parent_id IS NOT NULL;
 
--- docs/behaviour.md 3.5: uzol cesty v celku (dvere, koniec uličky, rampa, výťah, prestup, miesto pred regálom).
--- is_entry = vstup do celku zvonku; transfer_s = čas prestupu medzi spôsobmi presunu na tomto mieste.
--- Lokácia sa k uzlu viaže cez location.node_id (najvyšší detail: každá lokácia pri svojom uzle).
+-- docs/behaviour.md 3.5: path node in a space (door, end of an aisle, ramp, lift, transfer, place in front of a rack).
+-- is_entry = entry into the space from outside; transfer_s = time to change the way of moving at this place.
+-- A location is tied to a node by location.node_id (finest detail: every location at its own node).
 CREATE TABLE stowmesh.route_node (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -474,8 +474,8 @@ ALTER TABLE stowmesh.location ADD CONSTRAINT location_node_id_warehouse_id_fkey 
 
 CREATE INDEX location_node ON stowmesh.location (node_id) WHERE node_id IS NOT NULL;
 
--- hrana = cesta medzi dvoma uzlami (aj rôznych celkov): metre a/alebo sekundy, smer, povolené spôsoby presunu
--- (modes = kódy travel_mode oddelené čiarkou; prázdne = všetky)
+-- edge = path between two nodes (also of different spaces): metres and/or seconds, direction, allowed ways of moving
+-- (modes = travel_mode codes separated by commas; empty = all)
 CREATE TABLE stowmesh.route_edge (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -573,8 +573,8 @@ CREATE TABLE stowmesh.erp_item_ref (
 
 CREATE INDEX erp_item_ref_item ON stowmesh.erp_item_ref (item_id);
 
--- Z8: odtlačok príkazu a argumentov; Z38: final = false pri výsledku „čaká na preplánovanie“ (opakovanie krok vykoná)
--- Z57 (K11): krok patrí priestoru — zariadeniu (step_scope = device_id) alebo správam z ERP (step_scope = 0)
+-- Z8: hash of the command and arguments; Z38: final = false for the result "waiting for replanning" (a repeat does the step)
+-- Z57 (K11): a step belongs to a scope — a device (step_scope = device_id) or messages from ERP (step_scope = 0)
 CREATE TABLE stowmesh.client_command (
     step_scope INTEGER NOT NULL,
     client_step_id UUID NOT NULL,
@@ -632,8 +632,8 @@ CREATE TABLE stowmesh.tag_print (
 
 CREATE INDEX tag_print_range ON stowmesh.tag_print (first_no, last_no);
 
--- Z72: cudzí kód nálepky prevzatý z pôvodného systému (štítky už nalepené na tovare); platí ako nálepka TG….
--- Nesmie mať tvar TG… ani byť kódom lokácie či čiarovým kódom artikla (stráži príkaz a invariant 21).
+-- Z72: foreign tag code taken over from the original system (labels already stuck on the goods); works as a tag TG….
+-- It must not have the form TG… nor be a location code or an item barcode (guarded by the command and invariant 21).
 CREATE TABLE stowmesh.tag_import (
     code VARCHAR(20) NOT NULL,
     source VARCHAR(40) NOT NULL,
@@ -667,7 +667,7 @@ CREATE TABLE stowmesh.inbound_order (
     CONSTRAINT inbound_order_erp_system_id_erp_doc_id_key UNIQUE (erp_system_id, erp_doc_id),
     CONSTRAINT inbound_order_ck1 CHECK (((discrepancies_confirmed_by IS NULL) AND (discrepancies_confirmed_at IS NULL)) OR (NOT (discrepancies_confirmed_by IS NULL) AND NOT (discrepancies_confirmed_at IS NULL))),
     CONSTRAINT inbound_order_ck2 CHECK (NOT (status IN ('cancelled')) OR cancel_reason IS NOT NULL),
-    -- Z40: doklad založený v sklade je vratka od zákazníka; Z70: alebo príjem bez dokladu v sklade bez ERP
+    -- Z40: a document created in the warehouse is a customer return; Z70: or a receipt without a document in a warehouse without ERP
     CONSTRAINT inbound_order_ck3 CHECK (origin = 'erp' OR kind IN ('customer_return', 'purchase')),
     CONSTRAINT inbound_order_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
     CONSTRAINT inbound_order_erp_system_id_fkey FOREIGN KEY(erp_system_id) REFERENCES stowmesh.erp_system (id),
@@ -677,7 +677,7 @@ CREATE TABLE stowmesh.inbound_order (
 
 CREATE INDEX inbound_order_doc_no ON stowmesh.inbound_order (erp_doc_no);
 
--- Z35: časť príjmu = jedna čiastočná príjemka do ERP; každá časť má vlastnú dávku na riadku
+-- Z35: receipt part = one partial receipt to ERP; every part has its own lot on the line
 CREATE TABLE stowmesh.receipt_part (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     order_id BIGINT NOT NULL,
@@ -746,7 +746,7 @@ CREATE INDEX outbound_order_doc_no ON stowmesh.outbound_order (erp_doc_no);
 
 CREATE INDEX outbound_order_live ON stowmesh.outbound_order (warehouse_id, status, priority DESC, due_at) WHERE status IN ('new', 'allocated', 'short', 'released', 'picking', 'picked', 'packed', 'confirmed', 'cancel_pending');
 
--- Z28: dnu aj potvrdenia ERP (ack/nack časti príjmu a dorovnania stavov)
+-- Z28: in also the ERP confirmations (ack/nack of a receipt part and of stock reconciliations)
 CREATE TABLE stowmesh.inbox_message (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     erp_system_id SMALLINT NOT NULL,
@@ -768,7 +768,7 @@ CREATE TABLE stowmesh.inbox_message (
 
 CREATE INDEX inbox_pending ON stowmesh.inbox_message (doc_kind, received_at) WHERE status IN ('received', 'failed');
 
--- Z28, Z34, Z35: katalóg správ von; stock.adjusted zaniká (Z6)
+-- Z28, Z34, Z35: catalog of outgoing messages; stock.adjusted is gone (Z6)
 CREATE TABLE stowmesh.outbox_message (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     erp_system_id SMALLINT NOT NULL,
@@ -796,7 +796,7 @@ CREATE TABLE stowmesh.outbox_message (
 
 CREATE INDEX outbox_due ON stowmesh.outbox_message (message_type, next_attempt_at) WHERE status IN ('pending', 'sent');
 
--- K6: opakované odoslanie má vlastný kľúč (číslo odoslania), ERP podľa neho deduplikuje
+-- K6: a repeated send has its own key (send number), ERP deduplicates by it
 CREATE UNIQUE INDEX outbox_idempotency ON stowmesh.outbox_message (erp_system_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE stowmesh.event_log (
@@ -813,8 +813,8 @@ CREATE TABLE stowmesh.event_log (
     CONSTRAINT event_log_session_id_fkey FOREIGN KEY(session_id) REFERENCES stowmesh.work_session (id)
 );
 
--- záznam ovládania aplikácie (obrazovky, skeny, ťuknutia, odpovede servera) — podklad na zlepšenie obrazoviek;
--- (device_id, run_id, seq) = poradie v jednom behu aplikácie, opakované odoslanie dávky sa zapíše raz
+-- record of app use (screens, scans, taps, server responses) — basis for improving the screens;
+-- (device_id, run_id, seq) = order within one run of the app, a repeated send of a batch is written once
 CREATE TABLE stowmesh.ui_event (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     device_id INTEGER NOT NULL,
@@ -867,7 +867,7 @@ CREATE TABLE stowmesh.inbound_line (
 
 CREATE UNIQUE INDEX inbound_line_erp_line ON stowmesh.inbound_line (order_id, erp_line_id) WHERE erp_line_id IS NOT NULL;
 
--- Z36: qty_short = nedodané (po prevzatí výdajky definitívne), nie súčet rezervácií
+-- Z36: qty_short = not delivered (final once the order is taken over), not a sum of allocations
 CREATE TABLE stowmesh.outbound_line (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     order_id BIGINT NOT NULL,
@@ -900,7 +900,7 @@ CREATE TABLE stowmesh.outbound_line (
 
 CREATE INDEX outbound_line_item ON stowmesh.outbound_line (item_id) WHERE status IN ('open', 'short');
 
--- V-D2 (docs/decisions.md): časť výdajky = výdajka × celok vychystávania (zone.pick_area) × skladník; balíky časti V-D3.
+-- V-D2 (docs/decisions.md): order part = order × picking area (zone.pick_area) × picker; parcels of the part V-D3.
 CREATE TABLE stowmesh.order_part (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -949,8 +949,8 @@ CREATE INDEX parcel_order ON stowmesh.parcel (outbound_order_id);
 
 CREATE INDEX parcel_shipment ON stowmesh.parcel (shipment_id) WHERE shipment_id IS NOT NULL;
 
--- Kontrola balíka (docs/decisions.md, V-C1): skladník preskenuje balík naslepo (len artikle / s počtom), sám alebo na
--- pokyn kancelárie; rozdiel je iba upozornenie (zásoba ani ERP sa nemenia), odoslanie blokuje nastavenie parcel_check_block.
+-- Parcel check (docs/decisions.md, V-C1): the picker rescans a parcel blind (items only / with count), on their own or
+-- when the office asks; a difference is only a warning (neither stock nor ERP change), shipping is blocked by the setting parcel_check_block.
 CREATE TABLE stowmesh.parcel_check (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -980,8 +980,8 @@ CREATE INDEX parcel_check_parcel ON stowmesh.parcel_check (parcel_id);
 
 CREATE INDEX parcel_check_open ON stowmesh.parcel_check (warehouse_id, status) WHERE status IN ('assigned', 'diff');
 
--- Z86: nový tovar — skladník zachytí tovar, ktorý sklad nepozná (fotky, čiarový kód výrobcu, náš štítok, počet,
--- voliteľne miesto); zásoba sa nemení, kým ho kancelária nespracuje (artikel + kód + fotky, s miestom príjem).
+-- Z86: new goods — the picker captures goods the warehouse does not know (photos, maker's barcode, our label, count,
+-- optionally a place); stock does not change until the office handles it (item + code + photos, with a place a receipt).
 CREATE TABLE stowmesh.new_goods (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1026,8 +1026,8 @@ CREATE TABLE stowmesh.new_goods_photo (
     CONSTRAINT new_goods_photo_new_goods_id_fkey FOREIGN KEY(new_goods_id) REFERENCES stowmesh.new_goods (id)
 );
 
--- Z35: dávka = riadok príjmu × časť príjmu; rezervuje sa až po potvrdení ERP (erp_confirmed_at).
--- Dávka bez časti (počiatočný stav Z26, prebytok inventúry) potvrdenie nepotrebuje.
+-- Z35: lot = receipt line × receipt part; it is allocated only after ERP confirms (erp_confirmed_at).
+-- A lot without a part (opening stock Z26, counting surplus) needs no confirmation.
 CREATE TABLE stowmesh.lot (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     item_id BIGINT NOT NULL,
@@ -1051,11 +1051,11 @@ CREATE TABLE stowmesh.lot (
 
 CREATE INDEX lot_inbound_line ON stowmesh.lot (inbound_line_id) WHERE inbound_line_id IS NOT NULL;
 
--- receipt_part_id prvý: potvrdenie časti príjmu (UPDATE lot ... WHERE receipt_part_id) by inak prechádzalo celú tabuľku
+-- receipt_part_id first: confirming a receipt part (UPDATE lot ... WHERE receipt_part_id) would otherwise scan the whole table
 CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before, damaged) NULLS NOT DISTINCT WHERE receipt_part_id IS NOT NULL;
 
--- docs/behaviour.md 3.5: pravidlá vychystávania. Zmena = nová sada (rule_set) celá naraz; stará dostane valid_to.
--- Riadky sa nemenia, jazda si pamätá pravidlo, s ktorým vznikla.
+-- docs/behaviour.md 3.5: picking rules. A change = a new set (rule_set) all at once; the old one gets valid_to.
+-- Rows do not change, a run remembers the rule it was made with.
 CREATE TABLE stowmesh.pick_rule (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1079,8 +1079,8 @@ CREATE TABLE stowmesh.pick_rule (
     CONSTRAINT pick_rule_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id)
 );
 
--- docs/behaviour.md 3.5: jazda = práca jedného skladníka (úlohy v poradí trasy). after_run_id: postupné delenie po celkoch —
--- jazda sa dá vziať, až keď je predchádzajúca časť hotová.
+-- docs/behaviour.md 3.5: run = work of one picker (tasks in route order). after_run_id: step-by-step split by area —
+-- the run can be taken only when the previous part is done.
 CREATE TABLE stowmesh.pick_run (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1131,7 +1131,7 @@ CREATE INDEX pick_run_live ON stowmesh.pick_run (warehouse_id, status, priority 
 
 CREATE INDEX pick_run_assigned ON stowmesh.pick_run (assigned_to) WHERE status IN ('assigned', 'in_progress');
 
--- docs/behaviour.md 3.5: kde smie skladník brať jazdy (bez riadku = všade)
+-- docs/behaviour.md 3.5: where a picker may take runs (no row = everywhere)
 CREATE TABLE stowmesh.work_scope (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     user_id INTEGER NOT NULL,
@@ -1148,7 +1148,7 @@ CREATE TABLE stowmesh.work_scope (
 
 CREATE INDEX work_scope_user ON stowmesh.work_scope (user_id, warehouse_id);
 
--- Z10: presun bez povinného dôvodu
+-- Z10: move without a required reason
 CREATE TABLE stowmesh.task (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1200,12 +1200,12 @@ CREATE INDEX task_assigned ON stowmesh.task (assigned_to) WHERE status IN ('assi
 
 CREATE INDEX task_open ON stowmesh.task (warehouse_id, kind, priority DESC) WHERE status IN ('open', 'assigned', 'in_progress');
 
--- úloha vychystania = práca na riadku výdajky (Z39): najviac jedna živá na riadok
+-- pick task = work on an order line (Z39): at most one live per line
 CREATE UNIQUE INDEX task_pick_line ON stowmesh.task (outbound_line_id) WHERE kind = 'pick' AND status IN ('open', 'assigned', 'in_progress');
 
--- Z33: move_seq zvýši každá zmena qty (rezervácia nie) — Σ move_seq riadkov (lokácia, artikel) = verzia obsahu.
--- Z31/E12: v nálepke iba jej artikel (tag_item_id + zložený FK na location).
--- docs/behaviour.md 3.5: v spoločnom balíku zásielky (parcel.shipment_id) nesie riadok zásoby výdajku (outbound_order_id).
+-- Z33: move_seq is raised by every change of qty (not by allocation) — Σ move_seq of rows (location, item) = content version.
+-- Z31/E12: a tag holds only its item (tag_item_id + composite FK to location).
+-- docs/behaviour.md 3.5: in a shared parcel of a shipment (parcel.shipment_id) the stock row carries the order (outbound_order_id).
 CREATE TABLE stowmesh.stock (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1248,7 +1248,7 @@ CREATE INDEX stock_item ON stowmesh.stock (item_id) WHERE qty > 0;
 
 CREATE INDEX stock_parcel ON stowmesh.stock (parcel_id) WHERE parcel_id IS NOT NULL;
 
--- snímka (lokácia, artikel) pri zadaní inventúry a pri ukončení (Z3, Z33)
+-- snapshot (location, item) when a count is assigned and when it ends (Z3, Z33)
 CREATE INDEX stock_location_item ON stowmesh.stock (location_id, item_id) WHERE location_id IS NOT NULL;
 
 CREATE TABLE stowmesh.allocation (
@@ -1288,7 +1288,7 @@ CREATE INDEX allocation_line ON stowmesh.allocation (outbound_line_id);
 
 CREATE INDEX allocation_stock ON stowmesh.allocation (stock_id);
 
--- Z1: bez schvaľovania (planned → counting → closed)
+-- Z1: without approval (planned → counting → closed)
 CREATE TABLE stowmesh.count_doc (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1310,9 +1310,9 @@ CREATE TABLE stowmesh.count_doc (
     CONSTRAINT count_doc_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id)
 );
 
--- Kolo počítania lokácie (Z4: každé kolo vlastná identita). Z7: lokácia vlastného skladu.
--- Z19: rozsah celá lokácia / jeden artikel. Z32: nálepka v kole = riadok s parent_id na kolo rodiča.
--- Z2: lokácia (aj nálepka) má naraz najviac jedno kolo v stave counting.
+-- Counting round of a location (Z4: every round has its own identity). Z7: a location of the own warehouse.
+-- Z19: scope whole location / one item. Z32: a tag in a round = row with parent_id to the parent's round.
+-- Z2: a location (also a tag) has at most one round in the state counting at a time.
 CREATE TABLE stowmesh.count_location (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     count_id BIGINT NOT NULL,
@@ -1349,9 +1349,9 @@ CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
 CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL;
 
--- Z18, Z20, Z33: aktuálny súčet artikla v kole; snímka (množstvo aj verzia obsahu) posledného zadania.
--- Z81: check_qty = kontrolné počítanie nesediaceho počtu (naslepo); outcome skipped = preskočený pri čiastočnom
--- počítaní, uncertain = dva počty sa líšia od seba aj od stavu → zásoba bez zmeny, prepočet recount_location_id
+-- Z18, Z20, Z33: current total of the item in the round; snapshot (quantity and content version) of the last entry.
+-- Z81: check_qty = check count of a count that did not match (blind); outcome skipped = skipped in a partial
+-- count, uncertain = two counts differ from each other and from stock → stock unchanged, recount recount_location_id
 CREATE TABLE stowmesh.count_entry (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     count_location_id BIGINT NOT NULL,
@@ -1381,7 +1381,7 @@ CREATE TABLE stowmesh.count_entry (
     CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 );
 
--- Z18: každé zadanie (nemenné)
+-- Z18: every entry (immutable)
 CREATE TABLE stowmesh.count_entry_log (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     count_entry_id BIGINT NOT NULL,
@@ -1406,7 +1406,7 @@ CREATE TABLE stowmesh.count_entry_log (
 
 CREATE INDEX count_entry_log_entry ON stowmesh.count_entry_log (count_entry_id);
 
--- Z5, Z34: nemenný záznam rozdielu (report); do ERP sám nejde — iba v dávke potvrdenej človekom (Z69)
+-- Z5, Z34: immutable record of a difference (report); it does not go to ERP by itself — only in a batch confirmed by a person (Z69)
 CREATE TABLE stowmesh.stock_difference (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1431,7 +1431,7 @@ CREATE TABLE stowmesh.stock_difference (
 
 CREATE INDEX stock_difference_item ON stowmesh.stock_difference (item_id, created_at);
 
--- Z5, Z17, Z22, Z25, Z31: rezervácia stratila krytie → preplánuje samostatná transakcia (writeoff_qty = manko na odpis)
+-- Z5, Z17, Z22, Z25, Z31: an allocation lost its cover → a separate transaction replans (writeoff_qty = shortage to write off)
 CREATE TABLE stowmesh.replan_request (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1463,7 +1463,7 @@ CREATE TABLE stowmesh.replan_request (
 
 CREATE INDEX replan_request_open ON stowmesh.replan_request (location_id, item_id) WHERE status = 'open';
 
--- Z22, Z37: „Nenašiel som“ blokuje rezerváciu (lokácia, artikel); nedopočítaný artikel iba eviduje
+-- Z22, Z37: "Not found" blocks the allocation (location, item); an item not counted is only recorded
 CREATE TABLE stowmesh.stock_check (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1486,7 +1486,7 @@ CREATE TABLE stowmesh.stock_check (
 
 CREATE UNIQUE INDEX stock_check_open ON stowmesh.stock_check (location_id, item_id, reason) WHERE status = 'open';
 
--- Z30: signály z bežnej práce (nemenné); skóre podozrenia sa z nich počíta, neukladá sa
+-- Z30: signals from everyday work (immutable); the suspicion score is computed from them, not stored
 CREATE TABLE stowmesh.stock_signal (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     occurred_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
@@ -1512,7 +1512,7 @@ CREATE INDEX stock_signal_location ON stowmesh.stock_signal (location_id, item_i
 
 CREATE INDEX stock_signal_time ON stowmesh.stock_signal (warehouse_id, occurred_at);
 
--- Z31: presun celej nálepky (mení iba location.parent_id; zásoba a rezervácie bez zmeny) — nemenné
+-- Z31: move of a whole tag (changes only location.parent_id; stock and allocations unchanged) — immutable
 CREATE TABLE stowmesh.tag_move (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1541,7 +1541,7 @@ CREATE INDEX tag_move_tag ON stowmesh.tag_move (tag_id, moved_at);
 
 CREATE INDEX tag_move_from ON stowmesh.tag_move (from_parent_id, moved_at);
 
--- Z64: výpožička (docs/behaviour.md 3.9) — zásoba leží na lokácii druhu loan, kto ju má, eviduje tento riadok
+-- Z64: loan (docs/behaviour.md 3.9) — the stock lies on a location of kind loan, this row records who has it
 CREATE TABLE stowmesh.loan (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1576,8 +1576,8 @@ CREATE INDEX loan_open_item ON stowmesh.loan (item_id, warehouse_id) WHERE statu
 
 CREATE INDEX loan_borrower ON stowmesh.loan (borrower_id, created_at);
 
--- Z63: výdaj bez dokladu z ERP (docs/behaviour.md 3.9); riadky výdaja = pohyby issue.
--- erp_system_id NULL = artikle vlastníka bez ERP (do ERP nejde nič); loan_id = strata požičanej veci (Z64)
+-- Z63: issue without an ERP document (docs/behaviour.md 3.9); issue lines = movements issue.
+-- erp_system_id NULL = items of an owner without ERP (nothing goes to ERP); loan_id = loss of a lent thing (Z64)
 CREATE TABLE stowmesh.stock_issue (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1606,7 +1606,7 @@ CREATE INDEX stock_issue_created ON stowmesh.stock_issue (warehouse_id, created_
 
 CREATE INDEX stock_issue_project ON stowmesh.stock_issue (project_id, created_at) WHERE project_id IS NOT NULL;
 
--- Z82: nálepka vydaná ešte v pôvodnom systéme (import_issued_tags) — ak sa tovar s ňou znova nájde, dá sa vrátiť
+-- Z82: tag issued still in the original system (import_issued_tags) — if goods with it turn up again, it can be returned
 CREATE TABLE stowmesh.tag_issued (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1625,8 +1625,8 @@ CREATE TABLE stowmesh.tag_issued (
     CONSTRAINT tag_issued_imported_by_fkey FOREIGN KEY(imported_by) REFERENCES stowmesh.app_user (id)
 );
 
--- Z82: vrátenie vydanej nálepky (tag_return) — výdaj z pôvodného systému (tag_issued_id) alebo zo Stowmeshu
--- (issue_id); zrušenie (cancel_tag_return) zásobu znova odoberie, riadok ostáva so stĺpcami cancelled_*
+-- Z82: return of an issued tag (tag_return) — an issue from the original system (tag_issued_id) or from Stowmesh
+-- (issue_id); cancelling (cancel_tag_return) takes the stock away again, the row stays with the columns cancelled_*
 CREATE TABLE stowmesh.tag_return (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1663,8 +1663,8 @@ CREATE INDEX tag_return_tag ON stowmesh.tag_return (tag_id, returned_at);
 
 CREATE INDEX tag_return_time ON stowmesh.tag_return (warehouse_id, returned_at);
 
--- Z69: dávka rozdielov inventúry do ERP (docs/behaviour.md 3.12) — rozdiel ide do ERP iba v dávke, ktorú človek
--- skontroluje a potvrdí; potvrdenie zapíše jednu správu stock.adjusted, zrušenie uvoľní rozdiely pre ďalšiu dávku
+-- Z69: batch of counting differences to ERP (docs/behaviour.md 3.12) — a difference goes to ERP only in a batch a person
+-- checks and confirms; confirming writes one message stock.adjusted, cancelling frees the differences for another batch
 CREATE TABLE stowmesh.difference_batch (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1688,7 +1688,7 @@ CREATE TABLE stowmesh.difference_batch (
 
 CREATE UNIQUE INDEX difference_batch_draft ON stowmesh.difference_batch (warehouse_id, erp_system_id) WHERE status = 'draft';
 
--- Z69: rozdiel patrí najviac jednej dávke (zrušená dávka svoje riadky zmaže); category = napr. druh korekčného dokladu
+-- Z69: a difference belongs to at most one batch (a cancelled batch deletes its rows); category = e.g. kind of correction document
 CREATE TABLE stowmesh.difference_batch_line (
     batch_id BIGINT NOT NULL,
     stock_difference_id BIGINT NOT NULL,
@@ -1699,8 +1699,8 @@ CREATE TABLE stowmesh.difference_batch_line (
     CONSTRAINT difference_batch_line_stock_difference_id_fkey FOREIGN KEY(stock_difference_id) REFERENCES stowmesh.stock_difference (id)
 );
 
--- Z6: druh adjust zaniká; Z13: odkaz na existujúci riadok zásoby tej istej dávky; Z26: opening;
--- Z35: príjem a jeho oprava nesú časť príjmu; Z30: ručne zadaný kód namiesto skenu
+-- Z6: the kind adjust is gone; Z13: reference to an existing stock row of the same lot; Z26: opening;
+-- Z35: a receipt and its correction carry the receipt part; Z30: a code typed by hand instead of a scan
 CREATE TABLE stowmesh.stock_movement (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     occurred_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
@@ -1804,7 +1804,7 @@ ALTER TABLE stowmesh.task ADD CONSTRAINT task_count_id_fkey FOREIGN KEY(count_id
 
 CREATE OR REPLACE FUNCTION stowmesh.forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    RAISE EXCEPTION USING MESSAGE = TG_TABLE_NAME || ' je nemenná tabuľka (iba INSERT)',
+    RAISE EXCEPTION USING MESSAGE = TG_TABLE_NAME || ' is an immutable table (INSERT only)',
                           ERRCODE = 'insufficient_privilege';
 END $$;
 
@@ -1816,7 +1816,7 @@ CREATE TRIGGER status_history_immutable BEFORE UPDATE OR DELETE ON stowmesh.stat
 
 CREATE TRIGGER status_history_no_truncate BEFORE TRUNCATE ON stowmesh.status_history FOR EACH STATEMENT EXECUTE FUNCTION stowmesh.forbid_change();
 
--- Z35: voľné = na lokácii, bez blokovania, z dávky, ktorú ERP potvrdilo (alebo potvrdenie nepotrebuje)
+-- Z35: free = on the location, not blocked, from a lot ERP confirmed (or one that needs no confirmation)
 CREATE VIEW stowmesh.item_stock AS
 SELECT s.item_id, s.warehouse_id,
        SUM(CASE WHEN s.location_id IS NOT NULL THEN s.qty END)                                   AS on_hand,
@@ -1831,10 +1831,10 @@ SELECT s.item_id, s.warehouse_id,
        SUM(CASE WHEN s.parcel_id IS NOT NULL THEN s.qty END)                                      AS in_parcels
   FROM stowmesh.stock s
   JOIN stowmesh.lot lt ON lt.id = s.lot_id
- WHERE s.qty > 0  -- prázdne riadky (Z13) nič nepridajú, podmienka zapne index stock_item
+ WHERE s.qty > 0  -- empty rows (Z13) add nothing, the condition turns on the index stock_item
  GROUP BY s.item_id, s.warehouse_id;
 
--- E2: pravidlá podľa druhu, zóny a trasy čítajú pre nálepku jej rodiča
+-- E2: rules by kind, zone and route read the parent for a tag
 CREATE VIEW stowmesh.location_effective AS
 SELECT l.id, l.warehouse_id, l.code, l.kind,
        COALESCE(p.id, l.id)             AS effective_id,
@@ -1869,7 +1869,7 @@ SELECT l.order_id,
  WHERE l.status NOT IN ('cancelled', 'error')
  GROUP BY l.order_id;
 
--- R18, Z19: pokrytie = celá lokácia regálu dokončená (nie počítanie jedného artikla, nie nálepka)
+-- R18, Z19: coverage = a whole rack location finished (not counting one item, not a tag)
 CREATE VIEW stowmesh.location_last_count AS
 SELECT loc.id AS location_id, loc.code, MAX(cl.done_at) AS last_counted_at
   FROM stowmesh.location loc
@@ -1898,8 +1898,8 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON stowmesh.status_transition FROM stowm
 
 GRANT SELECT ON ALL TABLES IN SCHEMA stowmesh TO stowmesh_read;
 
--- Čítací účet nevidí odtlačky PIN-ov a tokenov ani kódy osobných kariet: na týchto dvoch tabuľkách má právo iba na
--- ostatné stĺpce.
+-- The read-only account does not see hashes of PINs and tokens nor codes of personal cards: on these two tables it has
+-- rights only on the other columns.
 REVOKE SELECT ON stowmesh.app_user, stowmesh.api_token FROM stowmesh_read;
 
 DO $$ DECLARE t text; cols text; BEGIN

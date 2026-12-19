@@ -1,5 +1,5 @@
-"""Prehľady (Z77): stav skladu, pod minimom, výdaje podľa projektu/kategórie/dôvodu/artikla a história nálepky.
-Z85: bez cien."""
+"""Reports (Z77): stock status, below minimum, issues by project/category/reason/item and tag history.
+Z85: no prices."""
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -29,7 +29,7 @@ def rp(world):
         return w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, **kw)["item_id"]
     w.senzor = save(sku="SENZ", name="Senzor", category="Elektro", min_qty=5, tag_tracked=True)
     w.lano = save(sku="LANO", name="Lano", category="Spojovací", min_qty=100)
-    w.lepidlo = save(sku="LEP", name="Lepidlo", category="Chémia", min_qty=2)              # bez zásoby
+    w.lepidlo = save(sku="LEP", name="Lepidlo", category="Chémia", min_qty=2)              # without stock
     w.skrutka = save(sku="SKR", name="Skrutka", category="Spojovací")
     got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
         {"item_id": w.senzor, "qty": 3, "location_id": w.a1},
@@ -69,7 +69,7 @@ def by_sku(rows):
 def test_stock(rp):
     w = rp
     rows = by_sku(get(w, "/v1/reports/stock", warehouse_id=w.wh)["rows"])
-    assert {"SENZ", "LANO", "SKR"} <= set(rows) and "LEP" not in rows                # bez zásoby iba s with_zero
+    assert {"SENZ", "LANO", "SKR"} <= set(rows) and "LEP" not in rows                # without stock only with with_zero
     assert (rows["SENZ"]["on_hand"], rows["LANO"]["on_hand"]) == ("2.000", "75.000")
     assert "value" not in rows["SENZ"] and "purchase_price" not in rows["SENZ"]
     r = get(w, "/v1/reports/stock", warehouse_id=w.wh, category="Spojovací")
@@ -80,7 +80,7 @@ def test_stock(rp):
 def test_below_min(rp):
     w = rp
     rows = by_sku(get(w, "/v1/reports/stock", warehouse_id=w.wh, below_min=True)["rows"])
-    assert set(rows) == {"SENZ", "LANO", "LEP"}                                         # SKR minimum nemá
+    assert set(rows) == {"SENZ", "LANO", "LEP"}                                         # SKR has no minimum
     assert (rows["SENZ"]["to_order"], rows["LANO"]["to_order"], rows["LEP"]["to_order"]) == ("3.000", "25.000", "2.000")
 
 
@@ -88,8 +88,8 @@ def test_issues_by_project_category_item(rp):
     w = rp
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="project")["rows"]}
     assert (rows["HALA-1"]["issues"], rows["HALA-1"]["name"]) == (2, "Hala Senec") and "cost" not in rows["HALA-1"]
-    assert rows["HALA-2"]["issues"] == 2 and "qty" not in rows["HALA-2"]                 # rôzne jednotky sa nesčítavajú
-    assert rows[None]["movements"] == 1                                                 # výdaj bez projektu
+    assert rows["HALA-2"]["issues"] == 2 and "qty" not in rows["HALA-2"]                 # different units not summed
+    assert rows[None]["movements"] == 1                                                 # issue without a project
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="category")["rows"]}
     assert rows["Spojovací"]["issues"] == 4
     rows = {r["key"]: r for r in get(w, "/v1/reports/issues", group_by="item")["rows"]}
@@ -101,8 +101,8 @@ def test_issues_by_project_category_item(rp):
 
 
 def test_issue_lines_feed(rp):
-    """Z78: výdaje po pohyboch pre iný systém — od najstaršieho, stránkovanie, projekt a nálepka (Z85: bez ceny);
-    adaptér iného systému ERP ich nevidí."""
+    """Z78: issues by movement for another system — oldest first, paging, project and tag (Z85: no price);
+    an adapter of another ERP system does not see them."""
     w = rp
     rows = get(w, "/v1/issue-lines")["rows"]
     assert [(r["sku"], Decimal(r["qty"]), r["project"]) for r in rows] == [
@@ -121,7 +121,7 @@ def test_issue_lines_feed(rp):
         _insert(c, "user_role", dict(user_id=u, role="integration"), returning=False)
         _insert(c, "device", dict(code="ERP-FEED", kind="integration"))
     other = {"Authorization": f"Bearer {issue_token(w.db, 'ERP-FEED', 'erp-feed', erp_code='ERP')}"}
-    assert w.client.get("/v1/issue-lines", headers=other).json()["rows"] == []             # výdaje iného systému
+    assert w.client.get("/v1/issue-lines", headers=other).json()["rows"] == []             # issues of another system
     assert w.client.get("/v1/issue-lines", params={"erp_system_id": w.none}, headers=other).status_code == 403
     own = {"Authorization": f"Bearer {issue_token(w.db, 'ERP-FEED', 'erp-feed', erp_code='VLASTNY')}"}
     assert len(w.client.get("/v1/issue-lines", headers=own).json()["rows"]) == 5
@@ -131,7 +131,7 @@ def test_tag_history(rp):
     w = rp
     t = get(w, "/v1/reports/tag", code=w.tag.lower())
     assert (t["code"], t["sku"], t["parent_code"], t["imported_from"]) == (w.tag, "SENZ", "A-01", None)
-    assert t["stock"] == []                                                             # jediný kus vydaný
+    assert t["stock"] == []                                                             # the only piece issued
     assert [(m["kind"], Decimal(m["qty"])) for m in t["movements"]][0] == ("issue", 1)
     r = w.client.get("/v1/reports/tag", params={"code": "TG0000000000"}, headers={"Authorization": f"Bearer {w.token}"})
     assert r.status_code == 404

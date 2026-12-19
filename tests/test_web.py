@@ -1,4 +1,4 @@
-"""Web pre kanceláriu (/web/): prihlásenie PIN a jednotné prihlásenie priepustkom (docs/web-sso.md)."""
+"""Web for the office (/web/): PIN login and single sign-on with a pass (docs/web-sso.md)."""
 import base64
 import hashlib
 import hmac
@@ -92,7 +92,7 @@ def test_pin_login_logout(web):
     assert r.status_code == 200 and "Kancelária Webová" in r.text and "Artikle so zásobou" in r.text
     ev = web.events("web_login")[-1]
     assert ev.user_id == web.office and json.loads(ev.payload)["via"] == "pin"
-    with web.w.db.connect() as conn:                              # správny PIN zmazal predošlú chybu loginu
+    with web.w.db.connect() as conn:                              # a correct PIN cleared the previous login error
         assert not conn.scalar(f"SELECT failures FROM {S}.pin_throttle WHERE subject = 'login:web_kancel'")
     r = c.post("/web/logout", data={"csrf": c.cookies.get("sm_csrf")})
     assert r.status_code == 303 and "sm_web" not in c.cookies
@@ -100,13 +100,13 @@ def test_pin_login_logout(web):
 
 
 def test_behind_proxy_prefix(web):
-    """Pilot: nginx /stowmesh/ → API bez podcesty; odkazy, formuláre, presmerovania a cookies nesú /stowmesh."""
+    """Pilot: nginx /stowmesh/ → API without a subpath; links, forms, redirects and cookies carry /stowmesh."""
     app = create_app(web.w.db, web_cookie_secure=False)
     app.state.web = replace(app.state.web, prefix="/stowmesh")
-    c = TestClient(app, follow_redirects=False)                    # prehliadač za proxy: cookie posielame ručne
+    c = TestClient(app, follow_redirects=False)                    # browser behind a proxy: we send the cookie manually
     r = c.get("/web/")
     assert r.headers["location"] == "/stowmesh/web/login?next=/web/"
-    r = c.get("/web", headers={"host": "server.example"})          # redirect_slashes vracia absolútnu URL
+    r = c.get("/web", headers={"host": "server.example"})          # redirect_slashes returns an absolute URL
     assert r.headers["location"] == "http://server.example/stowmesh/web/"
     r = c.get("/web/login")
     assert "Path=/stowmesh/web" in r.headers["set-cookie"]
@@ -132,7 +132,7 @@ def test_logout_ends_session(web):
     c.post("/web/logout", data={"csrf": c.cookies.get("sm_csrf")})
     stale = web.client()
     stale.cookies.set("sm_web", token, path="/web")
-    assert stale.get("/web/").status_code == 303                   # token odhlásenej relácie už neplatí
+    assert stale.get("/web/").status_code == 303                   # a logged-out session's token is no longer valid
 
 
 def test_picker_has_no_web_access(web):
@@ -140,7 +140,7 @@ def test_picker_has_no_web_access(web):
     r = web.login(c, "web_picker", "135790")
     assert r.status_code == 401 and "kancelária a vedúci skladu" in r.text and "sm_web" not in c.cookies
     assert json.loads(web.events("web_login_refused")[-1].payload)["reason"] == "no_role"
-    with web.w.db.connect() as conn:                              # správny PIN sa skladníkovi nezapočíta do limitu
+    with web.w.db.connect() as conn:                              # a correct PIN does not count towards the limit
         assert not conn.scalar(f"SELECT failures FROM {S}.pin_throttle WHERE subject = 'login:web_picker'")
 
 
@@ -152,7 +152,7 @@ def test_sso_pass_logs_in_once(web):
     assert c.get("/web/").status_code == 200
     ev = json.loads(web.events("web_login")[-1].payload)
     assert ev["via"] == "sso" and ev["issuer"] == "intranet"
-    r = web.client().get("/web/sso", params={"token": token})        # ten istý priepustok druhýkrát
+    r = web.client().get("/web/sso", params={"token": token})        # the same pass a second time
     assert r.status_code == 401 and "už bol použitý" in r.text
     assert json.loads(web.events("web_login_refused")[-1].payload)["reason"] == "reused"
 
@@ -186,9 +186,9 @@ def test_sso_off_without_secret(world):
 
 def test_set_email(web):
     assert set_email(web.w.db, "web_picker", " Picker2@Firma.SK ") == "picker2@firma.sk"
-    with pytest.raises(ValueError, match="iný používateľ"):
+    with pytest.raises(ValueError, match="Another user already"):
         set_email(web.w.db, "web_picker", "kancel@firma.sk")
-    with pytest.raises(ValueError, match="Neplatný"):
+    with pytest.raises(ValueError, match="Invalid e-mail"):
         set_email(web.w.db, "web_picker", "bez-zavinaca")
     assert set_email(web.w.db, "web_picker", "picker@firma.sk") == "picker@firma.sk"
 

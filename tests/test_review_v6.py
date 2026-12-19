@@ -1,12 +1,12 @@
-"""Nálezy M1–M24 (docs/decisions.md) — regresné testy. Oba dialekty, kontrolór po module.
+"""Findings M1–M24 (docs/decisions.md) — regression tests. Both dialects, checker after the module.
 
-M1 (vysoké): vedľajšie požiadavky na preplánovanie (cudzie rezervácie pri „Nenašiel som“, presun nálepky, manko
-    inventúry) nikto nespracoval — výdajka potichu visela. Teraz ich run() spracuje hneď po potvrdení kroku
-    (samostatná transakcia), zvyšok vezme plánovač (wave_tick) a kontrolór hlási otvorenú požiadavku starú > 30 min.
-M2 (vysoké): čakajúci odpis manka sa dal presunúť (putaway) — vznikol tovar, ktorý fyzicky neexistuje.
-M3/M4: tovar na lokáciu výpožičiek alebo vozík mimo požičania/zberu; prepočet lokácie výpožičiek zo signálu.
-M5–M8, M17, M18: súbehy a stavy pri napojení na ERP.
-M9–M11, M19, M20, M23: vlny, jazdy, výmena rezervácií, drobnosti domény.
+M1 (high): side requests for replanning (foreign allocations on "Not found", tag move, count
+    shortage) were never processed — the order silently hung. Now run() processes them right after step confirmation
+    (separate transaction), the rest goes to the planner (wave_tick) and the checker reports an open request > 30 min.
+M2 (high): a pending shortage write-off could be moved (putaway) — creating goods that do not physically exist.
+M3/M4: goods to the loan location or cart outside lending/collection; recount of the loan location from a signal.
+M5–M8, M17, M18: races and states in the ERP integration.
+M9–M11, M19, M20, M23: waves, cart runs, allocation swaps, domain details.
 """
 import re
 import subprocess
@@ -31,11 +31,11 @@ from tests.dbs import fresh_db, shifted
 S = "stowmesh"
 
 
-# ------------------------------------------------------------------ pomocníci
+# ------------------------------------------------------------------ helpers
 
 @pytest.fixture
 def own(world, request):
-    """Vlastná databáza pre test, ktorý zámerne pokazí stav (outbox, kontrolór)."""
+    """Dedicated database for a test that deliberately breaks state (outbox, checker)."""
     name = "sm_review_v6_" + request.node.originalname.split("_")[1].lower()
     db = fresh_db(world.dialect, db=name)
     install(db)
@@ -111,7 +111,7 @@ def _backdate(w, table, row_id, minutes):
 
 
 def _received(w, code, qty):
-    """Príjemka s prijatým tovarom na rampe (časť ešte nie je uzavretá). Vráti id príjemky."""
+    """Receipt with received goods on the dock (part not yet closed). Returns the receipt id."""
     doc = w.next_doc("V6R")
     o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", code, qty)])
@@ -126,7 +126,7 @@ def _clean(w):
 
 @pytest.fixture(scope="module")
 def places(world):
-    """Lokácia výpožičiek a vozík pre M3/M4 (jedna lokácia výpožičiek na sklad)."""
+    """Loan location and cart for M3/M4 (one loan location per warehouse)."""
     w = world
     return {"loan": _loc(w, "V6-U-DRZ", kind="loan"), "cart": _loc(w, "V6-VOZ-1", kind="cart")}
 
@@ -134,8 +134,8 @@ def places(world):
 # ------------------------------------------------------------------ M1
 
 def test_M1_side_replan_processed_after_step(world):
-    """A aj B majú rezerváciu na L. Skladník A dá „Nenašiel som“ na L: rezervácia B sa preplánuje hneď po kroku
-    (predtým požiadavka visela otvorená a výdajka B ostala neviditeľná)."""
+    """Both A and B have an allocation on L. Picker A reports 'Not found' on L: B's allocation is replanned right
+    after the step (previously the request hung open and order B stayed invisible)."""
     w = world
     iid = _item(w, "V6M1")
     L, M = _loc(w, "V6M1-01", 10), _loc(w, "V6M1-02", 20)
@@ -146,7 +146,7 @@ def test_M1_side_replan_processed_after_step(world):
     r = w.do("pick_short", task_id=_task(w, la), location_id=L)
     assert len(r["replans"]) == 1
     assert _status(w, "replan_request", r["replans"][0]) == "done"
-    assert [x.location_id for x in _open_allocs(w, lb)] == [M]          # B už nečaká na L
+    assert [x.location_id for x in _open_allocs(w, lb)] == [M]          # B no longer waits on L
     assert _q(w, f"SELECT COUNT(*) AS n FROM {S}.replan_request WHERE status = 'open' AND item_id = %(i)s",
               i=iid)[0].n == 0
     for oid in (oa, ob):
@@ -155,8 +155,8 @@ def test_M1_side_replan_processed_after_step(world):
 
 
 def test_M1_scheduler_sweeps_and_checker_sees_stale(world):
-    """Požiadavka, ktorú po kroku nikto nespracoval (pád, súbeh), je po 30 min chyba kontrolóra a plánovač ju
-    spracuje, keď je staršia ako 2 min."""
+    """A request nobody processed after the step (crash, race) is a checker error after 30 min and the planner
+    processes it once it is older than 2 min."""
     w = world
     _item(w, "V6M1B")
     L, M = _loc(w, "V6M1B-01", 10), _loc(w, "V6M1B-02", 20)
@@ -179,8 +179,8 @@ def test_M1_scheduler_sweeps_and_checker_sees_stale(world):
 
 
 def test_M1_api_process_runs_scheduler(world):
-    """Nepodarenú požiadavku vezme plánovač, ktorý beží v procese API (create_app(tick_seconds)) — bez toho, aby
-    niekto volal wave_tick. Pri tick_seconds=0 (testy) plánovač nebeží."""
+    """A failed request is taken by the planner running in the API process (create_app(tick_seconds)) — without
+    anyone calling wave_tick. With tick_seconds=0 (tests) the planner does not run."""
     import time
     from fastapi.testclient import TestClient
     from stowmesh.api import create_app
@@ -197,7 +197,7 @@ def test_M1_api_process_runs_scheduler(world):
     with TestClient(create_app(w.db)):
         time.sleep(0.5)
     assert _status(w, "replan_request", rid) == "open"
-    with TestClient(create_app(w.db, tick_seconds=1)):       # Q7: najkratší interval je 1 s
+    with TestClient(create_app(w.db, tick_seconds=1)):       # Q7: the shortest interval is 1 s
         for _ in range(150):
             if _status(w, "replan_request", rid) == "done":
                 break
@@ -217,7 +217,7 @@ def api(world):
 
 
 def test_M1_lead_sees_open_replans(world, api):
-    """Čítanie /v1/work/replans: vedúci (kancelária) vidí otvorené požiadavky s výdajkou, skladník nie."""
+    """Reading /v1/work/replans: the supervisor (office) sees open requests with the order, the worker does not."""
     w = world
     _item(w, "V6M1C")
     L = _loc(w, "V6M1C-01", 10)
@@ -241,8 +241,8 @@ def test_M1_lead_sees_open_replans(world, api):
 # ------------------------------------------------------------------ M2
 
 def test_M2_pending_writeoff_cannot_be_moved(world):
-    """L má 10 ks, všetky rezervované. Inventúra napočíta 6 — odpis 4 ks čaká. Po zrušení výdajky sa dá presunúť
-    iba 6 ks; odpis potom odpíše 4 ks z L (predtým sa presunulo 10 a odpísalo 0)."""
+    """L has 10 pcs, all allocated. The count finds 6 — a write-off of 4 pcs is pending. After cancelling the order
+    only 6 pcs can be moved; the write-off then writes off 4 pcs from L (previously 10 moved and 0 written off)."""
     w = world
     iid = _item(w, "V6M2")
     L, M = _loc(w, "V6M2-01", 10), _loc(w, "V6M2-02", 20)
@@ -268,13 +268,13 @@ def test_M2_pending_writeoff_cannot_be_moved(world):
 
 
 def test_M2_pending_writeoff_not_used_for_pick_elsewhere(world):
-    """B má rezerváciu na K, skladník naskenuje L. Na L je 10 ks voľných, z toho 4 čakajú na odpis manka —
-    vychystať sa odtiaľ dá najviac 6 (predtým sa rezervácia presunula na 7 ks a odpis potom nemal z čoho)."""
+    """B has an allocation on K, the picker scans L. L has 10 free pcs, 4 of which await a shortage write-off —
+    at most 6 can be picked there (previously the allocation moved to 7 pcs and the write-off had nothing left)."""
     w = world
     iid = _item(w, "V6M2P")
     L, K = _loc(w, "V6M2P-01", 10), _loc(w, "V6M2P-02", 20)
     w.received_stock("V6M2P", 10, to=L)
-    oa, _, _ = _order(w, [("1", "V6M2P", 10)], release=False)         # celé L pre A
+    oa, _, _ = _order(w, [("1", "V6M2P", 10)], release=False)         # all of L for A
     w.received_stock("V6M2P", 7, to=K)
     ob, (lb,), pb = _order(w, [("1", "V6M2P", 7)])
     assert [r.location_id for r in _open_allocs(w, lb)] == [K]
@@ -298,7 +298,7 @@ def test_M2_pending_writeoff_not_used_for_pick_elsewhere(world):
 # ------------------------------------------------------------------ M3, M4
 
 def test_M3_goods_only_to_allowed_places(world, places):
-    """unpick, príjem, počiatočný stav ani presun nedajú tovar na lokáciu výpožičiek ani na vozík."""
+    """unpick, receipt, initial stock and move never put goods on the loan location or on a cart."""
     w = world
     iid = _item(w, "V6M3")
     L = _loc(w, "V6M3-01", 10)
@@ -333,7 +333,7 @@ def test_M3_goods_only_to_allowed_places(world, places):
 
 
 def test_M4_no_recount_on_loan_location(world, places):
-    """found_here ani signál na lokácii výpožičiek nevytvorí prepočet (ten by odpísal požičaný tovar)."""
+    """Neither found_here nor a signal on the loan location creates a recount (it would write off loaned goods)."""
     w = world
     iid = _item(w, "V6M4")
     with pytest.raises(DomainError) as e:
@@ -349,15 +349,15 @@ def test_M4_no_recount_on_loan_location(world, places):
 # ------------------------------------------------------------------ M5, M6
 
 def test_M5_error_line_remapped_on_every_upsert(world):
-    """Väzba kódu vznikla, ale riadok s neznámym kódom sa nepremapoval (súbeh): kontrolór to hlási a ďalší upsert
-    artikla riadok premapuje (predtým už nie, lebo väzba existovala)."""
+    """The code binding was created but the line with the unknown code was not remapped (race): the checker reports
+    it and the next item upsert remaps the line (previously not, because the binding already existed)."""
     w = world
     doc = w.next_doc("V6M5")
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "V6M5", 1)])
     line = o["lines"][0]["line_id"]
     assert _status(w, "outbound_line", line) == "error"
-    iid = _item(w, "V6M5")                                  # väzba bez premapovania = stav po súbehu
+    iid = _item(w, "V6M5")                                  # binding without remapping = state after a race
     with w.db.connect() as c:
         assert check(c).get("12_error_line_mapped_outbound") == [line]
     r = w.do("upsert_item", ctx=w.boss_ctx, erp_system_id=w.erp, erp_code="V6M5", sku="V6M5", name="V6M5")
@@ -382,8 +382,8 @@ def _erp(w):
 
 
 def test_M6_tombstone_is_order_row(world):
-    """Storno v2 pred dokladom v1 zapíše náhrobok ako riadok výdajky (cancelled, verzia 2) — v1 skončí superseded
-    aj pri súbehu (unikátny kľúč), nikdy ako živá výdajka zrušená v ERP."""
+    """Cancel v2 before document v1 writes a tombstone as an order line (cancelled, version 2) — v1 ends up
+    superseded even under a race (unique key), never as a live order cancelled in the ERP."""
     w = world
     send = _erp(w)
     r = send("outbound_order", "cancel", "V6-M6", 2, {"reason": "zákazník zrušil"})
@@ -394,7 +394,7 @@ def test_M6_tombstone_is_order_row(world):
                                                       "lines": [["1", "X100", "1"]]})
     assert r["status"] == "superseded"
     assert not _q(w, f"SELECT id FROM {S}.outbound_line WHERE order_id = %(o)s", o=row.id)
-    # súbeh: zakladanie v1 narazí na náhrobok cez unikátny kľúč (duplicate) — v1 je potom stará verzia
+    # race: creating v1 hits the tombstone via the unique key (duplicate) — v1 is then an old version
     with pytest.raises(DomainError) as e:
         w.do("create_outbound_order", ctx=w.ictx, warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="V6-M6",
              erp_doc_no="V6-M6", lines=[("1", "X100", "1")], erp_version=1)
@@ -405,8 +405,8 @@ def test_M6_tombstone_is_order_row(world):
 # ------------------------------------------------------------------ M7, M8
 
 def test_M7_refill_runs_after_step(world, monkeypatch):
-    """Dorezervovanie je samostatný krok po potvrdení: keď zlyhá (súbežne zrušená výdajka), zaskladnenie aj tak
-    platí; zrušenú výdajku dorezervovanie preskočí."""
+    """Re-allocation is a separate step after confirmation: if it fails (order cancelled concurrently), the putaway
+    still stands; re-allocation skips a cancelled order."""
     w = world
     iid = _item(w, "V6M7")
     L = _loc(w, "V6M7-01", 10)
@@ -420,7 +420,7 @@ def test_M7_refill_runs_after_step(world, monkeypatch):
     monkeypatch.undo()
     assert r["refilled"] == [] and w.stock(L, iid) == (Decimal(2), Decimal(0))
     w.do("cancel_order", ctx=w.clerk_ctx, order_id=oid, reason="storno")
-    with w.db.begin() as c:                                # zrušená výdajka sa už nedorezervuje
+    with w.db.begin() as c:                                # a cancelled order is no longer re-allocated
         c.allowed = dom._allowed(w.db, c)
         assert dom.outbound.refill(c, w.boss_ctx, warehouse_id=w.wh, item_ids=[iid]) == {"refilled": []}
     oid2, _, _ = _order(w, [("1", "V6M7", 1)], release=False)
@@ -430,8 +430,8 @@ def test_M7_refill_runs_after_step(world, monkeypatch):
 
 
 def test_M8_manual_ack_resolves_dead_message(own):
-    """Správa časti príjmu je dead, kancelária príjem zaúčtuje ručne (ack_receipt_part): správa sa uzavrie ako
-    resolved a receipt.closed už nečaká."""
+    """The receipt part message is dead, the office posts the receipt manually (ack_receipt_part): the message is
+    closed as resolved and receipt.closed no longer waits."""
     w = own
     part = w.do("close_receipt_part", order_id=_received(w, "X100", 2))["part_id"]
     msg = _q(w, f"SELECT MAX(id) AS id FROM {S}.outbox_message WHERE message_type = 'receipt.progress'")[0].id
@@ -445,15 +445,15 @@ def test_M8_manual_ack_resolves_dead_message(own):
 # ------------------------------------------------------------------ M17, M18
 
 def test_M17_ack_does_not_override_rejected(own, monkeypatch):
-    """Správu medzi prečítaním a potvrdením súbežne odmietnu: outbox.ack ju nezmení na acked (blokovanie dokladu
-    by zmizlo). requeue zmaže token prenájmu."""
+    """A message is rejected concurrently between read and ack: outbox.ack does not change it to acked (the document
+    hold would disappear). requeue clears the lease token."""
     w = own
     w.do("close_receipt_part", order_id=_received(w, "X100", 1))
     (m,) = [x for x in outbox.fetch(w.db, w.erp, limit=50)["messages"] if x["message_type"] == "receipt.progress"]
     real_begin = w.db.begin
 
     @contextmanager
-    def begin(*a, **k):                  # po SELECTe v ack súbežné odmietnutie v inom spojení
+    def begin(*a, **k):                  # after the SELECT in ack, a concurrent rejection in another connection
         with real_begin(*a, **k) as c:
             real_all = c.all
 
@@ -481,7 +481,7 @@ def test_M18_strict_bool_and_barcodes(world):
     assert r["status"] == "applied"
     it = _q(w, f"SELECT is_active, tag_tracked FROM {S}.item WHERE sku = 'V6M18'")[0]
     assert (bool(it.is_active), bool(it.tag_tracked)) == (False, True)
-    for i, bad in enumerate(({"is_active": "nie"}, {"barcodes": 5})):      # krátky kód: U10 (test_review_v7)
+    for i, bad in enumerate(({"is_active": "nie"}, {"barcodes": 5})):      # short code: U10 (test_review_v7)
         r = send("item", "upsert", f"V6M18B{i}", 1, {"sku": f"V6M18B{i}", "name": "Zlé", **bad})
         assert r["status"] == "rejected", bad
     _clean(w)
@@ -511,8 +511,8 @@ def test_M9_dropped_cart_run_stays_out_of_pool(world):
 
 
 def test_M10_stale_pool_retries_instead_of_error(world, monkeypatch):
-    """Zásobník prečítaný bez zámku obsahuje výdajku, ktorú medzitým vzala iná vlna: vlna sa postaví znova
-    zo zásobníka (Retry), skladník nedostane chybu."""
+    """The queue read without a lock contains an order meanwhile taken by another wave: the wave is rebuilt
+    from the queue (Retry), the picker gets no error."""
     w = world
     _item(w, "V6M10")
     w.received_stock("V6M10", 5, to=_loc(w, "V6M10-01", 10))
@@ -538,7 +538,7 @@ def test_M10_stale_pool_retries_instead_of_error(world, monkeypatch):
 
 
 def test_M10_tick_template_failure_isolated(world, monkeypatch):
-    """Chyba jednej šablóny nezastaví plánovač — ostatné šablóny aj opustené jazdy prebehnú, chyba je vo výsledku."""
+    """One failing template does not stop the planner — other templates and abandoned runs proceed, error in result."""
     w = world
     for code in ("V6T1", "V6T2"):
         w.do("upsert_wave_template", ctx=w.clerk_ctx, warehouse_id=w.wh, code=code, name=code,
@@ -568,19 +568,19 @@ def test_M11_tag_move_to_shelf_refills_short(world):
     assert _status(w, "outbound_order", oid) == "short"
     (tag,) = w.tags()
     w.received_stock("V6M11", 2, tag_code=tag)
-    assert _status(w, "outbound_order", oid) == "short"           # na rampe sa nerezervuje
+    assert _status(w, "outbound_order", oid) == "short"           # no allocation on the dock
     r = w.do("tag_move", tag_code=tag, to_location_id=L)
     assert r["refilled"] == [{"order_id": oid, "status": "allocated"}]
     w.do("cancel_order", order_id=oid, reason="koniec testu")
-    assert w.stock(L, iid)[0] == 0                                  # tovar je na nálepke, nie priamo na L
+    assert w.stock(L, iid)[0] == 0                                  # goods are on the tag, not directly on L
     _clean(w)
 
 
 # ------------------------------------------------------------------ M23, M24
 
 def test_M23_loan_due_date_and_location(world, places):
-    """Termín vrátenia sa overí (dátum, nie v minulosti dňa skladu) aj pri zmene; pri dvoch aktívnych lokáciách
-    výpožičiek sa nepožičia náhodne, vrátenie berie vec z lokácie, kam odišla."""
+    """The return date is validated (a date, not in the past of the warehouse day) also on change; with two active
+    loan locations nothing is loaned at random, the return takes the item from the location it left."""
     w = world
     iid = _item(w, "V6M23")
     L = _loc(w, "V6M23-01", 10)
@@ -597,14 +597,14 @@ def test_M23_loan_due_date_and_location(world, places):
     with pytest.raises(DomainError) as e:
         w.do("lend", ctx=w.boss_ctx, location_id=L, item_id=iid, qty=1, ident="V6-H1")
     assert e.value.code == "loans_ambiguous"
-    w.do("return_loan", ctx=w.boss_ctx, loan_id=lid, qty=1, location_id=L)       # z lokácie, kam vec odišla
+    w.do("return_loan", ctx=w.boss_ctx, loan_id=lid, qty=1, location_id=L)       # from the location the item left
     assert _status(w, "loan", lid) == "closed"
     _x(w, f"UPDATE {S}.location SET is_active = %(f)s WHERE id = %(i)s", f=False, i=second)
     _clean(w)
 
 
 def test_M23_unrelease_frees_shipment(world):
-    """Vrátená vlna uvoľní zásielku výdajok — inak by vrátená výdajka blokovala ship_shipment ostatných."""
+    """A returned wave releases the order shipment — otherwise the returned order would block others' ship_shipment."""
     w = world
     _item(w, "V6SH")
     w.received_stock("V6SH", 4, to=_loc(w, "V6SH-01", 10))
@@ -632,8 +632,8 @@ def test_M23_unrelease_frees_shipment(world):
 
 
 def test_M23_rejected_step_with_new_data_writes_signals(world):
-    """To isté ID kroku s inými údajmi (skladník naskenoval iné prázdne miesto) zapíše signál pre nové miesto;
-    opakovanie s rovnakými údajmi nie (K26)."""
+    """The same step ID with different data (the picker scanned another empty spot) writes a signal for the new spot;
+    a repeat with the same data does not (K26)."""
     w = world
     iid = _item(w, "V6SIG")
     M, E1, E2 = _loc(w, "V6SIG-01", 10), _loc(w, "V6SIG-02", 20), _loc(w, "V6SIG-03", 30)
@@ -650,7 +650,7 @@ def test_M23_rejected_step_with_new_data_writes_signals(world):
             w.step("pick", step, task_id=_task(w, line), qty=1, parcel_id=pid, location_id=loc)
         assert e.value.code == "insufficient_stock"
     assert (found_here(E1), found_here(E2)) == (1, 1)
-    # tie isté údaje, ale nový dôvod odmietnutia (na E2 medzitým prišiel tovar pre inú výdajku): nový signál
+    # same data, but a new rejection reason (goods for another order meanwhile arrived at E2): new signal
     w.received_stock("V6SIG", 2, to=E2)
     other, _, _ = _order(w, [("1", "V6SIG", 2)])
     r = w.step("pick", step, task_id=_task(w, line), qty=1, parcel_id=pid, location_id=E2)
@@ -665,7 +665,7 @@ def test_M23_rejected_step_with_new_data_writes_signals(world):
 
 
 def test_M24_checker_sees_free_goods_on_cart_and_issue_without_message(own):
-    """Nové kontroly: nerezervovaný tovar na vozíku bez jazdy, výdaj do ERP bez správy, história výpožičky."""
+    """New checks: unallocated goods on a cart without a run, ERP issue without a message, loan history."""
     w = own
     cart = _loc(w, "V6-VOZ-X", kind="cart")
     with w.db.begin() as c:
@@ -680,8 +680,8 @@ def test_M24_checker_sees_free_goods_on_cart_and_issue_without_message(own):
 # ------------------------------------------------------------------ M19, M20
 
 def test_M19_two_foreign_swaps_merge(world):
-    """B potrebuje 2 ks na L, kde sú dve cudzie rezervácie po 1 ks: po oboch výmenách má B na L jednu rezerváciu
-    2 ks a krok s 2 ks prejde (predtým over_pick)."""
+    """B needs 2 pcs on L, where there are two foreign allocations of 1 pc each: after both swaps B has one allocation
+    of 2 pcs on L and a step with 2 pcs passes (previously over_pick)."""
     w = world
     _item(w, "V6M19")
     L, M = _loc(w, "V6M19-01", 10), _loc(w, "V6M19-02", 20)
@@ -725,8 +725,8 @@ def _bearer(tok):
 
 
 def test_M12_bad_input_is_422_not_500(world, api):
-    """NUL v dotaze, v prihlásení, v príkaze a v správe z ERP; nan v skóre; obrovské celé číslo; zlý tvar modelu
-    priestoru — všetko 422 (predtým 500 a adaptér opakoval donekonečna)."""
+    """NUL in the query, in login, in a command and in an ERP message; nan in a score; a huge integer; a bad shape of
+    the space model — all 422 (previously 500 and the adapter retried forever)."""
     w = world
     office = api.login(api.rf2, "ucto", "567890")
     r = api.client.get("/v1/stock?sku=a%00b", headers=_bearer(office))
@@ -740,13 +740,13 @@ def test_M12_bad_input_is_422_not_500(world, api):
     assert r.status_code == 422
     with pytest.raises(DomainError) as e:
         _erp(w)("item", "upsert", "V6M12", 1, {"sku": "V6M12", "name": "a\x00b"})
-    assert e.value.code == "invalid_value"                      # Q6: ako cez HTTP
+    assert e.value.code == "invalid_value"                      # Q6: as over HTTP
     for bad in ("nan", "inf", "-inf"):
         r = api.client.get(f"/v1/signals/scores?warehouse_id={w.wh}&min_score={bad}", headers=_bearer(office))
         assert r.status_code == 422, (bad, r.text)
     r = api.cmd("allocate", office, order_id=10**30)
     assert (r.status_code, r.json()["error"]) == (422, "invalid_request")
-    assert dom.fingerprint("allocate", {"order_id": 10**30})          # odtlačok kroku zvládne aj obrovské číslo
+    assert dom.fingerprint("allocate", {"order_id": 10**30})          # the step fingerprint handles a huge number too
     for model in ({"spaces": 5}, {"nodes": [1]}, {"edges": "x"}):
         with pytest.raises(DomainError) as e:
             w.do("import_space_model", ctx=w.boss_ctx, warehouse_id=w.wh, model=model)
@@ -755,8 +755,8 @@ def test_M12_bad_input_is_422_not_500(world, api):
 
 
 def test_M13_loans_and_issues_hide_people(world, api):
-    """Držiteľov a výpožičky vidí iba požičiavanie, kancelária a vedúci; skladníkovi výdaj neukáže, kto ho urobil
-    a komu išiel."""
+    """Holders and loans are visible only to lending, office and supervisor; the worker is not shown who made an
+    issue and to whom it went."""
     from stowmesh.api.auth import issue_token, register_device, set_pin
     w = world
     with w.db.begin() as c:
@@ -806,21 +806,21 @@ def _expires_in_min(w, token):
 
 
 def test_M15_session_expires_when_idle(world, api):
-    """Relácia na zdieľanej čítačke: platí 30 min od poslednej požiadavky (posúva sa), najviac session_hours."""
+    """A session on a shared scanner: valid 30 min since the last request (sliding), at most session_hours."""
     from stowmesh.api.auth import token_hash
     w = world
     tok = api.login(_device(w, "RF-V6IDLE"), "jano", "123456")
-    assert 28 < _expires_in_min(w, tok) <= 30                       # nie 24 h
+    assert 28 < _expires_in_min(w, tok) <= 30                       # not 24 h
     h = token_hash(tok)
     shift = shifted(w.dialect, "now", 5, "minute")
     _x(w, f"UPDATE {S}.api_token SET expires_at = {shift} WHERE token_hash = %(h)s", h=h)
     assert api.client.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
-    assert 29.9 < _expires_in_min(w, tok) <= 31                     # požiadavka platnosť posunula (Y10: idle + 1 min)
+    assert 29.9 < _expires_in_min(w, tok) <= 31                     # the request extended validity (Y10: idle + 1 min)
     old = shifted(w.dialect, "now", -1439, "minute")
     _x(w, f"UPDATE {S}.api_token SET created_at = {old}, expires_at = {shift} "
           "WHERE token_hash = %(h)s", h=h)
     assert api.client.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
-    assert _expires_in_min(w, tok) <= 1.1                            # najviac 24 h od prihlásenia
+    assert _expires_in_min(w, tok) <= 1.1                            # at most 24 h since login
     past = shifted(w.dialect, "now", -1, "minute")
     _x(w, f"UPDATE {S}.api_token SET expires_at = {past} WHERE token_hash = %(h)s", h=h)
     r = api.client.get("/v1/auth/me", headers=_bearer(tok))
@@ -828,15 +828,15 @@ def test_M15_session_expires_when_idle(world, api):
 
 
 def test_M21_not_found_needs_location_over_http(world, api):
-    """„Nenašiel som“ cez HTTP bez location_id = 422 (neuplatní sa na miesto, kde skladník ešte nebol)."""
+    """'Not found' over HTTP without location_id = 422 (not applied to a spot the picker has not visited yet)."""
     jano = api.login(api.rf1, "jano", "123456")
     r = api.cmd("pick_short", jano, task_id=1, reason="not_found")
     assert r.status_code == 422 and "location_id" in r.text
 
 
 def test_M22_api_hardening(world, api, caplog):
-    """Zamknuté zariadenie nezakladá riadky počítadiel; limit na login nezávisí od veľkosti písmen; cudzí doklad
-    adaptéra = 404; /docs predvolene vypnuté; login v logu bez CR/LF; priveľa parametrov dotazu = 422."""
+    """A locked device creates no counter rows; the login limit is case-insensitive; a foreign adapter
+    document = 404; /docs disabled by default; login in the log without CR/LF; too many query parameters = 422."""
     from stowmesh.api import create_app
     from fastapi.testclient import TestClient
     w = world
@@ -848,7 +848,7 @@ def test_M22_api_hardening(world, api, caplog):
     for i in range(20):
         r = api.post("/v1/auth/login", dev, login=f"v6-iny-{i}", pin="000000")
         assert (r.status_code, r.json()["error"]) == (429, "device_locked")
-    assert count() == before                                        # predtým +20 riadkov
+    assert count() == before                                        # previously +20 rows
 
     dev2 = _device(w, "RF-V6CASE")
     for login in ("V6Case", "v6case", "V6CASE", "v6Case", "v6CASE"):
@@ -863,7 +863,7 @@ def test_M22_api_hardening(world, api, caplog):
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=other, erp_doc_id="V6M22", erp_doc_no="V6M22",
              lines=[("1", "V6M22", 1)])
     r = api.cmd("cancel_order", api.erp, order_id=o["order_id"], reason="x")
-    assert (r.status_code, r.json()["error"]) == (404, "not_found")    # nie 403 „patrí inému systému“
+    assert (r.status_code, r.json()["error"]) == (404, "not_found")    # not 403 "belongs to another system"
     w.do("cancel_order", order_id=o["order_id"], reason="koniec testu")
 
     assert [api.client.get(p).status_code for p in ("/docs", "/openapi.json")] == [404, 404]
@@ -877,8 +877,8 @@ def test_M22_api_hardening(world, api, caplog):
 
 
 def test_M22_inbox_limits_and_hides_db_text(world, monkeypatch):
-    """Doklad nad 1 000 riadkov = rejected (SQL Server: najviac 2 100 parametrov); neznáma chyba spracovania
-    sa do last_error (vidí ju adaptér) zapíše bez textu výnimky."""
+    """A document over 1 000 lines = rejected (SQL Server: at most 2 100 parameters); an unknown processing error
+    is written to last_error (visible to the adapter) without the exception text."""
     send = _erp(world)
     lines = [{"erp_line_id": str(i), "item_code": "X", "qty": "1"} for i in range(1001)]
     with pytest.raises(DomainError) as e:
@@ -895,12 +895,12 @@ def test_M22_inbox_limits_and_hides_db_text(world, monkeypatch):
 
 
 
-# ------------------------------------------------------------------ kap. 5: verejný repozitár
+# ------------------------------------------------------------------ ch. 5: public repository
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = re.compile(r"(?<![\w/.-])([A-Z])(\d{1,2})(?![\w])")
 FAMILIES = set("ZBDWGPOKMREFNCLVU")
-NOT_CODES = {"M64", "E0", "C1"}                  # konštanta generátora, identifikátory symbológie čiarového kódu
+NOT_CODES = {"M64", "E0", "C1"}                  # generator constant, barcode symbology identifiers
 
 
 def _tracked():
@@ -921,9 +921,9 @@ def _defined_codes():
 
 
 def test_public_tree_has_no_dead_references():
-    """Kap. 5: žiadne odkazy na nezverejnené dokumenty, žiadne meno autora mimo NOTICE; každý kód rozhodnutia
-    alebo nálezu v kóde, schéme a nástrojoch má vysvetlenie v docs/decisions.md."""
-    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b|\b" + "Pe" + r"ter\b", re.I)   # Y14: meno zložené, aby nebolo v texte
+    """Ch. 5: no references to unpublished documents, no author name outside NOTICE; every decision or finding
+    code in the code, schema and tools has an explanation in docs/decisions.md."""
+    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b|\b" + "Pe" + r"ter\b", re.I)   # Y14: name is composed so it does not appear in the text
     defined, bad, unknown = _defined_codes(), [], set()
     for f in _tracked():
         for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
@@ -937,11 +937,11 @@ def test_public_tree_has_no_dead_references():
 
 
 def test_public_ci_is_locked_down():
-    """Kap. 5: CI len na čítanie, akcia tretej strany pripnutá na SHA, ladiace APK sa nevydáva za release."""
+    """Ch. 5: CI read-only, third-party action pinned to a SHA, debug APK is not passed off as a release."""
     ci = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     assert re.search(r"^permissions:\s*\n\s+contents: read", ci, re.M)
     for uses in re.findall(r"uses: (\S+)", ci):
         if not uses.startswith("actions/"):
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), uses
     assert "--release" not in ci and "app-release" not in ci
-    assert "isolated network" in (ROOT / "README.md").read_text(encoding="utf-8")     # demo bez prihlásenia
+    assert "isolated network" in (ROOT / "README.md").read_text(encoding="utf-8")     # demo without login

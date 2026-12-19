@@ -1,5 +1,5 @@
-"""Koniec výdajky: balíky, zabalenie s potvrdením do ERP, expedícia, zrušenie výdajky s vrátením tovaru
-z balíka a nová verzia dokladu z ERP (docs/behaviour.md 3.6, 3.7; R2, R9, Z28). Oba dialekty, kontrolór po module."""
+"""End of an order: parcels, packing with confirmation to ERP, dispatch, cancelling an order with return of goods
+from a parcel and a new ERP doc version (docs/behaviour.md 3.6, 3.7; R2, R9, Z28). Both dialects; checker per module."""
 import json
 import threading
 import uuid
@@ -64,7 +64,7 @@ def test_parcels_pack_ship(world):
     w.received_stock("Y200", 2, to=loc)
     oid = _order(w, [("1", "X100", 5), ("2", "Y200", 2)], release=True)
 
-    # kód balíka: zlý tvar a duplicita sú hneď zrozumiteľná chyba (nie 6 opakovaní a chyba databázy)
+    # parcel code: bad format and duplicate are an immediately clear error (not 6 retries and a database error)
     with pytest.raises(DomainError) as e:
         w.do("open_parcel", order_id=oid, sscc="12345")
     assert e.value.code == "bad_sscc"
@@ -78,14 +78,14 @@ def test_parcels_pack_ship(world):
 
     ax, ay = _allocs(w, oid)
     w.do("pick", task_id=w.task(ax.id), qty=3, parcel_id=p1)
-    # prázdny balík uzavretie zruší (skladník rušiť nesmie — inak slepá ulička, keď nič nenašiel)
+    # closing an empty parcel cancels it (the worker may not cancel — otherwise a dead end when nothing was found)
     p4 = w.do("open_parcel", order_id=oid, sscc=_sscc(4))["parcel_id"]
     assert w.do("close_parcel", parcel_id=p4)["status"] == "cancelled"
     with w.db.connect() as c:
         r = c.one(f"SELECT status, cancel_reason FROM {S}.parcel WHERE id = %(p)s", {"p": p4})
-    assert (r.status, r.cancel_reason) == ("cancelled", "prázdny pri uzavretí")
+    assert (r.status, r.cancel_reason) == ("cancelled", "empty when closed")
     assert w.do("close_parcel", parcel_id=p1)["units"] == "3"
-    with pytest.raises(DomainError) as e:                                # do uzavretého sa nevychystáva
+    with pytest.raises(DomainError) as e:                                # no picking into a closed one
         w.do("pick", task_id=w.task(ax.id), qty=2, parcel_id=p1)
     assert e.value.code == "bad_parcel"
     w.do("reopen_parcel", parcel_id=p1)
@@ -108,7 +108,7 @@ def test_parcels_pack_ship(world):
     res = w.do("pack_order", order_id=oid)
     assert res["status"] == "confirmed" and res["parcels"] == 2
     with pytest.raises(DomainError):
-        w.do("reopen_parcel", parcel_id=p1)                              # po odovzdaní do ERP sa balík nemení
+        w.do("reopen_parcel", parcel_id=p1)                              # after ERP handover the parcel is fixed
     (t1, _), (t2, ship) = _messages(w, oid)
     assert (t1, t2) == ("pick.confirmed", "shipment.confirmed")
     assert [(p["sscc"], p["units"], [(ln["erp_line_id"], ln["qty"]) for ln in p["lines"]]) for p in ship["parcels"]] \
@@ -133,7 +133,7 @@ def test_cancel_before_and_during_picking(world):
     loc, back = _loc(w, "DC-01"), _loc(w, "DC-02")
     w.received_stock("X100", 6, to=loc)
 
-    # pred vychystaním: rezervácie sa uvoľnia hneď, výdajka je zrušená
+    # before picking: allocations are released immediately, the order is cancelled
     oid = _order(w, [("1", "X100", 4)], release=True)
     p_empty = w.do("open_parcel", order_id=oid, sscc=_sscc(10))["parcel_id"]
     assert w.stock(loc, w.x) == (6, 4)
@@ -148,7 +148,7 @@ def test_cancel_before_and_during_picking(world):
                                                              "cancelled": True})
     assert w.do("cancel_order", order_id=oid, reason="znova")["already"] is True
 
-    # počas vychystávania: tovar v balíku -> čaká na vrátenie, potom zrušená
+    # during picking: goods in a parcel -> waits for return, then cancelled
     oid = _order(w, [("1", "X100", 5)], release=True)
     pid = w.do("open_parcel", order_id=oid, sscc=_sscc(11))["parcel_id"]
     a = _allocs(w, oid)[0]
@@ -170,7 +170,7 @@ def test_cancel_before_and_during_picking(world):
     with w.db.connect() as c:
         assert c.scalar(f"SELECT SUM(qty) FROM {S}.stock_movement WHERE kind = 'unpick' AND from_parcel_id = %(p)s",
                         {"p": pid}) == 3
-    # vrátený tovar sa dá znova rezervovať
+    # returned goods can be allocated again
     assert w.do("allocate", order_id=_order(w, [("1", "X100", 6)], allocate=False))["status"] == "allocated"
 
 
@@ -212,7 +212,7 @@ def test_new_version_before_picking(world):
     w.received_stock("X100", 10, to=loc)
     w.received_stock("Y200", 10, to=loc)
 
-    # nová výdajka: verzia sa uplatní, rezervuje sa až príkazom allocate
+    # new order: the version is applied, allocation only via the allocate command
     oid = _order(w, [("1", "X100", 2), ("2", "Y200", 2)], allocate=False)
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 3), ("3", "Y200", 1)])
     assert (res["status"], res["changed"], res["added"], res["removed"]) == ("new", 1, 1, 1)
@@ -221,7 +221,7 @@ def test_new_version_before_picking(world):
     assert w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[])["status"] == "already"
     assert w.do("change_outbound_order", order_id=oid, erp_version=1, lines=[])["status"] == "stale"
 
-    # rezervovaná výdajka: zvýšenie dorezervuje, zníženie uvoľní, zrušený riadok uvoľní všetko
+    # allocated order: an increase re-allocates, a decrease releases, a cancelled line releases everything
     oid = _order(w, [("1", "X100", 4), ("2", "Y200", 3)])
     before_x, before_y = w.stock(loc, w.x)[1], w.stock(loc, w.y)[1]
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 6)], priority=90)
@@ -235,10 +235,10 @@ def test_new_version_before_picking(world):
         o = c.one(f"SELECT erp_version, priority FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid})
     assert (o.erp_version, o.priority) == (3, 90)
 
-    # zvýšenie nad zásobu: rezervovaná -> čaká na tovar
+    # increase over stock: allocated -> waiting for goods
     res = w.do("change_outbound_order", order_id=oid, erp_version=4, lines=[("1", "X100", 100)])
     assert res["status"] == "short"
-    # P4: čakajúca výdajka by si vzala ďalší príjem X100 — ďalšie testy modulu chcú zásobu pre seba
+    # P4: the waiting order would take the next X100 receipt — further module tests want the stock for themselves
     w.do("change_outbound_order", order_id=oid, erp_version=5, lines=[("1", "X100", _lines(w, oid)["1"].qty_allocated)])
 
 
@@ -253,19 +253,19 @@ def test_new_version_during_picking(world):
     w.do("pick", task_id=w.task(ax.id), qty=3, parcel_id=pid)
     seq_before = len(_messages(w, oid))
 
-    # zníženie pod vychystané a zrušenie vychystaného riadku sa odmietnu celé, nič sa nezmení
+    # a decrease below picked and cancelling a picked line are rejected entirely, nothing changes
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 2), ("2", "Y200", 1)])
     assert res["status"] == "rejected" and len(res["reasons"]) == 1
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("2", "Y200", 1)])
     assert res["status"] == "rejected"
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "Y200", 4), ("2", "Y200", 2)])
-    assert res["status"] == "rejected"                                  # zmena artikla na riadku
+    assert res["status"] == "rejected"                                  # a change of the item on a line
     msgs = _messages(w, oid)
     assert [m[0] for m in msgs[seq_before:]] == ["order.version.rejected"] * 3
     ls = _lines(w, oid)
     assert (ls["1"].qty_ordered, ls["2"].qty_ordered, ls["2"].qty_allocated) == (4, 2, 2)
 
-    # zníženie na vychystané a zrušenie nevychystaného riadku -> výdajka je vychystaná
+    # a decrease to picked and cancelling an unpicked line -> the order is picked
     res = w.do("change_outbound_order", order_id=oid, erp_version=2, lines=[("1", "X100", 3)])
     assert res["status"] == "picked"
     assert w.stock(loc, w.y)[1] == 0 and w.stock(loc, w.x) == (2, 0)
@@ -273,11 +273,11 @@ def test_new_version_during_picking(world):
     assert kind == "pick.confirmed" and payload["erp_version"] == 2
     assert [(ln["erp_line_id"], ln["picked"]) for ln in payload["lines"]] == [("1", "3"), ("2", "0")]
     res = w.do("change_outbound_order", order_id=oid, erp_version=3, lines=[("1", "X100", 3)])
-    assert res["status"] == "rejected"                                  # po vychystaní už nie
+    assert res["status"] == "rejected"                                  # not after picking
 
 
 def test_cancel_races_with_picks(world):
-    """Zrušenie počas vychystávania: tovar je buď v balíku (vráti sa), alebo na lokácii — nikdy nikde dvakrát."""
+    """Cancellation during picking: goods are either in a parcel (returned) or in a location — never in two places."""
     w = world
     loc, back = _loc(w, "DX-01"), _loc(w, "DX-02")
     for r in range(10):
@@ -293,7 +293,7 @@ def test_cancel_races_with_picks(world):
             try:
                 w.do("pick", task_id=w.task(a.id), qty=1, parcel_id=pid)
             except DomainError as e:
-                if e.code not in ("bad_state", "over_pick", "bad_parcel", "task_closed"):   # zrušenie bolo prvé
+                if e.code not in ("bad_state", "over_pick", "bad_parcel", "task_closed"):   # cancellation came first
                     errors.append(e.code)
             except Exception as e:  # noqa: BLE001
                 errors.append(repr(e))

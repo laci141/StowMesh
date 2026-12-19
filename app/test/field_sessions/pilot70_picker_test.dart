@@ -6,7 +6,7 @@ import 'field_session.dart';
 
 /// Field test #70 (18.12.2026, the picker on ZEBRA-01, 12:34–12:56, record 1218_1135 from 12:34): a priority order
 /// with a note, the whole line "nothing here" with a reason, a neighbouring place twice, more typed than the place
-/// has, "Not found" → "back, I keep looking", Later, then Back on the last item: "Neukladať" slipped, the next tap hit
+/// has, "Not found" → "back, I keep looking", Later, then Back on the last item: "Don't save" slipped, the next tap hit
 /// Confirm — the order was done and left with its parcel open (lost from the list: R2). The second order: Finish
 /// later, back to it, a new label while the old parcel was open, an item code of another item, the item scanned while
 /// the place was wanted, "Not found" without a reason. (The helper order of a colleague: spec_pick_test V-D5.)
@@ -43,7 +43,7 @@ void main() {
     final s = await FieldSession.start(tester, 'skúška #70', orders());
     await s.tap('menu.pick');
 
-    await s.step('12:40', 'prioritná výdajka R2: poznámka, ROZUMIEM, štítok', () async {
+    await s.step('12:40', 'priority issue R2: note, ROZUMIEM, label', () async {
       expect(find.text('PRIORITA'), findsWidgets);
       await s.tap('pick.order.3');
       expect(find.text('Poistky zabaliť zvlášť'), findsWidgets);
@@ -54,7 +54,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('12:41', '8 ks: „−“ až na 0 → NIČ TU NIE JE, dôvod Poškodené', () async {
+    await s.step('12:41', '8 pcs: „−“ down to 0 → NIČ TU NIE JE, reason Poškodené', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       for (var i = 0; i < 8; i++) {
@@ -68,14 +68,14 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('12:41', 'susedné miesto dvakrát', () async {
+    await s.step('12:41', 'neighbouring location twice', () async {
       for (var i = 0; i < 2; i++) {
         await s.scan('A-01-03');
         expect(s.message, 'Na A-01-03 FIL-200 podľa evidencie nie je. Naskenuj B-05-01.');
       }
     });
 
-    await s.step('12:43', 'Nenašiel som → „Späť, hľadám ďalej“, potom Neskôr', () async {
+    await s.step('12:43', 'Nenašiel som → „Späť, hľadám ďalej“, then Neskôr', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       await s.tap('pick.short');
@@ -85,7 +85,7 @@ void main() {
       expect(s.prompt, contains('B-05-01'), reason: 'the only place left is offered again');
     });
 
-    await s.step('12:42', 'napísal 2 ks, miesto má na úlohu 1 → Potvrdiť', () async {
+    await s.step('12:42', 'typed 2 pcs, the location has 1 for the task → Potvrdiť', () async {
       if (s.prompt.startsWith('Naskenuj miesto')) await s.scan('B-05-01');
       await s.scan('8580000000099');
       await tester.enterText(find.byKey(const Key('pick.qty')), '2');
@@ -97,7 +97,7 @@ void main() {
       expect(s.qty(), '1');
     });
 
-    await s.step('12:44', 'Späť na poslednom kuse: „Neukladať“ sa nezarátal, ďalší ťuk trafil Potvrdiť 1 ks (R2)',
+    await s.step('12:44', 'Späť on the last piece: „Neukladať“ did not register, the next tap hit Potvrdiť 1 ks (R2)',
         () async {
       await s.back();
       expect(find.text('Potvrdiť 1 ks pred prerušením?'), findsOneWidget);
@@ -107,13 +107,13 @@ void main() {
       expect(find.text('Uzavri balík …0155'), findsOneWidget);
     });
 
-    await s.step('12:44', 'aj tak odišiel (Späť → Neskôr): výdajka ostane v zozname, kým balík neuzavrie', () async {
+    await s.step('12:44', 'left anyway (Späť → Neskôr): the issue stays on the list until the parcel is closed', () async {
       await s.back();
       await s.answer('no');
       expect(find.textContaining('hotová · uzavri balík …0155'), findsOneWidget);
     });
 
-    await s.step('12:45', 'štítok v zozname, výdajka R1, štítok, 1 ks, Dokončiť neskôr', () async {
+    await s.step('12:45', 'label on the list, issue R1, label, 1 pc, Dokončiť neskôr', () async {
       await s.scan('000000000000000155');
       expect(s.snack, 'To je štítok balíka. Najprv ťukni na výdajku, štítok naskenuj až v nej');
       await s.tap('pick.order.4');
@@ -125,7 +125,7 @@ void main() {
       expect(find.textContaining('rozrobená · balík …0162'), findsOneWidget);
     });
 
-    await s.step('12:50', 'späť na R1, nový štítok, kým je …0162 otvorený → Uzavrieť, nový balík', () async {
+    await s.step('12:50', 'back to R1, a new label while …0162 is open → Uzavrieť, new parcel', () async {
       await s.tap('pick.order.4');
       await s.scan('000000000000000186');
       expect(find.text('Balík …0162 je ešte otvorený. Uzavrieť ho a pokračovať do nového?'), findsOneWidget);
@@ -135,7 +135,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('12:51', 'cudzí EAN a kód iného artikla, potom správny; 1 z 2 ks', () async {
+    await s.step('12:51', 'a foreign EAN and the code of another item, then the right one; 1 of 2 pcs', () async {
       await s.scan('B-05-01');
       await s.scan('8591686075038');
       expect(s.message, contains('8591686075038'));
@@ -147,14 +147,14 @@ void main() {
       expect(s.sent('pick'), hasLength(3));
     });
 
-    await s.step('12:53', 'artikel znova, keď sa čaká miesto (2×)', () async {
+    await s.step('12:53', 'item again while a location is expected (2×)', () async {
       for (var i = 0; i < 2; i++) {
         await s.scan('8580000000099');
         expect(s.message, 'To je artikel. Najprv naskenuj miesto B-05-01, potom artikel');
       }
     });
 
-    await s.step('12:54', 'zvyšok: Nenašiel som, Nahlásiť, BEZ DÔVODU, Uzavrieť balík', () async {
+    await s.step('12:54', 'the rest: Nenašiel som, Nahlásiť, BEZ DÔVODU, Uzavrieť balík', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       await s.tap('pick.short');
@@ -166,7 +166,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.4')), findsNothing);
     });
 
-    await s.step('12:54', 'výdajka R2 je stále v zozname s otvoreným balíkom: ťuk, Uzavrieť balík', () async {
+    await s.step('12:54', 'issue R2 is still on the list with an open parcel: tap, Uzavrieť balík', () async {
       await s.tap('pick.order.3');
       expect(find.text('Poistky zabaliť zvlášť'), findsWidgets, reason: 'the note is for packing too');
       await s.tap('pick.note_ok');
@@ -175,5 +175,13 @@ void main() {
     });
 
     await s.nothingLost();
+
+    await s.step('12:55', 'back to the menu, Zaskladnenie → opens, back', () async {
+      await s.back();
+      await s.tap('menu.putaway');
+      expect(find.byKey(const Key('menu.putaway')), findsNothing, reason: 'putaway did not open');
+      await s.back();
+      expect(find.byKey(const Key('menu.putaway')), findsOneWidget);
+    });
   });
 }

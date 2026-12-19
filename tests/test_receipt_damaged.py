@@ -1,5 +1,5 @@
-"""Tovar poškodený pri príjme od dodávateľa (Z67): iba do karantény, blokovaný, vlastná dávka, počíta sa do
-prijatého; ERP dostane počet poškodených po riadkoch v receipt.progress aj receipt.closed."""
+"""Goods damaged on receipt from the supplier (Z67): quarantine only, on hold, own lot, counted as
+received; ERP gets the number of damaged pcs per line in receipt.progress and receipt.closed."""
 import json
 
 import pytest
@@ -47,7 +47,7 @@ def test_damaged_goods_go_to_quarantine_on_hold_and_erp_learns_the_count(dmg):
     assert (ok["condition"], ok["hold"]) == ("sellable", None)
     assert (bad["condition"], bad["hold"], bad["qty_received"], bad["line_status"]) == ("damaged", "DAMAGED", "5",
                                                                                          "complete")
-    assert bad["lot_id"] != ok["lot_id"] and bad["part_id"] == ok["part_id"]       # vlastná dávka, tá istá časť
+    assert bad["lot_id"] != ok["lot_id"] and bad["part_id"] == ok["part_id"]       # own lot, the same part
     s = _stock(w, bad["stock_id"])
     assert (s.qty, s.hold_code, s.location_id, bool(s.damaged)) == (2, "DAMAGED", w.quarantine_rcv, True)
     assert not _stock(w, ok["stock_id"]).damaged
@@ -55,13 +55,13 @@ def test_damaged_goods_go_to_quarantine_on_hold_and_erp_learns_the_count(dmg):
     w.do("close_receipt_part", order_id=oid)
     progress = _messages(w, oid)[-1][1]
     assert [(ln["erp_line_id"], ln["qty"], ln.get("damaged")) for ln in progress["lines"]] == [("1", "5", "2")]
-    assert progress["stock_effect"] == [{"erp_item_code": "X100", "qty": "5"}]     # aj poškodené sú v sklade
+    assert progress["stock_effect"] == [{"erp_item_code": "X100", "qty": "5"}]     # damaged are in stock too
 
-    w.do("ack_receipt_part", part_id=bad["part_id"])               # potvrdenie ERP blokovanie neuvoľní
+    w.do("ack_receipt_part", part_id=bad["part_id"])               # ERP confirmation does not release the hold
     s = _stock(w, bad["stock_id"])
     assert s.erp_confirmed_at is not None and s.hold_code == "DAMAGED"
 
-    # oprava skenu poškodeného kusu ide do ďalšej časti ako záporný riadok, aj so zápornými poškodenými
+    # correcting the scan of a damaged piece goes to the next part as a negative line, with negative damaged too
     assert w.do("correct_receipt", stock_id=bad["stock_id"], qty=1, reason="scan_error")["qty_received"] == "4"
     with pytest.raises(DomainError) as e:
         w.do("close_receipt", order_id=oid)
@@ -92,12 +92,12 @@ def test_damaged_only_into_quarantine_and_known_condition(dmg):
     with pytest.raises(DomainError) as e:
         w.do("receive", inbound_line_id=line, qty=1, location_id=w.dock, condition="used")
     assert e.value.code == "bad_condition"
-    with w.db.connect() as c:                              # nič sa nezapísalo
+    with w.db.connect() as c:                              # nothing was written
         assert c.scalar(f"SELECT qty_received FROM {S}.inbound_line WHERE id = %(l)s", {"l": line}) == 0
 
 
 def test_damaged_into_existing_tag_only_if_the_tag_lies_in_quarantine(dmg):
-    """Sken nálepky ležiacej na rampe + naskenovaná karanténa nesmie poslať poškodené kusy na rampu."""
+    """Scanning a tag lying on the dock + a scanned quarantine must not send damaged pieces to the dock."""
     w = dmg
     oid, line = _purchase(w, qty=3)
     dock_tag, quar_tag = w.tags(2)
@@ -110,9 +110,9 @@ def test_damaged_into_existing_tag_only_if_the_tag_lies_in_quarantine(dmg):
         assert c.scalar(f"SELECT qty_received FROM {S}.inbound_line WHERE id = %(l)s", {"l": line}) == 1
 
     bad = w.do("receive", inbound_line_id=line, qty=1, location_id=w.quarantine_rcv, tag_code=quar_tag,
-               condition="damaged")                                # nová nálepka vznikne v karanténe
+               condition="damaged")                                # the new tag is created in quarantine
     again = w.do("receive", inbound_line_id=line, qty=1, location_id=w.dock, tag_code=quar_tag,
-                 condition="damaged")                              # nálepka leží v karanténe: rampa nevadí
+                 condition="damaged")                              # the tag lies in quarantine: the dock is fine
     assert again["stock_id"] == bad["stock_id"]
     with w.db.connect() as c:
         assert c.scalar(f"SELECT effective_kind FROM {S}.location_effective WHERE id = %(t)s",

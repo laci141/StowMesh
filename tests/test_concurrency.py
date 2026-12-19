@@ -1,5 +1,5 @@
-"""Súbežnosť (D3): viac skladníkov naraz nad tým istým artiklom — bez deadlocku a bez prerezervovania.
-Pevné poradie zámkov: doklad -> riadok -> rezervácia -> zásoba (podľa id, jedným príkazom) -> balík."""
+"""Concurrency (D3): several warehouse workers at once on the same item — no deadlock and no over-allocation.
+Fixed lock order: document -> line -> allocation -> stock (by id, in a single statement) -> parcel."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
@@ -13,7 +13,7 @@ def _parallel(fn, args):
         for f in [pool.submit(fn, a) for a in args]:
             try:
                 results.append(f.result())
-            except Exception as e:  # noqa: BLE001 — test zbiera všetky chyby
+            except Exception as e:  # noqa: BLE001 — the test collects all errors
                 errors.append(repr(e)[:300])
     return results, errors
 
@@ -21,7 +21,7 @@ def _parallel(fn, args):
 def test_parallel_allocate_and_pick_same_item(world):
     w = world
     for loc in (w.a1, w.a2, w.a3):
-        w.received_stock("X100", 10, to=loc)                              # 30 ks na troch lokáciách
+        w.received_stock("X100", 10, to=loc)                              # 30 pcs in three locations
     orders = [w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("PAR"),
                    erp_doc_no="PAR", lines=[("1", "X100", 1)])["order_id"] for _ in range(40)]
 
@@ -51,7 +51,7 @@ def test_parallel_allocate_and_pick_same_item(world):
 
 
 def test_parallel_picks_same_allocation(world):
-    """Kontrola #106: 8 skenov po 1 ks naraz na TÚ ISTÚ rezerváciu — žiadny stratený zápis picked_qty."""
+    """Check #106: 8 scans of 1 pc at once on THE SAME allocation — no lost picked_qty write."""
     w = world
     w.received_stock("X100", 8, to=w.a1)
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("SAME"),

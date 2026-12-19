@@ -1,5 +1,5 @@
-"""Kontrolór invariantov (docs/data-model.md; Z13, Z15, Z31, Z35): prenosné SELECTy,
-každý musí vrátiť 0 riadkov. Spúšťa sa po každom testovacom module a v prevádzke každú noc; nález = alarm."""
+"""Invariant checker (docs/data-model.md; Z13, Z15, Z31, Z35): portable SELECTs,
+each must return 0 rows. Runs after every test module and in production every night; a finding = an alarm."""
 from .core import CONTESTING_REPLAN, LOCAL_DOCS
 
 S = "stowmesh"
@@ -14,7 +14,7 @@ SELECT s.id FROM {S}.stock s
   LEFT JOIN (SELECT stock_id, SUM(qty - picked_qty - short_qty) AS open_qty
                FROM {S}.allocation WHERE status = 'open' GROUP BY stock_id) a ON a.stock_id = s.id
  WHERE s.allocated_qty <> COALESCE(a.open_qty, 0)""",
-    # Z36: qty_short je nedodané na riadku (nie súčet rezervácií)
+    # Z36: qty_short is undelivered on the line (not a sum of allocations)
     "2_line_sums": f"""
 SELECT l.id FROM {S}.outbound_line l
   LEFT JOIN (SELECT outbound_line_id,
@@ -42,7 +42,7 @@ SELECT o.id FROM {S}.outbound_order o
                       WHERE p.outbound_order_id = o.id AND s.qty > 0)
           OR EXISTS (SELECT 1 FROM {S}.stock s WHERE s.outbound_order_id = o.id AND s.qty > 0)
           OR EXISTS (SELECT 1 FROM {S}.outbound_line l WHERE l.order_id = o.id AND l.status <> 'cancelled')))""",
-    # odoslaná / zrušená výdajka nemá živý balík; odovzdaná do ERP nemá otvorený balík
+    # a shipped / cancelled order has no live parcel; one handed over to the ERP has no open parcel
     "4_finished_order_parcels": f"""
 SELECT o.id FROM {S}.outbound_order o
  WHERE o.status IN ('confirmed', 'shipped', 'cancelled')
@@ -55,7 +55,7 @@ SELECT o.id FROM {S}.outbound_order o
 SELECT p.id FROM {S}.parcel p
  WHERE p.status IN ('shipped', 'cancelled')
    AND EXISTS (SELECT 1 FROM {S}.stock s WHERE s.parcel_id = p.id AND s.qty > 0)""",
-    # 6 a 7: súčty jedným prechodom pohybov (nie poddotaz na riadok) — v prevádzke milióny pohybov
+    # 6 and 7: sums in one pass over movements (not a subquery per row) — in production millions of movements
     "6_stock_vs_movements": f"""
 SELECT s.id FROM {S}.stock s
   LEFT JOIN (SELECT stock_to_id, SUM(qty) AS q FROM {S}.stock_movement
@@ -63,7 +63,7 @@ SELECT s.id FROM {S}.stock s
   LEFT JOIN (SELECT stock_from_id, SUM(qty) AS q FROM {S}.stock_movement
               WHERE stock_from_id IS NOT NULL GROUP BY stock_from_id) f ON f.stock_from_id = s.id
  WHERE s.qty <> COALESCE(t.q, 0) - COALESCE(f.q, 0)""",
-    # Z15: prijaté = príjem − oprava príjmu
+    # Z15: received = receipt − receipt correction
     "7_received_vs_movements": f"""
 SELECT l.id FROM {S}.inbound_line l
   LEFT JOIN (SELECT inbound_line_id, SUM(CASE WHEN kind = 'receipt' THEN qty ELSE -qty END) AS q
@@ -71,7 +71,7 @@ SELECT l.id FROM {S}.inbound_line l
               WHERE inbound_line_id IS NOT NULL AND kind IN ('receipt', 'unreceive')
               GROUP BY inbound_line_id) m ON m.inbound_line_id = l.id
  WHERE l.qty_received <> COALESCE(m.q, 0)""",
-    # Z13: pohyb na lokácii/nálepke zodpovedá riadku zásoby, na ktorý odkazuje
+    # Z13: a movement on a location/tag matches the stock row it points to
     "8_movement_stock_place": f"""
 SELECT m.id FROM {S}.stock_movement m JOIN {S}.stock s ON s.id = m.stock_from_id
  WHERE (m.from_location_id IS NOT NULL AND (s.location_id IS NULL OR s.location_id <> m.from_location_id))
@@ -82,24 +82,24 @@ SELECT m.id FROM {S}.stock_movement m JOIN {S}.stock s ON s.id = m.stock_to_id
  WHERE (m.to_location_id IS NOT NULL AND (s.location_id IS NULL OR s.location_id <> m.to_location_id))
     OR (m.to_parcel_id IS NOT NULL AND (s.parcel_id IS NULL OR s.parcel_id <> m.to_parcel_id))
     OR s.warehouse_id <> m.warehouse_id""",
-    # Z31/E12: zásoba v nálepke nesie jej artikel (FK to overí, iba ak je tag_item_id vyplnené)
+    # Z31/E12: stock in a tag carries its item (the FK checks it only if tag_item_id is filled)
     "9_tag_stock_item": f"""
 SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
  WHERE l.kind = 'tag' AND (s.tag_item_id IS NULL OR s.item_id <> l.tag_item_id)""",
-    # Z35: potvrdená dávka patrí potvrdenej časti
+    # Z35: a confirmed lot belongs to a confirmed part
     "10_lot_confirmed_part": f"""
 SELECT lt.id FROM {S}.lot lt JOIN {S}.receipt_part p ON p.id = lt.receipt_part_id
  WHERE lt.erp_confirmed_at IS NOT NULL AND p.status <> 'confirmed'""",
-    # Z15: stav riadku výdajky zodpovedá množstvám. Q2: výdajka cancel_pending má rezervácie uvoľnené a riadky
-    # čakajú na zrušenie (keď sa tovar z balíkov vráti) — tie sa nekontrolujú podľa stavu, iba (S4) že nemajú nič
-    # rezervované a vychystané nepresahuje objednané.
+    # Z15: the state of an order line matches the quantities. Q2: an order cancel_pending has its allocations released and the lines
+    # wait for cancellation (when the goods from the parcels are returned) — those are not checked by state, only (S4) that they have nothing
+    # allocated and picked does not exceed ordered.
     "12_line_status_qty": f"""
 SELECT l.id FROM {S}.outbound_line l JOIN {S}.outbound_order o ON o.id = l.order_id
  WHERE (o.status <> 'cancel_pending' AND ((l.status = 'picked' AND (l.qty_picked + l.qty_short <> l.qty_ordered OR l.qty_allocated <> 0 OR l.qty_short <> 0))
     OR (l.status = 'allocated' AND l.qty_allocated + l.qty_picked + l.qty_short <> l.qty_ordered)
     OR (l.status = 'open' AND (l.qty_allocated <> 0 OR l.qty_picked <> 0))))
     OR (o.status = 'cancel_pending' AND (l.qty_allocated <> 0 OR l.qty_picked > l.qty_ordered))""",
-    # K9: výdajka vo vychystávaní má ešte niečo otvorené (inak mala prejsť do picked)
+    # K9: an order in picking still has something open (otherwise it should have gone to picked)
     "12_order_stuck_picking": f"""
 SELECT o.id FROM {S}.outbound_order o
  WHERE o.status IN ('released', 'picking')
@@ -107,21 +107,21 @@ SELECT o.id FROM {S}.outbound_order o
                      AND (l.status IN ('open', 'allocated') OR l.qty_allocated > 0))
    AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r JOIN {S}.allocation a ON a.id = r.allocation_id
                     WHERE a.order_id = o.id AND r.status = 'open' AND a.status = 'open')""",
-    # K26: otvorená požiadavka na preplánovanie rezervácie, ktorá už nie je otvorená (nikto ju nespracuje)
+    # K26: an open replan request of an allocation that is no longer open (nobody processes it)
     "12_replan_closed_allocation": f"""
 SELECT r.id FROM {S}.replan_request r JOIN {S}.allocation a ON a.id = r.allocation_id
  WHERE r.status = 'open' AND a.status <> 'open'""",
-    # M5: riadok otvoreného dokladu s neznámym kódom (error), ktorý už má jednoznačnú väzbu — nik ho nepremapoval
+    # M5: a line of an open document with an unknown code (error) that already has an unambiguous binding — nobody remapped it
     **{f"12_error_line_mapped_{t}": f"""
 SELECT l.id FROM {S}.{t}_line l JOIN {S}.{t}_order o ON o.id = l.order_id
  WHERE l.status = 'error' AND o.status IN ({states})
    AND (SELECT COUNT(*) FROM {S}.erp_item_ref r
          WHERE r.erp_system_id = o.erp_system_id AND r.erp_code = l.erp_item_code) = 1"""
        for t, states in (("inbound", "'expected', 'receiving', 'received'"), ("outbound", "'new', 'allocated', 'short'"))},
-    # M24: nerezervovaný tovar na vozíku bez živej jazdy (na vozík ide tovar iba zberom jazdy s rezerváciou).
-    # Povolené sú stavy toku: storno počas zberu (posledná jazda vozíka zrušená, alebo U2: hotová, keď sa zrušila
-    # iba časť jej výdajok — tovar čaká na vrátenie na regál; start_run neprijme neprázdny vozík) a manko na
-    # vozíku (prepočet vozíka ešte nie je hotový).
+    # M24: unallocated goods on a cart without a live run (goods go onto a cart only by collecting of a run with an allocation).
+    # Allowed are states of the flow: a cancellation during collecting (the last run of the cart cancelled, or U2: done when
+    # only part of its orders was cancelled — the goods wait to be returned to the shelf; start_run does not accept a non-empty cart) and a
+    # shortage on the cart (the recount of the cart is not done yet).
     "15_cart_free_goods": f"""
 SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
  WHERE l.kind = 'cart' AND s.qty > s.allocated_qty
@@ -131,11 +131,11 @@ SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
                     AND r.id = (SELECT MAX(r2.id) FROM {S}.pick_run r2 WHERE r2.cart_location_id = l.id))
    AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id
                     AND cl.status IN ('pending', 'counting'))""",
-    # M24: zásielka patrí iba uvoľnenej výdajke (vrátená vlna ju uvoľní)
+    # M24: a shipment belongs only to a released order (a returned wave releases it)
     "16_shipment_unreleased_order": f"""
 SELECT o.id FROM {S}.outbound_order o
  WHERE o.shipment_id IS NOT NULL AND o.status IN ('new', 'allocated', 'short')""",
-    # M24: výdaj = pohyby výdaja; do ERP správa stock.issued práve vtedy, keď má výdaj systém ERP
+    # M24: issue = issue movements; a message stock.issued to the ERP exactly when the issue has an ERP system
     "18_issue_moves": f"""
 SELECT i.id FROM {S}.stock_issue i
  WHERE NOT EXISTS (SELECT 1 FROM {S}.stock_movement m WHERE m.issue_id = i.id AND m.kind = 'issue')""",
@@ -144,8 +144,8 @@ SELECT i.id FROM {S}.stock_issue i LEFT JOIN {S}.erp_system e ON e.id = i.erp_sy
  WHERE CASE WHEN e.id IS NULL OR {LOCAL_DOCS} THEN 0 ELSE 1 END
     <> (SELECT COUNT(*) FROM {S}.outbox_message m
          WHERE m.aggregate_kind = 'stock_issue' AND m.aggregate_id = i.id AND m.message_type = 'stock.issued')""",
-    # M1: každá požiadavka na preplánovanie má spracovateľa (hneď po kroku, inak plánovač do 2 min) — otvorená
-    # dlhšie ako 30 min znamená, že ju nikto nespracúva (výdajka by potichu visela)
+    # M1: every replan request has a processor (right after the step, otherwise the scheduler within 2 min) — one open
+    # longer than 30 min means that nobody processes it (the order would silently hang)
     "12_replan_stale": {
         "postgresql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
                       "AND r.created_at < now() - interval '30 minutes'",
@@ -153,14 +153,14 @@ SELECT i.id FROM {S}.stock_issue i LEFT JOIN {S}.erp_system e ON e.id = i.erp_sy
                  "AND r.created_at < DATEADD(minute, -30, SYSDATETIMEOFFSET())",
         "mariadb": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
                    "AND r.created_at < NOW(6) - INTERVAL 30 MINUTE"},
-    # U1: neuvoľnená výdajka short, hoci jej artikel leží voľný a rezervovateľný dlhšie ako 30 min — dorezervovanie
-    # po kroku sa stratilo a plánovač (wave_tick) ho nedorobil. Dávky s dátumom spotreby sa nekontrolujú
-    # (minimálna trvanlivosť je nastavenie skladu), ani miesta s otvoreným odpisom alebo „Nenašiel som“.
-    # Y14: zásoba uvoľnená uzavretím kontroly „Nenašiel som“ čaká 30 min od uzavretia. Lokácia znova aktivovaná
-    # mimo domény (nemá čas zmeny) sa môže ohlásiť skôr — do najbližšieho ticku plánovača.
-    # Q1: artikel s otvorenou požiadavkou na preplánovanie čaká na ňu (visiacu požiadavku hlási 12_replan_stale).
-    # S1: iba požiadavka, ktorá o tovar súperí, a iba prvých 30 min stavu short výdajky — plánovač ich spracuje
-    # pred dorezervovaním bez ohľadu na vek, stály prúd mladých požiadaviek teda výdajku dlhšie nedrží.
+    # U1: an unreleased short order although its item lies free and allocatable for longer than 30 min — the re-allocation
+    # after the step was lost and the scheduler (wave_tick) did not finish it. Lots with a use-by date are not checked
+    # (minimum shelf life is a warehouse setting), nor places with an open write-off or "Not found".
+    # Y14: stock released by closing a "Not found" check waits 30 min from the closing. A location reactivated
+    # outside the domain (it has no change time) may be reported sooner — until the next scheduler tick.
+    # Q1: an item with an open replan request waits for it (a hanging request is reported by 12_replan_stale).
+    # S1: only a request that competes for the goods, and only the first 30 min of the order's short state — the scheduler processes them
+    # before re-allocation regardless of age, so a steady stream of young requests does not hold the order longer.
     "12_short_refill_stale": {d: f"""
 SELECT DISTINCT o.id FROM {S}.outbound_order o
   JOIN {S}.outbound_line l ON l.order_id = o.id AND l.status IN ('open', 'short')
@@ -182,7 +182,7 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
         for d, limit in (("postgresql", "now() - interval '30 minutes'"),
                          ("mssql", "DATEADD(minute, -30, SYSDATETIMEOFFSET())"),
                          ("mariadb", "NOW(6) - INTERVAL 30 MINUTE"))},
-    # Z39: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu
+    # Z39: an open allocation belongs to a live task of its line; a live task has an open allocation
     "13_open_allocation_task": f"""
 SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id
  WHERE a.status = 'open'
@@ -192,7 +192,7 @@ SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id
 SELECT t.id FROM {S}.task t
  WHERE t.kind = 'pick' AND t.status IN ('open', 'assigned', 'in_progress')
    AND NOT EXISTS (SELECT 1 FROM {S}.allocation a WHERE a.task_id = t.id AND a.status = 'open')""",
-    # K26: úloha vychystania nesie artikel a výdajku svojho riadka
+    # K26: a pick task carries the item and order of its line
     "13_task_line_item": f"""
 SELECT t.id FROM {S}.task t JOIN {S}.outbound_line l ON l.id = t.outbound_line_id
  WHERE t.kind = 'pick' AND (t.item_id IS NULL OR t.item_id <> l.item_id OR t.outbound_order_id <> l.order_id)""",
@@ -201,8 +201,8 @@ SELECT t.id FROM {S}.task t
   LEFT JOIN (SELECT task_id, SUM(picked_qty) AS q FROM {S}.allocation
               WHERE task_id IS NOT NULL GROUP BY task_id) a ON a.task_id = t.id
  WHERE t.kind = 'pick' AND t.qty_done <> COALESCE(a.q, 0)""",
-    # docs/behaviour.md 3.5: živá úloha uvoľnenej výdajky je v živej jazde jej vlny; jazda je živá, kým má živú úlohu;
-    # skončená vlna nemá živú jazdu ani výdajku vo vychystávaní
+    # docs/behaviour.md 3.5: a live task of a released order is in a live run of its wave; a run is live while it has a live task;
+    # a finished wave has no live run and no order in picking
     "14_released_task_run": f"""
 SELECT t.id FROM {S}.task t JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
  WHERE t.kind = 'pick' AND t.status IN ('open', 'assigned', 'in_progress') AND o.status IN ('released', 'picking')
@@ -220,14 +220,14 @@ SELECT w.id FROM {S}.wave w
  WHERE w.status IN ('done', 'cancelled')
    AND (EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.wave_id = w.id AND r.status IN ('open', 'assigned', 'in_progress'))
      OR EXISTS (SELECT 1 FROM {S}.outbound_order o WHERE o.wave_id = w.id AND o.status IN ('released', 'picking')))""",
-    # docs/behaviour.md 3.5: kus v spoločnom balíku zásielky nesie výdajku tej zásielky; vo vlastnom balíku výdajku nenesie
+    # docs/behaviour.md 3.5: a piece in a common parcel of a shipment carries the order of that shipment; in an own parcel it carries no order
     "15_shared_parcel_stock": f"""
 SELECT s.id FROM {S}.stock s JOIN {S}.parcel p ON p.id = s.parcel_id
   LEFT JOIN {S}.outbound_order o ON o.id = s.outbound_order_id
  WHERE (p.shipment_id IS NULL AND s.outbound_order_id IS NOT NULL)
     OR (p.shipment_id IS NOT NULL AND (o.id IS NULL OR o.shipment_id IS NULL OR o.shipment_id <> p.shipment_id))""",
-    # zásielka je otvorená, kým má živú výdajku; odoslaná má aspoň jednu odoslanú a žiadny živý balík;
-    # výdajka zásielky, ktorá odchádza celá naraz, je odoslaná iba s ňou
+    # a shipment is open while it has a live order; a shipped one has at least one shipped and no live parcel;
+    # an order of a shipment that leaves all at once is shipped only with it
     "15_shipment_state": f"""
 SELECT sh.id FROM {S}.shipment sh
  WHERE (sh.status = 'open' AND NOT EXISTS (SELECT 1 FROM {S}.outbound_order o WHERE o.shipment_id = sh.id
@@ -242,8 +242,8 @@ SELECT sh.id FROM {S}.shipment sh
                                           AND p.status IN ('open', 'closed')))
     OR (sh.status <> 'shipped' AND sh.merge_level IN ('handling_unit', 'parcel')
         AND EXISTS (SELECT 1 FROM {S}.outbound_order o WHERE o.shipment_id = sh.id AND o.status = 'shipped'))""",
-    # docs/behaviour.md 3.5: rezervovaný tovar na vozíku patrí živej jazde s týmto vozíkom (po jej skončení na vozíku
-    # rezervovaný tovar neostane); vozík má najviac jednu živú jazdu
+    # docs/behaviour.md 3.5: allocated goods on a cart belong to a live run with this cart (after it ends no allocated goods
+    # stay on the cart); a cart has at most one live run
     "16_cart_allocated_run": f"""
 SELECT a.id FROM {S}.allocation a
   JOIN {S}.stock s ON s.id = a.stock_id
@@ -257,7 +257,7 @@ SELECT a.id FROM {S}.allocation a
 SELECT r.cart_location_id FROM {S}.pick_run r
  WHERE r.cart_location_id IS NOT NULL AND r.status IN ('open', 'assigned', 'in_progress')
  GROUP BY r.cart_location_id HAVING COUNT(*) > 1""",
-    # Z63: výdaj má pohyby; výdaj vlastníka s ERP má práve jednu správu stock.issued, bez ERP žiadnu
+    # Z63: an issue has movements; an issue of an owner with an ERP has exactly one message stock.issued, without an ERP none
     "17_issue_movements": f"""
 SELECT i.id FROM {S}.stock_issue i
  WHERE NOT EXISTS (SELECT 1 FROM {S}.stock_movement m WHERE m.issue_id = i.id)""",
@@ -268,18 +268,18 @@ SELECT i.id FROM {S}.stock_issue i
               GROUP BY aggregate_id) m ON m.aggregate_id = i.id
   LEFT JOIN {S}.erp_system e ON e.id = i.erp_system_id
  WHERE COALESCE(m.n, 0) <> CASE WHEN e.id IS NULL OR {LOCAL_DOCS} THEN 0 ELSE 1 END""",
-    # Z70: systém s dokladmi v Stowmeshi (adaptér none alebo doc_source wms) nemá správy a jeho príjem nečaká na potvrdenie
+    # Z70: a system with documents in Stowmesh (adapter none or doc_source wms) has no messages and its receiving does not wait for a confirmation
     "20_no_erp_outbox": f"""
 SELECT m.id FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id WHERE {LOCAL_DOCS}""",
     "20_no_erp_part_pending": f"""
 SELECT p.id FROM {S}.receipt_part p JOIN {S}.inbound_order o ON o.id = p.order_id
   JOIN {S}.erp_system e ON e.id = o.erp_system_id
  WHERE {LOCAL_DOCS} AND p.status <> 'confirmed'""",
-    # Z70: príjemka založená v sklade (nie vratka) je iba v sklade bez ERP a je hneď uzavretá
+    # Z70: a receipt created in the warehouse (not a return) is only in a warehouse without an ERP and is closed at once
     "20_free_receipt": f"""
 SELECT o.id FROM {S}.inbound_order o JOIN {S}.erp_system e ON e.id = o.erp_system_id
  WHERE o.origin = 'wms' AND o.kind = 'purchase' AND (NOT {LOCAL_DOCS} OR o.status <> 'closed')""",
-    # Z72: nálepka s cudzím kódom iba z tag_import; prevzatý kód nie je kódom lokácie ani čiarovým kódom artikla
+    # Z72: a tag with a foreign code only from tag_import; an adopted code is not a location code or an item barcode
     "21_tag_import": {
         "postgresql": f"""
 SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
@@ -298,15 +298,15 @@ SELECT l.id FROM {S}.location l LEFT JOIN {S}.tag_import t ON t.code = l.code
  WHERE (l.kind = 'tag' AND l.code NOT REGEXP '^TG[0-9]{{10}}$' AND t.code IS NULL) OR (l.kind <> 'tag' AND t.code IS NOT NULL)
 UNION ALL
 SELECT b.item_id FROM {S}.item_barcode b JOIN {S}.tag_import t ON t.code = b.barcode"""},
-    # Z75: naučený čiarový kód nemá žiadny iný artikel a artikel patrí systému s dokladmi v Stowmeshi
+    # Z75: a learned barcode has no other item and the item belongs to a system with documents in Stowmesh
     "22_learned_barcode": f"""
 SELECT b.item_id FROM {S}.item_barcode b
  WHERE b.learned_by IS NOT NULL
    AND (EXISTS (SELECT 1 FROM {S}.item_barcode o WHERE o.barcode = b.barcode AND o.item_id <> b.item_id)
         OR NOT EXISTS (SELECT 1 FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
                         WHERE r.item_id = b.item_id AND {LOCAL_DOCS}))""",
-    # Z69: stock.adjusted iba z potvrdenej dávky a najviac jedna (dávka, ktorej rozdiely sa vyrušili, nemá žiadnu);
-    # zrušená dávka nemá riadky a rozdiel dávky patrí jej skladu a systému ERP vlastníka artikla
+    # Z69: stock.adjusted only from a confirmed batch and at most one (a batch whose differences cancelled out has none);
+    # a cancelled batch has no lines and a batch difference belongs to its warehouse and the ERP system of the item's owner
     "19_difference_batch_message": f"""
 SELECT b.id FROM {S}.difference_batch b
   LEFT JOIN (SELECT aggregate_id, COUNT(*) AS n FROM {S}.outbox_message
@@ -319,7 +319,7 @@ SELECT b.id FROM {S}.difference_batch b
   JOIN {S}.item it ON it.id = d.item_id
   LEFT JOIN {S}.erp_system e ON e.id = b.erp_system_id AND e.owner_id = it.owner_id
  WHERE b.status = 'cancelled' OR d.warehouse_id <> b.warehouse_id OR e.id IS NULL""",
-    # Z64: zásoba na lokáciách výpožičiek = nevrátené z otvorených výpožičiek (za sklad a artikel)
+    # Z64: stock on loan locations = unreturned from open loans (per warehouse and item)
     "18_loan_stock": f"""
 SELECT d.item_id FROM
   (SELECT st.warehouse_id, st.item_id, st.qty AS q FROM {S}.stock st
@@ -328,14 +328,14 @@ SELECT d.item_id FROM
    UNION ALL
    SELECT warehouse_id, item_id, returned_qty + lost_qty - qty FROM {S}.loan WHERE status = 'open') d
  GROUP BY d.warehouse_id, d.item_id HAVING SUM(d.q) <> 0""",
-    # Z64: na lokáciu výpožičiek a z nej iba požičanie, vrátenie a strata (výdaj s výpožičkou)
+    # Z64: to and from a loan location only lending, returning and loss (an issue with a loan)
     "18_loan_location_moves": f"""
 SELECT m.id FROM {S}.stock_movement m JOIN {S}.location x ON x.id = m.to_location_id
  WHERE x.kind = 'loan' AND m.kind <> 'lend'
 UNION ALL
 SELECT m.id FROM {S}.stock_movement m JOIN {S}.location x ON x.id = m.from_location_id
  WHERE x.kind = 'loan' AND NOT (m.kind = 'lend_return' OR (m.kind = 'issue' AND m.loan_id IS NOT NULL))""",
-    # Z64: požičané, vrátené a stratené výpožičky = súčty jej pohybov
+    # Z64: lent, returned and lost of a loan = sums of its movements
     "18_loan_movements": f"""
 SELECT l.id FROM {S}.loan l
   LEFT JOIN (SELECT loan_id, SUM(CASE WHEN kind = 'lend' THEN qty ELSE 0 END) AS lent,
@@ -343,7 +343,7 @@ SELECT l.id FROM {S}.loan l
                     SUM(CASE WHEN kind = 'issue' THEN qty ELSE 0 END) AS lost
                FROM {S}.stock_movement WHERE loan_id IS NOT NULL GROUP BY loan_id) m ON m.loan_id = l.id
  WHERE l.qty <> COALESCE(m.lent, 0) OR l.returned_qty <> COALESCE(m.back, 0) OR l.lost_qty <> COALESCE(m.lost, 0)""",
-    # Z32: nálepka v kole patrí kolu rodiča tej istej inventúry
+    # Z32: a tag in a round belongs to the round of its parent in the same count
     "11_tag_round_parent": f"""
 SELECT cl.id FROM {S}.count_location cl JOIN {S}.count_location p ON p.id = cl.parent_id
  WHERE p.count_id <> cl.count_id OR p.parent_id IS NOT NULL""",
@@ -351,7 +351,7 @@ SELECT cl.id FROM {S}.count_location cl JOIN {S}.count_location p ON p.id = cl.p
 
 
 def check(conn):
-    """Vráti {názov kontroly: [id, …]} iba pre porušené invarianty."""
+    """Returns {check name: [id, …]} only for violated invariants."""
     out = {}
     for name, sql in CHECKS.items():
         ids = conn.column(sql[conn.dialect] if isinstance(sql, dict) else sql)

@@ -19,7 +19,7 @@ import 'zebra_screen.dart';
 /// the careless one left, receives 4 brake pads into one tag and 2 filters piece by piece on B-05-01.
 ///
 /// After every move: no exception, a refusal says so in red, one action writes at most one receipt, and a receipt the
-/// server wrote is told to the person (the green "Prijaté — …", the lines gone) or waits for Retry — never written
+/// server wrote is told to the person (the green "Received — …", the lines gone) or waits for Retry — never written
 /// silently, never left on the screen to be received again. At the end the last receipt is exactly what the careful
 /// receiver received, and its new tags are shown for printing.
 ///

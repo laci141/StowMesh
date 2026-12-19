@@ -1,15 +1,15 @@
-"""Doménová vrstva — jediné miesto, cez ktoré sa zapisuje (docs/data-model.md; rozhodnutia Z…: docs/decisions.md).
+"""Domain layer — the only place through which data is written (docs/data-model.md; decisions Z…: docs/decisions.md).
 
-run() vykoná príkaz v jednej krátkej transakcii (B1):
-  * Z8 — krok z čítačky (client_step_id) nesie odtlačok príkazu a obchodných argumentov; opakovanie s rovnakým
-    odtlačkom vráti uložený výsledok, s iným skončí chybou step_conflict;
-  * Z38 — výsledok „čaká na preplánovanie“ nie je konečný (final = false): opakovanie s tým istým ID krok vykoná znova;
-  * Z14 — porušenie unikátneho kľúča (súbežné založenie riadku), deadlock a chyba serializácie zopakujú celú
-    transakciu (spojenie zo zásobníka je po chybe vrátené späť), najviac MAX_TRIES-krát;
-  * Z30 — signály a požiadavky na preplánovanie z odmietnutého kroku sa zapíšu samostatnou transakciou.
+run() executes a command in one short transaction (B1):
+  * Z8 — a step from a scanner (client_step_id) carries a fingerprint of the command and its business arguments; a
+    repeat with the same fingerprint returns the stored result, with another one it fails with step_conflict;
+  * Z38 — the result "waiting for a replan" is not final (final = false): a repeat with the same ID runs the step again;
+  * Z14 — a unique key violation (concurrent creation of a row), a deadlock and a serialization failure repeat the
+    whole transaction (the pooled connection is rolled back after the error), at most MAX_TRIES times;
+  * Z30 — signals and replan requests of a refused step are written in a separate transaction.
 
-Príkazy sú v moduloch podľa oblasti (orders, receipt, returns, issues, stockops, outbound, dispatch, counting, signals, waves, space).
-SQL je písané priamo (bez ORM); STOWMESH_SQL_LOG=1 vypíše každý odoslaný príkaz.
+Commands live in modules by area (orders, receipt, returns, issues, stockops, outbound, dispatch, counting, signals, waves, space).
+SQL is written directly (no ORM); STOWMESH_SQL_LOG=1 prints every statement sent.
 """
 import hashlib
 import json
@@ -22,6 +22,7 @@ from . import (admin, carts, counting, differences, dispatch, free_receipt, hold
                shipments, signals, space, stockops, tagreturn, waves)
 from .core import S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
+from .i18n import to_json
 
 __all__ = ["run", "Ctx", "DomainError", "COMMANDS", "fingerprint", "_insert"]
 
@@ -34,15 +35,15 @@ for _mod in (items, orders, receipt, free_receipt, returns, issues, holds, loans
     for _name in _mod.COMMANDS:
         COMMANDS[_name] = getattr(_mod, _name)
 
-INTERNAL = {_name: getattr(_mod, _name) for _mod in (waves, dispatch, outbound)   # časti iných krokov, nie v API
+INTERNAL = {_name: getattr(_mod, _name) for _mod in (waves, dispatch, outbound)   # parts of other steps, not in the API
             for _name in _mod.INTERNAL}
 
-_insert = insert      # testy a nástroje zakladajú kmeňové dáta priamo
+_insert = insert      # tests and tools create master data directly
 
 
 def _allowed(db, c):
-    """Povolené prechody stavov; načítajú sa cez už požičané spojenie c — druhé spojenie zo zásobníka by pri plnom
-    zásobníku čakalo na seba navzájom (všetky vlákna držia jedno a čakajú na ďalšie)."""
+    """Allowed state transitions; read through the already borrowed connection c — a second pooled connection would,
+    with a full pool, wait on each other (all threads hold one and wait for another)."""
     if getattr(db, "_allowed", None) is None:
         db._allowed = {(r.entity, r.from_status, r.to_status) for r in c.all(
             f"SELECT entity, from_status, to_status FROM {S}.status_transition")}
@@ -55,7 +56,7 @@ def _canon(key, v):
     if isinstance(v, (int, float, Decimal)) or (isinstance(v, str) and "qty" in key):
         try:
             return str(Decimal(str(v)).quantize(Decimal("0.001")))
-        except Exception:  # noqa: BLE001 — nečíselný text ostane textom; obrovské číslo (M12) textom čísla
+        except Exception:  # noqa: BLE001 — non-numeric text stays text; a huge number (M12) as the text of the number
             return v.strip() if isinstance(v, str) else str(v)
     if isinstance(v, str):
         return v.strip()
@@ -69,13 +70,13 @@ def _canon(key, v):
 
 
 def fingerprint(command, kw):
-    """Z8 (N9): SHA-256 kanonického JSON z názvu príkazu a obchodných argumentov (množstvá na 3 desatinné miesta)."""
+    """Z8 (N9): SHA-256 of the canonical JSON of the command name and business arguments (quantities with 3 decimals)."""
     body = json.dumps({"command": command, "args": {k: _canon(k, v) for k, v in kw.items()}},
                       sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(body.encode()).hexdigest()
 
 
-STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): krok patrí zariadeniu alebo inboxu
+STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a device or the inbox
 
 
 def _attempt(db, ctx, command, fn, fp, kw, follow):
@@ -87,16 +88,17 @@ def _attempt(db, ctx, command, fn, fp, kw, follow):
         step = ctx.client_step_id
         if step is not None:
             if ctx.device_id is None:
-                raise DomainError("device_required", "Krok z čítačky musí niesť zariadenie")
+                raise DomainError("device_required", "A step from a scanner must carry the device")
             from .core import locked
             key = {"s": step, "sc": ctx.step_scope}
             rows = locked(c, "client_command", STEP_KEY, key)
             if rows:
                 row = rows[0]
                 rejected = not row.final and json.loads(row.result).get("status") == "rejected"
-                if (row.command != command or row.fingerprint != fp) and not rejected:   # odmietnutý krok smie
-                    raise DomainError("step_conflict", f"Krok {step} už bol použitý s inými údajmi ({row.command})")
-                if rejected:                                                 # prísť znova s opravenými údajmi
+                if (row.command != command or row.fingerprint != fp) and not rejected:   # a refused step may
+                    raise DomainError("step_conflict", "Step {step} was already used with other data ({command})",
+                                      step=step, command=row.command)
+                if rejected:                                                 # come again with corrected data
                     c.execute(f"UPDATE {S}.client_command SET command = %(c)s, fingerprint = %(fp)s "
                               f"WHERE {STEP_KEY}", {"c": command, "fp": fp, **key})
                 if row.final:
@@ -115,10 +117,10 @@ def _attempt(db, ctx, command, fn, fp, kw, follow):
 
 
 def _after_reject(db, ctx, command, fp, err):
-    """Zápis signálov a preplánovania odmietnutého kroku (krok sám sa vrátil). Z38: pri preplánovaní
-    uloží výsledok pending_replan s final = false, aby ho opakovanie s tým istým ID vykonalo.
-    K26: odmietnutý krok sa zapíše (final = false, status rejected) — jeho opakovanie s tým istým ID a údajmi
-    signály nezapíše znova a vráti tie isté otvorené požiadavky na preplánovanie."""
+    """Writes the signals and replans of a refused step (the step itself was rolled back). Z38: with a replan it
+    stores the result pending_replan with final = false, so that a repeat with the same ID runs it.
+    K26: a refused step is recorded (final = false, status rejected) — its repeat with the same ID and data does not
+    write the signals again and returns the same open replan requests."""
     from .core import locked
     step = ctx.client_step_id
     with db.begin() as c:
@@ -126,7 +128,7 @@ def _after_reject(db, ctx, command, fp, err):
         key = {"s": step, "sc": ctx.step_scope}
         prev = locked(c, "client_command", STEP_KEY, key) if step is not None else []
         again = (bool(prev) and prev[0].command == command and prev[0].fingerprint == fp and not prev[0].final
-                 and json.loads(prev[0].result or "{}").get("code") == err.code)     # M23: nový dôvod = nové signály
+                 and json.loads(prev[0].result or "{}").get("code") == err.code)     # M23: a new reason = new signals
         if not again:
             for s in err.signals:
                 signal(c, ctx, s.wh, s.location_id, s.item_id, s.kind, note=s.note)
@@ -135,8 +137,8 @@ def _after_reject(db, ctx, command, fp, err):
             rid = add_replan(c, ctx, r) or same_replan(c, r)
             if rid:
                 ids.append(rid)
-        result = j({"status": "pending_replan", "code": err.code, "message": str(err), "replan_ids": ids,
-                    **err.data}) if err.replans else None
+        result = j({"status": "pending_replan", "code": err.code, "message": str(err),
+                    "message_i18n": to_json(err.msg), "replan_ids": ids, **err.data}) if err.replans else None
         if step is not None:
             stored = json.dumps(result if result is not None else {"status": "rejected", "code": err.code})
             if not prev:
@@ -151,20 +153,20 @@ def _after_reject(db, ctx, command, fp, err):
 
 
 def _follow_up(db, ctx, follow, result):
-    """Vedľajšie účinky potvrdeného kroku, každý vo vlastnej transakcii (krok sám je už potvrdený; chyba sa iba
-    zapíše do logu):
-      * M1 — požiadavky na preplánovanie, ktoré v kroku vznikli (cudzie rezervácie pri „Nenašiel som“, presun
-        nálepky, manko inventúry), sa spracujú hneď; nepodarené ostanú otvorené a vezme ich plánovač (wave_tick);
-      * M7 — dorezervovanie výdajok short po kroku, ktorý pridal použiteľnú zásobu; výsledok ide do "refilled"
-        (uložený výsledok kroku pre opakovanie ho nemá — dorezervovanie sa nezopakuje; U1: čo sa nepodarí,
-        dorezervuje plánovač)."""
+    """Side effects of a committed step, each in its own transaction (the step itself is committed; an error is only
+    logged):
+      * M1 — replan requests created in the step (other allocations on "Not found", a moved tag, a count shortage)
+        are processed at once; the failed ones stay open and the scheduler takes them (wave_tick);
+      * M7 — re-allocation of short orders after a step that added usable stock; the result goes to "refilled"
+        (the stored result of the step for repeats does not have it — re-allocation is not repeated; U1: what fails
+        is re-allocated by the scheduler)."""
     side = Ctx(user_id=ctx.user_id)
     if not getattr(db, "defer_replans", False):
         for rid in follow["replans"]:
             try:
                 run(db, side, "process_replan", request_id=rid)
-            except Exception:  # noqa: BLE001 — vedľajší účinok nesmie zhodiť potvrdený krok
-                log.exception("process_replan %s po kroku zlyhal — ostáva otvorená pre plánovač", rid)
+            except Exception:  # noqa: BLE001 — a side effect must not bring down a committed step
+                log.exception("process_replan %s after the step failed — stays open for the scheduler", rid)
     refilled = []
     for wh, items in sorted(follow["refills"].items()):
         refilled += refill_items(db, side, wh, items)
@@ -174,28 +176,28 @@ def _follow_up(db, ctx, follow, result):
 
 
 def _contesting_replans(db, ctx, wh, items, errors):
-    """S1: otvorené požiadavky na preplánovanie artiklov, ktoré o voľný tovar súperia, sa spracujú pred
-    dorezervovaním bez ohľadu na vek — inak by stály prúd mladých požiadaviek (plánovač berie až staršie ako 2 min)
-    dorezervovanie artikla zastavil. process_replan stav po zámku číta znova, súbeh s krokom, ktorý požiadavku
-    vytvoril, je bezpečný. Nespracovaná ostane otvorená (dorezervovanie artikla počká, 12_replan_stale)."""
+    """S1: open replan requests of items that compete for free goods are processed before re-allocation regardless
+    of age — otherwise a steady stream of young requests (the scheduler takes only those older than 2 min) would stop
+    re-allocation of the item. process_replan reads the state again after the lock; a race with the step that created
+    the request is safe. An unprocessed one stays open (re-allocation of the item waits, 12_replan_stale)."""
     from .core import CONTESTING_REPLAN, in_list
     from .outbound import _candidates
     items = sorted(items)
     try:
         rows = []
         with db.connect() as c:
-            for k in range(0, len(items), 1000):          # SQL Server: najviac 2 100 parametrov v príkaze
+            for k in range(0, len(items), 1000):          # SQL Server: at most 2 100 parameters in a statement
                 p = {"w": wh}
                 rows += c.all(f"SELECT r.id, r.item_id FROM {S}.replan_request r WHERE r.warehouse_id = %(w)s "
                               f"AND r.item_id IN ({in_list('i', items[k:k + 1000], p)}) AND {CONTESTING_REPLAN}", p)
-            # iba artikle s rezervovateľnou zásobou — bez nej dorezervovanie nič nerozdá a požiadavku spracuje
-            # ten, kto ju vytvoril (krok po potvrdení, plánovač); predčasné spracovanie by výdajke dalo manko
+            # only items with allocatable stock — without it re-allocation hands out nothing and the request is
+            # processed by whoever created it (the step after commit, the scheduler); early processing would short the order
             asked, free = sorted({r.item_id for r in rows}), set()
             for k in range(0, len(asked), 1000):
                 free |= set(_candidates(c, wh, asked[k:k + 1000]))
         rids = [r.id for r in rows if r.item_id in free]
-    except Exception as e:  # noqa: BLE001 — výber nezhodí potvrdený krok ani plánovač
-        log.exception("dorezervovanie: výber požiadaviek skladu %s zlyhal", wh)
+    except Exception as e:  # noqa: BLE001 — the selection does not bring down a committed step or the scheduler
+        log.exception("re-allocation: selecting the requests of warehouse %s failed", wh)
         if errors is not None:
             errors.append({"step": "process_replan", "id": wh, "code": getattr(e, "code", "internal"),
                            "message": str(e)})
@@ -205,8 +207,8 @@ def _contesting_replans(db, ctx, wh, items, errors):
             run(db, ctx, "process_replan", request_id=rid)
         except Exception as e:  # noqa: BLE001
             if not isinstance(e, DomainError):
-                log.exception("process_replan %s pred dorezervovaním zlyhal", rid)
-            # T6: v plánovači tú istú požiadavku skúsil už prechod požiadaviek — chyba sa hlási raz
+                log.exception("process_replan %s before re-allocation failed", rid)
+            # T6: in the scheduler the pass over requests already tried the same request — the error is reported once
             if errors is not None and not any(x.get("step") == "process_replan" and x.get("id") == rid
                                               for x in errors):
                 errors.append({"step": "process_replan", "id": rid, "code": getattr(e, "code", "internal"),
@@ -214,8 +216,8 @@ def _contesting_replans(db, ctx, wh, items, errors):
 
 
 def refill_items(db, ctx, wh, items, errors=None):
-    """Dorezervovanie výdajok short pre artikle, každá výdajka vo vlastnej transakcii (U1, U8). Chyba jednej výdajky
-    ostatné nezastaví — zapíše sa do logu (a do errors); nedorezervované vezme plánovač (wave_tick)."""
+    """Re-allocation of short orders for items, each order in its own transaction (U1, U8). An error of one order does
+    not stop the others — it is logged (and put in errors); what is not re-allocated is taken by the scheduler (wave_tick)."""
     from .outbound import refill_candidates
     items = set(items)
     if not items:
@@ -225,8 +227,8 @@ def refill_items(db, ctx, wh, items, errors=None):
     try:
         with db.connect() as c:
             cands = refill_candidates(c, wh, items)
-    except Exception as e:  # noqa: BLE001 — Y3: ani výber kandidátov nezhodí potvrdený krok (run by ho opakoval)
-        log.exception("dorezervovanie: výber výdajok skladu %s zlyhal", wh)
+    except Exception as e:  # noqa: BLE001 — Y3: not even the selection of candidates brings down a committed step (run would repeat it)
+        log.exception("re-allocation: selecting the orders of warehouse %s failed", wh)
         if errors is not None:
             errors.append({"step": "refill", "id": wh, "code": getattr(e, "code", "internal"), "message": str(e)})
         return []
@@ -237,8 +239,8 @@ def refill_items(db, ctx, wh, items, errors=None):
             continue
         try:
             res = run(db, ctx, "refill_order", order_id=oid, item_ids=sorted(its))
-        except Exception as e:  # noqa: BLE001 — vedľajší účinok nesmie zhodiť potvrdený krok ani plánovač
-            log.exception("dorezervovanie výdajky %s zlyhalo", oid)
+        except Exception as e:  # noqa: BLE001 — a side effect must not bring down a committed step or the scheduler
+            log.exception("re-allocation of order %s failed", oid)
             if errors is not None:
                 errors.append({"step": "refill_order", "id": oid, "code": getattr(e, "code", "error"),
                                "message": str(e)})
@@ -250,14 +252,14 @@ def refill_items(db, ctx, wh, items, errors=None):
 
 
 def run(db, ctx, command, **kw):
-    """Vykoná príkaz. Pri opakovanom client_step_id s rovnakým odtlačkom vráti uložený výsledok."""
+    """Runs a command. A repeated client_step_id with the same fingerprint returns the stored result."""
     fn = COMMANDS.get(command) or INTERNAL[command]
     if ctx.device_id is not None and ctx.client_step_id is None:
-        raise DomainError("step_required", "Krok zo zariadenia musí niesť ID kroku (Z8)")
-    problem = bad_text(kw)           # Y6: aj príliš hlboké vnorenie (odtlačok kroku a JSON v databáze sú rekurzívne)
+        raise DomainError("step_required", "A step from a device must carry a step ID (Z8)")
+    problem = bad_text(kw)           # Y6: also too deep nesting (the step fingerprint and JSON in the database are recursive)
     if problem:
         raise DomainError("invalid_value", problem)
-    if getattr(fn, "outer", False):          # príkaz z viacerých transakcií (plánovač) — každá časť cez run()
+    if getattr(fn, "outer", False):          # a command of several transactions (scheduler) — each part through run()
         return j(fn(db, ctx, **kw))
     fp = fingerprint(command, kw) if ctx.client_step_id is not None else None
     unique_retried = False
@@ -275,12 +277,12 @@ def run(db, ctx, command, **kw):
         except Retry:
             if attempt + 1 < MAX_TRIES:
                 continue
-            raise DomainError("concurrent_change", "Údaje sa opakovane menili počas kroku") from None
+            raise DomainError("concurrent_change", "The data kept changing during the step") from None
         except (IntegrityError, DatabaseError) as e:
             unique = is_unique_violation(e)
             if attempt + 1 < MAX_TRIES and is_retryable(e) and not (unique and unique_retried):
-                unique_retried = unique_retried or unique      # súbežné založenie: druhý pokus už riadok vidí
+                unique_retried = unique_retried or unique      # concurrent creation: the second attempt sees the row
                 continue
-            if unique:                                         # aj po opakovaní = duplicitné údaje, nie súbeh (K2)
-                raise DomainError("duplicate", "Záznam s rovnakým kľúčom už existuje") from e
+            if unique:                                         # even after the repeat = duplicate data, not a race (K2)
+                raise DomainError("duplicate", "A record with the same key already exists") from e
             raise

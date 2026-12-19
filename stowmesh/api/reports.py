@@ -1,5 +1,5 @@
-"""Z77: prehľady pre kanceláriu (GET /v1/reports/...): stav skladu, pod minimom (treba doobjednať), výdaje podľa
-projektu, kategórie, dôvodu alebo artikla, a história nálepky. Z85: sklad ceny nevedie — prehľady sú v množstvách.
+"""Z77: overviews for the office (GET /v1/reports/...): warehouse stock, below minimum (to reorder), issues by
+project, category, reason or item, and the history of a tag. Z85: the warehouse keeps no prices — overviews are in quantities.
 """
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -12,13 +12,13 @@ from .auth import staff
 from .errors import ApiError
 from .reads import LIMIT, MAX_LIMIT, TOP, row_out
 
-router = APIRouter(prefix="/v1/reports", tags=["prehľady"], dependencies=[Depends(staff)])
+router = APIRouter(prefix="/v1/reports", tags=["overviews"], dependencies=[Depends(staff)])
 
 ZERO = Decimal("0.000")
 
 
 def _stock_sql(warehouse_id):
-    """Zásoba artikla v sklade (alebo spolu vo všetkých) — aj artikle bez zásoby (pre „pod minimom“)."""
+    """Stock of an item in a warehouse (or together in all) — items without stock too (for "below minimum")."""
     wh = "AND st.warehouse_id = %(w)s" if warehouse_id is not None else ""
     return f"""
 SELECT i.id AS item_id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active,
@@ -27,10 +27,10 @@ SELECT i.id AS item_id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active
   FROM {S}.item i LEFT JOIN {S}.item_stock st ON st.item_id = i.id {wh}"""
 
 
-@router.get("/stock", summary="Stav skladu po artikloch: na sklade, voľné, blokované a minimum")
+@router.get("/stock", summary="Warehouse stock by item: in stock, free, held and minimum")
 def stock(request: Request, warehouse_id: int | None = None, category: str | None = None,
-          below_min: bool = Query(False, description="Iba artikle s minimom, ktorých voľná zásoba je pod ním"),
-          with_zero: bool = Query(False, description="Aj artikle bez zásoby"),
+          below_min: bool = Query(False, description="Only items with a minimum whose free stock is below it"),
+          with_zero: bool = Query(False, description="Items without stock too"),
           after_id: int | None = None, limit: int = Query(MAX_LIMIT, ge=1, le=MAX_LIMIT)):
     p, where, having = {"limit": limit}, ["i.is_active = %(t)s"], []
     p["t"] = True
@@ -69,9 +69,9 @@ GROUPS = {
 }
 
 
-@router.get("/issues", summary="Výdaje za obdobie podľa projektu, kategórie, dôvodu alebo artikla: počty a množstvo")
+@router.get("/issues", summary="Issues over a period by project, category, reason or item: counts and quantity")
 def issues(request: Request, group_by: Literal["project", "category", "reason", "item"] = "project",
-           since: date | None = None, until: date | None = Query(None, description="Vrátane tohto dňa"),
+           since: date | None = None, until: date | None = Query(None, description="Including this day"),
            warehouse_id: int | None = None, project: str | None = None):
     key, label = GROUPS[group_by]
     p, where = {}, ["m.kind = 'issue'"]
@@ -99,14 +99,14 @@ SELECT {key} AS grp, {label} AS name, COUNT(*) AS movements, COUNT(DISTINCT m.is
  WHERE {' AND '.join(where)}
  GROUP BY {key}
  ORDER BY {key}""", p)
-    # množstvo iba po artikloch — rôzne merné jednotky sa nesčítavajú
+    # quantity only by item — different units of measure are not added up
     return {"group_by": group_by, "rows": [{"key": r.grp or None, "name": r.name or None, "issues": r.issues,
                                             "movements": r.movements,
                                             **({"qty": str(Decimal(r.qty))} if group_by == "item" else {})}
                                            for r in rows]}
 
 
-@router.get("/tag", summary="Nálepka podľa kódu: čo na nej je, kde je, odkiaľ kód pochádza a jej pohyby")
+@router.get("/tag", summary="A tag by code: what is on it, where it is, where the code comes from and its movements")
 def tag(request: Request, code: str = Query(..., min_length=1), limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     with request.app.state.db.connect() as c:
         t = c.one(f"""
@@ -116,7 +116,7 @@ SELECT l.id AS location_id, l.code, l.warehouse_id, l.parent_id, pl.code AS pare
   LEFT JOIN {S}.item i ON i.id = l.tag_item_id LEFT JOIN {S}.tag_import ti ON ti.code = l.code
  WHERE l.kind = 'tag' AND l.code = %(c)s""", {"c": scanned_code(code)})
         if t is None:
-            raise ApiError(404, "not_found", f"Nálepka {scanned_code(code)} nie je v systéme")
+            raise ApiError(404, "not_found", "Tag {code} is not in the system", code=scanned_code(code))
         stock = c.all(f"""
 SELECT st.item_id, st.lot_id, lt.received_at, st.qty, st.hold_code FROM {S}.stock st
   JOIN {S}.lot lt ON lt.id = st.lot_id WHERE st.location_id = %(l)s AND st.qty > 0 ORDER BY st.id""",

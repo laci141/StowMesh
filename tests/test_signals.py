@@ -1,8 +1,8 @@
-"""Z30 — odhaľovanie chýb počas bežnej práce: signály, skóre podozrenia s útlmom, druhá strana chyby,
-denný zoznam prepočtov a priebežná inventúra popri vychystávaní. Ten istý test na PostgreSQL aj SQL Serveri.
+"""Z30 — catching errors during normal work: signals, suspicion score with decay, the other side of an error,
+the daily recount list and continuous counting alongside picking. The same test on PostgreSQL and SQL Server.
 
-Všetky testy modulu zdieľajú jednu databázu, preto má každý vlastné artikle, lokácie a (kde na tom záleží)
-vlastného skladníka — skóre „zámena artikla“ sa viaže na človeka."""
+All tests in the module share one database, so each has its own items, locations and (where it matters)
+its own warehouse worker — the "item swap" score is tied to a person."""
 from datetime import timedelta
 from decimal import Decimal
 
@@ -46,7 +46,7 @@ def _user(w, login, *roles):
 
 
 def _ready(w, code, qty, ctx=None):
-    """Výdajka zarezervovaná, uvoľnená, otvorený balík; vráti (balík, prvá otvorená rezervácia)."""
+    """Order allocated, released, parcel opened; returns (parcel, first open allocation)."""
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("SG"),
                erp_doc_no="SG", lines=[("1", code, qty)])["order_id"]
     assert w.do("allocate", order_id=oid)["status"] == "allocated"
@@ -79,7 +79,7 @@ def _scores(w, wh=None, days=0):
         return scores(c, wh or w.wh, as_of=_now_utc(c) + timedelta(days=days) if days else None)
 
 
-# ------------------------------------------------------------------ vrstva 2: otázky čítačky
+# ------------------------------------------------------------------ layer 2: scanner questions
 
 def test_empty_question_denied_is_signal_and_recount(world):
     w = world
@@ -99,7 +99,7 @@ def test_empty_question_denied_is_signal_and_recount(world):
     assert [(s.kind, float(s.weight), s.user_id, s.note) for s in sig] == [("empty_denied", 3.0, w.worker, "videl 3")]
     rc = _open_recount(w, loc, item)
     assert [(r.id, r.scope, r.item_id) for r in rc] == [(res["count_location_id"], "item", item)]
-    assert w.stock(loc, item) == (0, 0)                          # signál stav nemení
+    assert w.stock(loc, item) == (0, 0)                          # a signal does not change stock
 
 
 def test_low_remaining_question(world):
@@ -124,7 +124,7 @@ def test_no_question_above_threshold(world):
     assert "ask" not in w.do("pick", task_id=w.task(aid), qty=3, parcel_id=pid)
 
 
-# ------------------------------------------------------------------ „Nenašiel som“, „Neskôr“, „Našiel som tu“
+# ------------------------------------------------------------------ "Not found", "Later", "Found here"
 
 def test_not_found_stops_reserving_location_until_recount(world):
     w = world
@@ -137,12 +137,12 @@ def test_not_found_stops_reserving_location_until_recount(world):
         assert c.scalar(f"SELECT location_id FROM {S}.stock s JOIN {S}.allocation a ON a.stock_id = s.id "
                         "WHERE a.id = %(a)s", {"a": aid}) == l1
     res = w.do("pick_short", task_id=w.task(aid), reason="not_found")
-    assert (Decimal(res["reallocated"]), Decimal(res["short"])) == (3, 0)         # zvyšok riadka sa vzal z druhej lokácie
+    assert (Decimal(res["reallocated"]), Decimal(res["short"])) == (3, 0)         # line rest from 2nd location
     assert [s.kind for s in _signals(w, l1, item)] == ["not_found"]
-    assert w.stock(l1, item) == (4, 0)                           # nič sa neodpísalo
+    assert w.stock(l1, item) == (4, 0)                           # nothing was written off
     assert _open_recount(w, l1, item)
 
-    # ďalšia výdajka z l1 nerezervuje, kým prepočet neskončí
+    # the next order does not allocate from l1 until the recount finishes
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("SG"),
                erp_doc_no="SG", lines=[("1", code, 2)])["order_id"]
     assert w.do("allocate", order_id=oid)["status"] == "short"
@@ -157,7 +157,7 @@ def test_later_from_three_people_flags_location(world):
     _, aid = _ready(w, code, 2)
     people = [w.ctx, _user(w, "sg_k2", "picker"), _user(w, "sg_k3", "picker")]
     r = w.do("pick_later", people[0], task_id=w.task(aid))
-    r = w.do("pick_later", people[0], task_id=w.task(aid))        # ten istý človek sa nepočíta dvakrát
+    r = w.do("pick_later", people[0], task_id=w.task(aid))        # the same person is not counted twice
     assert (r["later_by"], r["recount"]) == (1, None)
     r = w.do("pick_later", people[1], task_id=w.task(aid))
     assert (r["later_by"], r["recount"]) == (2, None)
@@ -215,7 +215,7 @@ def test_scan_of_empty_tag_is_signal_even_when_rejected(world):
         w.set("tags_enabled", 0)
 
 
-# ------------------------------------------------------------------ skóre: útlm a druhá strana chyby
+# ------------------------------------------------------------------ score: decay and the other side of an error
 
 def test_score_decays_by_half_life(world):
     w = world
@@ -223,15 +223,15 @@ def test_score_decays_by_half_life(world):
     loc = _loc(w, "SG-D1")
     w.do("report_signal", w.boss_ctx, location_id=loc, kind="found_here", item_id=item)
     assert _scores(w)[(loc, item)] == pytest.approx(3.0, rel=0.01)
-    assert _scores(w, days=14)[(loc, item)] == pytest.approx(1.5, rel=0.01)     # polčas 14 dní
+    assert _scores(w, days=14)[(loc, item)] == pytest.approx(1.5, rel=0.01)     # half-life 14 days
     assert _scores(w, days=28)[(loc, item)] == pytest.approx(0.75, rel=0.01)
-    assert (loc, item) not in _scores(w, days=14 * 7)                          # po 6 polčasoch sa nečíta
+    assert (loc, item) not in _scores(w, days=14 * 7)                          # after 6 half-lives it is not counted
 
 
 def test_score_counts_signal_stamped_just_after_now(world):
-    """Hodiny SQL Servera na Linuxe (CI) nemusia byť medzi reláciami monotónne: signál zapísaný tesne pred
-    výpočtom môže mať occurred_at o kúsok neskôr než „teraz“ prečítané potom. Skóre bez as_of ho musí započítať
-    plnou váhou (nie viac)."""
+    """SQL Server clock on Linux (CI) need not be monotonic between sessions: a signal written just before
+    the computation may have occurred_at slightly later than "now" read afterwards. Score without as_of must count it
+    at full weight (not more)."""
     w = world
     item, _ = _item(w, "SG-D2")
     loc = _loc(w, "SG-D2")
@@ -243,8 +243,8 @@ def test_score_counts_signal_stamped_just_after_now(world):
 
 
 def test_shortage_suspects_neighbouring_locations(world):
-    """Manko na L pre artikel A: polovica váhy susedom v tej istej zóne (±2 podľa poradia obchôdzky) —
-    tovar mohol skončiť o miesto vedľa (zlé zaskladnenie)."""
+    """Shortage at L for item A: half the weight to neighbours in the same zone (±2 by walk order) —
+    the goods may have ended up one spot over (wrong putaway)."""
     w = world
     item, _ = _item(w, "SG-S1")
     l100, l101, l102, l103, l98 = (_loc(w, f"SG-S{n}", walk=n) for n in (100, 101, 102, 103, 98))
@@ -258,8 +258,8 @@ def test_shortage_suspects_neighbouring_locations(world):
 
 
 def test_shortage_suspects_what_the_same_person_picked_nearby_in_time(world):
-    """Manko artikla A, ktorý skladník vychystával: polovica váhy artiklom, ktoré ten istý človek bral ±30 min —
-    mohol zobrať B namiesto A (zámena artikla)."""
+    """Shortage of item A that the picker was picking: half the weight to items the same person took ±30 min —
+    they may have taken B instead of A (item swap)."""
     w = world
     jozo = _user(w, "sg_jozo", "picker")
     a, a_code = _item(w, "SG-Z1")
@@ -277,11 +277,11 @@ def test_shortage_suspects_what_the_same_person_picked_nearby_in_time(world):
     assert (lb, a) not in sc
 
 
-# ------------------------------------------------------------------ denný zoznam prepočtov
+# ------------------------------------------------------------------ daily recount list
 
 @pytest.fixture(scope="module")
 def wh2(world):
-    """Druhý sklad bez zásoby: zoznam obsahuje iba to, čo vyplýva zo signálov."""
+    """Second warehouse without stock: the list contains only what follows from signals."""
     w = world
     with w.db.begin() as c:
         wh = _insert(c, "warehouse", dict(code="W2", name="Sklad 2"))
@@ -300,9 +300,9 @@ def test_recount_list_ranks_by_score_threshold_and_skips_busy(world, wh2):
 
     res = w.do("recount_list", w.boss_ctx, warehouse_id=wh)
     got = [(r["location_id"], r["item_id"], r["scope"], r["score"]) for r in res["items"]]
-    # l4 má otvorené kolo; l3 je pod prahom 1; na l2 sa berie iba artikel s vyšším skóre (jedno kolo na lokáciu)
+    # l4 has an open round; l3 is below threshold 1; on l2 only the item with the higher score (one round per location)
     assert got == [(l1, w.x, "item", pytest.approx(5, rel=0.01)), (l2, w.x, "item", pytest.approx(2, rel=0.01))]
-    assert w.do("recount_list", w.boss_ctx, warehouse_id=wh)["items"] == []   # už sú v pláne
+    assert w.do("recount_list", w.boss_ctx, warehouse_id=wh)["items"] == []   # already planned
 
 
 def test_recount_list_rest_of_capacity_is_cyclic_by_coverage(world):
@@ -326,7 +326,7 @@ def test_recount_list_requires_counting_role(world):
         w.do("recount_list", _user(w, "sg_only_picker", "picker"), warehouse_id=w.wh)
 
 
-# ------------------------------------------------------------------ priebežná inventúra popri vychystávaní
+# ------------------------------------------------------------------ continuous counting alongside picking
 
 def test_pick_count_offers_most_suspicious_item_on_the_spot(world):
     w = world
@@ -345,17 +345,17 @@ def test_pick_count_offers_most_suspicious_item_on_the_spot(world):
     try:
         out = w.do("pick", fero, task_id=w.task(aid), qty=1, parcel_id=pid)
         assert out["count_task"]["location_id"] == loc
-        assert out["count_task"]["item_id"] == q                 # nie vychystávaný artikel, ale podozrivý
+        assert out["count_task"]["item_id"] == q                 # not the picked item but the suspicious one
         assert [r.id for r in _open_recount(w, loc, q)] == [out["count_task"]["count_location_id"]]
-        # na lokácii už počítanie čaká — druhé sa neponúkne
+        # a count is already waiting at the location — a second one is not offered
         assert "count_task" not in w.do("pick", fero, task_id=w.task(aid), qty=1, parcel_id=pid)
     finally:
         w.set("pick_count_pct", 0)
 
 
 def test_pick_count_without_suspicion_counts_whole_location_with_cooldown(world):
-    """Bez podozrenia sa ponúkne celá lokácia (nájde aj tovar, ktorý tam systém nečaká — 06: 59 % rozdielov),
-    ale nie znova, kým nebeží cooldown od posledného úplného spočítania."""
+    """Without suspicion the whole location is offered (finds goods the system does not expect — 06: 59 % of diffs),
+    but not again until the cooldown since the last full count has passed."""
     w = world
     item, code = _item(w, "SG-P3")
     loc = _loc(w, "SG-P3")
@@ -367,7 +367,7 @@ def test_pick_count_without_suspicion_counts_whole_location_with_cooldown(world)
         out = w.do("pick", picker, task_id=w.task(aid), qty=1, parcel_id=pid)
         task = out["count_task"]
         assert (task["location_id"], task["item_id"], task["scope"]) == (loc, None, "full")
-        assert "count_task" not in w.do("pick", picker, task_id=w.task(aid), qty=1, parcel_id=pid)   # už čaká
+        assert "count_task" not in w.do("pick", picker, task_id=w.task(aid), qty=1, parcel_id=pid)   # already waiting
 
         with w.db.connect() as c:
             cid = c.scalar(f"SELECT count_id FROM {S}.count_location WHERE id = %(i)s", {"i": task["count_location_id"]})
@@ -380,7 +380,7 @@ def test_pick_count_without_suspicion_counts_whole_location_with_cooldown(world)
 
 
 def test_surplus_suspects_other_locations_of_the_item(world):
-    """Prebytok na B („Našiel som tu“): artikel asi chýba tam, kde ho systém eviduje (06: 54 % nájdeného tovaru)."""
+    """Surplus at B ("Found here"): the item is likely missing where the system records it (06: 54 % of found goods)."""
     w = world
     item, code = _item(w, "SG-O1")
     home, other, empty = _loc(w, "SG-O1A"), _loc(w, "SG-O1B"), _loc(w, "SG-O1C")
@@ -400,11 +400,11 @@ def test_count_shortage_suspects_neighbours(world):
     sc = _scores(w)
     assert sc[(l201, item)] == pytest.approx(1.0, rel=0.01)
     assert (l205, item) not in sc
-    assert (l200, item) not in sc                 # opravená lokácia sama nie je podozrivá (06: 2,5 % vs 12 %)
+    assert (l200, item) not in sc                 # the corrected location itself is not suspicious (06: 2.5 % vs 12 %)
 
 
 def test_shortage_suspects_other_locations_of_the_item(world):
-    """Manko na L: artikel môže ležať na inej svojej lokácii (06: rozdiel v 16 % proti 12 % priemeru)."""
+    """Shortage at L: the item may lie at another of its locations (06: difference in 16 % vs 12 % average)."""
     w = world
     item, code = _item(w, "SG-O2")
     here, other, empty = _loc(w, "SG-O2A"), _loc(w, "SG-O2B"), _loc(w, "SG-O2C")
@@ -416,7 +416,7 @@ def test_shortage_suspects_other_locations_of_the_item(world):
     assert (empty, item) not in sc
 
 
-# ------------------------------------------------------------------ cena skóre pri vychystávaní (nález #115)
+# ------------------------------------------------------------------ score cost during picking (finding #115)
 
 def _statements(w, fn):
     from stowmesh import db as dbmod
@@ -435,8 +435,8 @@ def _statements(w, fn):
 
 
 def test_location_score_equals_warehouse_slice(world):
-    """Skóre jednej lokácie (počas vychystania) = výrez celoskladového skóre — pre všetky scenáre tohto modulu
-    (priame signály, susedia, zámena artikla, prebytok inde)."""
+    """Score of one location (during picking) = slice of the warehouse-wide score — for all scenarios of this module
+    (direct signals, neighbours, item swap, surplus elsewhere)."""
     w = world
     with w.db.connect() as c:
         now = _now_utc(c)
@@ -452,8 +452,8 @@ def test_location_score_equals_warehouse_slice(world):
 
 
 def test_pick_count_scoring_cost_does_not_grow_with_signals(world):
-    """Priebežná inventúra beží v transakcii vychystania: počet SQL príkazov skóre lokácie aj celého skladu
-    je stály, nezávisí od počtu signálov manka (predtým 1 dotaz na každý signál s používateľom)."""
+    """Continuous counting runs in the picking transaction: the number of SQL statements for location and warehouse
+    score is constant, independent of the number of shortage signals (previously 1 query per signal with a user)."""
     from stowmesh.core import signal
     from stowmesh.signals import suspicion_at
     w = world

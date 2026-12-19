@@ -33,13 +33,13 @@ void main() {
     await s.tap('pick.order.3');
     await s.scan('000000000000000035');
 
-    await s.step('16:20', 'naschvál zlé miesto (susedné)', () async {
+    await s.step('16:20', 'a wrong location on purpose (neighbouring)', () async {
       await s.scan('A-01-03');
       expect(s.message, 'Na A-01-03 BRZ-100 podľa evidencie nie je. Naskenuj A-01-02.');
       expect(s.prompt, 'Naskenuj miesto A-01-02', reason: 'the wrong place was taken');
     });
 
-    await s.step('16:21', 'správne miesto, artikel, počet napísaný na klávesnici čítačky', () async {
+    await s.step('16:21', 'right location, item, quantity typed on the reader keypad', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       await s.tester.sendKeyEvent(LogicalKeyboardKey.backspace);
@@ -48,7 +48,7 @@ void main() {
       expect(s.qty(), '2', reason: 'the keypad keys were eaten by the scanner input');
     });
 
-    await s.step('16:22', 'v kroku počtu naskenované miesto: späť na miesto, nie zaseknutie', () async {
+    await s.step('16:22', 'a location scanned in the quantity step: back to the location, no stall', () async {
       await s.scan('A-01-02');
       expect(s.prompt, 'Naskenuj artikel', reason: 'a scan at the quantity step was ignored');
       await s.scan('8580000000001');
@@ -59,7 +59,7 @@ void main() {
       expect(s.sent('pick_short'), isEmpty, reason: 'the line went short although the item was there');
     });
 
-    await s.step('16:25', 'druhý riadok, Uzavrieť balík', () async {
+    await s.step('16:25', 'second line, Uzavrieť balík', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       await s.tap('pick.confirm');

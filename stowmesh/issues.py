@@ -1,30 +1,30 @@
-"""Výdaj bez dokladu z ERP (Z63, docs/behaviour.md 3.9): tovar zo skladu naozaj odíde — poškodený, vzorka, vlastná
-spotreba, strata — a ERP sa o tom dozvie správou stock.issued.
+"""Issue without an ERP document (Z63, docs/behaviour.md 3.9): goods really leave the warehouse — damaged, a sample, own
+consumption, a loss — and the ERP learns about it by the message stock.issued.
 
-Výdaj je jeden príkaz so všetkými riadkami (lokácia, artikel, počet, voliteľne blokovanie): vydá sa všetko, alebo nič.
-Vydáva sa iba voľná zásoba (rezervovanú nie); blokovanú iba výslovne (riadok s hold). Pri viacerých dávkach najprv
-najstaršia (dátum spotreby, potom FIFO). Výdaj nie je oprava stavu — tá ostáva inventúrou (Z5, Z6).
+An issue is one command with all lines (location, item, count, optionally a hold): everything is issued, or nothing.
+Only free stock is issued (not allocated); held stock only explicitly (a line with hold). With more lots the oldest
+first (use-by date, then FIFO). An issue is not a stock correction — that stays a count (Z5, Z6).
 
-Jeden výdaj = jeden vlastník artiklov. Vlastník so systémom ERP dostane správu stock.issued so stock_effect (Z61);
-vlastník bez ERP (vybavenie, Z65) nič. Čo z výdaja vznikne v ERP, rozhoduje adaptér; Stowmesh nič nepredpokladá.
+One issue = one owner of the items. An owner with an ERP system gets the message stock.issued with stock_effect (Z61);
+an owner without an ERP (equipment, Z65) nothing. What the issue becomes in the ERP is decided by the adapter; Stowmesh assumes nothing.
 """
 from uuid import uuid4
 
-from .core import (DBNOW, S, DomainError, Retry, effective, emit, in_list, insert, lock_stock, move, normalize_code,
+from .core import (DBNOW, S, DomainError, Msg, Retry, effective, emit, in_list, insert, lock_stock, move, normalize_code,
                    open_writeoff, quantity, require_role, setting, take_stock, update)
 
 COMMANDS = ("upsert_issue_reason", "upsert_project", "issue_stock")
 ROLES = ("supervisor", "office")
-ISSUABLE = ("storage", "pick", "quarantine", "receiving")   # nie vozík, expedícia (rozpracované vychystanie)
+ISSUABLE = ("storage", "pick", "quarantine", "receiving")   # not a cart, dispatch (picking in progress)
 MAX_LINES = 100
 
 
 def upsert_issue_reason(c, ctx, *, code, name, project_required=None):
-    """Dôvod výdaja bez dokladu do číselníka (založí alebo premenuje). project_required = výdaj s týmto dôvodom
-    musí mať projekt (Z74; None = nemeniť, nový dôvod bez projektu)."""
+    """A reason of an issue without a document into the code list (creates or renames). project_required = an issue with this reason
+    must have a project (Z74; None = do not change, a new reason without a project)."""
     code, name = normalize_code(code), str(name).strip()
     if not 1 <= len(code) <= 20 or not name:
-        raise DomainError("bad_reason", "Dôvod výdaja potrebuje kód (1–20 znakov) a názov")
+        raise DomainError("bad_reason", "An issue reason needs a code (1–20 characters) and a name")
     vals = {"name": name[:200], **({} if project_required is None else {"project_required": bool(project_required)})}
     if c.execute(f"UPDATE {S}.issue_reason SET {', '.join(f'{k} = %({k})s' for k in vals)} WHERE code = %(c)s",
                  {**vals, "c": code}):
@@ -34,11 +34,11 @@ def upsert_issue_reason(c, ctx, *, code, name, project_required=None):
 
 
 def upsert_project(c, ctx, *, code, name, is_active=True, external_ref=None):
-    """Z74: projekt (zákazka), na ktorý sa vydáva — založí alebo zmení podľa kódu. Zoznam vedie kancelária alebo ho
-    posiela iný systém (external_ref = id projektu v ňom). Neaktívny projekt ostáva vo výdajoch, nový výdaj ho nedostane."""
+    """Z74: a project (job) the goods are issued to — created or changed by code. The list is kept by the office or
+    sent by another system (external_ref = id of the project there). An inactive project stays in issues, a new issue does not get it."""
     code, name = normalize_code(code), str(name or "").strip()
     if not 1 <= len(code) <= 20 or not name:
-        raise DomainError("bad_payload", "Projekt potrebuje kód (1–20 znakov) a názov")
+        raise DomainError("bad_payload", "A project needs a code (1–20 characters) and a name")
     ref = (str(external_ref).strip()[:64] or None) if external_ref is not None else None
     vals = {"name": name[:200], "is_active": bool(is_active), "external_ref": ref}
     pid = c.scalar(f"SELECT id FROM {S}.project WHERE code = %(c)s", {"c": code})
@@ -49,67 +49,68 @@ def upsert_project(c, ctx, *, code, name, is_active=True, external_ref=None):
 
 
 def _project(c, code, reason):
-    """Projekt výdaja podľa kódu; dôvod s project_required bez projektu je chyba."""
+    """The project of an issue by code; a reason with project_required without a project is an error."""
     code = normalize_code(code) if code is not None else ""
     if not code:
         if c.scalar(f"SELECT project_required FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason}):
-            raise DomainError("project_required", f"Výdaj s dôvodom {reason} vyžaduje projekt")
+            raise DomainError("project_required", "An issue with reason {reason} needs a project", reason=reason)
         return None
     p = c.one(f"SELECT id, code, is_active FROM {S}.project WHERE code = %(c)s", {"c": code})
     if p is None:
-        raise DomainError("not_found", f"Projekt {code} neexistuje")
+        raise DomainError("not_found", "Project {code} does not exist", code=code)
     if not p.is_active:
-        raise DomainError("bad_state", f"Projekt {code} je uzavretý")
+        raise DomainError("bad_state", "Project {code} is closed", code=code)
     return p
 
 
 def _lines(c, wh, lines):
-    """Riadky výdaja: overené a zlúčené podľa (lokácia, artikel, blokovanie)."""
+    """Lines of an issue: checked and merged by (location, item, hold)."""
     if not lines:
-        raise DomainError("lines_required", "Výdaj potrebuje aspoň jeden riadok")
+        raise DomainError("lines_required", "An issue needs at least one line")
     if len(lines) > MAX_LINES:
-        raise DomainError("too_many_lines", f"Výdaj má najviac {MAX_LINES} riadkov")
+        raise DomainError("too_many_lines", "An issue has at most {n} lines", n=MAX_LINES)
     out = {}
     for ln in lines:
         try:
             loc, item = int(ln["location_id"]), int(ln["item_id"])
         except (KeyError, TypeError, ValueError):
-            raise DomainError("bad_line", "Riadok výdaja potrebuje location_id, item_id a qty") from None
+            raise DomainError("bad_line", "An issue line needs location_id, item_id and qty") from None
         q = quantity(ln.get("qty"))
         hold = normalize_code(ln["hold"]) if ln.get("hold") else None
         eff = effective(c, loc)
         if eff.warehouse_id != wh:
-            raise DomainError("wrong_warehouse", f"Lokácia {eff.code} je v inom sklade")
+            raise DomainError("wrong_warehouse", "Location {code} is in another warehouse", code=eff.code)
         if eff.effective_kind not in ISSUABLE:
-            raise DomainError("bad_location", f"Z lokácie {eff.code} ({eff.effective_kind}) sa nevydáva")
+            raise DomainError("bad_location", "Nothing is issued from location {code} ({kind})", code=eff.code,
+                              kind=eff.effective_kind)
         key = (loc, item, hold)
         out[key] = out.get(key, 0) + q
     return out
 
 
 def _owner_erp(c, items, erp_system_id):
-    """Vlastník artiklov výdaja a jeho systém ERP (None = vlastník bez ERP)."""
+    """The owner of the items of an issue and their ERP system (None = an owner without an ERP)."""
     p = {}
     found = c.all(f"SELECT id, owner_id FROM {S}.item WHERE id IN ({in_list('i', items, p)})", p)
     if len(found) != len(items):
-        raise DomainError("not_found", "Artikel výdaja neexistuje")
+        raise DomainError("not_found", "An item of the issue does not exist")
     owners = {r.owner_id for r in found}
     if len(owners) != 1:
-        raise DomainError("mixed_owner", "Artikle rôznych vlastníkov treba vydať samostatnými výdajmi")
+        raise DomainError("mixed_owner", "Items of different owners must be issued by separate issues")
     owner = owners.pop()
     systems = c.column(f"SELECT id FROM {S}.erp_system WHERE owner_id = %(o)s ORDER BY id", {"o": owner})
     if erp_system_id is not None:
         if erp_system_id not in systems:
-            raise DomainError("wrong_erp_system", f"Systém ERP {erp_system_id} nepatrí vlastníkovi artiklov")
+            raise DomainError("wrong_erp_system", "ERP system {id} does not belong to the owner of the items", id=erp_system_id)
         return owner, erp_system_id
     if len(systems) > 1:
-        raise DomainError("erp_system_required", "Vlastník má viac systémov ERP — treba určiť, do ktorého výdaj ide")
+        raise DomainError("erp_system_required", "The owner has more ERP systems — it must be given which one the issue goes to")
     return owner, (systems[0] if systems else None)
 
 
 def _candidates(c, loc, item, hold):
-    """Riadky zásoby, z ktorých sa smie vydať, v poradí výdaja (najstaršia dávka). Dávka z príjmu, ktorý ERP ešte
-    nepotvrdil (Z35), sa nevydá — ERP by dostalo výdaj tovaru, ktorý ešte nezaúčtovalo."""
+    """Stock rows that may be issued from, in the order of issuing (oldest lot). A lot from a receipt the ERP has not
+    confirmed yet (Z35) is not issued — the ERP would get an issue of goods it has not booked yet."""
     return c.all(f"""
 SELECT st.id FROM {S}.stock st JOIN {S}.lot lt ON lt.id = st.lot_id
  WHERE st.location_id = %(l)s AND st.item_id = %(i)s AND st.parcel_id IS NULL
@@ -121,11 +122,11 @@ SELECT st.id FROM {S}.stock st JOIN {S}.lot lt ON lt.id = st.lot_id
 
 def issue_stock(c, ctx, *, warehouse_id, reason, issue_lines, recipient=None, note=None, erp_system_id=None,
                 project=None):
-    """Výdaj bez dokladu z ERP. issue_lines = [{location_id, item_id, qty, hold?}] (najviac 100); hold = kód blokovania,
-    ak sa vydáva blokovaná zásoba (napr. poškodená z vratky). project = kód projektu (Z74). Vydá všetko, alebo nič."""
+    """An issue without an ERP document. issue_lines = [{location_id, item_id, qty, hold?}] (at most 100); hold = a hold code,
+    if held stock is issued (e.g. damaged from a return). project = project code (Z74). Issues everything, or nothing."""
     require_role(c, ctx, *ROLES)
     if setting(c, warehouse_id, "issue_unannounced") != "1":
-        raise DomainError("issues_disabled", "Výdaj bez dokladu z ERP je v tomto sklade vypnutý")
+        raise DomainError("issues_disabled", "Issues without an ERP document are switched off in this warehouse")
     reason = _reason(c, reason)
     return issue(c, ctx, warehouse_id, reason, _lines(c, warehouse_id, issue_lines), recipient=recipient, note=note,
                  erp_system_id=erp_system_id, project=project)
@@ -134,16 +135,16 @@ def issue_stock(c, ctx, *, warehouse_id, reason, issue_lines, recipient=None, no
 def _reason(c, reason):
     reason = normalize_code(reason) if reason else ""
     if not reason:
-        raise DomainError("reason_required", "Výdaj vyžaduje dôvod")
+        raise DomainError("reason_required", "An issue needs a reason")
     if not c.scalar(f"SELECT COUNT(*) FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason}):
-        raise DomainError("bad_reason", f"Neznámy dôvod výdaja {reason}")
+        raise DomainError("bad_reason", "Unknown issue reason {reason}", reason=reason)
     return reason
 
 
 def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_system_id=None, loan_id=None,
           project=None):
-    """Jadro výdaja: want = {(lokácia, artikel, blokovanie): množstvo}; lokácie overuje volajúci.
-    loan_id = strata požičanej veci (Z64): výdaj z lokácie loan. Z85: výdaj cenu nezapisuje (sklad ceny nevedie)."""
+    """Core of an issue: want = {(location, item, hold): quantity}; the caller checks the locations.
+    loan_id = loss of a lent thing (Z64): an issue from the loan location. Z85: an issue writes no price (the warehouse keeps no prices)."""
     reason = _reason(c, reason)
     reason_name = c.scalar(f"SELECT name FROM {S}.issue_reason WHERE code = %(r)s", {"r": reason})
     proj = _project(c, project, reason)
@@ -154,12 +155,12 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
             codes[item] = c.scalar(f"SELECT MIN(erp_code) FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s "
                                    "AND item_id = %(i)s", {"e": erp, "i": item})
             if codes[item] is None:
-                raise DomainError("not_found", f"Artikel {item} nemá kód v systéme ERP výdaja")
+                raise DomainError("not_found", "Item {id} has no code in the ERP system of the issue", id=item)
 
     cand = {k: [r.id for r in _candidates(c, *k)] for k in want}
-    rows = lock_stock(c, [i for ids in cand.values() for i in ids])        # D3: všetky naraz, podľa id
+    rows = lock_stock(c, [i for ids in cand.values() for i in ids])        # D3: all at once, by id
     if any([r.id for r in _candidates(c, *k)] != ids for k, ids in cand.items()):
-        raise Retry()                                                       # zásoba sa medzitým zmenila
+        raise Retry()                                                       # the stock changed meanwhile
     takes = []
     for (loc, item, hold), q in want.items():
         free = [(sid, rows[sid].qty - rows[sid].allocated_qty) for sid in cand[(loc, item, hold)]]
@@ -169,7 +170,7 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
                 tag_required(c, loc, item)
             allocated = c.scalar(f"SELECT COALESCE(SUM(allocated_qty), 0) FROM {S}.stock WHERE location_id = %(l)s "
                                  "AND item_id = %(i)s", {"l": loc, "i": item})
-            raise DomainError("insufficient_stock", f"Na lokácii {loc} je voľných {max(have, 0)}, nie {q}",
+            raise DomainError("insufficient_stock", "Location {loc} has {have} free, not {q}", loc=loc, have=max(have, 0), q=q,
                               data={"location_id": loc, "item_id": item, "available": max(have, 0),
                                     "allocated": allocated})
         rest = q
@@ -198,7 +199,7 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
         for (_, item, _), q in want.items():
             per[codes[item]] = per.get(codes[item], 0) + q
         wh_code = c.scalar(f"SELECT code FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id})
-        emit(c, erp, "stock.issued", "stock_issue", iid,         # bez interného item_id a mena skladníka (K25)
+        emit(c, erp, "stock.issued", "stock_issue", iid,         # without the internal item_id and the worker's name (K25)
              {"erp_doc_no": no, "warehouse": wh_code, "reason": {"code": reason, "name": reason_name},
               "recipient": _text(recipient, 200), "note": _text(note, 500),
               **({"project": proj.code} if proj else {}),
@@ -209,13 +210,13 @@ def issue(c, ctx, warehouse_id, reason, want, *, recipient=None, note=None, erp_
 
 
 def tag_required(c, loc, item, data=None):
-    """Ak voľná zásoba artikla leží v nálepkách pod naskenovaným regálom, kus určí iba sken nálepky (Z30, Z31)."""
+    """If free stock of the item lies in tags under the scanned shelf, the piece is determined only by a tag scan (Z30, Z31)."""
     tags = c.column(f"""
 SELECT DISTINCT t.code FROM {S}.location t JOIN {S}.stock st ON st.location_id = t.id
  WHERE t.parent_id = %(l)s AND t.kind = 'tag' AND st.item_id = %(i)s AND st.qty > st.allocated_qty
  ORDER BY t.code""", {"l": loc, "i": item})
     if tags:
-        raise DomainError("tag_required", f"Artikel je tu na nálepke — naskenuj nálepku ({', '.join(tags)})",
+        raise DomainError("tag_required", "The item is here in a tag — scan the tag ({tags})", tags=", ".join(tags),
                           data={**(data or {}), "location_id": loc, "item_id": item, "tags": tags})
 
 

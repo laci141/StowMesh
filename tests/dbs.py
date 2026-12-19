@@ -1,5 +1,5 @@
-"""Testovacie databázy v Dockeri (tools/test_dbs.cmd): PostgreSQL 17, SQL Server 2022 s READ_COMMITTED_SNAPSHOT
-a ALLOW_SNAPSHOT_ISOLATION a MariaDB 10.11 (schéma = databáza)."""
+"""Test databases in Docker (tools/test_dbs.cmd): PostgreSQL 17, SQL Server 2022 with READ_COMMITTED_SNAPSHOT
+and ALLOW_SNAPSHOT_ISOLATION, and MariaDB 10.11 (schema = database)."""
 import os
 
 from stowmesh.core import NOW
@@ -24,7 +24,7 @@ _UNIT = {"second": ("secs", "SECOND"), "minute": ("mins", "MINUTE"), "hour": ("h
 
 
 def shifted(dialect, base, n, unit):
-    """SQL výraz: base (stĺpec alebo 'now') posunutý o n jednotiek; n môže byť aj parameter ('-%(m)s')."""
+    """SQL expression: base (column or 'now') shifted by n units; n may also be a parameter ('-%(m)s')."""
     base = NOW[dialect] if base == "now" else base
     if dialect == PG:
         return f"{base} + make_interval({_UNIT[unit][0]} => {n})"
@@ -38,9 +38,9 @@ _TRIGGER_TOGGLE = {PG: "ALTER TABLE stowmesh.{t} {op} TRIGGER {t}_immutable",
 
 
 def immutable(c, table, enabled):
-    """Nemennosť tabuľky (stock_movement, status_history) na testovacej databáze vypne alebo zapne — test posúva čas
-    v histórii. MariaDB nemá DISABLE TRIGGER: triggery sa zmažú a založia znova presne podľa schémy (DDL v MariaDB
-    zároveň potvrdí rozpracovanú transakciu)."""
+    """Turns table immutability (stock_movement, status_history) off or on in the test database — the test shifts time
+    in history. MariaDB has no DISABLE TRIGGER: triggers are dropped and recreated exactly per schema (DDL in MariaDB
+    also commits the open transaction)."""
     if c.dialect != MY:
         c.execute(_TRIGGER_TOGGLE[c.dialect].format(t=table, op="ENABLE" if enabled else "DISABLE"))
         return
@@ -54,7 +54,7 @@ def immutable(c, table, enabled):
 
 
 def fresh_db(dialect, db=DB):
-    """Zmaže a znova založí prázdnu databázu; vráti Database na ňu."""
+    """Drops and recreates an empty database; returns a Database for it."""
     with SERVERS[dialect].connect(autocommit=True) as c:
         if dialect == PG:
             c.execute(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")

@@ -1,5 +1,5 @@
-"""Úlohy vychystania (Z39): stabilné ID práce pre čítačku. Úloha = riadok výdajky; prežije
-„Nenašiel som“ a preplánovanie, uzavrie sa po vychystaní, zrušení alebo nedodaní. Oba dialekty, kontrolór po module."""
+"""Picking tasks (Z39): a stable work ID for the scanner. Task = order line; survives
+"Not found" and replanning, closes after picking, cancellation or non-delivery. Both dialects, checker per module."""
 import uuid
 
 import pytest
@@ -53,16 +53,16 @@ def test_one_task_per_line_route_order_and_closing(world):
     w = world
     _item(w, "T1"), _item(w, "T2")
     l1, l2 = _loc(w, "TA-10", 10), _loc(w, "TA-20", 20)
-    w.received_stock("T1", 3, to=l2)                        # príjem na neskoršie miesto trasy ako prvý
+    w.received_stock("T1", 3, to=l2)                        # receipt to a later place on the route than the first
     w.received_stock("T1", 3, to=l1)
     w.received_stock("T2", 1, to=l1)
     oid, (ln1, ln2), pid = _order(w, [("1", "T1", 5), ("2", "T2", 1)])
 
     (t1,), (t2,) = _tasks(w, ln1), _tasks(w, ln2)
     assert t1.id != t2.id and (t1.status, t2.status) == ("open", "open")
-    assert {a.location_id for a in _task_allocs(w, t1.id)} == {l1, l2}     # jedna úloha, dve miesta
+    assert {a.location_id for a in _task_allocs(w, t1.id)} == {l1, l2}     # one task, two places
 
-    r = w.do("pick", task_id=t1.id, qty=3, parcel_id=pid)                  # bez skenu: prvé miesto trasy
+    r = w.do("pick", task_id=t1.id, qty=3, parcel_id=pid)                  # no scan: first route place
     assert r["allocation_id"] in [a.id for a in _task_allocs(w, t1.id) if a.location_id == l1]
     assert (r["task_id"], r["task_status"], r["task_done"], r["task_left"]) == (t1.id, "in_progress", "3", "2")
     (t,) = _tasks(w, ln1)
@@ -80,7 +80,7 @@ def test_one_task_per_line_route_order_and_closing(world):
 
 
 def test_task_survives_not_found_and_replan(world):
-    """„Nenašiel som“ presunie rezerváciu inam — čítačka pokračuje s tým istým ID úlohy."""
+    """A "Not found" moves the allocation elsewhere — the scanner continues with the same task ID."""
     w = world
     _item(w, "T3")
     l3, l4 = _loc(w, "TB-30", 30), _loc(w, "TB-40", 40)
@@ -96,7 +96,7 @@ def test_task_survives_not_found_and_replan(world):
 
     r = w.do("pick", task_id=t.id, qty=2, parcel_id=pid, location_id=l4)
     assert (r["task_status"], r["order_status"]) == ("done", "picked")
-    assert [x.id for x in _tasks(w, ln)] == [t.id]                         # stále jediná úloha riadka
+    assert [x.id for x in _tasks(w, ln)] == [t.id]                         # still the line's only task
 
 
 def test_not_found_everywhere_cancels_task(world):
@@ -109,7 +109,7 @@ def test_not_found_everywhere_cancels_task(world):
     r = w.do("pick_short", task_id=t.id, reason="not_found")
     assert (r["task_status"], r["short"], r["line_status"]) == ("cancelled", "2", "short")
     (t,) = _tasks(w, ln)
-    assert t.cancel_reason == "riadok short"
+    assert t.cancel_reason == "line short"
 
 
 def test_cancel_and_new_version_close_tasks(world):
@@ -130,7 +130,7 @@ def test_cancel_and_new_version_close_tasks(world):
     res = w.do("cancel_order", order_id=oid, reason="storno")
     assert res["status"] == "cancel_pending"
     (t4,) = _tasks(w, ln4)
-    assert (t4.status, t4.qty_done) == ("done", 1)                         # čo sa vychystalo, ostáva v histórii
+    assert (t4.status, t4.qty_done) == ("done", 1)                         # what was picked stays in history
     w.do("unpick", parcel_id=pid, item_id=c_item(w, "T4"), qty=1, location_id=back)
 
 
@@ -161,11 +161,11 @@ def test_database_guards_live_task_per_line(world):
     w.received_stock("T8", 2, to=l8)
     oid, (ln,), _ = _order(w, [("1", "T8", 1)], release=False)
     item = c_item(w, "T8")
-    with pytest.raises(DatabaseError):                                     # druhá živá úloha toho istého riadka
+    with pytest.raises(DatabaseError):                                     # a second live task of the same line
         with w.db.begin() as c:
             _insert(c, "task", dict(warehouse_id=w.wh, kind="pick", item_id=item, outbound_order_id=oid,
                                     outbound_line_id=ln))
-    with pytest.raises(DatabaseError):                                     # úloha vychystania bez riadka
+    with pytest.raises(DatabaseError):                                     # a picking task without a line
         with w.db.begin() as c:
             _insert(c, "task", dict(warehouse_id=w.wh, kind="pick", item_id=item, outbound_order_id=oid))
     w.do("cancel_order", order_id=oid, reason="koniec testu")

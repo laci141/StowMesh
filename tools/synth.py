@@ -1,43 +1,43 @@
-"""Umelý sklad pre testy, iné inštancie a CI — celá databáza z jedného čísla (seed) a pár parametrov.
+"""Synthetic warehouse for tests, other instances and CI — a whole database from one number (seed) and a few parameters.
 
-Ako planéty v hre Elite: nič sa neukladá, všetko sa odvodí. Rovnaký seed + parametre + GENERATOR_VERSION = rovnaký
-sklad na hocijakom počítači a verzii Pythonu (vlastný generátor náhodných čísel, iba sčítanie, násobenie a delenie —
-žiadne log/sin, ktoré sa môžu na platformách líšiť v poslednom bite). Odtlačok scenára (digest) sa vypíše; keď test
-v CI spadne, stačí seed a parametre a chyba sa zopakuje doma.
+Like the planets in Elite: nothing is stored, everything is derived. Same seed + parameters + GENERATOR_VERSION = same
+warehouse on any computer and Python version (own random number generator, only addition, multiplication and division —
+no log/sin, which may differ in the last bit per platform). The scenario fingerprint (digest) is printed; when a test
+fails in CI, the seed and parameters are enough to reproduce the bug at home.
 
-    .venv\\Scripts\\python tools\\synth.py show --size tiny --seed 1              # súhrn, ukážka mien, odtlačok
-    .venv\\Scripts\\python tools\\synth.py bulk --size medium --seed 7            # hromadne do stowmesh_synth
-    .venv\\Scripts\\python tools\\synth.py domain --size small --seed 3 --only pg # cez doménové príkazy
-    .venv\\Scripts\\python tools\\synth.py bulk --size large --set days=400       # veľký sklad, kratšia história
-    .venv\\Scripts\\python tools\\synth.py show --profile books --size small      # iný druh skladu (tools/synth_profiles.py)
+    .venv\\Scripts\\python tools\\synth.py show --size tiny --seed 1              # summary, sample names, fingerprint
+    .venv\\Scripts\\python tools\\synth.py bulk --size medium --seed 7            # bulk into stowmesh_synth
+    .venv\\Scripts\\python tools\\synth.py domain --size small --seed 3 --only pg # via domain commands
+    .venv\\Scripts\\python tools\\synth.py bulk --size large --set days=400       # large warehouse, shorter history
+    .venv\\Scripts\\python tools\\synth.py show --profile books --size small      # other profile (tools/synth_profiles.py)
 
-Profil (tools/synth_profiles.py) = druh prevádzky: artikle, zóny, odberatelia a kanály, prepravcovia, vozíky a pravidlá
-vychystávania; veľkosť = koľko toho je. Nižšie opísaný sklad je profil parts (autodiely).
+Profile (tools/synth_profiles.py) = type of operation: items, zones, customers and channels, carriers, carts and picking
+rules; size = how much of it there is. The warehouse described below is the parts profile (auto parts).
 
-Čo vznikne (všetko vymyslené, v angličtine, bez osobných údajov a cudzích licencií):
-- skladníci s menami zo slabík (asi tretina s diakritikou: á, č, ö, ø …), login bez diakritiky, rôzne rýchli, na
-  dvoch zmenách, občas chýbajú;
-- artikle autodielov („Hex bolt M8x40 zinc“, „Brake pad set front“) s kódom a EAN-13 s predponou 20–29 (GS1 ju
-  necháva na vnútorné použitie, so skutočným výrobkom sa nezhoduje);
-- lokácie ako mriežka: zóna A policové regály (A07-12-3), zóna B paletové regály; odberatelia a mestá zo slabík;
-- prevádzka po dňoch: objednávky s horúcimi artiklami (≈ 20 % artiklov robí väčšinu riadkov), pracovné dni vs.
-  sobota, sezónnosť po mesiacoch; objednávky u dodávateľov s dodacou lehotou, čiastočné dodávky, dodávky na dva
-  dni, prebytok na paletové miesto a doplnenie z neho; zrušené objednávky a nové verzie dokladu;
-- výdajky s hlavičkou z ERP: kanál odberateľa (servisy b2b s rozvozom po trasách, e-shop s balíkovými
-  prepravcami, osobný odber na pulte), prepravca, čas odoslania podľa odvozov a attrs; v noci po poslednom dni
-  čakajú objednávky na ranné vychystanie (zásobník pre vlny, každý kanál profilu aspoň raz); predobjednávky
-  ERP rezervuje hneď (ostanú short) a znova v deň vydania;
-- vychystávanie (configure): priestorový model (hala s príjmom, blok regálov pre každú zónu, walk_seq z modelu),
-  typy vozíkov, odvozy prepravcov, šablóny vĺn, nastavenia a pravidlá profilu — rovnaké pri bulk aj domain;
-- nastrčené manká: tovar fyzicky zmizne a systém o tom nevie. Generátor si ich pamätá, takže sa dá merať, či ich
-  sklad našiel (vychystanie „Nenašiel som“, otázka čítačky, prepočet, inventúra).
+What gets created (all invented, in English, without personal data or third-party licences):
+- warehouse workers with syllable names (about a third with diacritics: á, č, ö, ø …), login without diacritics,
+  varying speed, on two shifts, occasionally absent;
+- auto parts items ("Hex bolt M8x40 zinc", "Brake pad set front") with a code and EAN-13 with prefix 20–29 (GS1
+  reserves it for internal use, it does not match any real product);
+- locations as a grid: zone A shelving (A07-12-3), zone B pallet racks; customers and towns from syllables;
+- operations by day: orders with hot items (≈ 20 % of items make most lines), weekdays vs.
+  Saturday, seasonality by month; supplier purchase orders with lead time, partial deliveries, deliveries over two
+  days, surplus to a pallet slot and replenishment from it; cancelled orders and new document versions;
+- orders with an ERP header: customer channel (b2b service shops with route delivery, e-shop with parcel
+  carriers, self-pickup at the counter), carrier, ship time by pickups and attrs; overnight after the last day
+  orders wait for morning picking (backlog for waves, every profile channel at least once); pre-orders
+  are allocated by ERP immediately (stay short) and again on release day;
+- picking (configure): spatial model (hall with receiving, a rack block per zone, walk_seq from the model),
+  cart types, carrier pickups, wave templates, settings and profile rules — the same for bulk and domain;
+- planted shortages: goods physically disappear and the system does not know. The generator remembers them, so one can
+  measure whether the warehouse found them (picking "Not found", scanner question, recount, count).
 
-Dva spôsoby naplnenia z toho istého scenára:
-  bulk   — história ako pri prevode z iného systému (tools/fill_builder.py): rýchle, aj milióny pohybov; záverečná
-           inventúra vyrovná nastrčené manká na skutočný stav; kontrolór invariantov a zásoba = skutočný stav.
-  domain — každý krok cez doménové príkazy (stowmesh.domain.run), takže každý riadok vznikne cez skutočné
-           pravidlá; denný zoznam prepočtov a ich spočítanie; na konci kontrolór invariantov a koľko nastrčených
-           mánk sklad našiel. Časy sú „teraz“ (doména si čas určuje sama), dni sú iba poradie krokov.
+Two ways to load the same scenario:
+  bulk   — history as when migrating from another system (tools/fill_builder.py): fast, even millions of movements;
+           a final count settles planted shortages to the real state; invariant checker and stock = real state.
+  domain — every step via domain commands (stowmesh.domain.run), so every row is created through the real
+           rules; daily recount list and counting it; at the end the invariant checker and how many planted
+           shortages the warehouse found. Times are "now" (the domain sets time itself), days are only step order.
 """
 import argparse
 import bisect
@@ -58,15 +58,15 @@ from decimal import Decimal
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from tools.synth_profiles import PROFILES  # noqa: E402 — po doplnení cesty ku koreňu repozitára
+from tools.synth_profiles import PROFILES  # noqa: E402 — after adding the repository root to the path
 
 GENERATOR_VERSION = 4
 M64 = (1 << 64) - 1
-FRESH_DAYS = 30           # kratšia trvanlivosť = čerstvý tovar: denné objednávky, dodanie na druhý deň
+FRESH_DAYS = 30           # shorter shelf life = fresh goods: daily orders, next-day delivery
 
 PRESETS = {
-    # tiny = CI a testy (sekundy aj cez doménu), small = vývoj cez doménu, medium = bežné meranie,
-    # large = veľký skutočný sklad (33 600 artiklov, 14 000 lokácií, 81 000 výdajok, ~2 mil. pohybov)
+    # tiny = CI and tests (seconds even via domain), small = development via domain, medium = regular measurement,
+    # large = big real warehouse (33 600 items, 14 000 locations, 81 000 orders, ~2 M movements)
     "tiny": dict(workers=4, items=60, locations=90, customers=15, suppliers=3, days=3, orders_per_day=12,
                  lines_per_order=2.5, shrink_per_day=1.0, start="2026-03-02"),
     "small": dict(workers=8, items=400, locations=500, customers=80, suppliers=6, days=10, orders_per_day=40,
@@ -81,10 +81,10 @@ INT_PARAMS = ("workers", "items", "locations", "customers", "suppliers", "days",
 FLOAT_PARAMS = ("lines_per_order", "shrink_per_day")
 
 
-# ------------------------------------------------------------------ náhodné čísla (splitmix64)
+# ------------------------------------------------------------------ random numbers (splitmix64)
 
 class Rng:
-    """Nezávislý prúd pre každú oblasť (mená, artikle, prevádzka): zmena počtu objednávok nezmení mená."""
+    """Independent stream for each area (names, items, operations): changing the order count does not change names."""
 
     def __init__(self, seed, *labels):
         h = hashlib.sha256(repr((GENERATOR_VERSION, seed) + labels).encode()).digest()
@@ -113,7 +113,7 @@ class Rng:
         return self.random() < p
 
     def pick(self, cum):
-        """Index podľa kumulatívnych váh."""
+        """Index by cumulative weights."""
         return min(bisect.bisect_right(cum, self.random() * cum[-1]), len(cum) - 1)
 
 
@@ -130,7 +130,7 @@ def ceil(x):
     return i + (1 if x > i else 0)
 
 
-# ------------------------------------------------------------------ mená (slabiky ako v Elite)
+# ------------------------------------------------------------------ names (syllables as in Elite)
 
 ONSETS = ["b", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "br", "dr", "kr", "st", "tr",
           "sh", "ch", "j", "gr", "pl", "sk", "th", "w"]
@@ -167,7 +167,7 @@ def to_ascii(s):
 def person(rng):
     first = word(rng, rng.randint(1, 2))
     last = word(rng, rng.randint(1, 2)) + rng.choice(SURNAME_ENDS)
-    if rng.chance(1 / 3):                                  # asi tretina mien s diakritikou
+    if rng.chance(1 / 3):                                  # about a third of names with diacritics
         first, last = accented(rng, first, rng.randint(0, 1)), accented(rng, last, rng.randint(1, 2))
     return first, last
 
@@ -184,7 +184,7 @@ def sscc18(body17):
 
 
 
-# ------------------------------------------------------------------ svet: ľudia, artikle, lokácie, odberatelia
+# ------------------------------------------------------------------ world: people, items, locations, customers
 
 @dataclass
 class Item:
@@ -193,20 +193,20 @@ class Item:
     weight: Decimal
     volume: Decimal
     zone: str
-    step: int                     # balenie: objednáva sa po násobkoch
+    step: int                     # pack size: ordered in multiples
     eans: list
     supplier: int
     home: str = ""
-    demand: float = 0.0           # očakávané kusy za kalendárny deň
-    release: date | None = None   # novinka: prvá dodávka v deň vydania, skôr iba predobjednávky
-    shelf_days: int = 0           # trvanlivosť (dni); 0 = bez dátumu spotreby
+    demand: float = 0.0           # expected pieces per calendar day
+    release: date | None = None   # new release: first delivery on release day, only pre-orders before
+    shelf_days: int = 0           # shelf life (days); 0 = no expiry date
 
 
 @dataclass
 class Worker:
     login: str
     display: str
-    shift: int                    # 0 ranná 6–14, 1 poobedná 14–22
+    shift: int                    # 0 morning 6–14, 1 afternoon 14–22
     speed: float
     roles: list
 
@@ -216,16 +216,16 @@ class World:
     params: dict
     seed: int
     workers: list
-    staff: dict                   # login -> (meno, roly) aj mimo skladníkov (kancelária, ERP, migrácia)
+    staff: dict                   # login -> (name, roles) including non-workers (office, ERP, migration)
     items: list
-    locations: list               # [(kód, zóna)]
+    locations: list               # [(code, zone)]
     customers: list               # [ship_to]
-    lead_days: list               # dodávateľ -> dodacia lehota (pracovné dni)
+    lead_days: list               # supplier -> lead time (working days)
     item_cum: list = field(default_factory=list)
     cust_cum: list = field(default_factory=list)
-    terms: list = field(default_factory=list)   # odberateľ -> (kanál, prepravca, attrs)
+    terms: list = field(default_factory=list)   # customer -> (channel, carrier, attrs)
     profile: object = None        # synth_profiles.Profile
-    quarantine: str | None = None  # lokácia karantény pre poškodený tovar z vratiek (iba profil s vratkami)
+    quarantine: str | None = None  # quarantine location for damaged goods from returns (only profile with returns)
 
 
 def make_world(seed, p, prof):
@@ -273,7 +273,7 @@ def make_world(seed, p, prof):
                           Decimal(str(round(v0 + rng.random() * (v1 - v0), 3))), zone, step, codes,
                           rng.below(p["suppliers"])))
 
-    # lokácie po zónach profilu: mriežka ulička-regál-úroveň (A01-07-3); prvá zóna dostane zvyšok
+    # locations by profile zones: aisle-rack-level grid (A01-07-3); the first zone gets the remainder
     counts = [max(1, p["locations"] * z.tenths // 10) for z in prof.zones[1:]]
     counts.insert(0, p["locations"] - sum(counts))
     locations = []
@@ -286,7 +286,7 @@ def make_world(seed, p, prof):
     for it in items:
         it.home = rng.choice(by_zone[it.zone])
 
-    # dopyt: poradie popularity náhodné, váha 1/poradie (≈ 20 % artiklov robí väčšinu riadkov)
+    # demand: random popularity rank, weight 1/rank (≈ 20 % of items make most lines)
     order = list(range(len(items)))
     for i in range(len(order) - 1, 0, -1):
         j = rng.below(i + 1)
@@ -298,14 +298,14 @@ def make_world(seed, p, prof):
     lines_per_day = p["orders_per_day"] * p["lines_per_order"] * sum(prof.weekday_factor) / 7
     for it, w in zip(items, weights):
         it.demand = lines_per_day * w / total * it.step * 1.5 * prof.demand_scale
-    if prof.new_release_share:                         # novinky medzi obľúbenými artiklami, vydanie počas scenára
+    if prof.new_release_share:                         # new releases among popular items, released during the scenario
         rr = Rng(seed, "releases")
         top = order[:max(1, len(items) // 5)]
         start = datetime.strptime(p["start"], "%Y-%m-%d").date()
         for _ in range(max(1, round(len(items) * prof.new_release_share))):
             it = items[top[rr.below(len(top))]]
             it.release = start + timedelta(days=rr.randint(1, max(1, p["days"] - 1)))
-    if prof.shelf_life:                                # trvanlivosť podľa kategórie, vlastný prúd
+    if prof.shelf_life:                                # shelf life by category, own stream
         for it in items:
             lo, hi = prof.shelf_life[it.sku.split("-")[0]]
             it.shelf_days = Rng(seed, "shelf", it.sku).randint(lo, hi)
@@ -325,24 +325,24 @@ def make_world(seed, p, prof):
               quarantine="QUAR-01" if prof.returns else None)
     w.item_cum = cumulative(weights)
     w.cust_cum = cumulative([1.0 / (k + 1) for k in range(len(customers))])
-    # vlastný prúd: obchodné podmienky nemenia mená ani adresy
+    # own stream: trade terms do not change names or addresses
     w.terms = [prof.terms(Rng(seed, "terms", k)) for k in range(len(customers))]
     return w
 
 
-# ------------------------------------------------------------------ priestor: model pre configure() aj časy pickov
+# ------------------------------------------------------------------ space: model for configure() and pick times
 
-PARK_M = 30.0              # od príjmu haly k parkovisku
-PARK_TRANSFER_S = 60.0     # prestup chôdza ↔ auto na parkovisku
+PARK_M = 30.0              # from hall receiving to the car park
+PARK_TRANSFER_S = 60.0     # walk ↔ car transfer at the car park
 _LOC = re.compile(r"^([A-Z]+)(\d{2})-(\d{2})-(\d+)$")
 
 
 def space_plan(w):
-    """Tvar priestorového modelu umelého skladu: v každej budove (hala HALL a ďalšie z profilu) hviezda hrán od
-    vstupu (HALL-DOCK, inak parkovisko budovy) k blokom zón (generate_layout) alebo k dverám celkov haly; budovy
-    spája hrana autom medzi parkoviskami. Vráti {"aisles": {zóna: uličiek}, "edges": hrany modelu,
-    "path": {zóna: [(uzol, metre, spôsob)] od HALL-DOCK po vstup bloku}} — z neho configure() model postaví
-    a Layout počíta časy pickov, takže história a model majú rovnaký tvar."""
+    """Shape of the synthetic spatial model: in each building (hall HALL and others from the profile) a star of
+    edges from the entrance (HALL-DOCK, else the building car park) to zone blocks (generate_layout) or to hall unit
+    doors; car edges join the buildings' car parks. Returns {"aisles": {zone: aisles}, "edges": model edges,
+    "path": {zone: [(node, metres, mode)] from HALL-DOCK to the block entrance}} — configure() builds the model from it
+    and Layout computes pick times, so history and the model have the same shape."""
     prof = w.profile
     walk, car = prof.travel_modes[0][0], prof.travel_modes[-1][0]
     unit_of = {z: u for u, _, zs in prof.units for z in zs}
@@ -378,9 +378,9 @@ def space_plan(w):
 
 
 class Layout:
-    """Čas cesty medzi lokáciami umelého skladu podľa space_plan a mriežky generate_layout (lokácia v uličke na
-    y = (regál − 0,5) × šírka, výška (úroveň − 1) × výška úrovne, ulička k uličke vpredu po rozostupe). Chôdza sa
-    delí tempom skladníka, auto a zdvih nie. Neznáma lokácia (príjem, karanténa) = príjem haly."""
+    """Travel time between synthetic locations by space_plan and the generate_layout grid (location in aisle at
+    y = (rack − 0.5) × width, height (level − 1) × level height, aisle to aisle at the front by spacing). Walking is
+    divided by the worker pace, car and lift are not. Unknown location (receiving, quarantine) = hall receiving."""
 
     def __init__(self, w):
         prof = w.profile
@@ -420,8 +420,8 @@ class Layout:
 
 
 def due_at(prof, carrier, t):
-    """Čas odoslania výdajky vytvorenej v čase t: najbližší odvoz prepravcu, na ktorý sa ešte stihne (predstih);
-    osobný odber do counter_due_min minút."""
+    """Ship time of an order created at time t: the nearest carrier pickup that can still be made (lead time);
+    self-pickup within counter_due_min minutes."""
     if carrier is None:
         return t + timedelta(minutes=prof.counter_due_min)
     times, days, lead = prof.carriers[carrier]
@@ -433,22 +433,22 @@ def due_at(prof, carrier, t):
             dep = datetime.combine(day, datetime.min.time()) + timedelta(hours=int(hm[:2]), minutes=int(hm[3:]))
             if dep - timedelta(minutes=lead) >= t:
                 return dep
-    raise RuntimeError(f"prepravca {carrier} nemá odvoz")
+    raise RuntimeError(f"carrier {carrier} has no pickup")
 
 
-# ------------------------------------------------------------------ scenár: prevádzka po dňoch
+# ------------------------------------------------------------------ scenario: operations by day
 
 @dataclass
 class Inbound:
     doc: str
     created: datetime
     supplier: int | None
-    lines: dict                   # č. riadku -> (sku, očakávané)
-    puts: list                    # [(čas, č. riadku, lokácia, kusy, login)]
-    kind: str = "purchase"        # customer_return = vratka od zákazníka (doklad z ERP)
-    returns: dict | None = None   # vratka: č. riadku -> (dôvod, stav tovaru)
-    orig: str | None = None       # vratka: pôvodná výdajka
-    best_before: dict = field(default_factory=dict)   # č. riadku -> dátum spotreby dodanej dávky (profil food)
+    lines: dict                   # line no. -> (sku, expected)
+    puts: list                    # [(time, line no., location, pieces, login)]
+    kind: str = "purchase"        # customer_return = return from a customer (document from ERP)
+    returns: dict | None = None   # return: line no. -> (reason, goods condition)
+    orig: str | None = None       # return: original order
+    best_before: dict = field(default_factory=dict)   # line no. -> expiry date of the delivered lot (food profile)
 
 
 @dataclass
@@ -456,16 +456,16 @@ class Order:
     doc: str
     created: datetime
     ship_to: dict
-    lines: dict                   # poradie -> (sku, kusy) — konečná verzia
-    first_lines: dict | None      # pôvodná verzia, ak ERP poslalo zmenu (doména: zmena po rezervácii)
-    start: datetime | None        # začiatok vychystávania (None = ostane otvorená)
+    lines: dict                   # position -> (sku, pieces) — final version
+    first_lines: dict | None      # original version if ERP sent a change (domain: change after allocation)
+    start: datetime | None        # picking start (None = stays open)
     picker: str | None
-    picks: list                   # [(čas, poradie, lokácia, sku, kusy, login, balík)]
+    picks: list                   # [(time, position, location, sku, pieces, login, parcel)]
     shipped: datetime | None
     cancel: str | None            # None | "before" | "during"
     parcels: int
     sscc: list
-    channel: str | None = None    # hlavička z ERP (docs/behaviour.md 3.5)
+    channel: str | None = None    # header from ERP (docs/behaviour.md 3.5)
     carrier: str | None = None
     due_at: datetime | None = None
     attrs: dict | None = None
@@ -478,17 +478,17 @@ class Scenario:
     horizon: datetime
     inbound: list
     orders: list
-    moves: list                   # [(čas, odkiaľ, kam, sku, kusy, login)]
-    shrink: list                  # [(čas, lokácia, sku, kusy)] — nastrčené manká (systém o nich nevie)
-    counts: list                  # [(čas, lokácia, sku, rozdiel, login)] — prepočty po „Nenašiel som“ (hromadne)
-    physical: dict                # (lokácia, sku) -> skutočné kusy na konci
+    moves: list                   # [(time, from, to, sku, pieces, login)]
+    shrink: list                  # [(time, location, sku, pieces)] — planted shortages (unknown to the system)
+    counts: list                  # [(time, location, sku, difference, login)] — recounts after "Not found" (bulk)
+    physical: dict                # (location, sku) -> real pieces at the end
     stats: Counter
     digest: str = ""
 
 
 class Sim:
-    """Prehráva dni v čase (halda udalostí). Odobratie zo zásoby sa zapíše v okamihu začiatku vychystania a čas
-    riadku je vždy neskôr, prírastky presne v ich čase — pri prehraní podľa času tak zásoba nikdy neklesne pod 0."""
+    """Replays days in time (event heap). A stock deduction is recorded at the moment picking starts and the line
+    time is always later, additions exactly at their time — so replaying by time, stock never drops below 0."""
 
     def __init__(self, world, seed):
         self.w, self.p = world, world.params
@@ -497,34 +497,34 @@ class Sim:
         self.start = datetime.strptime(self.p["start"], "%Y-%m-%d")
         self.days = self.p["days"]
         self.horizon = self.start + timedelta(days=self.days - 1, hours=21)
-        self.sys = defaultdict(int)          # (lokácia, sku) -> kusy v systéme
-        self.phys = defaultdict(int)         # (lokácia, sku) -> kusy naozaj
-        self.locs_of = defaultdict(list)     # sku -> lokácie (domov prvý)
+        self.sys = defaultdict(int)          # (location, sku) -> pieces in the system
+        self.phys = defaultdict(int)         # (location, sku) -> actual pieces
+        self.locs_of = defaultdict(list)     # sku -> locations (home first)
         self.on_order = defaultdict(int)
         self.clock = {wk.login: self.start - timedelta(days=2) for wk in world.workers}
         self.items = {it.sku: it for it in world.items}
         self.inbound, self.orders, self.moves, self.shrink = [], [], [], []
         self.stats = Counter()
         self.po_no = self.so_no = self.sscc_no = 0
-        self.heap = []                       # (čas, poradie, druh, dáta)
+        self.heap = []                       # (time, sequence, kind, data)
         self.seq = 0
         self._absent = {}
         self.by_supplier = defaultdict(list)
         for it in world.items:
             self.by_supplier[it.supplier].append(it)
-        self.counts = []                     # [(čas, lokácia, sku, rozdiel, login)] prepočty po zistenom manku
+        self.counts = []                     # [(time, location, sku, diff, login)] recounts after a detected shortage
         self.count_pending = set()
-        self.held = defaultdict(int)         # (lokácia, sku) -> blokované kusy (poškodený tovar z vratiek)
+        self.held = defaultdict(int)         # (location, sku) -> pieces on hold (damaged goods from returns)
         self.rt_no = 0
         self.fresh = any(0 < it.shelf_days < FRESH_DAYS for it in world.items)
-        self.dated = defaultdict(list)       # sku -> [[dátum spotreby, kusy]] (FEFO ako jadro; prošlé sa nevydajú)
+        self.dated = defaultdict(list)       # sku -> [[expiry date, pieces]] (FEFO like the core; expired not shipped)
         ov = world.profile.overflow_zone
         self.pallet_places = [c for c, z in world.locations if z == ov]
         self.layout = Layout(world)
         self.remote_zones = {z for _, _, zs, _ in world.profile.buildings for z in zs}
         self.zone_of = dict(world.locations)
 
-    # ---------- čas a zmeny
+    # ---------- time and shifts
     def working(self, wk, day):
         key = (wk.login, day)
         v = self._absent.get(key)
@@ -535,7 +535,7 @@ class Sim:
         return not v
 
     def window(self, wk, t):
-        """Najbližší čas od t, keď je skladník na zmene, a koniec tej zmeny."""
+        """Nearest time from t when the worker is on shift, and the end of that shift."""
         day = t.date()
         for _ in range(21):
             if self.working(wk, day):
@@ -545,7 +545,7 @@ class Sim:
                     return max(t, s), e
             day += timedelta(days=1)
             t = datetime.combine(day, datetime.min.time())
-        raise RuntimeError("nikto nie je v práci 3 týždne")
+        raise RuntimeError("nobody is at work for 3 weeks")
 
     def free_worker(self, t, role="picker"):
         best = None
@@ -561,7 +561,7 @@ class Sim:
         self.seq += 1
         heapq.heappush(self.heap, (t, self.seq, kind, data))
 
-    # ---------- zásoba
+    # ---------- stock
     def put(self, loc, sku, q):
         k = (loc, sku)
         if loc not in self.locs_of[sku]:
@@ -576,13 +576,13 @@ class Sim:
         return sum(self.sys[(loc, sku)] for loc in self.locs_of[sku])
 
     def usable(self, sku, day):
-        """Zásoba na objednávanie: tovar s dátumom spotreby iba ten, ktorý ešte deň po day nebude prošlý."""
+        """Stock for ordering: goods with an expiry date only if not yet expired a day after day."""
         if not self.items[sku].shelf_days:
             return self.total(sku)
         return min(self.total(sku), sum(q for bb, q in self.dated[sku] if bb > day + timedelta(days=1)))
 
     def take_dated(self, sku, q, day):
-        """Výdaj q kusov: najprv dávka, ktorá expiruje najskôr (prošlé ostanú ležať)."""
+        """Issue of q pieces: first the lot that expires soonest (expired lots stay put)."""
         for lot in sorted(self.dated[sku]):
             if q <= 0:
                 break
@@ -592,18 +592,18 @@ class Sim:
                 q -= x
         self.dated[sku] = [x for x in self.dated[sku] if x[1] > 0]
 
-    # ---------- objednávky u dodávateľov: každý dodávateľ raz týždenne (svoj deň), podľa stavu v systéme
+    # ---------- supplier purchase orders: each supplier once a week (its own day), by system state
     def reorder(self, day_end, sup, fresh=False):
-        """Objednávka u dodávateľa podľa stavu v systéme; fresh = denná objednávka čerstvého tovaru (krátka
-        trvanlivosť, dodanie na druhý deň, zásoba na pár dní)."""
+        """Supplier purchase order by system state; fresh = daily order of fresh goods (short
+        shelf life, next-day delivery, stock for a few days)."""
         lines = []
-        cover = 3 if fresh else self.w.lead_days[sup] * 1.4 + 7 + 3   # dodacia lehota + do ďalšej objednávky + rezerva
+        cover = 3 if fresh else self.w.lead_days[sup] * 1.4 + 7 + 3   # lead time + until next order + buffer
         extra = 2 if fresh else 14
         for it in self.by_supplier[sup]:
             if fresh != (0 < it.shelf_days < FRESH_DAYS):
                 continue
             have = self.usable(it.sku, day_end.date()) + self.on_order[it.sku]
-            if have <= max(it.demand * cover, 2 * it.step):              # minimálna zásoba aj pri chvoste
+            if have <= max(it.demand * cover, 2 * it.step):              # minimum stock even for the tail
                 want = ceil(max(it.demand * (cover + extra), 4 * it.step) - have)
                 q = max(it.step, ceil(want / it.step) * it.step)
                 self.on_order[it.sku] += q
@@ -630,8 +630,8 @@ class Sim:
         return doc
 
     def arrive(self, t, doc, rest):
-        """Dodávka: príjem a zaskladnenie na domovskú lokáciu, veľké balenie paletových artiklov sčasti na
-        voľné paletové miesto; 3 % riadkov príde menej, 2 % dodávok príde na dva dni (rest = zvyšok z prvého dňa)."""
+        """Delivery: receipt and putaway to the home location, large packs of pallet items partly to a
+        free pallet slot; 3 % of lines arrive short, 2 % of deliveries span two days (rest = day-one remainder)."""
         rng = self.rng
         s, e, wk = self.free_worker(t, "receiver")
         if s >= self.horizon:
@@ -651,10 +651,10 @@ class Sim:
             self.on_order[sku] -= q
             if rest is None and q > 1 and rng.chance(0.03):
                 q -= rng.randint(1, max(1, q // 3))
-                self.stats["dodávky: riadok prišiel menej"] += 1
+                self.stats["deliveries: a line came short"] += 1
             places = [(it.home, q)]
             if self.pallet_places and q >= 4 * it.step and \
-                    rng.chance(0.5 if it.zone == self.w.profile.overflow_zone else 0.15):   # prebytok na paletové miesto
+                    rng.chance(0.5 if it.zone == self.w.profile.overflow_zone else 0.15):   # surplus to a pallet slot
                 over = rng.choice(self.pallet_places)
                 if over != it.home:
                     half = q // 2 // it.step * it.step or it.step
@@ -670,37 +670,37 @@ class Sim:
         if late:
             self.push(datetime.combine(tt.date() + timedelta(days=1), datetime.min.time()) + timedelta(hours=8),
                       "arrive", (doc, late))
-            self.stats["dodávky na dva dni"] += 1
+            self.stats["deliveries over two days"] += 1
 
     def expiry(self, doc, n, t):
-        """Dátum spotreby dodanej dávky (vlastný prúd): čerstvý tovar, alebo dodávateľ pošle starší (skrátená
-        trvanlivosť) — taká dávka expiruje skôr než tovar prijatý pred ňou."""
+        """Expiry date of the delivered lot (own stream): fresh goods, or the supplier sends older ones (shortened
+        shelf life) — such a lot expires sooner than goods received before it."""
         it = self.items[doc.lines[n][0]]
         if not it.shelf_days or n in doc.best_before:
             return
         r, life = Rng(self.seed, "expiry", doc.doc, n), it.shelf_days
         if r.chance(self.w.profile.short_dated):
             age = life // 2 + r.below(life // 4 + 1)
-            self.stats["dávky so skrátenou trvanlivosťou"] += 1
+            self.stats["lots with a short shelf life"] += 1
         else:
             age = r.below(life // 6 + 1)
         doc.best_before[n] = t.date() + timedelta(days=life - age)
-        self.stats["dávky s dátumom spotreby"] += 1
+        self.stats["lots with a use-by date"] += 1
 
-    # ---------- výdajky
+    # ---------- orders
     def new_order(self, t, channel=None):
         rng, w = self.rng, self.w
         prof = w.profile
         self.so_no += 1
         cust = None
-        if channel is not None:                    # vynútený kanál: náhodný odberateľ toho kanála
+        if channel is not None:                    # forced channel: a random customer of that channel
             cands = [k for k in range(len(w.customers)) if w.terms[k][0] == channel]
             cust = cands[rng.below(len(cands))]
-        if prof.lines is None:                     # spoločné rozdelenie počtu riadkov (geometrické)
+        if prof.lines is None:                     # shared line-count distribution (geometric)
             n_lines, p = 1, 1 - 1 / self.p["lines_per_order"]
             while n_lines < 6 * self.p["lines_per_order"] and rng.chance(p):
                 n_lines += 1
-        else:                                      # profil: tvar výdajky podľa kanála odberateľa
+        else:                                      # profile: order shape by customer channel
             if cust is None:
                 cust = rng.pick(w.cust_cum)
             channel = w.terms[cust][0]
@@ -720,7 +720,7 @@ class Sim:
                 k = prof.qty(rng, channel)
             lines[str(seq)] = (sku, self.items[sku].step * k)
         first = None
-        if rng.chance(0.03):                       # ERP pošle novú verziu: zmena množstva alebo riadok navyše
+        if rng.chance(0.03):                       # ERP sends a new version: quantity change or an extra line
             first = dict(lines)
             if rng.chance(0.5) or len(w.items) < 2:
                 seq = rng.choice(sorted(lines))
@@ -740,14 +740,14 @@ class Sim:
         o = Order(f"SO{t.year % 100:02d}{self.so_no:07d}", t, w.customers[k], lines, first,
                   None, None, [], None, cancel, 1 + (len(lines) - 1) // 6, [], channel, carrier, due_at(w.profile, carrier, t),
                   attrs)
-        self.stats[f"výdajky kanál {channel}"] += 1
+        self.stats[f"orders channel {channel}"] += 1
         self.orders.append(o)
         ready = t + timedelta(minutes=5 + rng.below(40))
         rel = max((self.items[sku].release for sku, _ in lines.values()
                    if self.items[sku].release is not None and self.items[sku].release >= t.date()), default=None)
-        if rel is not None:                        # predobjednávka: vychystá sa v deň vydania po príchode tovaru
+        if rel is not None:                        # pre-order: picked on release day after the goods arrive
             ready = max(ready, datetime.combine(rel, datetime.min.time()) + timedelta(hours=10, minutes=rng.below(60)))
-            self.stats["výdajky s predobjednávkou"] += 1
+            self.stats["orders with a preorder"] += 1
         s, e, wk = self.free_worker(ready)
         if s <= self.horizon - timedelta(hours=1):
             self.push(s, "pick", o)
@@ -755,14 +755,14 @@ class Sim:
     def pick(self, t, o):
         rng = self.rng
         s, e, wk = self.free_worker(t)
-        if s > t:                                  # skladník sa medzitým zaneprázdnil — počkaj na voľného
+        if s > t:                                  # the worker got busy meanwhile — wait for a free one
             if s <= self.horizon - timedelta(hours=1):
                 self.push(s, "pick", o)
             return
         o.start, o.picker = t, wk.login
-        if o.cancel:                               # zrušená: bez pohybov (doména si „počas“ zahrá sama)
+        if o.cancel:                               # cancelled: no movements (the domain plays "during" itself)
             self.clock[wk.login] = t + timedelta(minutes=2)
-            self.stats[f"výdajky zrušené ({o.cancel})"] += 1
+            self.stats[f"orders cancelled ({o.cancel})"] += 1
             return
         tt, prev = t, None
         for k in range(o.parcels):
@@ -778,19 +778,19 @@ class Sim:
                     continue
                 take = min(need, self.phys[key])
                 if self.phys[key] < min(need, self.sys[key]) and key not in self.count_pending:
-                    self.stats["vychystanie: skladník nenašiel všetko → prepočet"] += 1
+                    self.stats["pick: the picker did not find everything → recount"] += 1
                     self.count_pending.add(key)
                     self.push(t + timedelta(minutes=60 + rng.below(120)), "count", key)
                 if take <= 0:
                     continue
-                # cesta z predošlého miesta (prvé z príjmu) + vybratie podľa množstva, tempo skladníka
+                # travel from the previous place (first from receiving) + pick by quantity, worker pace
                 tt += timedelta(seconds=int(self.layout.seconds(prev, loc, wk.speed)
                                             + (8 + 4 * min(take // self.items[sku].step, 5)) / wk.speed)
                                 + rng.below(10))
                 prev = loc
                 o.picks.append((tt, seq, loc, sku, take, wk.login, f"{o.doc}/{i % o.parcels}"))
                 if self.zone_of.get(loc) in self.remote_zones:
-                    self.stats["vychystania v ďalšej budove"] += 1
+                    self.stats["picks in another building"] += 1
                 self.sys[key] -= take
                 self.phys[key] -= take
                 self.take_dated(sku, take, t.date())
@@ -798,15 +798,15 @@ class Sim:
                 if self.sys[key] == 0 and loc == self.items[sku].home:
                     self.replenish(tt, sku)
             if need:
-                self.stats["riadky nedodané (chýba tovar)"] += 1
+                self.stats["lines not delivered (no goods)"] += 1
         self.clock[wk.login] = tt + timedelta(minutes=1)
         if not o.picks:
             o.cancel = "before"
-            self.stats["výdajky bez tovaru (zrušené)"] += 1
+            self.stats["orders without goods (cancelled)"] += 1
             return
         o.shipped = tt + timedelta(minutes=30 + rng.below(120))
         prof = self.w.profile
-        if prof.returns:                           # vlastný prúd: vratky nemenia zvyšok prevádzky
+        if prof.returns:                           # own stream: returns do not change the rest of operations
             rr = Rng(self.seed, "return", o.doc)
             if rr.chance(prof.returns):
                 got = defaultdict(int)
@@ -820,8 +820,8 @@ class Sim:
                     self.push(at, "return", (o, lines))
 
     def customer_return(self, t, o, lines):
-        """Vratka od zákazníka: ERP pošle doklad, keď balík príde; predajný tovar ide späť na domovskú lokáciu,
-        poškodený do karantény a je blokovaný (nevydá sa)."""
+        """Return from a customer: ERP sends a document when the parcel arrives; sellable goods go back to the home
+        location, damaged ones to quarantine and on hold (not shipped)."""
         s, e, wk = self.free_worker(t, "receiver")
         if s >= self.horizon:
             return
@@ -835,18 +835,18 @@ class Sim:
             if cond == "damaged":
                 doc.puts.append((tt, str(n), self.w.quarantine, q, wk.login))
                 self.held[(self.w.quarantine, sku)] += q
-                self.stats["vratky: poškodené kusy"] += q
+                self.stats["returns: damaged pieces"] += q
             else:
                 home = self.items[sku].home
                 doc.puts.append((tt, str(n), home, q, wk.login))
                 self.put(home, sku, q)
-                self.stats["vratky: kusy späť na sklad"] += q
+                self.stats["returns: pieces back to stock"] += q
         self.inbound.append(doc)
         self.clock[wk.login] = tt + timedelta(minutes=2)
-        self.stats["vratky"] += 1
+        self.stats["returns"] += 1
 
     def replenish(self, t, sku):
-        """Domov sa vyprázdnil, na inej lokácii tovar je → presun (skladník presunie, čo naozaj vidí)."""
+        """Home is empty, goods are at another location → move (the worker moves what they actually see)."""
         home = self.items[sku].home
         for loc in self.locs_of[sku]:
             if loc != home and self.phys[(loc, sku)] > 0:
@@ -862,20 +862,20 @@ class Sim:
         self.sys[(src, sku)] -= q
         self.phys[(src, sku)] -= q
         self.put(dst, sku, q)
-        self.stats["presuny (doplnenie)"] += 1
+        self.stats["moves (replenishment)"] += 1
 
     def count(self, t, key):
-        """Prepočet lokácie po „Nenašiel som“: systém = skutočnosť."""
+        """Location recount after "Not found": system = reality."""
         self.count_pending.discard(key)
         delta = self.phys[key] - self.sys[key]
         if delta:
             s, e, wk = self.free_worker(t, "counter")
             self.counts.append((t, key[0], key[1], delta, wk.login))
             self.sys[key] += delta
-            self.stats["prepočty s rozdielom"] += 1
+            self.stats["recounts with a difference"] += 1
 
     def plant_shrink(self, t, day_keys):
-        """Tovar fyzicky zmizne (krádež, poškodenie, zlé zaskladnenie) — systém o tom nevie."""
+        """Goods physically disappear (theft, damage, wrong putaway) — the system does not know."""
         cands = [k for k in day_keys if self.phys[k] > 0]
         if not cands:
             return
@@ -884,15 +884,15 @@ class Sim:
         self.phys[k] -= q
         self.shrink.append((t, k[0], k[1], q))
 
-    # ---------- celý beh
+    # ---------- whole run
     def run(self):
         w, rng = self.w, self.rng
-        # počiatočný stav: dodávky deň pred začiatkom, zásoba na ~25 dní
+        # initial state: deliveries the day before the start, stock for ~25 days
         t0 = self.start - timedelta(days=1)
         by_sup = defaultdict(list)
         for it in w.items:
             if it.release is None:
-                days = 4 if 0 < it.shelf_days < FRESH_DAYS else 25        # čerstvý tovar iba na pár dní
+                days = 4 if 0 < it.shelf_days < FRESH_DAYS else 25        # fresh goods only for a few days
                 by_sup[it.supplier].append((it.sku, max(2 * it.step, ceil(it.demand * days / it.step) * it.step)))
         crew = {wk.login: t0 + timedelta(hours=6) for wk in w.workers}
         logins = [wk.login for wk in w.workers]
@@ -911,7 +911,7 @@ class Sim:
         for login, t in crew.items():
             self.clock[login] = max(self.clock[login], t)
         self.go_live = t0
-        for it in w.items:                         # novinky: objednané vopred, prídu ráno v deň vydania
+        for it in w.items:                         # new releases: ordered ahead, arrive on release-day morning
             if it.release is not None:
                 q = max(2 * it.step, ceil(it.demand * 25 / it.step) * it.step)
                 self.on_order[it.sku] += q
@@ -955,16 +955,16 @@ class Sim:
                                 self.reorder(t, sup)
                             if self.fresh:
                                 self.reorder(t, sup, fresh=True)
-        # noc po poslednom dni: objednávky čakajú na ranné vychystanie (zásobník pre vlny a náhľad pravidiel)
+        # night after the last day: orders wait for morning picking (backlog for waves and rule preview)
         for t in sorted(self.horizon + timedelta(minutes=1 + rng.below(8 * 60))
                         for _ in range(max(1, self.p["orders_per_day"] // 2))):
             self.new_order(t)
-        # v zásobníku je každý kanál, aby náhľad preveril pravidlo každého kanála profilu
+        # every channel is in the backlog so that the preview checks the rule of every profile channel
         night = [o for o in self.orders if o.created > self.horizon]
         for ch in sorted({x[0] for x in self.w.terms} - {o.channel for o in night}):
             self.new_order(self.horizon + timedelta(minutes=8 * 60 + 1 + rng.below(60)), channel=ch)
-        self.stats["výdajky otvorené na konci"] = sum(1 for o in self.orders if o.start is None)
-        self.stats["príjemky čakajúce na dodanie"] = sum(1 for d in self.inbound if not d.puts)
+        self.stats["orders open at the end"] = sum(1 for o in self.orders if o.start is None)
+        self.stats["receipts awaiting delivery"] = sum(1 for d in self.inbound if not d.puts)
         phys = {k: v for k, v in self.phys.items() if v > 0}
         sc = Scenario(w, self.go_live, self.horizon, self.inbound, self.orders, self.moves, self.shrink, self.counts,
                       phys, self.stats)
@@ -977,7 +977,7 @@ def params_for(size, overrides=()):
     for kv in overrides:
         k, v = kv.split("=", 1)
         if k not in p:
-            raise SystemExit(f"neznámy parameter {k} (sú: {', '.join(p)})")
+            raise SystemExit(f"unknown parameter {k} (known: {', '.join(p)})")
         p[k] = int(v) if k in INT_PARAMS else float(v) if k in FLOAT_PARAMS else v
     return p
 
@@ -988,7 +988,7 @@ def generate(seed, size="tiny", overrides=(), profile="parts"):
 
 
 def digest(sc):
-    """Odtlačok celého scenára (svet aj prevádzka) — rovnaký seed + parametre + verzia = rovnaký odtlačok."""
+    """Fingerprint of the whole scenario (world + operations) — same seed + parameters + version = same fingerprint."""
     h = hashlib.sha256()
 
     def up(*v):
@@ -996,7 +996,7 @@ def digest(sc):
 
     w = sc.world
     up(GENERATOR_VERSION, w.seed, sorted(w.params.items()))
-    if w.profile.code != "parts":                  # autodiely = pôvodný sklad, odtlačok bez profilu
+    if w.profile.code != "parts":                  # auto parts = original warehouse, fingerprint without profile
         up(w.profile.code, [(it.sku, it.release) for it in w.items])
     for wk in w.workers:
         up(wk.login, wk.display, wk.shift, wk.speed, wk.roles)
@@ -1017,7 +1017,7 @@ def digest(sc):
     return h.hexdigest()
 
 
-# ------------------------------------------------------------------ zdroj pre hromadné naplnenie (fill_builder)
+# ------------------------------------------------------------------ source for bulk loading (fill_builder)
 
 class SynthSource:
     erp = ("ERP", "synthetic")
@@ -1036,10 +1036,10 @@ class SynthSource:
         self.hold_codes = [("QC", "Quality check")] + ([("DAMAGED", "Damaged return")] if prof.returns else [])
         self.return_reasons = list(prof.return_reasons)
         self.go_live = sc.go_live
-        self.closing = sc.horizon + timedelta(hours=8)          # po odoslaní posledných balíkov
-        self.stats = Counter({f"scenár: {k}": v for k, v in sc.stats.items()})
-        self.stats["scenár: nastrčené manká"] = len(sc.shrink)
-        self.stats["scenár: nastrčené manká kusy"] = sum(x[3] for x in sc.shrink)
+        self.closing = sc.horizon + timedelta(hours=8)          # after the last parcels are shipped
+        self.stats = Counter({f"scenario: {k}": v for k, v in sc.stats.items()})
+        self.stats["scenario: planted shortages"] = len(sc.shrink)
+        self.stats["scenario: planted shortages pieces"] = sum(x[3] for x in sc.shrink)
 
     def master(self):
         w = self.sc.world
@@ -1058,7 +1058,7 @@ class SynthSource:
                 continue
             doc = {"doc": d.doc, "kind": d.kind, "created": d.created, "lines": d.lines,
                    "puts": [(t, n, loc, Decimal(q), u) for t, n, loc, q, u in d.puts]}
-            if d.best_before:                                  # dátum spotreby dávky (P1, lot.best_before)
+            if d.best_before:                                  # lot expiry date (P1, lot.best_before)
                 doc["best_before"] = dict(d.best_before)
             if d.returns:
                 doc["returns"] = d.returns
@@ -1070,7 +1070,7 @@ class SynthSource:
         docs, sscc = [], {}
         for o in self.sc.orders:
             if o.start is None:
-                continue                                       # otvorená na konci — hromadne iba uzavreté
+                continue                                       # open at the end — bulk loads only closed ones
             picks = sorted(o.picks)
             for k, code in enumerate(o.sscc):
                 sscc[f"{o.doc}/{k}"] = code
@@ -1095,9 +1095,9 @@ def rows_dir(name):
 
 
 def bulk(sc, name="stowmesh_synth", dialects=None, quiet=False, rows=None, then=None):
-    """Hromadné naplnenie databázy name (riadky do priečinka rows, predvolene build/synth/<name>/rows);
-    vráti {dialekt: (ok, nálezy), "stats": štatistiky zostavenia}; then(db) sa zavolá pred zatvorením databázy
-    (výsledky v "then" po dialektoch)."""
+    """Bulk load of database name (rows into the rows folder, default build/synth/<name>/rows);
+    returns {dialect: (ok, findings), "stats": build statistics}; then(db) is called before closing the database
+    (results in "then" per dialect)."""
     from stowmesh.db import MS, PG
     from tools.fill_builder import Builder, load_db, verify
     rd = rows or rows_dir(name)
@@ -1114,7 +1114,7 @@ def bulk(sc, name="stowmesh_synth", dialects=None, quiet=False, rows=None, then=
         db = load_db(dialect, name, rd, quiet=quiet)
         try:
             configure(db, sc)
-            out[dialect] = verify(dialect, db, b.target, "skutočný stav")
+            out[dialect] = verify(dialect, db, b.target, "actual state")
             if then is not None:
                 out.setdefault("then", {})[dialect] = then(db)
         finally:
@@ -1123,19 +1123,19 @@ def bulk(sc, name="stowmesh_synth", dialects=None, quiet=False, rows=None, then=
     return out
 
 
-# ------------------------------------------------------------------ vychystávanie: model, vozíky, odvozy, pravidlá
+# ------------------------------------------------------------------ picking: model, carts, pickups, rules
 
 
 
 def _rule_places(prof):
-    """Kódy miest triedenia a spojenia, na ktoré sa odvolávajú pravidlá profilu."""
+    """Sort and merge location codes referenced by profile rules."""
     return {r[k] for r in prof.pick_rules for k in ("sort_at", "merge_at") if k in r}
 
 
 def configure(db, sc):
-    """Nastavenie vychystávania umelého skladu (docs/behaviour.md 3.5) doménovými príkazmi: spôsob presunu, priestorový model
-    (hala s príjmom a blok regálov pre každú zónu, walk_seq z modelu), typy vozíkov, odvozy prepravcov, šablóny
-    vĺn, nastavenia a pravidlá. Lokáciu príjmu DOCK-01 založí, ak chýba (hromadné naplnenie ju nemá)."""
+    """Picking setup of the synthetic warehouse (docs/behaviour.md 3.5) via domain commands: travel mode, spatial model
+    (hall with receiving and a rack block per zone, walk_seq from the model), cart types, carrier pickups, wave
+    templates, settings and rules. Creates receiving location DOCK-01 if missing (bulk loading does not have it)."""
     from stowmesh.domain import Ctx, _insert, run
     w = sc.world
     prof = w.profile
@@ -1149,8 +1149,8 @@ def configure(db, sc):
                             {"w": wh, "z": prof.zones[0].code})
             _insert(c, "location", dict(warehouse_id=wh, zone_id=zone, code="DOCK-01", kind="receiving", walk_seq=0),
                     returning=False)
-        # miesta triedenia a spojenia z pravidiel pri expedícii, vozíky na zber (batch, spojenie): na každý typ
-        # toľko vozíkov, koľko je skladníkov
+        # sort and merge locations from rules at dispatch, carts for picking (batch, merge): for each type
+        # as many carts as there are workers
         zone = c.scalar("SELECT id FROM stowmesh.zone WHERE warehouse_id = %(w)s AND code = %(z)s",
                         {"w": wh, "z": prof.zones[0].code})
         have = set(c.column("SELECT code FROM stowmesh.location WHERE warehouse_id = %(w)s", {"w": wh}))
@@ -1158,7 +1158,7 @@ def configure(db, sc):
             _insert(c, "location", dict(warehouse_id=wh, zone_id=zone, code=code, kind="shipping", walk_seq=0),
                     returning=False)
         for ct in prof.cart_types:
-            for i in range(1, 3 * len(w.workers) + 1):      # odovzdané vozíky čakajú na spojenie — viac ako ľudí
+            for i in range(1, 3 * len(w.workers) + 1):      # handed-over carts wait for merging — more than people
                 if f"{ct[0]}-{i:02d}" not in have:
                     _insert(c, "location", dict(warehouse_id=wh, zone_id=zone, code=f"{ct[0]}-{i:02d}", kind="cart"),
                             returning=False)
@@ -1168,7 +1168,7 @@ def configure(db, sc):
         return run(db, ctx, command, **kw)
 
     plan = space_plan(w)
-    bld = prof.buildings                             # ďalšie budovy: areál SITE, hala a budovy na úrovni building
+    bld = prof.buildings                             # extra buildings: campus SITE, hall + buildings at building level
     spaces = [{"code": "SITE", "name": "Site", "level": "site", "inner_rule": "graph"}] if bld else []
     spaces.append({"code": "HALL", "name": "Hall", "level": "building" if bld else "hall", "inner_rule": "graph",
                    **({"parent": "SITE"} if bld else {})})
@@ -1184,7 +1184,7 @@ def configure(db, sc):
         "locations": [{"code": x, "node": "HALL-DOCK"} for x in ["DOCK-01", *sorted(_rule_places(prof))]]})
     unit_of = {z: u for u, _, zs in prof.units for z in zs}
     bld_of = {z: b for b, _, zs, _ in bld for z in zs}
-    if prof.units:                                   # celky haly (chladiareň, mrazák …) s vlastnými dverami
+    if prof.units:                                   # hall units (cooler, freezer …) with their own doors
         do("import_space_model", warehouse_id=wh, model={
             "spaces": [{"code": u, "name": name, "level": "unit", "parent": bld_of.get(zs[0], "HALL"),
                         "inner_rule": "graph"} for u, name, zs in prof.units],
@@ -1201,7 +1201,7 @@ def configure(db, sc):
     for name, value in (("route_start", "DOCK-01"), ("route_end", "DOCK-01")) + prof.settings:
         do("set_setting", warehouse_id=wh, name=name, value=value)
     do("derive_walk_seq", warehouse_id=wh)
-    for code, name, slots, vol, kg, *mode in prof.cart_types:       # spôsob presunu vozíka, inak predvolený
+    for code, name, slots, vol, kg, *mode in prof.cart_types:       # cart travel mode, else default
         do("upsert_cart_type", code=code, name=name, slots=slots, max_volume_l=vol, max_weight_kg=kg,
            travel_mode=mode[0] if mode else prof.travel_modes[0][0])
     for carrier, (times, days, lead) in prof.carriers.items():
@@ -1209,7 +1209,7 @@ def configure(db, sc):
            lead_min=lead)
     for code, name, mode, carrier in prof.templates:
         do("upsert_wave_template", warehouse_id=wh, code=code, name=name, release_mode=mode, carrier_code=carrier)
-    if prof.restricted_zones:                        # napr. klietka s drahým tovarom: iba prví dvaja skladníci
+    if prof.restricted_zones:                        # e.g. a cage with expensive goods: only the first two workers
         with db.connect() as c:
             uids = {r.login: r.id for r in c.all("SELECT login, id FROM stowmesh.app_user")}
         for i, wk in enumerate(w.workers):
@@ -1218,24 +1218,24 @@ def configure(db, sc):
     return do("set_pick_rules", warehouse_id=wh, rules=prof.pick_rules, reason="synthetic warehouse")
 
 
-# ------------------------------------------------------------------ naplnenie cez doménové príkazy
+# ------------------------------------------------------------------ loading via domain commands
 
 class DomainRun:
-    """Prehrá scenár príkazmi domény v časovom poradí. Doména rozhoduje sama (rezervácia FIFO, preplánovanie);
-    skladník „vidí“ skutočný stav = systém mínus nastrčené manká, ktoré ešte nikto nenašiel."""
+    """Replays the scenario with domain commands in time order. The domain decides itself (FIFO allocation, replan);
+    the worker "sees" the real state = system minus planted shortages nobody has found yet."""
 
     def __init__(self, db, sc, log=None):
         self.db, self.sc, self.w = db, sc, sc.world
         self.log = log or (lambda *a: None)
         self.calls = Counter()
         self.errors = Counter()
-        self.missing = defaultdict(int)       # (location_id, item_id) -> kusy, ktoré systém má, ale nie sú tam
-        self.found = Counter()                # ako sa nastrčené manko našlo
+        self.missing = defaultdict(int)       # (location_id, item_id) -> pieces the system has but are not there
+        self.found = Counter()                # how the planted shortage was found
         self.release = {it.sku: it.release for it in sc.world.items if it.release is not None}
         self.rng = Rng(sc.world.seed, "domain")
         self.steps = Rng(sc.world.seed, "steps")
 
-    # ---------- kmeňové dáta
+    # ---------- master data
     def master(self):
         from stowmesh.core import TODAY
         from stowmesh.domain import _insert
@@ -1274,9 +1274,9 @@ class DomainRun:
                 self.user[login] = (uid, did)
                 for r in roles:
                     _insert(c, "user_role", dict(user_id=uid, role=r), returning=False)
-            # doména posudzuje expiráciu podľa hodín databázy (dnešok sa počas prehrávania nemení): dátum spotreby
-            # sa zapíše posunutý o (dnešok − deň scenára) a s každým ďalším dňom scenára sa všetky dávky o deň
-            # „zostarnú“ (pass_days) — zostatková trvanlivosť je v každej chvíli ako v scenári
+            # the domain judges expiry by the database clock (today does not change during replay): the expiry date
+            # is written shifted by (today − scenario day) and with each further scenario day all lots "age" by a day
+            # (pass_days) — the remaining shelf life is at every moment as in the scenario
             self.db_today = c.scalar(f"SELECT {TODAY[c.dialect]}")
             self.day = self.sc.horizon.date() - timedelta(days=self.w.params["days"] - 1)
         self.boss = next(wk.login for wk in w.workers if "supervisor" in wk.roles)
@@ -1284,14 +1284,14 @@ class DomainRun:
         for code, name in w.profile.return_reasons:
             self.do(self.boss, "upsert_return_reason", device=False, code=code, name=name)
 
-    # ---------- volanie príkazu
+    # ---------- command call
     def ctx(self, login, device=True):
         from stowmesh.domain import Ctx
         uid, did = self.user[login]
         return Ctx(user_id=uid, device_id=did, client_step_id=self.step_id()) if device else Ctx(user_id=uid)
 
     def step_id(self):
-        """ID kroku z vlastného prúdu seedu — doména z neho odvodzuje náhodu (pick_count_pct), priebeh sa zopakuje."""
+        """Step ID from the seed's own stream — the domain derives randomness from it (pick_count_pct); runs repeat."""
         return uuid.UUID(int=(self.steps.u64() << 64) | self.steps.u64())
 
     def do(self, login, command, device=True, **kw):
@@ -1306,12 +1306,12 @@ class DomainRun:
         with self.db.connect() as c:
             return c.all(sql, p or {})
 
-    # ---------- príjem
+    # ---------- receipt
     def inbound(self, d):
         from stowmesh.domain import DomainError
         if d.kind == "customer_return":
             return self.customer_return(d)
-        if not d.puts:                                         # ešte nedodaná: iba doklad z ERP
+        if not d.puts:                                         # not delivered yet: only the ERP document
             self.erp("create_inbound_order", warehouse_id=self.wh, erp_system_id=self.erp_id, erp_doc_id=d.doc,
                      erp_doc_no=d.doc, lines=[(n, sku, q) for n, (sku, q) in d.lines.items()])
             return
@@ -1334,7 +1334,7 @@ class DomainRun:
         self.do(self.boss, "close_receipt", device=False, order_id=o["order_id"], confirm_discrepancies=diff)
 
     def customer_return(self, d):
-        """Vratka z ERP: predajný tovar na príjem a späť na domovskú lokáciu, poškodený do karantény."""
+        """Return from ERP: sellable goods to receiving and back to the home location, damaged ones to quarantine."""
         from stowmesh.domain import DomainError
         o = self.erp("create_inbound_order", warehouse_id=self.wh, erp_system_id=self.erp_id, erp_doc_id=d.doc,
                      erp_doc_no=d.doc, kind="customer_return",
@@ -1354,14 +1354,14 @@ class DomainRun:
                 self.errors[f"putaway:{e.code}"] += 1
         self.ack(o["order_id"])
         self.do(self.boss, "close_receipt", device=False, order_id=o["order_id"])
-        self.calls["vratka"] += 1
+        self.calls["return"] += 1
 
     def ack(self, order_id):
         part = self.erp("close_receipt_part", order_id=order_id)["part_id"]
         if part:
             self.erp("ack_receipt_part", part_id=part)
 
-    # ---------- výdajka
+    # ---------- order
     def order_create(self, o):
         from tools.fill_builder import local
         first = o.first_lines or o.lines
@@ -1371,11 +1371,11 @@ class DomainRun:
                      attrs=o.attrs)
         o._id, o._version, o._parcels, o._preshort = r["order_id"], 1, None, False
         if any(self.release.get(sku, date.min) >= o.created.date() for sku, _ in first.values()):
-            # predobjednávka: ERP rezervuje hneď; bez tovaru ostane short a v deň vydania ju dorezervuje
-            # sklad sám, keď sa tovar zaskladní (dorezervovanie)
+            # pre-order: ERP allocates immediately; without stock it stays short and on release day the warehouse
+            # re-allocates it itself when the goods are put away (re-allocation)
             if self.erp("allocate", order_id=o._id)["status"] == "short":
                 o._preshort = True
-                self.calls["predobjednávka: short"] += 1
+                self.calls["preorder: short"] += 1
 
     def version(self, o, lines):
         o._version += 1
@@ -1391,23 +1391,23 @@ class DomainRun:
         login = o.picker
         if o._preshort and self.q("SELECT status FROM stowmesh.outbound_order WHERE id = %(o)s",
                                   {"o": o._id})[0].status == "allocated":
-            st = "allocated"                                  # dorezervoval ju sklad pri príjme, nie ERP
-            self.calls["predobjednávka: dorezervovaná"] += 1
+            st = "allocated"                                  # re-allocated by the warehouse at receipt, not ERP
+            self.calls["preorder: allocated later"] += 1
         else:
             st = self.erp("allocate", order_id=o._id)["status"]
         if o.first_lines:
             st = self.version(o, [(seq, sku, q) for seq, (sku, q) in o.lines.items()])["status"]
-        if st == "short":                                     # ERP potvrdí, čo je na sklade (nová verzia)
+        if st == "short":                                     # ERP confirms what is in stock (new version)
             have = {r.erp_line_id: r.qty_allocated for r in self.q(
                 "SELECT erp_line_id, qty_allocated FROM stowmesh.outbound_line WHERE order_id = %(o)s "
                 "AND status <> 'cancelled'", {"o": o._id})}
             keep = [(seq, sku, have[seq]) for seq, (sku, q) in o.lines.items() if have.get(seq, 0) > 0]
             if not keep:
                 self.erp("cancel_order", order_id=o._id, reason="Out of stock")
-                self.calls["výdajka: zrušená (nie je tovar)"] += 1
+                self.calls["order: cancelled (no goods)"] += 1
                 return
             st = self.version(o, keep)["status"]
-            self.calls["výdajka: znížená na sklad"] += 1
+            self.calls["order: reduced to stock"] += 1
         if o.cancel == "before":
             self.erp("cancel_order", order_id=o._id, reason="Cancelled by customer")
             return
@@ -1417,15 +1417,15 @@ class DomainRun:
         self.erp("release", order_id=o._id)
         sh = self.q("SELECT s.id FROM stowmesh.outbound_order o JOIN stowmesh.shipment s ON s.id = o.shipment_id "
                     "WHERE o.id = %(o)s AND s.merge_level = 'parcel'", {"o": o._id})
-        if sh:                                   # zlučovanie parcel: kusy výdajky v spoločnom balíku zásielky
+        if sh:                                   # parcel merging: the order pieces in the shared shipment parcel
             code = o.sscc[0] if o.sscc else sscc18(f"021{self.rng.below(10**14):014d}")
             parcels = [self.do(login, "open_parcel", shipment_id=sh[0].id, sscc=code)["parcel_id"]]
-            self.calls["spoločný balík zásielky"] += 1
+            self.calls["shared parcel of a shipment"] += 1
         else:
             parcels = [self.do(login, "open_parcel", order_id=o._id, sscc=code)["parcel_id"] for code in o.sscc] or \
                 [self.do(login, "open_parcel", order_id=o._id, sscc=sscc18(f"021{self.rng.below(10**14):014d}"))
                  ["parcel_id"]]
-        picked = []                                          # (balík, artikel, kusy, lokácia) pre vrátenie
+        picked = []                                          # (parcel, item, pieces, location) for the return
         stop_at = len(o.lines) // 2 if o.cancel == "during" else None
         k, tried = 0, set()
         for _round in range(20):
@@ -1492,14 +1492,14 @@ class DomainRun:
                 if ask["question"] == "remaining" and m:
                     self.do(login, "answer_check", location_id=ask["location_id"], item_id=ask["item_id"],
                             question="remaining", ok=False, seen_qty=max(Decimal(0), Decimal(ask["qty"]) - m))
-                    self.found["otázka čítačky (zostatok nesedí)"] += 1
+                    self.found["reader question (remainder does not match)"] += 1
                 else:
                     self.do(login, "answer_check", location_id=ask["location_id"], item_id=ask["item_id"],
                             question=ask["question"], ok=True)
-        if take < a.rest:                                    # zvyšok tam nie je: „Nenašiel som“
+        if take < a.rest:                                    # the rest is not there: "Not found"
             self.do(login, "pick_short", task_id=a.task_id, location_id=a.location_id, reason="not_found")
             if self.missing[key]:
-                self.found["vychystanie: Nenašiel som"] += 1
+                self.found["pick: Not found"] += 1
 
     def ship(self, o):
         if getattr(o, "_parcels", None) is None:
@@ -1510,7 +1510,7 @@ class DomainRun:
         sh = self.q("SELECT s.id, s.merge_level, s.status FROM stowmesh.outbound_order o "
                     "JOIN stowmesh.shipment s ON s.id = o.shipment_id WHERE o.id = %(o)s", {"o": o._id})
         if sh and sh[0].merge_level in ("handling_unit", "parcel"):
-            # zásielka odchádza celá naraz — s poslednou výdajkou, ktorá je odovzdaná do ERP
+            # the shipment leaves whole at once — with the last order handed over to ERP
             waiting = self.q("SELECT COUNT(*) AS n FROM stowmesh.outbound_order WHERE shipment_id = %(s)s "
                              "AND status NOT IN ('confirmed', 'shipped', 'cancelled')", {"s": sh[0].id})[0].n
             if not waiting and sh[0].status == "open":
@@ -1519,13 +1519,13 @@ class DomainRun:
             return
         self.do(o.picker, "ship_order", device=False, order_id=o._id, tracking=tracking)
 
-    # ---------- ranná vlna: jazdy podľa pravidiel (docs/behaviour.md 3.5)
+    # ---------- morning wave: cart runs by rules (docs/behaviour.md 3.5)
     def work_wave(self):
-        """Ranná vlna: vedúci uvoľní všetky rezervované výdajky, skladníci berú „Ďalšiu prácu“ a robia jazdy podľa
-        spôsobu zberu — po výdajke a cluster rovno do balíkov, batch zber na vozík a triedenie, súbežné časti zber do
-        prepravky a odovzdanie na mieste spojenia, potom spojenie; nakoniec balenie. V každom kole si najprv každý
-        skladník jazdu vezme a až potom ju robí, takže posledná časť (last_parts) musí čakať na ostatné.
-        Vráti počty krokov a nálezy kontrolóra (rovnaké na oboch databázach)."""
+        """Morning wave: the supervisor releases all allocated orders, workers take "Next work" and do cart runs by
+        picking mode — per order and cluster straight into parcels, batch picking onto a cart and sorting, concurrent
+        parts picked into a tote and handed over at the merge location, then merge; finally packing. In each round every
+        worker first takes a run and only then does it, so the last part (last_parts) must wait for the others.
+        Returns step counts and checker findings (the same on both databases)."""
         from stowmesh.invariants import check
         st = Counter()
         ids = [r.id for r in self.q("SELECT id FROM stowmesh.outbound_order WHERE status = 'allocated' "
@@ -1543,36 +1543,36 @@ class DomainRun:
                     self._check_last(rid, st)
             if not taken:
                 break
-            st["posledná časť čaká (kolá)"] += self.q(
+            st["last part waits (rounds)"] += self.q(
                 "SELECT COUNT(*) AS n FROM stowmesh.pick_run WHERE status = 'open' AND merge_location_id IS NOT NULL "
                 "AND after_run_id IS NOT NULL")[0].n
             for login, rid in taken:
                 self.work_run(login, rid, parcels, merge, st)
         for oid in sorted(merge):
             r = self.do(self.boss, "merge_order", order_id=oid, parcel_id=self.wave_parcel(self.boss, oid, parcels))
-            st["spojenie: výdajky"] += 1
-            st["spojenie: kusy"] += int(r["qty"])
+            st["merge: orders"] += 1
+            st["merge: pieces"] += int(r["qty"])
         for pid in sorted(set(parcels.values())):
             self.do(self.boss, "close_parcel", parcel_id=pid)
         for r in self.q("SELECT id FROM stowmesh.outbound_order WHERE status = 'picked' ORDER BY id"):
             self.do(self.boss, "pack_order", device=False, order_id=r.id)
-            st["zabalené výdajky"] += 1
-        st["spoločné balíky: kusy"] = int(self.q(
+            st["packed orders"] += 1
+        st["shared parcels: pieces"] = int(self.q(
             "SELECT COALESCE(SUM(s.qty), 0) AS n FROM stowmesh.stock s JOIN stowmesh.parcel p ON p.id = s.parcel_id "
             "WHERE p.shipment_id IS NOT NULL")[0].n)
-        st["jazdy nehotové"] = self.q("SELECT COUNT(*) AS n FROM stowmesh.pick_run "
+        st["runs not finished"] = self.q("SELECT COUNT(*) AS n FROM stowmesh.pick_run "
                                       "WHERE status IN ('open', 'assigned', 'in_progress')")[0].n
         with self.db.connect() as c:
             return {"steps": dict(st), "invariants": check(c)}
 
     def _check_last(self, run_id, st):
-        """Posledná časť (last_parts) pri spojení sa smie vziať, až keď sú ostatné časti jej výdajok odovzdané."""
+        """The last part (last_parts) at merge may be taken only once the other parts of its orders are handed over."""
         r = self.q("SELECT merge_location_id, after_run_id, part_no FROM stowmesh.pick_run WHERE id = %(r)s",
                    {"r": run_id})[0]
         if r.merge_location_id is None or r.after_run_id is None:
             return
-        st["posledná časť"] += 1
-        st["posledná časť pred ostatnými"] += self.q(
+        st["last part"] += 1
+        st["last part before the others"] += self.q(
             "SELECT COUNT(DISTINCT p2.id) AS n FROM stowmesh.task t JOIN stowmesh.task t2 "
             "ON t2.outbound_order_id = t.outbound_order_id AND t2.pick_run_id <> t.pick_run_id "
             "JOIN stowmesh.pick_run p2 ON p2.id = t2.pick_run_id WHERE t.pick_run_id = %(r)s "
@@ -1580,7 +1580,7 @@ class DomainRun:
             {"r": run_id, "n": r.part_no})[0].n
 
     def wave_parcel(self, login, order_id, parcels):
-        """Balík výdajky v rannej vlne: spoločný balík zásielky (zlučovanie parcel), inak vlastný balík."""
+        """Order parcel in the morning wave: shared shipment parcel (parcel merging), otherwise its own parcel."""
         sh = self.q("SELECT s.id FROM stowmesh.outbound_order o JOIN stowmesh.shipment s ON s.id = o.shipment_id "
                     "WHERE o.id = %(o)s AND s.merge_level = 'parcel'", {"o": order_id})
         key = ("shipment", sh[0].id) if sh else ("order", order_id)
@@ -1611,33 +1611,33 @@ class DomainRun:
                        "AND t.status IN ('open', 'assigned', 'in_progress') AND a.qty > a.picked_qty + a.short_qty "
                        "ORDER BY t.stop_seq, t.id, a.id", {"r": run_id})
         orders = sorted({s.order_id for s in stops})
-        if not on_cart:                                   # po výdajke, cluster, postupné časti: rovno do balíka
+        if not on_cart:                                   # per order, cluster, sequential parts: into the parcel
             for s in stops:
                 self.do(login, "pick", task_id=s.task_id, location_id=s.location_id, qty=s.rest,
                         parcel_id=self.wave_parcel(login, s.order_id, parcels))
-            st[f"{run.method}: jazdy"] += 1
+            st[f"{run.method}: runs"] += 1
             return
         groups = {}
         for s in stops:
             groups[(s.location_id, s.item_id)] = groups.get((s.location_id, s.item_id), Decimal(0)) + s.rest
-        for (loc, item), q in groups.items():           # zber súčtu zastávky na vozík (rezervácie idú s tovarom)
+        for (loc, item), q in groups.items():           # stop total onto the cart (allocations move with goods)
             self.do(login, "collect_stop", run_id=run_id, item_id=item, qty=q, location_id=loc)
-        if run.merge_location_id is not None:             # časť: prepravku na miesto spojenia
+        if run.merge_location_id is not None:             # part: tote to the merge location
             self.do(login, "drop_cart", run_id=run_id, location_id=run.merge_location_id)
             merge.update(orders)
-            st["spojenie: časti"] += 1
+            st["merge: parts"] += 1
             return
-        st["batch: jazdy"] += 1
-        st["batch: výdajky"] += len(orders)
-        for item in sorted({s.item_id for s in stops}):   # triedenie: kus z vozíka do balíka výdajky
+        st["batch: runs"] += 1
+        st["batch: orders"] += len(orders)
+        for item in sorted({s.item_id for s in stops}):   # sorting: piece from the cart into the order parcel
             with self.db.connect() as c:
                 targets = sort_targets(c, run_id, item)
             for t in targets:
                 self.do(login, "sort_item", run_id=run_id, item_id=item, qty=t["qty"],
                         parcel_id=self.wave_parcel(login, t["order_id"], parcels))
-                st["batch: roztriedené kusy"] += int(Decimal(t["qty"]))
+                st["batch: sorted pieces"] += int(Decimal(t["qty"]))
 
-    # ---------- presun, manko, inventúra
+    # ---------- move, shortage, count
     def move(self, src, dst, sku, q, login):
         from stowmesh.domain import DomainError
         item = self.item[sku]
@@ -1663,11 +1663,11 @@ class DomainRun:
         x = min(Decimal(q), sys_here - self.missing[key])
         if x > 0:
             self.missing[key] += x
-            self.calls["nastrčené manko"] += 1
+            self.calls["planted shortage"] += 1
 
     def finish_count(self, counter, cl, real):
-        """Z81: nesediaci počet skladník spočíta ešte raz naslepo (napočíta to isté); nálepky, ktoré nepočítal,
-        zatiaľ preskočí."""
+        """Z81: the worker counts a mismatching quantity once more blind (counts the same); tags not counted
+        are skipped for now."""
         from stowmesh.domain import DomainError
         partial = False
         for _ in range(3):
@@ -1683,10 +1683,10 @@ class DomainRun:
                                 qty=real[it["item_id"]], item_id=it["item_id"])
                 else:
                     raise
-        raise RuntimeError(f"inventúra {cl.count_id} sa nedala ukončiť")
+        raise RuntimeError(f"count {cl.count_id} could not be finished")
 
     def counts(self):
-        """Denný zoznam prepočtov (signály + cyklická inventúra) a spočítanie všetkých čakajúcich kôl."""
+        """Daily recount list (signals + cycle count) and counting all pending rounds."""
         counter = self.boss
         self.do(counter, "recount_list", device=False, warehouse_id=self.wh, limit=max(3, len(self.w.locations) // 30))
         for cl in self.q("SELECT count_id, location_id, scope, item_id FROM stowmesh.count_location "
@@ -1702,14 +1702,14 @@ class DomainRun:
             for ch in res["changes"]:
                 key = (ch["location_id"], ch["item_id"])
                 if self.missing[key] and Decimal(ch["delta"]) < 0:
-                    self.found["prepočet / inventúra"] += 1
+                    self.found["recount / count"] += 1
                     self.missing[key] = Decimal(ch["deferred"])
         for r in self.q("SELECT id FROM stowmesh.replan_request WHERE status = 'open' ORDER BY id"):
             self.do(self.boss, "process_replan", device=False, request_id=r.id)
 
-    # ---------- celý beh
+    # ---------- whole run
     def pass_days(self, day):
-        """Deň scenára sa posunul: dávky s dátumom spotreby zostarnú o uplynuté dni (hodiny databázy stoja)."""
+        """The scenario day moved: lots with an expiry date age by the elapsed days (the DB clock stands still)."""
         if day <= self.day:
             return
         n = (day - self.day).days
@@ -1763,7 +1763,7 @@ class DomainRun:
             except DomainError as e:
                 self.errors[f"{kind}:{e.code}"] += 1
                 self.log(f"{kind}: {e.code} {e}")
-        self.pass_days(sc.horizon.date() + timedelta(days=1))   # ráno po scenári (_morning_preview, work_wave)
+        self.pass_days(sc.horizon.date() + timedelta(days=1))   # morning after scenario (_morning_preview, work_wave)
         planted = len(sc.shrink)
         left = sum(1 for v in self.missing.values() if v > 0)
         return {"seconds": round(time.time() - t0, 1), "commands": sum(self.calls.values()),
@@ -1772,8 +1772,8 @@ class DomainRun:
 
 
 def domain(sc, name="stowmesh_synth_domain", dialects=None, log=None, then=None):
-    """Prázdna databáza name, schéma a scenár cez doménové príkazy; vráti {dialekt: výsledok + invarianty}.
-    then(db, run) sa zavolá na konci, kým je databáza otvorená (výsledok v "then")."""
+    """Empty database name, schema and scenario via domain commands; returns {dialect: result + invariants}.
+    then(db, run) is called at the end while the database is open (result in "then")."""
     from stowmesh.db import MS, PG
     from stowmesh.ddl import install
     from stowmesh.invariants import check
@@ -1795,19 +1795,19 @@ def domain(sc, name="stowmesh_synth_domain", dialects=None, log=None, then=None)
     return out
 
 
-# ------------------------------------------------------------------ výstup
+# ------------------------------------------------------------------ output
 
 def summary(sc):
     w = sc.world
     picks = sum(len(o.picks) for o in sc.orders)
-    lines = [f"profil {w.profile.code} ({w.profile.title}), seed {w.seed}, verzia generátora {GENERATOR_VERSION}, "
-             f"odtlačok {sc.digest[:16]}",
-             "parametre: " + ", ".join(f"{k}={v}" for k, v in w.params.items()),
-             f"skladníci {len(w.workers)}, artikle {len(w.items)}, lokácie {len(w.locations)}, "
-             f"odberatelia {len(w.customers)}",
-             f"príjemky {len(sc.inbound)}, výdajky {len(sc.orders)}, vychystania {picks}, presuny {len(sc.moves)}, "
-             f"nastrčené manká {len(sc.shrink)} ({sum(x[3] for x in sc.shrink)} ks), prepočty {len(sc.counts)}",
-             "skladníci: " + ", ".join(f"{wk.display} ({wk.login})" for wk in w.workers[:8]),
+    lines = [f"profile {w.profile.code} ({w.profile.title}), seed {w.seed}, generator version {GENERATOR_VERSION}, "
+             f"fingerprint {sc.digest[:16]}",
+             "parameters: " + ", ".join(f"{k}={v}" for k, v in w.params.items()),
+             f"workers {len(w.workers)}, items {len(w.items)}, locations {len(w.locations)}, "
+             f"customers {len(w.customers)}",
+             f"receipts {len(sc.inbound)}, orders {len(sc.orders)}, picks {picks}, moves {len(sc.moves)}, "
+             f"planted shortages {len(sc.shrink)} ({sum(x[3] for x in sc.shrink)} pcs), recounts {len(sc.counts)}",
+             "workers: " + ", ".join(f"{wk.display} ({wk.login})" for wk in w.workers[:8]),
              "artikle: " + "; ".join(f"{it.sku} {it.name}" for it in w.items[:6]),
              "odberatelia: " + "; ".join(f"{c['name']}, {c['city']} {c['country']}" for c in w.customers[:4])]
     lines += [f"  {k}: {v}" for k, v in sorted(sc.stats.items())]
@@ -1818,24 +1818,25 @@ def main():
     from stowmesh.db import MS, MY, PG
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, hlp in (("show", "iba vygeneruje scenár a vypíše súhrn"),
-                      ("bulk", "hromadné naplnenie (história ako pri prevode z iného systému)"),
-                      ("domain", "naplnenie cez doménové príkazy")):
+    for name, hlp in (("show", "only generates the scenario and prints a summary"),
+                      ("bulk", "bulk fill (history as when migrating from another system)"),
+                      ("domain", "fill through domain commands")):
         p = sub.add_parser(name, help=hlp)
-        p.add_argument("--profile", choices=sorted(PROFILES), default="parts", help="druh skladu (tools/synth_profiles.py)")
+        p.add_argument("--profile", choices=sorted(PROFILES), default="parts",
+                       help="kind of warehouse (tools/synth_profiles.py)")
         p.add_argument("--size", choices=sorted(PRESETS), default="tiny")
         p.add_argument("--seed", type=int, default=1)
-        p.add_argument("--set", action="append", default=[], metavar="PARAM=HODNOTA",
-                       help="zmena parametra veľkosti, napr. days=30 (opakovateľné)")
+        p.add_argument("--set", action="append", default=[], metavar="PARAM=VALUE",
+                       help="change of a size parameter, e.g. days=30 (repeatable)")
         if name != "show":
-            p.add_argument("--db", help="meno databázy (predvolene stowmesh_synth / stowmesh_synth_domain)")
-            p.add_argument("--only", choices=("pg", "mssql", "mariadb"), help="iba jedna databáza")
+            p.add_argument("--db", help="database name (default stowmesh_synth / stowmesh_synth_domain)")
+            p.add_argument("--only", choices=("pg", "mssql", "mariadb"), help="only one database")
     a = ap.parse_args()
-    sys.stdout.reconfigure(errors="replace")             # konzola Windows (cp1250) nepozná všetky písmená mien
+    sys.stdout.reconfigure(errors="replace")             # Windows console (cp1250) lacks some letters of the names
     t0 = time.time()
     sc = generate(a.seed, a.size, a.set, a.profile)
     print(summary(sc))
-    print(f"scenár za {time.time() - t0:.1f} s; odtlačok {sc.digest}", flush=True)
+    print(f"scenario in {time.time() - t0:.1f} s; fingerprint {sc.digest}", flush=True)
     if a.cmd == "show":
         return
     dialects = {"pg": (PG,), "mssql": (MS,), "mariadb": (MY,)}.get(a.only)

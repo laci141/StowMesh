@@ -1,13 +1,13 @@
-"""Dávka rozdielov inventúry do ERP (docs/behaviour.md 3.10, Z69).
+"""A batch of count differences to the ERP (docs/behaviour.md 3.10, Z69).
 
-Rozdiel inventúry opraví zásobu iba vo WMS (counting._apply) a ostane ako nemenný záznam stock_difference. Do ERP
-nejde nikdy sám ani po jednom: človek z nazbieraných rozdielov založí dávku, skontroluje ju, riadkom priradí
-kategóriu (napr. druh korekčného dokladu v ERP) a až potvrdenie zapíše jednu správu stock.adjusted. Zrušená dávka
-riadky uvoľní pre ďalšiu dávku; rozdiel v potvrdenej dávke sa už do inej nedostane.
+A count difference corrects the stock only in the WMS (counting._apply) and stays as an immutable record stock_difference. To the ERP
+it never goes by itself or one by one: a person creates a batch from the collected differences, checks it, assigns the lines
+a category (e.g. the kind of correction document in the ERP) and only the confirmation writes one message stock.adjusted. A cancelled batch
+releases the lines for the next batch; a difference in a confirmed batch never gets into another one.
 """
 from decimal import Decimal
 
-from .core import (S, DBNOW, DomainError, emit, in_list, insert, lock, new_status, normalize_code, require_role,
+from .core import (S, DBNOW, DomainError, Msg, emit, in_list, insert, lock, new_status, normalize_code, require_role,
                    set_status)
 from .issues import _text
 
@@ -22,7 +22,7 @@ _OPEN = f"""FROM {S}.stock_difference d JOIN {S}.item it ON it.id = d.item_id
 
 
 def create_difference_batch(c, ctx, *, warehouse_id, erp_system_id=None, until=None, note=None):
-    """Návrh dávky: všetky rozdiely skladu (do času until) pre jeden systém ERP, ktoré ešte nie sú v dávke."""
+    """A batch proposal: all differences of the warehouse (up to the time until) for one ERP system that are not in a batch yet."""
     require_role(c, ctx, *ROLES)
     p = {"w": warehouse_id}
     cut = ""
@@ -31,13 +31,13 @@ def create_difference_batch(c, ctx, *, warehouse_id, erp_system_id=None, until=N
     systems = c.column(f"SELECT DISTINCT e.id {_OPEN}{cut} ORDER BY e.id", p)
     if erp_system_id is None:
         if len(systems) > 1:
-            raise DomainError("erp_system_required", "Rozdiely sú pre viac systémov ERP — treba určiť, pre ktorý")
+            raise DomainError("erp_system_required", "The differences are for more ERP systems — it must be given for which one")
         erp_system_id = systems[0] if systems else None
     if erp_system_id not in systems:
-        raise DomainError("nothing_to_batch", "Nie je žiadny rozdiel inventúry, ktorý by ešte nebol v dávke")
+        raise DomainError("nothing_to_batch", "There is no count difference that would not be in a batch yet")
     if c.scalar(f"SELECT COUNT(*) FROM {S}.difference_batch WHERE warehouse_id = %(w)s AND erp_system_id = %(e)s "
                 "AND status = 'draft'", {"w": warehouse_id, "e": erp_system_id}):
-        raise DomainError("batch_open", "Pre tento sklad a systém ERP už je rozpracovaná dávka — potvrď ju alebo zruš")
+        raise DomainError("batch_open", "There already is a batch in progress for this warehouse and ERP system — confirm or cancel it")
     p["e"] = erp_system_id
     ids = c.column(f"SELECT d.id {_OPEN}{cut} AND e.id = %(e)s ORDER BY d.id", p)
     bid = insert(c, "difference_batch", dict(warehouse_id=warehouse_id, erp_system_id=erp_system_id, status="draft",
@@ -49,22 +49,22 @@ def create_difference_batch(c, ctx, *, warehouse_id, erp_system_id=None, until=N
 
 
 def set_difference_category(c, ctx, *, batch_id, categories):
-    """Priradí kategóriu riadkom rozpracovanej dávky: categories = [{stock_difference_id, category}] (None = zmaže)."""
+    """Assigns a category to the lines of a batch in progress: categories = [{stock_difference_id, category}] (None = deletes)."""
     require_role(c, ctx, *ROLES)
     _draft(c, batch_id)
     for ln in categories:
         cat = normalize_code(ln["category"]) if ln.get("category") else None
         if cat is not None and not 1 <= len(cat) <= 20:
-            raise DomainError("bad_category", "Kategória rozdielu má 1–20 znakov")
+            raise DomainError("bad_category", "A difference category has 1–20 characters")
         if c.execute(f"UPDATE {S}.difference_batch_line SET category = %(c)s "
                      "WHERE batch_id = %(b)s AND stock_difference_id = %(d)s",
                      {"c": cat, "b": batch_id, "d": ln["stock_difference_id"]}) != 1:
-            raise DomainError("not_found", f"Rozdiel {ln['stock_difference_id']} nie je v dávke {batch_id}")
+            raise DomainError("not_found", "Difference {id} is not in batch {batch}", id=ln["stock_difference_id"], batch=batch_id)
     return {"batch_id": batch_id, "updated": len(categories)}
 
 
 def confirm_difference_batch(c, ctx, *, batch_id):
-    """Potvrdenie človekom: jedna správa stock.adjusted so súčtom rozdielov po artikloch a kategóriách."""
+    """Confirmation by a person: one message stock.adjusted with the sum of differences per item and category."""
     require_role(c, ctx, *ROLES)
     b = _draft(c, batch_id)
     rows = c.all(f"SELECT d.item_id, bl.category, SUM(d.delta) AS qty FROM {S}.difference_batch_line bl "
@@ -76,12 +76,12 @@ def confirm_difference_batch(c, ctx, *, batch_id):
         f"AND item_id IN ({in_list('i', sorted({r.item_id for r in rows}), p)}) GROUP BY item_id", p)}
     missing = sorted({r.item_id for r in rows} - set(codes))
     if missing:
-        raise DomainError("not_found", f"Artikle {missing} nemajú kód v systéme ERP", data={"items": missing})
+        raise DomainError("not_found", "Items {ids} have no code in the ERP system", ids=missing, data={"items": missing})
     lines = sorted(({"erp_item_code": codes[r.item_id], "qty": r.qty, "category": r.category}
                     for r in rows if r.qty != Decimal(0)), key=lambda x: (x["erp_item_code"], x["category"] or ""))
-    if lines:                          # dávka, ktorej rozdiely sa vyrušili, nemá čo poslať
+    if lines:                          # a batch whose differences cancelled out has nothing to send
         wh = c.scalar(f"SELECT code FROM {S}.warehouse WHERE id = %(w)s", {"w": b.warehouse_id})
-        emit(c, b.erp_system_id, "stock.adjusted", "difference_batch", batch_id,  # bez item_id a mien (K25)
+        emit(c, b.erp_system_id, "stock.adjusted", "difference_batch", batch_id,  # without item_id and names (K25)
              {"warehouse": wh, "batch": batch_id, "note": b.note, "lines": lines},
              stock_effect=[(x["erp_item_code"], x["qty"]) for x in lines])
     set_status(c, ctx, "difference_batch", batch_id, "draft", "confirmed",
@@ -90,7 +90,7 @@ def confirm_difference_batch(c, ctx, *, batch_id):
 
 
 def cancel_difference_batch(c, ctx, *, batch_id, reason):
-    """Zruší rozpracovanú dávku; jej rozdiely pôjdu do ďalšej dávky."""
+    """Cancels a batch in progress; its differences will go into the next batch."""
     require_role(c, ctx, *ROLES)
     _draft(c, batch_id)
     c.execute(f"DELETE FROM {S}.difference_batch_line WHERE batch_id = %(b)s", {"b": batch_id})
@@ -99,7 +99,7 @@ def cancel_difference_batch(c, ctx, *, batch_id, reason):
 
 
 def _draft(c, batch_id):
-    b = lock(c, "difference_batch", batch_id, "Dávka rozdielov")
+    b = lock(c, "difference_batch", batch_id, Msg("Difference batch"))
     if b.status != "draft":
-        raise DomainError("bad_state", f"Dávka rozdielov {batch_id} je {b.status}")
+        raise DomainError("bad_state", "Difference batch {id} is {status}", id=batch_id, status=b.status)
     return b

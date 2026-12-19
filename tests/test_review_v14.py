@@ -1,13 +1,13 @@
-"""Nálezy X1–X3 (docs/decisions.md; deviata code review publikovaného kódu) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings X1–X3 (docs/decisions.md; ninth code review of the published code) — regression tests. Both dialects,
+checker per module.
 
-X1: plán novej verzie neuvoľnenej výdajky vynechal uvoľňovaný tovar artikla so súperom, ale rezervácia čítala
-    voľný stav až po uvoľnení — riadok zásoby, na ktorom už ležal voľný tovar, bol kandidátom a výdajka si vzala
-    späť všetko (H1 obídené, súper ostal natrvalo s mankom).
-X2: súperovi sa prenechal celý uvoľňovaný tovar artikla, aj keď mu chýbal 1 ks — zvyšok bol voľný pre hocikoho.
-X3: súperom bola každá požiadavka na preplánovanie, aj požiadavka výdajky s nižším poradím. Oprava X3 sa
-    rozišla s dorezervovaním (požiadavka ide prvá bez ohľadu na poradie, Q1) — vrátené v A1, test je
-    v tests/test_review_v15.py.
+X1: the plan of a new version of an unreleased order skipped the item's released goods with a rival, but allocation read
+    the free state only after the release — a stock row that already held free goods was a candidate and the order took
+    everything back (H1 bypassed, the rival stayed permanently short).
+X2: the rival was left all the item's released goods even though it lacked 1 pc — the rest was free for anyone.
+X3: every replanning request was a rival, even a request of an order with a lower rank. The X3 fix
+    diverged from re-allocation (the request goes first regardless of rank, Q1) — reverted in A1, the test is
+    in tests/test_review_v15.py.
 """
 from decimal import Decimal
 
@@ -17,10 +17,10 @@ from tests.test_review_v11 import _lines
 
 
 def test_X1_free_goods_on_row_do_not_bypass_rival(world):
-    """Uvoľnená A (priorita 50) stratila tovar na L (požiadavka expired). Neuvoľnená C (priorita 5) drží 2 ks na M,
-    kde leží ešte 1 ks voľný; ERP jej nahradí riadok 1 riadkom 3. C smie vziať 3 − 2 = 1 ks: A dostane 2 ks na M
-    bez manka, C sa dorezervuje tovarom na L, ktorý A pustila (predtým si C na M vzala späť obidva kusy, A dostala
-    1 ks a ostala natrvalo s mankom 1)."""
+    """Released A (priority 50) lost goods on L (request expired). Unreleased C (priority 5) holds 2 pcs on M,
+    where 1 more pc lies free; ERP replaces its line 1 with line 3. C may take 3 − 2 = 1 pc: A gets 2 pcs on M
+    without shortage, C re-allocates with the goods on L that A released (before, C took both pieces back on M, A got
+    1 pc and stayed permanently short by 1)."""
     w = world
     iid = _item(w, "V14X1")
     L, M = _loc(w, "V14X1-01", 10), _loc(w, "V14X1-02", 20)
@@ -41,9 +41,9 @@ def test_X1_free_goods_on_row_do_not_bypass_rival(world):
 
 
 def test_X2_rival_gets_only_what_it_needs(world, monkeypatch):
-    """Neuvoľnená C (priorita 10) drží 10 ks; výdajke short s prioritou 90 chýba 1 ks. Nová verzia C (riadok 1 →
-    riadok 3) si v tej istej transakcii ponechá 9 ks a voľný nechá iba 1 ks pre súpera (predtým pustila všetkých
-    10 a do dorezervovania po kroku si ich mohol vziať ktokoľvek). Dorezervovanie po kroku je tu vypnuté."""
+    """Unreleased C (priority 10) holds 10 pcs; a short order with priority 90 lacks 1 pc. New version of C (line 1 →
+    line 3) keeps 9 pcs in the same transaction and leaves only 1 pc free for the rival (before, it released all
+    10 and anyone could take them before re-allocation after the step). Re-allocation after the step is off here."""
     import stowmesh.domain
     w = world
     iid = _item(w, "V14X2")

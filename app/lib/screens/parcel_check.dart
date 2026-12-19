@@ -20,7 +20,7 @@ class _Line {
   int qty = 0;
 }
 
-/// Parcel check (V-C1, Peter 18.12.): the picker scans the label of his parcel and then its goods blind — only the
+/// Parcel check (V-C1, 18.12.): the picker scans the label of his parcel and then its goods blind — only the
 /// kinds of goods (each once) or with pieces — and the server says what is missing, what is extra and where the
 /// count differs. The office can give a check to a person (the list on top). Nothing in the stock changes.
 class ParcelCheckScreen extends StatefulWidget {
@@ -194,6 +194,28 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
     }
   }
 
+  /// Scanned goods not yet evaluated: they are only on the reader (systematic flow test: Back and "Other parcel"
+  /// dropped them without a word).
+  bool get _unsaved => _sscc != null && _result == null && (_lines.isNotEmpty || _unknown.isNotEmpty);
+
+  Future<bool> _dropAsked() async {
+    if (!_unsaved) return true;
+    final drop = await askYesNo(t('pcheck.leave_q', {'sscc': _end(_sscc!)}),
+        icon: Icons.delete_outline, detail: t('pcheck.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    return drop == true && mounted;
+  }
+
+  Future<void> _leave() async {
+    if (await _dropAsked() && mounted) {
+      setState(_clear);
+      Navigator.pop(context);
+    }
+  }
+
+  Future<void> _another() async {
+    if (await _dropAsked()) await _next();
+  }
+
   Future<void> _next() async {
     setState(() {
       _parcelId = null;
@@ -212,7 +234,12 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
     final theme = Theme.of(context);
     final sscc = _sscc;
     final r = _result;
-    return WorkScaffold(
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !blocked) _leave();
+      },
+      child: WorkScaffold(
       title: t('pcheck.title'),
       busy: busy,
       error: error,
@@ -249,7 +276,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
           ),
           OutlinedButton.icon(
             key: const Key('pcheck.another'),
-            onPressed: blocked ? null : _next,
+            onPressed: blocked ? null : _another,
             icon: const Icon(Icons.close),
             label: Text(t('pcheck.another')),
           ),
@@ -268,6 +295,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
                   onPressed: blocked ? null : _next,
                   icon: const Icon(Icons.arrow_forward),
                   label: Text(t('pcheck.next').toUpperCase())),
+      ),
     );
   }
 

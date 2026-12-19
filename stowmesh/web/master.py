@@ -1,10 +1,10 @@
-"""Kmeň na webe (W6): artikle, lokácie a tlač štítkov.
+"""Master data on the web (W6): items, locations and printing labels.
 
-Artikle skladu bez ERP (adaptér none, core.own_master) zakladá a mení kancelária príkazom save_item; artikle z ERP
-sú iba na čítanie (prichádzajú správami item). Lokácie sa zakladajú príkazom create_locations — zoznamom kódov alebo
-rozložením regálov, s náhľadom pred založením (všetko alebo nič). Štítky (nálepky, artikle, lokácie) sú PDF z tých
-istých funkcií ako /v1/labels; nové čísla nálepiek prideľuje príkaz print_tags — opätovné odoslanie toho istého
-formulára vytlačí tie isté čísla znova a nové nevezme.
+Items of a warehouse without ERP (adapter none, core.own_master) are created and changed by the office with the
+command save_item; items from ERP are read-only (they come in item messages). Locations are created with the command
+create_locations — from a list of codes or a rack layout, with a preview before creating (all or nothing). Labels
+(tags, items, locations) are PDFs from the same functions as /v1/labels; new tag numbers are given out by the command
+print_tags — sending the same form again prints the same numbers again and takes no new ones.
 """
 import uuid
 from decimal import Decimal, InvalidOperation
@@ -20,7 +20,7 @@ from ..api.reads import LIMIT, TOP
 from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
 from ..items import code_key
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
-from . import csrf_ok, current_user, render, router, to_login
+from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, can, do, posted
 from .reports import _int, _like, _text, item_view, warehouses
 
@@ -31,7 +31,7 @@ LOC_KIND = {"storage": "Skladová", "pick": "Vychystávacia", "receiving": "Prí
             "quarantine": "Karanténa", "cart": "Vozík", "loan": "Výpožičky"}
 LABEL_KINDS = {"tags": "Nálepky — znova vytlačiť známe kódy", "new_tags": "Nálepky — nové čísla",
                "items": "Artikle", "locations": "Lokácie"}
-SHEETS = {   # kľúč: (text, hárok mm, stĺpce, riadky, okraj mm)
+SHEETS = {   # key: (text, sheet mm, columns, rows, margin mm)
     "a4_3x8": ("A4, 3 × 8 (70 × 37 mm)", A4, 3, 8, (0.0, 0.5)),
     "a4_2x7": ("A4, 2 × 7 (105 × 42 mm)", A4, 2, 7, (0.0, 1.5)),
     "a4_4x10": ("A4, 4 × 10 (52 × 29 mm)", A4, 4, 10, (1.0, 3.5)),
@@ -42,7 +42,7 @@ UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")
 
 
 def _codes_text(text, limit=MAX_LABELS):
-    """Kódy z textu (riadky, čiarky, bodkočiarky, medzery), bez opakovania, v zadanom poradí."""
+    """Codes from a text (lines, commas, semicolons, spaces), without repeats, in the given order."""
     out = []
     for part in (text or "").replace(",", "\n").replace(";", "\n").split():
         code = scanned_code(part)
@@ -103,7 +103,7 @@ def items_page(request: Request):
 
 
 def _item_values(c, item_id):
-    """Artikel na úpravu: (hodnoty formulára, systém vlastného kmeňa) alebo (None, None), keď ho mení ERP."""
+    """Item to edit: (form values, system of the own master data) or (None, None) when ERP changes it."""
     it = c.one(f"""
 SELECT i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.weight_kg, i.volume_l,
        i.tag_tracked, i.fragile, i.is_active, r.erp_system_id
@@ -207,7 +207,7 @@ async def _item_submit(request, item_id):
     oid, errors = await run_in_threadpool(_save, request, me, form, item_id)
     if oid is None:
         return await run_in_threadpool(_item_form, request, me, item_id, 400, errors, form)
-    if errors:                     # uložené, ale niektoré čiarové kódy nie — ukáže sa, čo ostalo
+    if errors:                     # saved, but some barcodes not — what is left is shown
         return await run_in_threadpool(_item_form, request, me, oid, 200, errors)
     return RedirectResponse(f"/web/item/{oid}?done={'item_saved' if item_id else 'item_created'}", status_code=303)
 
@@ -223,7 +223,7 @@ async def item_edit_submit(request: Request, item_id: int):
 
 
 def _handling(request, me, form, item_id):
-    """V-P3: kusy v balení a kritická položka — pri každom artikli, aj z ERP (ERP ich často nemá)."""
+    """V-P3: pieces in a pack and critical item — on every item, also from ERP (ERP often lacks them)."""
     errors = []
     pack = _number(form.get("pack_qty"), "Kusov v balení", errors)
     if pack is not None and pack <= 0:
@@ -248,7 +248,7 @@ async def item_handling_submit(request: Request, item_id: int):
     return await run_in_threadpool(_handling, request, me, form, item_id)
 
 
-# ------------------------------------------------------------------ lokácie
+# ------------------------------------------------------------------ locations
 
 def _locations(c, f):
     p = {"w": f["warehouse"], "limit": LOC_MAX}
@@ -257,7 +257,7 @@ def _locations(c, f):
         where.append("z.code = %(z)s")
         p["z"] = f["zone"]
     if f.get("q"):
-        where.append("l.code LIKE %(q)s ESCAPE '!'")             # začiatok kódu
+        where.append("l.code LIKE %(q)s ESCAPE '!'")             # start of the code
         p["q"] = scanned_code(f["q"]).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
     if not f.get("all"):
         where.append("l.is_active = %(t)s")
@@ -334,7 +334,7 @@ def _locations_submit(request, me, form):
     kw, errors = _loc_args(form, whs)
     if errors:
         return _loc_form(request, me, 400, errors, form)
-    if form.get("action") == "preview":     # vlastné ID kroku: náhľad nesmie zabrať ID kroku založenia
+    if form.get("action") == "preview":     # own step ID: the preview must not use up the step ID of creating
         result, err = do(request, me, "create_locations", str(uuid.uuid4()), preview=True, **kw)
         if err:
             return _loc_form(request, me, 400, [err], form)
@@ -363,7 +363,7 @@ async def locations_new_submit(request: Request):
     return await run_in_threadpool(_locations_submit, request, me, form)
 
 
-# ------------------------------------------------------------------ dôvody manka (P4.2)
+# ------------------------------------------------------------------ shortage reasons (P4.2)
 
 def _short_reasons_page(request, me, status=200, errors=None, form=None):
     with request.app.state.db.connect() as c:
@@ -399,7 +399,7 @@ async def short_reasons_submit(request: Request):
     return await run_in_threadpool(_short_reason_save, request, me, form)
 
 
-# ------------------------------------------------------------------ štítky
+# ------------------------------------------------------------------ labels
 
 def _labels_form(request, me, status=200, errors=None, form=None):
     with request.app.state.db.connect() as c:
@@ -462,12 +462,12 @@ def _labels_pdf(request, me, form):
             else:
                 return None, ["Vyberte, čo tlačiť."]
         except DomainError as e:
-            return None, [str(e)]
+            return None, [say(e)]
     try:
         pdf = render_pdf(items, cols=sheet[2], rows=sheet[3], page=sheet[1], margin=sheet[4],
                          border=form.get("border") == "1")
     except ValueError as e:
-        return None, [str(e)]
+        return None, [say(e)]
     return pdf, None
 
 
@@ -476,7 +476,7 @@ async def labels_submit(request: Request):
     me, form = await posted(request, multi=("item_id", "codes"))
     if me is None:
         return to_login(request)
-    form["codes"] = "\n".join(form.get("codes", []))     # zaškrtnuté lokácie aj pole s kódmi
+    form["codes"] = "\n".join(form.get("codes", []))     # ticked locations and the field with codes
     if not csrf_ok(request, form):
         return await run_in_threadpool(_labels_form, request, me, 400, [EXPIRED], form)
     pdf, errors = await run_in_threadpool(_labels_pdf, request, me, form)

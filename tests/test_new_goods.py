@@ -1,5 +1,5 @@
-﻿"""Nový tovar (Z86): skladník zachytí tovar, ktorý sklad nepozná (fotky, kód výrobcu, náš štítok, počet, miesto),
-kancelária ho spracuje — artikel, kód, fotky a s miestom príjem; bez miesta sa nenaskladní."""
+﻿"""New goods (Z86): a worker captures goods the warehouse does not know (photos, maker code, our tag, quantity,
+location); the office processes them — item, code, photos and a receipt with location; without a location no putaway."""
 import base64
 import json
 from decimal import Decimal
@@ -51,9 +51,9 @@ def test_capture_waits_then_new_item_with_place_is_received(ng):
     g = capture(w, qty=3, barcode="8595100133182", location_id=w.a1, photos=[photo(), photo(JPG, "image/jpeg")],
                 note="Den Braven Exteriér 13 kg")
     assert (g["status"], g["photos"], g["same_barcode_waiting"]) == ("waiting", 2, 0)
-    with w.db.connect() as c:                                    # zachytenie zásobu nemení
+    with w.db.connect() as c:                                    # capture does not change stock
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE location_id = %(l)s", {"l": w.a1}) == 0
-    second = capture(w, qty=2, barcode="8595100133182", location_id=w.a2)      # ten istý kód: bez fotky
+    second = capture(w, qty=2, barcode="8595100133182", location_id=w.a2)      # the same code: no photo
     assert second["same_barcode_waiting"] == 1
     r = resolve(w, g["new_goods_id"], sku="DB-HYDRO-13", name="Den Braven hydroizolácia Exteriér 13 kg",
                 category="Chémia")
@@ -66,10 +66,10 @@ def test_capture_waits_then_new_item_with_place_is_received(ng):
         assert c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": it}) == ["8595100133182"]
         assert c.column(f"SELECT seq FROM {S}.item_image WHERE item_id = %(i)s ORDER BY seq", {"i": it}) == [1, 2]
     assert (row(w, second["new_goods_id"]).status, row(w, second["new_goods_id"]).item_id) == ("done", it)
-    with pytest.raises(DomainError) as e:                        # spracované sa druhýkrát nespracuje
+    with pytest.raises(DomainError) as e:                        # processed goods are not processed again
         resolve(w, g["new_goods_id"], item_id=it)
     assert e.value.code == "bad_state"
-    with pytest.raises(DomainError) as e:                        # kód už sklad pozná: bežný príjem bez dokladu
+    with pytest.raises(DomainError) as e:                        # code already known: normal receipt, no document
         capture(w, barcode="8595100133182", photos=[photo()])
     assert e.value.code == "known_item" and e.value.data["sku"] == "DB-HYDRO-13"
 
@@ -85,7 +85,7 @@ def test_without_place_nothing_is_received(ng):
                         {"i": w.kotva}) == 1
     with w.db.connect() as c:
         whs = c.scalar(f"SELECT COUNT(*) FROM {S}.warehouse")
-    g = w.do("capture_new_goods", qty=1, location_id=w.a1, photos=[photo()])      # sklad podľa miesta
+    g = w.do("capture_new_goods", qty=1, location_id=w.a1, photos=[photo()])      # warehouse taken from the location
     assert row(w, g["new_goods_id"]).warehouse_id == w.wh
     w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"], note="test")
     if whs > 1:
@@ -97,7 +97,7 @@ def test_without_place_nothing_is_received(ng):
 def test_our_tag_takes_the_goods(ng):
     w = ng
     tag = w.tags(1)[0]
-    g = capture(w, qty=4, barcode=tag.lower(), location_id=w.a3, photos=[photo()])  # štítok v poli kódu výrobcu
+    g = capture(w, qty=4, barcode=tag.lower(), location_id=w.a3, photos=[photo()])  # a tag in the maker code field
     assert (g["barcode"], g["tag_code"]) == (None, tag)
     with pytest.raises(DomainError) as e:
         capture(w, tag_code=tag, photos=[photo()])
@@ -108,7 +108,7 @@ def test_our_tag_takes_the_goods(ng):
                   {"c": tag})
     assert (t.parent_id, t.tag_item_id) == (w.a3, w.kotva) and r["rows"][0]["tags"] == []
     assert w.stock(t.id, w.kotva) == (4, 0)
-    with pytest.raises(DomainError) as e:                        # nálepka už v sklade je
+    with pytest.raises(DomainError) as e:                        # the tag is already in the warehouse
         capture(w, tag_code=tag, photos=[photo()])
     assert e.value.code == "tag_used"
 
@@ -122,13 +122,13 @@ def test_tracked_item_without_tag_gets_tag_per_piece(ng):
 
 def test_capture_refusals_and_reject(ng):
     w = ng
-    for kw, code in ((dict(), "photo_required"),                                   # bez fotky a bez čakajúceho kódu
+    for kw, code in ((dict(), "photo_required"),                                   # no photo and no waiting code
                      (dict(barcode="5900000000999"), "photo_required"),
                      (dict(photos=[photo(b"GIF89a....", "image/png")]), "bad_payload"),
                      (dict(photos=[photo()] * 6), "bad_payload"),
                      (dict(photos=[photo()], qty=0), "bad_qty"),
-                     (dict(photos=[photo()], barcode="KOTVA"), "known_item"),          # SKU je známy artikel
-                     (dict(photos=[photo()], barcode="A-01"), "bad_payload"),          # kód miesta
+                     (dict(photos=[photo()], barcode="KOTVA"), "known_item"),          # the SKU is a known item
+                     (dict(photos=[photo()], barcode="A-01"), "bad_payload"),          # a location code
                      (dict(photos=[photo()], tag_code="TG0000000000"), "tag_not_printed")):
         with pytest.raises(DomainError) as e:
             capture(w, **kw)
@@ -142,7 +142,7 @@ def test_capture_refusals_and_reject(ng):
     with pytest.raises(DomainError) as e:
         resolve(w, g["new_goods_id"], item_id=w.kotva)
     assert e.value.code == "bad_state"
-    with pytest.raises(DomainError) as e:                        # artikel z ERP sa kódom nenaučí
+    with pytest.raises(DomainError) as e:                        # an item from the ERP does not learn a code
         resolve(w, capture(w, barcode="5900000000777", photos=[photo()])["new_goods_id"], item_id=w.x)
     assert e.value.code == "erp_owner"
 
@@ -154,7 +154,7 @@ def test_api_queue_photos_similar(ng):
     client = TestClient(create_app(w.db))
     register_device(w.db, "PC-KANC", "pc")
 
-    def login(name, device):                                     # jedno zariadenie = jedna relácia
+    def login(name, device):                                     # one device = one session
         r = client.post("/v1/auth/login", json={"login": name, "pin": "123456"},
                         headers={"Authorization": f"Bearer {issue_token(w.db, device)}"})
         return {"Authorization": f"Bearer {r.json()['token']}"}
@@ -189,7 +189,7 @@ def test_api_queue_photos_similar(ng):
 
 
 def test_web_queue(ng):
-    """Web /web/new-goods: front s fotkou, priradenie podľa SKU, podobné podľa textu, nový artikel, zamietnutie."""
+    """Web /web/new-goods: queue with photo, assign by SKU, similar by text, new item, rejection."""
     import re
     from tests.test_web import Web
     w = ng
@@ -225,12 +225,12 @@ def test_web_queue(ng):
     assert r.status_code == 303 and row(w, c_["new_goods_id"]).status == "rejected"
     done = cl.get("/web/new-goods?status=done").text
     assert "WEB-NEW" in done and "KOTVA" in done
-    assert web.client().get("/web/new-goods").status_code == 303           # bez prihlásenia
+    assert web.client().get("/web/new-goods").status_code == 303           # not logged in
 
 
 def test_mcp(ng):
-    """MCP /mcp: zoznam nástrojov, front, fotka ako obrázok, hľadanie, preview nič nezapíše, apply spracuje, zamietnutie;
-    skladník bez roly office spracovať nesmie."""
+    """MCP /mcp: tool list, queue, photo as image, search, preview writes nothing, apply processes, rejection;
+    a worker without the office role may not process."""
     w = ng
     set_pin(w.db, "ucto", "123456")
     set_pin(w.db, "jano", "123456")
@@ -270,7 +270,7 @@ def test_mcp(ng):
     assert found["rows"][0]["sku"] == "KOTVA" and found["rows"][0]["exact"]
     _, pre = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], item_id=w.kotva)
     assert pre["preview"] and pre["rows"][0]["received_on"] == "A-01" and pre["item"]["sku"] == "KOTVA"
-    assert row(w, g["new_goods_id"]).status == "waiting"                    # preview nič nezapísal
+    assert row(w, g["new_goods_id"]).status == "waiting"                    # preview wrote nothing
     res, _ = tool("resolve_new_goods", who=jano, new_goods_id=g["new_goods_id"], item_id=w.kotva, mode="apply")
     assert res["isError"] and "may not" in res["content"][0]["text"]
     before = w.stock(w.a1, w.kotva)[0]
@@ -278,14 +278,14 @@ def test_mcp(ng):
     assert done["item_id"] == w.kotva and done["rows"][0]["receipt_no"]
     assert w.stock(w.a1, w.kotva)[0] == before + 4
     res, _ = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], item_id=w.kotva, mode="apply")
-    assert res["isError"] and "spracovaný" in res["content"][0]["text"]
+    assert res["isError"] and "already processed" in res["content"][0]["text"]
     r2 = capture(w, qty=1, photos=[photo()])
     _, rej = tool("reject_new_goods", new_goods_id=r2["new_goods_id"], note="omyl")
     assert rej["status"] == "rejected"
 
 
 def test_upgrade_new_goods(ng):
-    """Existujúca databáza dostane front príkazom upgrade-new-goods; opakovanie nič nemení."""
+    """An existing database gets the queue via upgrade-new-goods; a rerun changes nothing."""
     w = ng
     with w.db.begin() as c:
         c.execute(f"DROP TABLE {S}.new_goods_photo")

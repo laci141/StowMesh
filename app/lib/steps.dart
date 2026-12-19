@@ -36,13 +36,13 @@ Future<Map<String, dynamic>> runStep(Session s, WorkStep step, {int maxReplans =
     final r = await s.api!.post('/v1/commands/${step.command}', token: s.token, body: step.body);
     if (r['status'] != 'pending_replan') return r;
     if (round >= maxReplans) {
-      throw ApiException(409, 'pending_replan', '${r['message'] ?? ''}', r);
+      throw ApiException(409, 'pending_replan', '${r['message'] ?? ''}', r, r['lang'] as String?);
     }
     for (final id in (r['replan_ids'] as List? ?? const [])) {
       await s.api!.post('/v1/commands/process_replan',
           token: s.token, body: WorkStep('process_replan', {'request_id': id}).body);
     }
     // Expired goods are never taken: the order got another lot, the same scan would not go through again.
-    if (r['code'] == 'expired') throw ApiException(409, 'expired', '${r['message'] ?? ''}', r);
+    if (r['code'] == 'expired') throw ApiException(409, 'expired', '${r['message'] ?? ''}', r, r['lang'] as String?);
   }
 }

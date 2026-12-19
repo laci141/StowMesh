@@ -108,7 +108,7 @@ class FieldSession {
   /// end of a session (on the pick list) every open parcel is reachable from it (its order card is there), and every
   /// refusal of the server was one the session expected.
   Future<void> nothingLost({int refusals = 0}) async {
-    await step('koniec', 'nič rozrobené sa nestratí', () async {
+    await step('end', 'nothing in progress is lost', () async {
       for (final p in server.parcels.values.where((p) => p['status'] == 'open')) {
         expect(find.byKey(Key('pick.order.${p['outbound_order_id']}')), findsOneWidget,
             reason: 'open parcel ${p['sscc']} of order ${p['outbound_order_id']} cannot be found on the pick list');

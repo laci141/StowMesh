@@ -1,5 +1,5 @@
-"""Etapa 4 vychystávania (docs/behaviour.md 3.5): zber na vozík s rezerváciou, batch + triedenie, spojenie, zásielky.
-Oba dialekty, kontrolór invariantov po module."""
+"""Picking stage 4 (docs/behaviour.md 3.5): collecting onto a cart with reservation, batch + sorting, merge, shipments.
+Both dialects, invariant checker after the module."""
 import json
 import uuid
 from decimal import Decimal
@@ -45,7 +45,7 @@ def _order(w, lines):
 
 
 def _released(w, lines):
-    """Výdajka uvoľnená do vlny, jej jazda pridelená skladníkovi w.ctx. Vráti (výdajka, jazda, úlohy)."""
+    """An order released into a wave, its run assigned to worker w.ctx. Returns (order, run, tasks)."""
     doc = w.next_doc("E4")
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
                lines=lines)["order_id"]
@@ -75,16 +75,16 @@ def test_move_allocated_takes_reservation_to_cart_then_parcel(world):
     oid, run_id, (tid,) = _released(w, [("1", "X100", 3)])
     line_id = _row(w, "task", tid).outbound_line_id
 
-    _err("bad_state", w.do, "move_allocated", task_id=tid, qty=1)              # jazda nie je moja
+    _err("bad_state", w.do, "move_allocated", task_id=tid, qty=1)              # the run is not mine
     w.do("assign_run", w.boss_ctx, run_id=run_id, user_id=w.worker)
-    _err("cart_required", w.do, "move_allocated", task_id=tid, qty=1)          # bez vozíka
+    _err("cart_required", w.do, "move_allocated", task_id=tid, qty=1)          # no cart
     w.do("start_run", run_id=run_id, cart_code="vz-e4a")
 
     r = w.do("move_allocated", task_id=tid, qty=2)
     assert (r["cart_location_id"], r["task_status"], r["task_left"]) == (cart, "in_progress", "3")
-    assert w.stock(w.a1, w.x) == (8, 1) and w.stock(cart, w.x) == (2, 2)      # rezervácia išla s tovarom
+    assert w.stock(w.a1, w.x) == (8, 1) and w.stock(cart, w.x) == (2, 2)      # the reservation moved with the goods
     line = _row(w, "outbound_line", line_id)
-    assert (line.qty_allocated, line.qty_picked) == (3, 0)                     # ERP zatiaľ nič nevie
+    assert (line.qty_allocated, line.qty_picked) == (3, 0)                     # the ERP knows nothing yet
     assert _row(w, "task", tid).qty_done == 0
     assert _row(w, "outbound_order", oid).status == "picking"
     _err("over_pick", w.do, "move_allocated", task_id=tid, qty=2)
@@ -93,7 +93,7 @@ def test_move_allocated_takes_reservation_to_cart_then_parcel(world):
     _err("nothing_to_move", w.do, "move_allocated", task_id=tid, qty=1)
 
     pid = w.do("open_parcel", order_id=oid, sscc=f"78{uuid.uuid4().int % 10**16:016d}")["parcel_id"]
-    r = w.do("pick", task_id=tid, qty=3, parcel_id=pid, location_id=cart)       # z vozíka do balíka
+    r = w.do("pick", task_id=tid, qty=3, parcel_id=pid, location_id=cart)       # from the cart into the parcel
     assert r["order_status"] == "picked" and "ask" not in r
     assert w.stock(cart, w.x) == (0, 0)
     line = _row(w, "outbound_line", line_id)
@@ -116,8 +116,8 @@ def test_not_found_on_shelf_during_cart_run_reallocates_as_today(world):
     w.do("start_run", run_id=run_id, cart_code="VZ-E4B")
     _err("wrong_location", w.do, "move_allocated", task_id=tid, qty=1, location_id=w.a1)
     w.do("move_allocated", task_id=tid, qty=1, location_id=w.a2)
-    r = w.do("pick_short", task_id=tid, location_id=w.a3)                       # zvyšok na A-03 nenašiel
-    assert r["short"] in (1, "1") and w.stock(cart, w.y) == (1, 1)                     # tovar na vozíku ostáva
+    r = w.do("pick_short", task_id=tid, location_id=w.a3)                       # the rest on A-03 was not found
+    assert r["short"] in (1, "1") and w.stock(cart, w.y) == (1, 1)                     # the goods stay on the cart
     pid = w.do("open_parcel", order_id=oid, sscc=f"78{uuid.uuid4().int % 10**16:016d}")["parcel_id"]
     r = w.do("pick", task_id=tid, qty=1, parcel_id=pid, location_id=cart)
     assert r["order_status"] == "picked" and w.stock(cart, w.y) == (0, 0)
@@ -128,7 +128,7 @@ def _num(v):
 
 
 def test_batch_collects_stop_sum_for_all_orders_of_run(world):
-    """G2: zastávka batch jazdy = miesto × artikel; súčet ide na vozík s rezerváciami úloh v poradí jazdy."""
+    """G2: a batch run stop = location × item; the total goes onto the cart with task reservations in run order."""
     w = world
     b1, b2 = _item(w, "E4B1"), _item(w, "E4B2")
     l1, l2 = _loc(w, "E4-10", 9010), _loc(w, "E4-20", 9020)
@@ -151,10 +151,10 @@ def test_batch_collects_stop_sum_for_all_orders_of_run(world):
         _err("nothing_here", w.do, "collect_stop", run_id=run_id, item_id=b1, qty=1, location_id=l2)
         _err("over_pick", w.do, "collect_stop", run_id=run_id, item_id=b1, qty=6, location_id=l1)
 
-        r = w.do("collect_stop", run_id=run_id, item_id=b1, qty=4, location_id=l1)     # zo súčtu 5 vzal 4
+        r = w.do("collect_stop", run_id=run_id, item_id=b1, qty=4, location_id=l1)     # took 4 of the total 5
         assert _num(r["stop_left"]) == 1
         got = {m["order_id"]: _num(m["qty"]) for m in r["moves"]}
-        assert got == {o1: 2, o2: 2}                                   # úlohy v poradí jazdy, prvá celá
+        assert got == {o1: 2, o2: 2}                                   # tasks in run order, the first one full
         assert w.stock(l1, b1) == (6, 1) and w.stock(cart, b1) == (4, 4)
         r = w.do("collect_stop", run_id=run_id, item_id=b1, qty=1, location_id=l1)
         assert [(m["order_id"], _num(m["task_left"])) for m in r["moves"]] == [(o2, 3)]
@@ -170,14 +170,14 @@ def test_batch_collects_stop_sum_for_all_orders_of_run(world):
 
         assert len(tasks) == 4
 
-        # G3 triedenie na mieste triedenia: sken artikla → kam patrí, sken balíka → pick z vozíka
+        # G3 sorting at the sort location: item scan -> where it belongs, parcel scan -> pick from the cart
         parcels = {o: w.do("open_parcel", order_id=o, sscc=f"78{uuid.uuid4().int % 10**16:016d}")["parcel_id"]
                    for o in (o1, o2, o3)}
         with pytest.raises(DomainError) as e:
             w.do("sort_item", run_id=run_id, item_id=b2, parcel_id=parcels[o2])
         assert e.value.code == "wrong_parcel"
         assert [(t["order_id"], _num(t["qty"]), t["parcels"]) for t in e.value.data["targets"]] == [
-            (o1, 1, [parcels[o1]]), (o3, 2, [parcels[o3]])]                   # poradie priehradok
+            (o1, 1, [parcels[o1]]), (o3, 2, [parcels[o3]])]                   # slot order
         r = w.do("sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o1], qty=2)
         assert (_num(r["order_left"]), r["order_status"]) == (0, "picking")
         _err("over_pick", w.do, "sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o2], qty=4)
@@ -186,7 +186,7 @@ def test_batch_collects_stop_sum_for_all_orders_of_run(world):
         w.do("sort_item", run_id=run_id, item_id=b2, parcel_id=parcels[o3])
         assert w.stock(cart, b1) == (0, 0) and w.stock(cart, b2) == (1, 1)
 
-        # druhý kus pre o3 na vozíku chýba: manko na vozíku ako na lokácii — prepočet vozíka, zvyšok z regálu
+        # 2nd piece for o3 missing on the cart: shortage as on a location; recount the cart, rest from the shelf
         (t3,) = [t.id for t in tasks if t.outbound_order_id == o3]
         r = w.do("pick_short", task_id=t3, location_id=cart)
         assert r["count_location_id"] is not None and _num(r["reallocated"]) == 1
@@ -203,7 +203,7 @@ def test_batch_collects_stop_sum_for_all_orders_of_run(world):
 
 
 def test_merge_parts_collect_in_parallel_then_join_into_parcel(world):
-    """G4: celky súbežne + spojenie — každá časť do svojej prepravky, odovzdanie na mieste spojenia, spojenie."""
+    """G4: parts in parallel + merge — each part into its own tote, hand-over at the merge location, merge."""
     w = world
     m1, m2 = _item(w, "E4M1"), _item(w, "E4M2")
     la, lb = _loc(w, "E4-MA", 9110), _loc(w, "E4-MB", 9120, zone="E4Z")
@@ -219,7 +219,7 @@ def test_merge_parts_collect_in_parallel_then_join_into_parcel(world):
         runs = w.do("create_wave", w.clerk_ctx, warehouse_id=w.wh, order_ids=[oid], release=True)["runs"]
         assert len(runs) == 2
         parts = {_row(w, "pick_run", r).zone_id: _row(w, "pick_run", r) for r in runs}
-        assert {(p.merge_location_id, p.after_run_id) for p in parts.values()} == {(merge, None)}   # bez poradia
+        assert {(p.merge_location_id, p.after_run_id) for p in parts.values()} == {(merge, None)}   # no order
         with w.db.connect() as c:
             za = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": la})
             task_of = {r: c.scalar(f"SELECT id FROM {S}.task WHERE pick_run_id = %(r)s", {"r": r}) for r in runs}
@@ -234,17 +234,17 @@ def test_merge_parts_collect_in_parallel_then_join_into_parcel(world):
         w.do("move_allocated", task_id=task_of[ra], qty=2)
         _err("wrong_location", w.do, "drop_cart", run_id=ra, location_id=la)
         w.do("drop_cart", run_id=ra, location_id=merge)
-        _err("bad_state", w.do, "move_allocated", task_id=task_of[ra], qty=1)    # vozík je odovzdaný
-        assert w.do("take_next_run", warehouse_id=w.wh).get("run_id") != ra       # skladník je voľný
+        _err("bad_state", w.do, "move_allocated", task_id=task_of[ra], qty=1)    # the cart is handed over
+        assert w.do("take_next_run", warehouse_id=w.wh).get("run_id") != ra       # the worker is free
 
         pid = w.do("open_parcel", order_id=oid, sscc=f"78{uuid.uuid4().int % 10**16:016d}")["parcel_id"]
         with pytest.raises(DomainError) as e:
             w.do("merge_order", order_id=oid, parcel_id=pid)
         assert e.value.code == "parts_missing" and e.value.data["runs"] == [rb]
         w.do("move_allocated", w.boss_ctx, task_id=task_of[rb], qty=3)
-        _err("parts_missing", w.do, "merge_order", order_id=oid, parcel_id=pid)  # vozík B ešte nie je na mieste
+        _err("parts_missing", w.do, "merge_order", order_id=oid, parcel_id=pid)  # cart B is not at the location yet
         w.do("drop_cart", w.boss_ctx, run_id=rb, location_id=merge)
-        assert _row(w, "outbound_order", oid).status == "picking"                  # hotová až po spojení
+        assert _row(w, "outbound_order", oid).status == "picking"                  # done only after the merge
 
         r = w.do("merge_order", order_id=oid, parcel_id=pid)
         assert (_num(r["qty"]), r["order_status"], r["runs"]) == (5, "picked", sorted(runs))
@@ -256,12 +256,12 @@ def test_merge_parts_collect_in_parallel_then_join_into_parcel(world):
 
 
 def test_last_parts_frozen_part_goes_last(world):
-    """last_parts — časť z mrazáku ide posledná, aj keď je na trase prvá. Pri pass je na konci
-    reťaze, pri merge sa uvoľní, až keď sú ostatné časti jej výdajok odovzdané na mieste spojenia."""
+    """last_parts — the freezer part goes last, even if it is first on the route. With pass it is at the end of the
+    chain; with merge it is released only when the other parts of its orders are handed over at the merge location."""
     w = world
     for sku in ("E4F1", "E4D1", "E4D2"):
         _item(w, sku)
-    lf = _loc(w, "E4-FR", 9001, zone="E4FRZ")                  # mrazák je na trase prvý
+    lf = _loc(w, "E4-FR", 9001, zone="E4FRZ")                  # the freezer is first on the route
     la, lb = _loc(w, "E4-DA", 9201, zone="E4DA"), _loc(w, "E4-DB", 9301, zone="E4DB")
     merge = _loc(w, "E4-SP2", 9401, kind="shipping")
     for sku, loc in (("E4F1", lf), ("E4D1", la), ("E4D2", lb)):
@@ -271,7 +271,7 @@ def test_last_parts_frozen_part_goes_last(world):
         frz = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = 'E4FRZ'", {"w": w.wh})
     lines = [("1", "E4F1", 1), ("2", "E4D1", 1), ("3", "E4D2", 1)]
     _err("bad_rules", w.do, "set_pick_rules", w.clerk_ctx, warehouse_id=w.wh, reason="test",
-         rules=[{"name": "X", "pick": "discrete", "last_parts": ["E4FRZ"]}])                  # bez split_by
+         rules=[{"name": "X", "pick": "discrete", "last_parts": ["E4FRZ"]}])                  # no split_by
     _err("bad_rules", w.do, "set_pick_rules", w.clerk_ctx, warehouse_id=w.wh, reason="test",
          rules=[{"name": "X", "pick": "discrete", "split_by": "zone", "last_parts": ["NIE"]}])
     try:
@@ -305,13 +305,13 @@ def test_last_parts_frozen_part_goes_last(world):
             task_of = {r.id: c.scalar(f"SELECT id FROM {S}.task WHERE pick_run_id = %(r)s", {"r": r.id})
                        for r in runs}
         for run, ctx, cart in ((first, w.ctx, carts[0]), (second, w.boss_ctx, carts[1])):
-            assert taken_by_clerk() != frozen.id                     # mrazené čaká na odovzdanie ostatných častí
+            assert taken_by_clerk() != frozen.id                     # frozen waits for the other parts
             with w.db.connect() as c:
                 code = c.scalar(f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": cart})
             w.do("start_run", ctx, run_id=run.id, cart_code=code)
             w.do("move_allocated", ctx, task_id=task_of[run.id], qty=1)
             w.do("drop_cart", ctx, run_id=run.id, location_id=merge)
-        assert taken_by_clerk() == frozen.id                         # teraz sa mrazené zbiera ako posledné
+        assert taken_by_clerk() == frozen.id                         # now the frozen part is collected last
         with w.db.connect() as c:
             code = c.scalar(f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": carts[2]})
         w.do("start_run", w.clerk_ctx, run_id=frozen.id, cart_code=code)
@@ -323,7 +323,7 @@ def test_last_parts_frozen_part_goes_last(world):
         w.do("set_pick_rules", w.clerk_ctx, warehouse_id=w.wh, rules=[], reason="test")
 
 
-# ------------------------------------------------------------------ zásielky (G5–G7)
+# ------------------------------------------------------------------ shipments (G5–G7)
 
 SHIP_TO = {"street": "Dlhá 7", "zip": "94901"}
 
@@ -364,8 +364,8 @@ def _ungroup(w):
 
 
 def test_handling_unit_shipment_leaves_together(world):
-    """G5 + G6: výdajky s rovnakým kľúčom tvoria zásielku pri uvoľnení; handling_unit = balíky zvlášť, odoslanie
-    celej zásielky naraz s dokladom prepravcu; nová výdajka po odoslaní dostane novú zásielku."""
+    """G5 + G6: orders with the same key form a shipment on release; handling_unit = parcels separately, the whole
+    shipment ships at once with the carrier document; a new order after shipping gets a new shipment."""
     w = world
     _item(w, "E4H1")
     w.received_stock("E4H1", 20, to=_loc(w, "E4-H1", 9210))
@@ -391,7 +391,7 @@ def test_handling_unit_shipment_leaves_together(world):
         assert e.value.code == "shipment_incomplete" and [x["order_id"] for x in e.value.data["orders"]] == [b]
         w.do("pack_order", order_id=b)
         with pytest.raises(DomainError) as e:
-            w.do("ship_order", order_id=a)                       # paleta odchádza celá naraz
+            w.do("ship_order", order_id=a)                       # the pallet leaves all at once
         assert e.value.code == "ship_with_shipment" and e.value.data["shipment_id"] == sa
         r = w.do("ship_shipment", shipment_id=sa, carrier_doc_no="CMR-1", tracking={parcels[a]: "T-A"})
         assert (r["status"], r["orders"], r["parcels"], _num(r["units"])) == ("shipped", [a, b], 2, 5)
@@ -401,12 +401,12 @@ def test_handling_unit_shipment_leaves_together(world):
         assert _row(w, "parcel", parcels[a]).tracking_no == "T-A"
         _err("bad_state", w.do, "ship_shipment", shipment_id=sa)
 
-        late = _cust_order(w, [("1", "E4H1", 1)], "HU-1")          # rovnaký kľúč po odoslaní = nová zásielka
+        late = _cust_order(w, [("1", "E4H1", 1)], "HU-1")          # same key after shipping = new shipment
         w.do("create_wave", w.clerk_ctx, warehouse_id=w.wh, order_ids=[late], release=True)
         sl = _row(w, "outbound_order", late).shipment_id
         assert sl not in (None, sa)
         w.do("cancel_order", w.clerk_ctx, order_id=late, reason="zákazník zrušil")
-        assert _row(w, "shipment", sl).status == "cancelled"           # bez živej výdajky
+        assert _row(w, "shipment", sl).status == "cancelled"           # no live order
         w.do("pack_order", order_id=other)
         w.do("ship_shipment", shipment_id=so)
         assert _row(w, "shipment", so).status == "shipped"
@@ -415,7 +415,7 @@ def test_handling_unit_shipment_leaves_together(world):
 
 
 def test_pick_level_shipment_ships_by_order(world):
-    """G5: pri pick sa výdajky zásielky vychystajú spolu, ale odosielajú zvlášť; zásielka je odoslaná s poslednou."""
+    """G5: with pick, shipment orders are picked together but shipped separately; the shipment ships with the last."""
     w = world
     _item(w, "E4K1")
     w.received_stock("E4K1", 10, to=_loc(w, "E4-K1", 9310))
@@ -426,7 +426,7 @@ def test_pick_level_shipment_ships_by_order(world):
         (run_id,) = w.do("create_wave", w.clerk_ctx, warehouse_id=w.wh, order_ids=[a, b], release=True)["runs"]
         sid = _row(w, "outbound_order", a).shipment_id
         assert sid == _row(w, "outbound_order", b).shipment_id and _row(w, "shipment", sid).merge_level == "pick"
-        _err("bad_state", w.do, "open_parcel", shipment_id=sid, sscc=_sscc())      # spoločný balík iba pri parcel
+        _err("bad_state", w.do, "open_parcel", shipment_id=sid, sscc=_sscc())      # a shared parcel only with parcel
         for o in (a, b):
             pid = w.do("open_parcel", order_id=o, sscc=_sscc())["parcel_id"]
             _pick_into(w, o, pid)
@@ -441,8 +441,8 @@ def test_pick_level_shipment_ships_by_order(world):
 
 
 def test_shared_parcel_carries_order_on_each_piece(world):
-    """G7: spoločný balík zásielky (parcel); riadok zásoby v ňom nesie výdajku — potvrdenie ERP po výdajke,
-    vrátenie zrušenej výdajky iba jej kusov, odoslanie celej zásielky."""
+    """G7: shared parcel of a shipment (parcel); the stock row in it carries the order — ERP confirmation per order,
+    a cancelled order returns only its pieces, the whole shipment ships."""
     w = world
     p1, p2 = _item(w, "E4P1"), _item(w, "E4P2")
     l1, l2 = _loc(w, "E4-P1", 9410), _loc(w, "E4-P2", 9420)
@@ -461,7 +461,7 @@ def test_shared_parcel_carries_order_on_each_piece(world):
         _err("invalid_request", w.do, "open_parcel", order_id=a, shipment_id=sid, sscc=_sscc())
         pid = w.do("open_parcel", shipment_id=sid, sscc=_sscc())["parcel_id"]
         assert _row(w, "parcel", pid).outbound_order_id is None
-        _err("bad_parcel", w.do, "pick", task_id=_tasks_of(w, other)[0].id, qty=1, parcel_id=pid)  # iná zásielka
+        _err("bad_parcel", w.do, "pick", task_id=_tasks_of(w, other)[0].id, qty=1, parcel_id=pid)  # another shipment
         _pick_into(w, a, pid)
         _pick_into(w, b, pid)
         with w.db.connect() as c:
@@ -469,16 +469,16 @@ def test_shared_parcel_carries_order_on_each_piece(world):
                          "ORDER BY outbound_order_id, item_id", {"p": pid})
         assert [(r.outbound_order_id, r.item_id, _num(r.qty)) for r in rows] == [(a, p1, 2), (b, p1, 1), (b, p2, 1)]
 
-        # b zrušená po vychystaní: vráti sa iba jej tovar zo spoločného balíka
+        # b cancelled after picking: only its goods come back from the shared parcel
         assert w.do("cancel_order", w.clerk_ctx, order_id=b, reason="zákazník zrušil")["status"] == "cancel_pending"
         _err("insufficient_stock", w.do, "unpick", parcel_id=pid, item_id=p1, qty=2, location_id=l1)
         w.do("unpick", parcel_id=pid, item_id=p1, qty=1, location_id=l1)
         assert w.do("unpick", parcel_id=pid, item_id=p2, qty=1, location_id=l2)["order_status"] == "cancelled"
-        assert _row(w, "shipment", sid).status == "open"                  # a je živá
+        assert _row(w, "shipment", sid).status == "open"                  # a is live
 
         w.do("close_parcel", parcel_id=pid)
         w.do("pack_order", order_id=a)
-        _err("bad_state", w.do, "reopen_parcel", parcel_id=pid)          # a je odovzdaná do ERP
+        _err("bad_state", w.do, "reopen_parcel", parcel_id=pid)          # a is handed over to the ERP
         with w.db.connect() as c:
             payload = c.scalar(f"SELECT payload FROM {S}.outbox_message WHERE aggregate_id = %(o)s "
                                "AND message_type = 'shipment.confirmed'", {"o": a})
@@ -501,14 +501,14 @@ def test_shared_parcel_carries_order_on_each_piece(world):
         _ungroup(w)
 
 
-# ------------------------------------------------------------------ kontrolór zásoby na vozíkoch (G8)
+# ------------------------------------------------------------------ cart stock checker (G8)
 
 class _Rollback(Exception):
     pass
 
 
 def _broken(w, sql, params):
-    """Názvy porušených kontrol 16_* po poškodení stavu; zmena sa vráti späť."""
+    """Names of failed 16_* checks after corrupting the state; the change is rolled back."""
     from stowmesh import invariants
     out = {}
     with pytest.raises(_Rollback):
@@ -526,8 +526,8 @@ def _clean(w):
 
 
 def test_cart_stock_belongs_to_live_run_of_that_cart(world):
-    """G8: rezervovaný tovar na vozíku patrí živej jazde s týmto vozíkom; vozík má jednu živú jazdu; na vozík ide
-    tovar iba zberom; storno počas zberu nechá tovar voľný na vozíku, kým ho skladník nevráti na regál."""
+    """G8: reserved goods on a cart belong to the live run with that cart; a cart has one live run; goods go onto a
+    cart only by collection; a cancel during collection leaves goods free on the cart until the worker returns them."""
     w = world
     g = _item(w, "E4G8")
     l1 = _loc(w, "E4-G8", 9510)
@@ -538,14 +538,14 @@ def test_cart_stock_belongs_to_live_run_of_that_cart(world):
     w.do("start_run", run_id=r1, cart_code="VZ-G8A")
     w.do("move_allocated", task_id=t1, qty=2)
     assert w.stock(ca, g) == (2, 2) and _clean(w) == {}
-    _err("bad_location", w.do, "putaway", stock_id=src, qty=1, to_location_id=cb)    # mimo zberu na vozík nie
+    _err("bad_location", w.do, "putaway", stock_id=src, qty=1, to_location_id=cb)    # no cart outside collection
 
-    w.do("leave_run", run_id=r1)                                    # vozík s tovarom ostáva jazde
+    w.do("leave_run", run_id=r1)                                    # the cart with goods stays with the run
     w.do("assign_run", w.boss_ctx, run_id=r1, user_id=w.worker)
     _err("cart_has_goods", w.do, "start_run", run_id=r1, cart_code="VZ-G8B")
     w.do("start_run", run_id=r1, cart_code="VZ-G8A")
 
-    # kontrolór: tovar na vozíku, ktorý jazda nemá; dve živé jazdy na jednom vozíku; jazda skončila s tovarom
+    # checker: goods on a cart the run does not have; two live runs on one cart; a run ended with goods
     assert _broken(w, f"UPDATE {S}.pick_run SET cart_location_id = %(c)s WHERE id = %(r)s",
                    {"c": cb, "r": r1}) == {"16_cart_allocated_run"}
     o2, r2, _ = _released(w, [("1", "E4G8", 1)])
@@ -555,7 +555,7 @@ def test_cart_stock_belongs_to_live_run_of_that_cart(world):
                                               "WHERE id = %(r)s",
                                               {"r": r1})
 
-    # storno počas zberu: rezervácia sa uvoľní (R9), tovar ostane voľný na vozíku; vozík nedostane novú jazdu
+    # cancel during collection: the reservation is released (R9), goods stay free on the cart; the cart gets no new run
     w.do("cancel_order", w.clerk_ctx, order_id=o1, reason="zákazník zrušil")
     assert _row(w, "pick_run", r1).status == "cancelled" and w.stock(ca, g) == (2, 0) and _clean(w) == {}
     w.do("assign_run", w.boss_ctx, run_id=r2, user_id=w.worker)

@@ -1,5 +1,5 @@
-"""Spoločné fixtúry: každý testovací modul dostane vlastnú čistú databázu na PostgreSQL aj SQL Serveri.
-Po module beží kontrolór invariantov — každá odchýlka = chyba testu."""
+"""Shared fixtures: each test module gets its own clean database on PostgreSQL and SQL Server.
+The invariant checker runs after the module — any deviation = test failure."""
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal
@@ -21,7 +21,7 @@ def ins(c, table, **values):
 
 
 class World:
-    """Kmeňové dáta: sklad, lokácie, artikle, ERP, ľudia."""
+    """Master data: warehouse, locations, items, ERP, people."""
 
     def __init__(self, db):
         self.db = db
@@ -49,7 +49,7 @@ class World:
                 _insert(c, "user_role", dict(user_id=user, role=role), returning=False)
             self.device = ins(c, "device", code="RF-01", kind="scanner")
             _insert(c, "hold_code", dict(code="QC", name="Kontrola kvality"), returning=False)
-            # scenáre jedného počítania (Z4–Z33); kontrolu počtu (Z81) skúša tests/test_count_check.py
+            # single-count scenarios (Z4–Z33); the count check (Z81) is tested in tests/test_count_check.py
             _insert(c, "setting", dict(warehouse_id=self.wh, name="count_check", value="0"), returning=False)
         self.ctx = Ctx(user_id=self.worker, device_id=self.device)
         self.boss_ctx = Ctx(user_id=self.boss)
@@ -58,8 +58,8 @@ class World:
 
     @contextmanager
     def deferred_replans(self):
-        """Požiadavky na preplánovanie z potvrdených krokov ostanú otvorené — test ich spracuje sám (súbeh,
-        medzistav). Inak ich run() spracuje hneď po kroku (M1)."""
+        """Replanning requests from confirmed steps stay open — the test processes them itself (race,
+        intermediate state). Otherwise run() processes them right after the step (M1)."""
         self.db.defer_replans = True
         try:
             yield
@@ -67,7 +67,7 @@ class World:
             self.db.defer_replans = False
 
     def do(self, command, ctx=None, **kw):
-        """Krok zo zariadenia dostane nové ID kroku (Z8), ako by ho vygenerovala čítačka."""
+        """A step from the device gets a new step ID (Z8), as the scanner would generate it."""
         ctx = ctx or self.ctx
         if ctx.device_id is not None and ctx.client_step_id is None:
             ctx = Ctx(user_id=ctx.user_id, device_id=ctx.device_id, session_id=ctx.session_id,
@@ -88,7 +88,7 @@ class World:
         return sum((x.qty for x in r), Decimal(0)), sum((x.allocated_qty for x in r), Decimal(0))
 
     def received_stock(self, item_code, qty, *, to=None, hold=None, confirm=True, tag_code=None):
-        """Príjem na rampu, potvrdenie časti príjmu ERP (Z35) a (voliteľne) zaskladnenie na lokáciu."""
+        """Receipt to the dock, ERP confirmation of the receipt part (Z35) and (optionally) putaway to a location."""
         doc = self.next_doc("PRI")
         o = self.do("create_inbound_order", warehouse_id=self.wh, erp_system_id=self.erp, erp_doc_id=doc,
                     erp_doc_no=doc, lines=[("1", item_code, qty)], hold_on_receipt=hold)
@@ -105,12 +105,12 @@ class World:
         return r
 
     def task(self, allocation_id):
-        """Úloha vychystania, do ktorej rezervácia patrí."""
+        """The picking task the allocation belongs to."""
         with self.db.connect() as c:
             return c.scalar(f"SELECT task_id FROM {S}.allocation WHERE id = %(a)s", {"a": allocation_id})
 
     def at(self, allocation_id):
-        """Krok čítačky na mieste rezervácie: úloha + naskenovaná lokácia, kde rezervovaný tovar leží."""
+        """Scanner step at the allocation's place: task + scanned location where the allocated goods lie."""
         with self.db.connect() as c:
             r = c.one(f"SELECT a.task_id, s.location_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
                       "WHERE a.id = %(a)s", {"a": allocation_id})
@@ -127,8 +127,8 @@ class World:
 
 @pytest.fixture(autouse=True)
 def _cancel_leftover_short(request):
-    """Svet je spoločný pre modul a výdajka short sa pri príjme sama dorezervuje (P4) — výdajka, ktorú test nechal
-    short, by si zobrala tovar ďalšieho testu. Po teste sa preto zruší."""
+    """The world is shared by the module and a short order re-allocates itself on receipt (P4) — an order the test left
+    short would take the next test's goods. Therefore it is cancelled after the test."""
     yield
     if "world" not in request.fixturenames:
         return

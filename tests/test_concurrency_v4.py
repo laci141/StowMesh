@@ -1,5 +1,5 @@
-"""Súbežnosť (Z17, Z25, Z31): krížové vychystanie, výmena nálepiek a preplánovanie počas vychystávania.
-Chyba = deadlock, ktorý neprešiel opakovaním (Z14), alebo nález kontrolóra invariantov."""
+"""Concurrency (Z17, Z25, Z31): cross picking, tag swap and replanning during picking.
+Error = a deadlock that did not pass on retry (Z14), or a finding of the invariant checker."""
 import os
 import threading
 import uuid
@@ -56,8 +56,8 @@ def _parallel(*fns):
 
 
 def test_crossed_picks_between_locations_replan_without_deadlock(world):
-    """Z17/Z25: A berie z lokácie B a B z lokácie A naraz -> obe čakajú na preplánovanie, nikto nezamyká cudziu
-    výdajku; po preplánovaní tie isté ID krokov vychystajú."""
+    """Z17/Z25: A takes from B's location and B from A's at once -> both wait for replanning, nobody locks another
+    order; after replanning the same step IDs pick."""
     w = world
     for r in range(ROUNDS):
         item, code = _item(w, f"CR-{r}")
@@ -82,7 +82,7 @@ def test_crossed_picks_between_locations_replan_without_deadlock(world):
                               f"{S}.allocation WHERE id = %(a)s)", {"a": alloc})
             if st != "picked":
                 out = w.step("pick", step, task_id=w.task(alloc), qty=1, parcel_id=parcel, location_id=loc)
-                if out.get("status") == "pending_replan":          # krok stihol aj druhý — zopakuje sa po preplánovaní
+                if out.get("status") == "pending_replan":          # the other made the step too — redone after replan
                     for rid in out["replan_ids"]:
                         w.do("process_replan", request_id=rid)
                     out = w.step("pick", step, task_id=w.task(alloc), qty=1, parcel_id=parcel, location_id=loc)
@@ -94,8 +94,8 @@ def test_crossed_picks_between_locations_replan_without_deadlock(world):
 
 
 def test_concurrent_tag_swaps_same_location(world):
-    """Z31: dvaja skladníci naraz berú každý z nálepky, ktorú má rezervovanú ten druhý -> výmena rezervácií
-    zamyká iba rezervácie a zásobu v poradí id; bez deadlocku, obe výdajky vychystané."""
+    """Z31: two pickers at once each take from a tag allocated to the other -> the allocation swap
+    locks only allocations and stock in id order; no deadlock, both orders picked."""
     w = world
     w.set("tags_enabled", 1)
     try:
@@ -123,8 +123,8 @@ def test_concurrent_tag_swaps_same_location(world):
 
 
 def test_count_shortage_replan_while_picking(world):
-    """Z25 (N2): preplánovanie manka beží súbežne so skenom vychystania tej istej zásoby — bez deadlocku a bez
-    dvojitého odpisu; kontrolór je čistý."""
+    """Z25 (N2): shortage replanning runs concurrently with a picking scan of the same stock — no deadlock and no
+    double write-off; the checker is clean."""
     w = world
     for r in range(ROUNDS):
         item, code = _item(w, f"SH-{r}")
@@ -134,8 +134,8 @@ def test_count_shortage_replan_while_picking(world):
         ob, pb, ab, _ = _ready(w, code, 2, f"96{r:04d}{2:012d}")
         w.received_stock(code, 2, to=spare)
         cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
-        w.do("count_scan", count_id=cid, location_id=loc, item_id=item, qty=2)       # 2 chýbajú, všetko rezervované
-        with w.deferred_replans():                                  # súbeh sa robí na ručnom process_replan (M1)
+        w.do("count_scan", count_id=cid, location_id=loc, item_id=item, qty=2)       # 2 missing, all allocated
+        with w.deferred_replans():                                  # the race runs on manual process_replan (M1)
             w.do("finish_location", count_id=cid, location_id=loc)
         with w.db.connect() as c:
             rid = c.scalar(f"SELECT id FROM {S}.replan_request WHERE location_id = %(l)s AND status = 'open'",

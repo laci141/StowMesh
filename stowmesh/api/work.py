@@ -1,9 +1,9 @@
-"""Práca pre skladníka cez HTTP: čo vychystať, čo zaskladniť z rampy, čo spočítať.
+"""Work for the warehouse worker over HTTP: what to pick, what to put away from the ramp, what to count.
 
-Vychystávanie ide po úlohách (task, Z39): čítačka pracuje s task_id, ktoré prežije preplánovanie aj
-výmenu nálepiek; riadok zoznamu = miesto úlohy (jej otvorená rezervácia). Zaskladnenie a inventúra sa skladajú zo
-stavu: zásoba na príjmových lokáciách a otvorené kolá inventúry. Poradie: najprv moja rozrobená práca, „Neskôr“
-na koniec, potom priorita a termín, nakoniec trasa skladom (walk_seq). Prázdne hodnoty idú vždy na koniec
+Picking goes by tasks (task, Z39): the scanner works with task_id, which survives a replan and
+a tag swap; a row of the list = a place of the task (its open allocation). Putaway and counting are composed from
+the state: stock on receiving locations and open count rounds. Order: first my work in progress, "Later"
+at the end, then priority and due date, finally the route through the warehouse (walk_seq). Empty values always go to the end
 (na PG aj MSSQL).
 """
 import json
@@ -17,29 +17,29 @@ from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, TOP, out, row_out
 
-router = APIRouter(prefix="/v1/work", tags=["práca skladníka"], dependencies=[Depends(staff)])
+router = APIRouter(prefix="/v1/work", tags=["warehouse work"], dependencies=[Depends(staff)])
 MAX = 500
-COUNT_ROLES = frozenset(("counter", "supervisor"))   # ako príkazy count_scan, finish_location, recount_list
-NORMAL_PRIORITY = 50   # predvolená priorita výdajky (schéma); vyššia = prioritná, na čítačke PRIORITA (V-L4)
+COUNT_ROLES = frozenset(("counter", "supervisor"))   # like the commands count_scan, finish_location, recount_list
+NORMAL_PRIORITY = 50   # default priority of an order (schema); higher = priority, on the scanner PRIORITY (V-L4)
 
 
 def counter(who: Principal = Depends(user)) -> Principal:
-    """Zoznam na prepočet prezrádza podozrivé miesta (signály) — vidí ho iba inventúra a vedúci (K23)."""
+    """The recount list reveals suspicious places (signals) — only counting and the supervisor see it (K23)."""
     if not who.roles & COUNT_ROLES:
-        raise ApiError(403, "forbidden", f"Inventúru vidí iba rola {' alebo '.join(sorted(COUNT_ROLES))}")
+        raise ApiError(403, "forbidden", "Counting is seen only by the role {roles}", roles=", ".join(sorted(COUNT_ROLES)))
     return who
 
 
 def _last(col):
-    """Zoradenie s prázdnymi hodnotami na konci — PG a MSSQL ich inak radia opačne."""
+    """Sorting with empty values at the end — PG and MSSQL otherwise sort them the opposite way."""
     return f"CASE WHEN {col} IS NULL THEN 1 ELSE 0 END, {col}"
 
 
 def _pick_rows(c, who, warehouse_id, order_id, run_id, limit, pick_area=None, others=False):
-    """others (V-D5): aj rozrobené výdajky iných skladníkov — kandidáti na pomoc, filtruje _helpable."""
+    """others (V-D5): orders in progress of other pickers too — candidates for help, filtered by _helpable."""
     p, where = {"me": who.user_id, "limit": limit}, []
     other = "OR o.status = 'picking'" if others else ""
-    if pick_area is not None:                    # V-D2: iba miesta časti ('' = hlavný celok)
+    if pick_area is not None:                    # V-D2: only the places of the part ('' = the main area)
         where.append("AND COALESCE(z.pick_area, '') = %(area)s")
         p["area"] = pick_area.strip()
     if warehouse_id is not None:
@@ -48,7 +48,7 @@ def _pick_rows(c, who, warehouse_id, order_id, run_id, limit, pick_area=None, ot
     if order_id is not None:
         where.append("AND a.order_id = %(o)s")
         p["o"] = order_id
-    if run_id is not None:                       # iba zastávky jazdy (časť výdajky v inej zóne má inú jazdu)
+    if run_id is not None:                       # only the stops of the run (a part of the order in another zone has another run)
         where.append("AND t.pick_run_id = %(r)s")
         p["r"] = run_id
     return p, c.all(f"""
@@ -80,7 +80,7 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
 
 
 def _parts(c, order_ids):
-    """Časti delených výdajok (V-D2): {výdajka: {celok: [skladník…]}}."""
+    """Parts of split orders (V-D2): {order: {area: [picker…]}}."""
     out, ids = {}, sorted(order_ids)
     for k in range(0, len(ids), 500):
         p = {}
@@ -91,14 +91,14 @@ def _parts(c, order_ids):
 
 
 def _not_taken(rows, parts, me):
-    """Miesta bez častí, ktoré si vzal iný skladník (V-D2: časť zamkne len svoje miesta). Výdajka s pomocníkom
-    (V-D5) má skladníka v hlavičke — miesta sa nedelia, filtruje ju _helpable."""
+    """Places without parts taken by another picker (V-D2: a part locks only its places). An order with a helper
+    (V-D5) has the picker in the header — the places are not split, _helpable filters it."""
     return [r for r in rows if r.picker_id is not None or me in parts.get(r.order_id, {}).get(r.pick_area, [me])]
 
 
 def _helpable(c, rows, parts, me):
-    """V-D5: rozrobená výdajka iného skladníka (ja v nej časť nemám) ostane, len keď má aspoň pick_help_places
-    otvorených miest. Vráti (riadky, výdajky na pomoc)."""
+    """V-D5: an order in progress of another picker (I have no part in it) stays only when it has at least pick_help_places
+    open places. Returns (rows, orders to help with)."""
     foreign = {}
     for r in rows:
         if r.picker_id not in (None, me) and not any(me in us for us in parts.get(r.order_id, {}).values()):
@@ -117,36 +117,36 @@ def _area_sql(pick_area, p):
             "AND COALESCE(z.pick_area, '') = %(area)s")
 
 
-@router.get("/pick", summary="Čo vychystať: miesta otvorených úloh uvoľnených výdajok v poradí trasy")
+@router.get("/pick", summary="What to pick: places of open tasks of released orders in route order")
 def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
          order_id: int | None = None, run_id: int | None = None, pick_area: str | None = None,
          limit: int = Query(200, ge=1, le=MAX)):
-    """pick_area (V-D2): iba miesta časti delenej výdajky v tom celku ('' = hlavný celok)."""
+    """pick_area (V-D2): only the places of the part of a split order in that area ('' = the main area)."""
     with request.app.state.db.connect() as c:
         me = who.user_id
-        one_order = order_id is not None          # celá výdajka: pomocník potrebuje koniec trasy, nie prvých limit
+        one_order = order_id is not None          # the whole order: a helper needs the end of the route, not the first limit
         p, rows = _pick_rows(c, who, warehouse_id, order_id, run_id, 20000 if one_order else limit, pick_area,
                              others=one_order)
         parts = _parts(c, {r.order_id for r in rows} | ({order_id} if one_order else set()))
         rows, _ = _helpable(c, _not_taken(rows, parts, me), parts, me)
         if one_order and rows and rows[0].picker_id not in (None, me):
-            rows = rows[::-1]                     # V-D5: pomocník ide od konca trasy, pôvodný skladník od začiatku
+            rows = rows[::-1]                     # V-D5: the helper goes from the end of the route, the original picker from the start
         out = {"rows": [row_out(r) for r in rows[:limit]]}
         if order_id is not None:
             area = None if pick_area is None else (pick_area.strip() or None)
             mine = c.scalar(f"SELECT MIN(id) FROM {S}.order_part WHERE outbound_order_id = %(o)s AND picker_id = %(u)s "
                             f"AND COALESCE(pick_area, '') = %(a)s", {"o": order_id, "u": me, "a": area or ""}) \
                 if order_id in parts else None
-            # otvorený balík výdajky (pri delenej balík mojej časti, V-D3): po návrate na doklad sa pokračuje doň
-            # časť, ktorú ešte nemám (celok B, pomoc), nemá balík: nie balík inej časti, ten čítačka odmietne
+            # the open parcel of the order (for a split one the parcel of my part, V-D3): after returning to the document it continues into it
+            # a part I do not have yet (area B, help) has no parcel: not a parcel of another part, the scanner would refuse that
             own = "AND order_part_id = %(part)s" if mine is not None else ""
             parcel = None if mine is None and pick_area is not None else c.one(
                 f"SELECT {TOP[c.dialect]} id, sscc FROM {S}.parcel WHERE outbound_order_id = %(o)s "
                 f"AND status = 'open' {own} ORDER BY id DESC {LIMIT[c.dialect]}",
                 {"o": order_id, "limit": 1, "part": mine})
             out["parcel"] = None if parcel is None else {"parcel_id": parcel.id, "sscc": parcel.sscc}
-            out["note"] = _notes(c, [order_id]).get(order_id)          # P1.2: ukáže sa pri otvorení výdajky
-            # miesta celej výdajky (jazdy, časti): počítadlo nezačne od nuly po návrate na doklad
+            out["note"] = _notes(c, [order_id]).get(order_id)          # P1.2: shown when the order is opened
+            # places of the whole order (runs, parts): the counter does not start from zero after returning to the document
             run = "AND t.pick_run_id = %(r)s" if run_id is not None else ""
             join, area_where = _area_sql(pick_area, p)
             n = c.one(f"""
@@ -162,7 +162,7 @@ SELECT COALESCE(SUM(CASE WHEN a.status = 'done' THEN 1 ELSE 0 END), 0) AS done,
 
 
 def _left_parts(c, order_id, taken):
-    """V-D4: čo z delenej výdajky ešte ostáva — po celkoch: kto ju robí a koľko miest chýba."""
+    """V-D4: what is still left of a split order — per area: who works on it and how many places are missing."""
     left = {r.pick_area: int(r.n) for r in c.all(f"""
 SELECT z.pick_area, COUNT(*) AS n FROM {S}.allocation a
   JOIN {S}.stock s ON s.id = a.stock_id
@@ -182,8 +182,8 @@ SELECT z.pick_area, COUNT(*) AS n FROM {S}.allocation a
 
 
 def _customers(c, order_ids):
-    """Komu výdajka ide, ako to skladník pozná (papierový test 16.12.: číslo dokladu mu nič nepovie): meno z adresy dodania
-    od ERP, inak odkaz na zákazníka. Sklad zákazníkov neeviduje — iba to, čo poslal adaptér ERP."""
+    """Whom the order goes to, as the worker knows it (paper test 16.12.: the document number tells them nothing): the name from the
+    delivery address from the ERP, otherwise the customer reference. The warehouse does not keep customers — only what the ERP adapter sent."""
     out = {}
     ids = sorted(order_ids)
     for k in range(0, len(ids), 500):
@@ -197,7 +197,7 @@ def _customers(c, order_ids):
 
 
 def _notes(c, order_ids):
-    """Poznámky výdajok z ERP (P1.2): {order_id: text} iba pre výdajky, ktoré poznámku majú."""
+    """Notes of orders from the ERP (P1.2): {order_id: text} only for orders that have a note."""
     out = {}
     ids = sorted(order_ids)
     for k in range(0, len(ids), 500):
@@ -209,7 +209,7 @@ def _notes(c, order_ids):
 
 
 def _pickers(c, rows, parts, orders):
-    """V-D5: kto výdajku na pomoc už robí — skladník z hlavičky a skladníci jej častí, menom."""
+    """V-D5: who already works on the order to help with — the picker from the header and the pickers of its parts, by name."""
     ids = {o: [] for o in orders}
     for r in rows:
         if r.order_id in ids and not ids[r.order_id]:
@@ -224,11 +224,11 @@ def _pickers(c, rows, parts, orders):
     return {o: [names.get(u) for u in us] for o, us in ids.items()}
 
 
-@router.get("/pick/orders", summary="Čo vychystať po výdajkách: jedna výdajka = jeden riadok (miesta až v nej)")
+@router.get("/pick/orders", summary="What to pick by order: one order = one row (the places only inside it)")
 def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
                 limit: int = Query(200, ge=1, le=MAX)):
-    """Pilot 16.12.: pri stovkách riadkov je zoznam miest neprehľadný — skladník vyberá výdajku. Poradie ako
-    /pick (moja rozrobená, potom priorita, termín, trasa); prvé miesto = kde výdajka začína."""
+    """Pilot 16.12.: with hundreds of rows the list of places is confusing — the worker chooses an order. Order as
+    /pick (my work in progress, then priority, due date, route); the first place = where the order starts."""
     me = who.user_id
     with request.app.state.db.connect() as c:
         _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000, others=True)
@@ -240,7 +240,7 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     areas = {}
     for r in rows:
         areas.setdefault(r.order_id, set()).add(r.pick_area)
-    split = {o for o, a in areas.items() if len(a) > 1} | set(parts)      # V-D2: riadok na časť
+    split = {o for o, a in areas.items() if len(a) > 1} | set(parts)      # V-D2: a row per part
     orders = {}
     for r in rows:
         key = (r.order_id, r.pick_area if r.order_id in split else None)
@@ -253,13 +253,13 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
                 "priority": r.priority, "urgent": r.priority > NORMAL_PRIORITY, "due_at": out(r.due_at),
                 "mine": me in parts.get(r.order_id, {}).get(r.pick_area, []) if in_split else r.picker_id == me,
                 "split": in_split, "pick_area": r.pick_area,
-                "help": r.order_id in help_orders, "pickers": pickers.get(r.order_id, []),   # V-D5: pomôcť
+                "help": r.order_id in help_orders, "pickers": pickers.get(r.order_id, []),   # V-D5: help
                 "first_place": r.place_code, "places": 0, "later": 0, "units": {}}
         o["places"] += 1
         o["later"] += r.later_at is not None
         o["units"][r.uom] = o["units"].get(r.uom, 0) + r.qty_to_pick
-    res = sorted(orders.values(), key=lambda o: not o["mine"])[:limit]   # moja rozrobená časť hore ako výdajka
-    # rozrobená výdajka ukáže svoj otvorený balík (V-L3: „rozrobená · balík …0100“); časť balík svojej časti
+    res = sorted(orders.values(), key=lambda o: not o["mine"])[:limit]   # my part in progress on top as an order
+    # an order in progress shows its open parcel (V-L3: "in progress · parcel …0100"); a part the parcel of its part
     mine = sorted({o["order_id"] for o in res if o["mine"]})
     open_parcels = {}
     if mine:
@@ -283,8 +283,8 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
 
 
 def _done_open(c, me, warehouse_id, listed):
-    """Moja vychystaná výdajka (časť), ktorej balík je ešte otvorený: ostane v zozname hore, kým balík neuzavriem —
-    inak sa k nemu skladník nevráti (test #70 R2: Späť po poslednom kuse, balík …0155 ostal otvorený)."""
+    """My picked order (part) whose parcel is still open: it stays on top of the list until I close the parcel —
+    otherwise the worker does not return to it (test #70 R2: Back after the last piece, parcel …0155 stayed open)."""
     p = {"me": me}
     wh = ""
     if warehouse_id is not None:
@@ -301,7 +301,7 @@ SELECT pa.outbound_order_id, pa.sscc, pa.order_part_id, op.pick_area, o.erp_doc_
     for r in rows:
         key = (r.outbound_order_id, r.pick_area if r.order_part_id is not None else None)
         if key not in listed:
-            found[key] = r                                  # posledný otvorený balík výdajky (časti)
+            found[key] = r                                  # the last open parcel of the order (part)
     if not found:
         return []
     customers = _customers(c, {o for o, _ in found})
@@ -313,7 +313,7 @@ SELECT pa.outbound_order_id, pa.sscc, pa.order_part_id, op.pick_area, o.erp_doc_
             for (o, area), r in found.items()]
 
 
-@router.get("/parcel-checks", summary="Kontroly balíkov, ktoré kancelária zadala mne alebo komukoľvek (V-C1)")
+@router.get("/parcel-checks", summary="Parcel checks the office assigned to me or to anybody (V-C1)")
 def parcel_checks(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
     p = {"u": who.user_id}
     wh = ""
@@ -334,11 +334,11 @@ SELECT k.id AS check_id, k.parcel_id, pa.sscc, pa.status AS parcel_status, k.mod
                       "customer": customers.get(r.outbound_order_id)} for r in rows]}
 
 
-HISTORY_SIGNALS = ("not_found", "pick_short")   # „Nenašiel som“ a menej na mieste
+HISTORY_SIGNALS = ("not_found", "pick_short")   # "Not found" and less at the place
 
 
 def _parcel_goods(c, parcel_ids):
-    """Obsah balíkov: tovar v balíku, odoslaný balík podľa pohybov odoslania."""
+    """Content of parcels: goods in the parcel, a shipped parcel by the shipping movements."""
     goods = {}
     if not parcel_ids:
         return goods
@@ -357,11 +357,11 @@ SELECT x.parcel_id, x.item_id, i.sku, i.name AS item_name, i.uom, SUM(x.qty) AS 
     return goods
 
 
-@router.get("/my-history", summary="Moja história: čo prihlásený urobil od since (predvolene dnes), od najnovšieho")
+@router.get("/my-history", summary="My history: what the logged-in person did since since (by default today), newest first")
 def my_history(request: Request, who: Principal = Depends(user), since: datetime | None = None,
                limit: int = Query(300, ge=1, le=MAX)):
-    """Iba vlastné operácie a iba čítanie (Peter 18.12.): pohyby (vychystané, príjem, zaskladnenie, inventúra, výdaj,
-    výpožičky…), uzavreté balíky s obsahom a „Nenašiel som“ / menej na mieste. since = začiatok dňa na čítačke."""
+    """Only own operations and only reading (18.12.): movements (picked, receipt, putaway, count, issue,
+    loans…), closed parcels with content and "Not found" / less at the place. since = the start of the day on the scanner."""
     if since is None:
         since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     p = {"u": who.user_id, "since": since, "limit": limit}
@@ -407,11 +407,11 @@ SELECT s.id, s.occurred_at AS at, s.kind, s.item_id, i.sku, i.name AS item_name,
     rows = [(r.at, 0, {"type": "move", **row_out(r)}) for r in moves]
     rows += [(r.at, 1, {"type": "parcel", **row_out(r), "goods": goods.get(r.parcel_id, [])}) for r in parcels]
     rows += [(r.at, 0, {"type": "signal", **row_out(r)}) for r in signals]
-    rows.sort(key=lambda x: x[:2], reverse=True)   # od najnovšieho; uzavretie balíka nad jeho kusmi
+    rows.sort(key=lambda x: x[:2], reverse=True)   # newest first; closing a parcel above its pieces
     return {"since": out(since), "rows": [x[2] for x in rows], "more": len(moves) == limit}
 
 
-@router.get("/tasks/{task_id}", summary="Úloha: stav a jej miesta teraz (po preplánovaní sa miesta zmenia, ID nie)")
+@router.get("/tasks/{task_id}", summary="Task: its state and places now (after a replan the places change, the ID does not)")
 def task(task_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         t = c.one(f"""
@@ -423,7 +423,7 @@ SELECT t.id AS task_id, t.kind, t.status, t.cancel_reason, t.warehouse_id, t.ite
   LEFT JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
  WHERE t.id = %(t)s""", {"t": task_id})
         if t is None:
-            raise ApiError(404, "not_found", f"Úloha {task_id} neexistuje")
+            raise ApiError(404, "not_found", "Task {id} does not exist", id=task_id)
         places = c.all(f"""
 SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
        COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick
@@ -436,7 +436,7 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
     return {**row_out(t), "places": [row_out(r) for r in places]}
 
 
-@router.get("/putaway", summary="Čo zaskladniť: zásoba na príjmových lokáciách s návrhom, kde artikel už leží")
+@router.get("/putaway", summary="What to put away: stock on receiving locations with a suggestion where the item already lies")
 def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
             limit: int = Query(200, ge=1, le=MAX)):
     p, wh = {"limit": limit}, ""
@@ -481,16 +481,16 @@ LEAD_ROLES = frozenset(("supervisor", "office"))
 
 def lead(who: Principal = Depends(user)) -> Principal:
     if not who.roles & LEAD_ROLES:
-        raise ApiError(403, "forbidden", f"Prehľad vidí iba rola {' alebo '.join(sorted(LEAD_ROLES))}")
+        raise ApiError(403, "forbidden", "The overview is seen only by the role {roles}", roles=", ".join(sorted(LEAD_ROLES)))
     return who
 
 
-@router.get("/replans", summary="Požiadavky na preplánovanie pre vedúceho: otvorené (najstaršie prvé) alebo všetky")
+@router.get("/replans", summary="Replan requests for the supervisor: open ones (oldest first) or all")
 def replans(request: Request, who: Principal = Depends(lead), warehouse_id: int | None = None,
             status: str = Query("open", pattern="^(open|done|cancelled|all)$"),
             limit: int = Query(200, ge=1, le=MAX)):
-    """M1: požiadavka sa spracuje hneď po kroku, inak ju vezme plánovač (wave_tick); otvorená dlhšie znamená
-    problém — vedúci ju tu vidí aj s výdajkou, ktorú drží, a spracuje príkazom process_replan."""
+    """M1: a request is processed right after the step, otherwise the scheduler takes it (wave_tick); open longer means
+    a problem — the supervisor sees it here with the order it holds and processes it with the command process_replan."""
     p, where = {"limit": limit}, []
     if warehouse_id is not None:
         where.append("AND r.warehouse_id = %(wh)s")
@@ -513,7 +513,7 @@ SELECT {TOP[c.dialect]} r.id AS request_id, r.warehouse_id, r.reason, r.status, 
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/count", summary="Čo spočítať: otvorené kolá inventúry po lokáciách v poradí trasy")
+@router.get("/count", summary="What to count: open count rounds by location in route order")
 def count(request: Request, who: Principal = Depends(counter), warehouse_id: int | None = None,
           count_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
     p, where = {"me": who.user_id, "limit": limit}, []
@@ -523,7 +523,7 @@ def count(request: Request, who: Principal = Depends(counter), warehouse_id: int
     if count_id is not None:
         where.append("AND cl.count_id = %(cid)s")
         p["cid"] = count_id
-    if "supervisor" not in who.roles:              # Z81: neistý artikel neprepočíta ten, kto ho dvakrát počítal
+    if "supervisor" not in who.roles:              # Z81: an uncertain item is not recounted by whoever counted it twice
         where.append(f"AND NOT EXISTS (SELECT 1 FROM {S}.count_entry x WHERE x.recount_location_id = cl.id "
                      "AND (x.entered_by = %(me)s OR x.check_by = %(me)s))")
     with request.app.state.db.connect() as c:
@@ -547,8 +547,8 @@ SELECT {TOP[c.dialect]} cl.id AS count_location_id, cl.count_id, d.kind AS count
 
 
 def _why(c, r):
-    """Prečo sa artikel prepočítava (papierový test 16.12.: prepočet bez dôvodu vyzerá ako iné miesto): otvorená kontrola
-    zásoby (Nenašiel som pri vychystávaní, nedopočítaná inventúra) — kto, kedy, pri ktorej výdajke."""
+    """Why an item is recounted (paper test 16.12.: a recount without a reason looks like another place): an open stock check
+    (Not found in picking, an unfinished count) — who, when, with which order."""
     k = c.one(f"""SELECT {TOP[c.dialect]} k.reason, k.opened_at, u.display_name FROM {S}.stock_check k
                     JOIN {S}.app_user u ON u.id = k.opened_by
                    WHERE k.location_id = %(l)s AND k.item_id = %(i)s AND k.status = 'open'
@@ -557,7 +557,7 @@ def _why(c, r):
         return None
     o = None
     if k.reason == "not_found":
-        # „Nenašiel som“ rezerváciu zruší s dôvodom (nič nevychystané), inak ju uzavrie na vychystanom množstve
+        # "Not found" cancels the allocation with a reason (nothing picked), otherwise it closes it at the picked quantity
         o = c.one(f"""SELECT {TOP[c.dialect]} o.erp_doc_no, o.id FROM {S}.allocation a
                         JOIN {S}.stock s ON s.id = a.stock_id
                         JOIN {S}.location_effective le ON le.id = s.location_id
@@ -572,10 +572,10 @@ def _why(c, r):
 
 
 @router.get("/count/{count_location_id}",
-            summary="Kolo inventúry na lokácii: evidované artikle a nálepky a čo už skladník zadal (naslepo, bez stavu)")
+            summary="A count round on a location: recorded items and tags and what the worker already entered (blind, without the stock)")
 def count_round(count_location_id: int, request: Request, who: Principal = Depends(counter)):
-    """Z4/Z19: pred ukončením čítačka ukáže evidované, ešte nezadané artikle — bez množstva, aby sa zadala aj nula.
-    Kým kolo nezačalo (prvý sken), evidované = to, čo na lokácii a v jej nálepkách leží teraz."""
+    """Z4/Z19: before finishing the scanner shows recorded items not entered yet — without a quantity, so that a zero is entered too.
+    Until the round has started (the first scan), recorded = what lies on the location and in its tags now."""
     with request.app.state.db.connect() as c:
         cl = c.one(f"""
 SELECT cl.id AS count_location_id, cl.count_id, cl.parent_id, cl.location_id, l.code AS location_code, cl.status,
@@ -583,7 +583,7 @@ SELECT cl.id AS count_location_id, cl.count_id, cl.parent_id, cl.location_id, l.
   FROM {S}.count_location cl JOIN {S}.location l ON l.id = cl.location_id
  WHERE cl.id = %(cl)s""", {"cl": count_location_id})
         if cl is None or cl.parent_id is not None:
-            raise ApiError(404, "not_found", f"Kolo inventúry {count_location_id} neexistuje")
+            raise ApiError(404, "not_found", "Count round {id} does not exist", id=count_location_id)
         p = {"cl": cl.count_location_id, "loc": cl.location_id}
         scope = ""
         if cl.scope == "item":
@@ -611,4 +611,4 @@ SELECT e.item_id, i.sku, i.name AS item_name, i.uom,
                        "qty_counted": out(r.qty_counted) if r.entries > 0 else None,
                        "needs_recount": bool(r.needs_recount), "checked": bool(r.checked)} for r in rows),
                      key=lambda e: (e["tag_code"] is not None, e["tag_code"] or "", e["sku"]))
-    return {**row_out(cl), "check": check, "entries": entries}   # Z81: inventúra s kontrolou (nastavenie count_check)
+    return {**row_out(cl), "check": check, "entries": entries}   # Z81: count with a check (setting count_check)

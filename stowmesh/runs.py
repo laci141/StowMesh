@@ -1,13 +1,13 @@
-"""Jazdy vychystávania a ich vlny (docs/behaviour.md 3.5): väzba úloh na jazdy, stav jazdy a vlny.
+"""Pick runs and their waves (docs/behaviour.md 3.5): binding of tasks to runs, the state of a run and a wave.
 
-Úloha (riadok výdajky) ostáva jednotkou práce s pevným ID; jazda úlohy iba zoskupí, zoradí a pridelí. Kroky
-vychystania (pick, pick_short, …) o jazde nič nevedia — tasks.py si iba poznamená, ktorej jazdy sa krok dotkol,
-a stav jazdy a vlny sa prepočíta na konci kroku (flush, volá domain.run pred commitom).
+A task (an order line) stays the unit of work with a fixed ID; a run only groups, sorts and assigns tasks. Picking
+steps (pick, pick_short, …) know nothing about runs — tasks.py only notes which run the step touched,
+and the state of the run and wave is recomputed at the end of the step (flush, called by domain.run before commit).
 
-Poradie zámkov: výdajka -> riadok -> úloha -> jazda -> vlna. Flush beží, keď už krok nič iné nezamyká, a zamyká
-jazdy a potom vlny podľa id — jazda a vlna sú v poradí zámkov posledné.
+Lock order: order -> line -> task -> run -> wave. Flush runs when the step locks nothing else any more, and locks
+runs and then waves by id — run and wave are the last in the lock order.
 """
-from .core import DBNOW, S, insert, lock, new_status, set_status, update
+from .core import DBNOW, S, Msg, insert, lock, new_status, set_status, update
 
 LIVE = ("open", "assigned", "in_progress")
 _LIVE_SQL = "('open', 'assigned', 'in_progress')"
@@ -25,7 +25,7 @@ def _events(c):
 
 
 def task_picked(c, ctx, task):
-    """Z úlohy sa vychystalo: jazda je rozrobená, skladník pri nej bol teraz."""
+    """The task was picked from: the run is in progress, the picker was at it just now."""
     if task.pick_run_id is not None:
         _events(c).setdefault(task.pick_run_id, {})["seen"] = ctx.user_id
 
@@ -36,7 +36,7 @@ def task_closed(c, task):
 
 
 def order_moved(c, order):
-    """Výdajka zmenila stav — vlna sa možno skončila."""
+    """The order changed its state — the wave may have ended."""
     if order.wave_id is not None:
         _events(c)
         c.wave_events.add(order.wave_id)
@@ -49,15 +49,15 @@ def new_run(c, ctx, **vals):
 
 
 def attach_task(c, ctx, order, task_id):
-    """Nová úloha uvoľnenej výdajky (nová verzia, preplánovanie) patrí do živej jazdy tej istej výdajky;
-    ak taká nie je, vznikne pre ňu nová jazda po výdajke v tej istej vlne."""
+    """A new task of a released order (a new version, a replan) belongs to the live run of the same order;
+    if there is none, a new run by order is created for it in the same wave."""
     if order.wave_id is None or order.status not in ("released", "picking"):
         return None
     rid = slot = None
     rows = c.all(f"SELECT t.pick_run_id, t.slot_no FROM {S}.task t JOIN {S}.pick_run r ON r.id = t.pick_run_id "
                  f"WHERE t.outbound_order_id = %(o)s AND r.status IN {_LIVE_SQL} ORDER BY r.id DESC", {"o": order.id})
     if rows:
-        r = lock(c, "pick_run", rows[0].pick_run_id, "Jazda")
+        r = lock(c, "pick_run", rows[0].pick_run_id, Msg("Run"))
         if r.status in LIVE:
             rid, slot = r.id, rows[0].slot_no
     if rid is None:
@@ -75,16 +75,16 @@ def _close_if_empty(c, ctx, r):
     if c.scalar(f"SELECT COUNT(*) FROM {S}.task WHERE pick_run_id = %(r)s AND status = 'done'", p):
         set_status(c, ctx, "pick_run", r.id, r.status, "done", extra={"done_at": DBNOW})
         return "done"
-    set_status(c, ctx, "pick_run", r.id, r.status, "cancelled", "úlohy jazdy zrušené", extra={"done_at": DBNOW})
+    set_status(c, ctx, "pick_run", r.id, r.status, "cancelled", "tasks of the run cancelled", extra={"done_at": DBNOW})
     return "cancelled"
 
 
 def refresh_wave(c, ctx, wave_id):
-    """Vlna je rozrobená po prvom kroku vychystania a hotová, keď nemá živú jazdu ani výdajku vo vychystávaní."""
+    """A wave is in progress after the first picking step and done when it has no live run and no order in picking."""
     w = c.one(f"SELECT status FROM {S}.wave WHERE id = %(w)s", {"w": wave_id})
     if w is None or w.status not in ("released", "picking"):
         return
-    w = lock(c, "wave", wave_id, "Vlna")
+    w = lock(c, "wave", wave_id, Msg("Wave"))
     if w.status not in ("released", "picking"):
         return
     p = {"w": wave_id}
@@ -102,16 +102,16 @@ def refresh_wave(c, ctx, wave_id):
                                        "AND status = 'done'", p):
         set_status(c, ctx, "wave", wave_id, status, "done", extra={"done_at": DBNOW})
     else:
-        set_status(c, ctx, "wave", wave_id, status, "cancelled", "výdajky vlny zrušené", extra={"done_at": DBNOW})
+        set_status(c, ctx, "wave", wave_id, status, "cancelled", "orders of the wave cancelled", extra={"done_at": DBNOW})
 
 
 def flush(c, ctx):
-    """Koniec kroku: stav dotknutých jaziel (rozrobená, hotová) a ich vĺn."""
+    """End of a step: the state of the touched runs (in progress, done) and their waves."""
     events = _events(c)
     waves = set(c.wave_events)
     for rid in sorted(events):
         ev = events[rid]
-        r = lock(c, "pick_run", rid, "Jazda")
+        r = lock(c, "pick_run", rid, Msg("Run"))
         waves.add(r.wave_id)
         status = r.status
         if status in LIVE and ev.get("seen"):
@@ -132,7 +132,7 @@ def flush(c, ctx):
 
 
 class Run(dict):
-    """Riadok jazdy so zmeneným stavom (po prechode v tom istom kroku)."""
+    """A run row with a changed state (after a transition in the same step)."""
 
     def __init__(self, row, status):
         super().__init__(row)

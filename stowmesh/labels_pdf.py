@@ -1,17 +1,19 @@
-"""Z76: PDF so štítkami pre bežnú tlačiareň — hárok A4 rozdelený na stĺpce × riadky (aršík samolepiek), na každom
-štítku QR kód (vektorovo, čítačka aj kamera mobilu) a riadky textu. Bez knižnice PDF: písma Helvetica zo
-základných 14 (netreba ich vkladať), znaky mimo ASCII cez vlastné kódovanie (Differences, mená glyfov ccaron …)."""
+"""Z76: a PDF with labels for a usual printer — an A4 sheet split into columns × rows (a sheet of stickers), on every
+label a QR code (vector, readable by the scanner and a phone camera) and lines of text. Without a PDF library: Helvetica fonts from the
+base 14 (they need not be embedded), characters outside ASCII through an own encoding (Differences, glyph names ccaron …)."""
 import unicodedata
 import zlib
 from dataclasses import dataclass, field
 
 import segno
 
-PT = 72 / 25.4                     # bodov na milimeter
+from .i18n import Msg
+
+PT = 72 / 25.4                     # points per millimetre
 A4 = (210.0, 297.0)
 MAX_LABELS = 1000
 
-# šírky Helvetica (AFM, tisíciny em) pre ASCII 32–126; tučné písmo počítame o 6 % širšie
+# Helvetica widths (AFM, thousandths of an em) for ASCII 32–126; bold is counted 6 % wider
 _W = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278] + [556] * 10 + [
     278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
     667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556,
@@ -28,7 +30,7 @@ _SPECIAL = {"ß": "germandbls", "ł": "lslash", "Ł": "Lslash", "ø": "oslash", 
 
 
 def _glyph(ch):
-    """Meno glyfu pre znak mimo ASCII (písmeno s diakritikou z latinky), inak None."""
+    """Glyph name for a character outside ASCII (a Latin letter with a diacritic), otherwise None."""
     if ch in _SPECIAL:
         return _SPECIAL[ch]
     name = unicodedata.name(ch, "")
@@ -41,7 +43,7 @@ def _glyph(ch):
 
 
 def _ascii(ch):
-    """Náhrada znaku, ktorý písmo nemá: písmeno bez diakritiky, inak otáznik."""
+    """Replacement of a character the font does not have: the letter without the diacritic, otherwise a question mark."""
     s = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
     return s or "?"
 
@@ -51,17 +53,17 @@ class Line:
     text: str
     size: float = 9.0            # body
     bold: bool = False
-    wrap: int = 1                # najviac riadkov, na ktoré sa dlhý text zalomí (napr. názov artikla)
+    wrap: int = 1                # at most this many lines a long text wraps to (e.g. an item name)
 
 
 @dataclass
 class Label:
-    qr: str | None               # obsah QR (None = štítok bez QR)
+    qr: str | None               # content of the QR (None = a label without a QR)
     lines: list[Line] = field(default_factory=list)
 
 
 class _Enc:
-    """Kódovanie textu do bajtov písma: ASCII ostáva, ďalšie znaky dostanú kódy 128–255 (Differences)."""
+    """Encoding of text into font bytes: ASCII stays, other characters get codes 128–255 (Differences)."""
 
     def __init__(self):
         self.codes, self.names = {}, []
@@ -79,7 +81,7 @@ class _Enc:
         return [self.codes[ch]]
 
     def width(self, ch, size, bold):
-        """Šírka znaku v bodoch (znak s diakritikou ako jeho základné písmeno)."""
+        """Width of a character in points (a character with a diacritic as its base letter)."""
         base = ch if " " <= ch <= "~" else (_ascii(ch)[:1] or "?")
         w = _W[ord(base) - 32] if " " <= base <= "~" else 556
         return w * size / 1000 * (1.06 if bold else 1.0)
@@ -93,7 +95,7 @@ class _Enc:
 
 
 def _fit(enc, text, size, bold, width, min_size=5.0):
-    """Text na šírku: najprv menšie písmo (najviac na min_size), potom skrátenie s výpustkou."""
+    """Text to a width: first a smaller font (at most down to min_size), then shortening with an ellipsis."""
     text = " ".join(str(text).split())
     def w(t, s):
         return sum(enc.width(ch, s, bold) for ch in t)
@@ -107,8 +109,8 @@ def _fit(enc, text, size, bold, width, min_size=5.0):
 
 
 def _lines(enc, ln, width):
-    """Riadok textu na šírku štítka: zalomenie po slovách na najviac ln.wrap riadkov (písmo sa zmenší najviac
-    na 2/3), posledný riadok sa podľa potreby skráti."""
+    """A line of text to the width of the label: wrapping by words to at most ln.wrap lines (the font gets smaller at most
+    to 2/3), the last line is shortened if needed."""
     words = " ".join(str(ln.text).split()).split(" ")
     if ln.wrap <= 1 or _fit(enc, " ".join(words), ln.size, ln.bold, width, ln.size)[0] == " ".join(words):
         return [_fit(enc, " ".join(words), ln.size, ln.bold, width)]
@@ -132,8 +134,8 @@ def _lines(enc, ln, width):
 
 
 def _qr_ops(data, x, y, side):
-    """QR kód (vždy plný QR, nie Micro QR — ten kamera mobilu často nečíta) ako vyplnené obdĺžniky; tiché pásmo
-    2 moduly je súčasťou strany side. Riadky súvislých tmavých modulov idú jedným obdĺžnikom."""
+    """A QR code (always a full QR, not Micro QR — a phone camera often does not read that) as filled rectangles; the quiet zone
+    of 2 modules is part of the side. Rows of continuous dark modules go as one rectangle."""
     rows = list(segno.make_qr(data, error="m").matrix_iter(scale=1, border=2))
     m = side / len(rows)
     ops = []
@@ -151,19 +153,19 @@ def _qr_ops(data, x, y, side):
 
 
 def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0), border=False):
-    """PDF (bajty) so štítkami po riadkoch zľava doprava. Rozmery v mm: page = (šírka, výška) hárku, margin =
-    (vľavo/vpravo, hore/dole), gap = medzera medzi štítkami (vodorovne, zvisle). border = tenký rámik štítka
-    (skúšobná tlač na obyčajný papier)."""
+    """A PDF (bytes) with labels by rows from left to right. Dimensions in mm: page = (width, height) of the sheet, margin =
+    (left/right, top/bottom), gap = space between labels (horizontal, vertical). border = a thin frame of the label
+    (a test print on plain paper)."""
     if not 1 <= cols <= 20 or not 1 <= rows <= 40:
-        raise ValueError("Štítkov na hárku je 1–20 stĺpcov a 1–40 riadkov")
+        raise ValueError(Msg("Labels on a sheet are 1–20 columns and 1–40 rows"))
     labels = list(labels)
     if len(labels) > MAX_LABELS:
-        raise ValueError(f"Najviac {MAX_LABELS} štítkov naraz")
+        raise ValueError(Msg("At most {n} labels at once", n=MAX_LABELS))
     pw, ph = page
     lw = (pw - 2 * margin[0] - (cols - 1) * gap[0]) / cols
     lh = (ph - 2 * margin[1] - (rows - 1) * gap[1]) / rows
     if lw < 10 or lh < 8:
-        raise ValueError("Štítok je menší ako 10 × 8 mm")
+        raise ValueError(Msg("A label is smaller than 10 × 8 mm"))
     enc, per, pages = _Enc(), cols * rows, []
     for first in range(0, max(len(labels), 1), per):
         ops = ["0 g"]
@@ -196,7 +198,7 @@ def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0)
 
 
 def _document(contents, glyphs, w, h):
-    """Zostaví PDF 1.4: katalóg, strany, dve písma Helvetica s rovnakým kódovaním, obsah strán zbalený (Flate)."""
+    """Builds a PDF 1.4: catalogue, pages, two Helvetica fonts with the same encoding, page content compressed (Flate)."""
     diff = (b" /Differences [128 " + b" ".join(b"/" + g.encode() for g in glyphs) + b"]") if glyphs else b""
     enc = b"<< /Type /Encoding /BaseEncoding /WinAnsiEncoding" + diff + b" >>"
     objs = [None, None,

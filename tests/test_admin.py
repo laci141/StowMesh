@@ -1,4 +1,4 @@
-"""Z80: správa z aplikácie — založenie lokácie s rolou locations a používatelia s rolami (admin), aj cez HTTP."""
+"""Z80: admin from the app — creating a location with the locations role and users with roles (admin), also via HTTP."""
 import pytest
 
 from stowmesh.admin import ASSIGNABLE, layout_codes, put_user
@@ -19,7 +19,7 @@ def adm(world):
         _insert(c, "user_role", dict(user_id=w.admin, role="admin"), returning=False)
         _insert(c, "user_role", dict(user_id=w.shelver, role="locations"), returning=False)
     w.admin_ctx, w.shelver_ctx = Ctx(user_id=w.admin), Ctx(user_id=w.shelver)
-    w.api = Api(w)                                     # aj služobný účet erp (rola integration)
+    w.api = Api(w)                                     # also the erp service account (integration role)
     return w
 
 
@@ -31,7 +31,7 @@ def err(w, command, ctx, **kw):
 
 def test_create_location_needs_the_right(adm):
     w = adm
-    for ctx in (w.ctx, w.boss_ctx, w.clerk_ctx):                 # skladník, vedúci, kancelária bez práva
+    for ctx in (w.ctx, w.boss_ctx, w.clerk_ctx):                 # worker, lead, office without the right
         assert err(w, "create_location", ctx, code="B-01-1", zone_code="B") == "forbidden"
     r = w.do("create_location", ctx=w.shelver_ctx, code=" b-01-1 ", zone_code="b")
     assert {k: r[k] for k in ("code", "kind", "zone_code", "zone_created", "warehouse_id")} == \
@@ -66,7 +66,7 @@ def test_create_location_without_warehouse_needs_single_one(adm):
     try:
         assert err(w, "create_location", w.shelver_ctx, code="C-01", zone_code="C") == "warehouse_required"
         r = w.do("create_location", ctx=w.shelver_ctx, code="A-01", zone_code="A", warehouse_id=wh2)
-        assert r["warehouse_id"] == wh2                                  # rovnaký kód v inom sklade smie
+        assert r["warehouse_id"] == wh2                                  # the same code in another warehouse is allowed
     finally:
         with w.db.begin() as c:
             c.execute(f"DELETE FROM {S}.location WHERE warehouse_id = %(w)s", {"w": wh2})
@@ -80,7 +80,7 @@ def test_layout_codes():
     assert len(layout_codes({"racks": ["A", "B"], "sections": 2, "shelves": 3})) == 12
     assert layout_codes({"racks": ["R1"], "shelves": 2}) == ["R1-1", "R1-2"]
     assert layout_codes({"racks": ["C"], "sections": 1, "shelves": 1, "pattern": "p{rack}{section:03d}x{shelf:2d}"}) \
-        == ["PC001X 1"]                                  # kontrolu tvaru urobí create_locations (bad_code)
+        == ["PC001X 1"]                                  # create_locations checks the format (bad_code)
     for t in ({}, {"racks": []}, {"racks": ["A-1"]}, {"racks": ["A"], "shelves": 0}, {"racks": ["A"], "sections": 100},
               {"racks": ["A"], "shelves": True}, {"racks": ["A"], "pattern": "{rack}-{section}"},
               {"racks": ["A"], "sections": 2, "pattern": "{rack}-{shelf}"}, {"racks": ["A"], "pattern": "{shelf}"},
@@ -102,7 +102,7 @@ def test_create_locations_in_bulk(adm):
     r = w.do("create_locations", ctx=w.shelver_ctx, zone_code="E", template=t)
     assert (r["created"], r["zone_created"]) == (24, True)
 
-    # všetko alebo nič: jedna kolízia = nezaloží sa nič a chyba vymenuje kolízie
+    # all or nothing: one collision = nothing is created and the error lists the collisions
     with pytest.raises(DomainError) as e:
         w.do("create_locations", ctx=w.shelver_ctx, zone_code="E", codes=["G-1", "e-01-1", "G-2", "TG0000000018"])
     assert e.value.code == "duplicate" and e.value.data["conflicts_total"] == 2
@@ -186,13 +186,13 @@ def test_users_over_http(adm):
     off = api.cmd("save_user", boss, login="miro", name="Miro", roles=["receiver"], is_active=False)
     assert off.status_code == 200, off.text
     gone = api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {miro_tok}"})
-    assert gone.status_code == 401                                       # vypnutý používateľ: relácia skončila
+    assert gone.status_code == 401                                       # disabled user: the session has ended
     assert api.post("/v1/auth/login", api.rf1, login="miro", pin="111222").status_code == 401
     assert api.post("/v1/users/erp/pin", boss, pin="111222").json()["error"] == "service_account"
 
 
 def test_free_receipt_offered_only_with_a_local_docs_system(adm):
-    """/me neponúka príjem bez dokladu, kým v databáze nie je systém, ktorého doklady vznikajú v sklade."""
+    """/me hides receipt without a document until the DB has a system whose documents start in the warehouse."""
     w = adm
     api = w.api
     set_pin(w.db, "jano", "112233")
@@ -209,8 +209,8 @@ def test_free_receipt_offered_only_with_a_local_docs_system(adm):
 
 
 def test_first_admin_from_the_command_line(adm):
-    """Nová inštalácia nemá správcu: príkazový riadok servera (put_user) ho založí bez kontroly roly volajúceho;
-    rovnaké pravidlá loginu a rolí ako save_user, opakované volanie zmení roly."""
+    """A new installation has no admin: the server command line (put_user) creates one without checking the caller role;
+    same login and role rules as save_user, a repeated call changes the roles."""
     w = adm
     with w.db.begin() as c:
         out = put_user(c, login="prvy", name="Prvý správca", roles=["admin", "supervisor"])

@@ -1,4 +1,4 @@
-"""Nálezy E (docs/decisions.md) — regresné testy pre zmeny Z31–Z38."""
+"""Findings E (docs/decisions.md) — regression tests for changes Z31–Z38."""
 import uuid
 
 import pytest
@@ -42,16 +42,16 @@ def _start_pick(w, oid, sscc):
 
 
 def test_V1_movement_out_and_in_between_entries_requires_recount(world):
-    """Z33: rovnaký zostatok neznamená bez pohybu — verzia obsahu sa zmení, artikel sa prepočíta; 10 bez rozdielu."""
+    """Z33: same balance does not mean no movement — the content version changes, the item is recounted; 10 no diff."""
     w = world
     loc, other = _loc(w, "V1-01"), _loc(w, "V1-02")
     w.received_stock("Y200", 10, to=loc)
     w.received_stock("Y200", 1, to=other)
     sid, sid_other = _stock_id(w, loc, w.y), _stock_id(w, other, w.y)
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
-    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=5)          # krabica A: 5
-    w.do("putaway", stock_id=sid, to_location_id=other, qty=1)                     # 1 ks z krabice B preč
-    w.do("putaway", stock_id=sid_other, to_location_id=loc, qty=1)                 # 1 ks do krabice A
+    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=5)          # box A: 5
+    w.do("putaway", stock_id=sid, to_location_id=other, qty=1)                     # 1 pc out of box B
+    w.do("putaway", stock_id=sid_other, to_location_id=loc, qty=1)                 # 1 pc into box A
     r = w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=4, mode="add")
     assert r["needs_recount"] is True
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=10, mode="recount")
@@ -60,7 +60,7 @@ def test_V1_movement_out_and_in_between_entries_requires_recount(world):
 
 
 def test_E4_shortage_waiting_for_replan_is_not_written_off_twice(world):
-    """E4: druhé kolo vidí snímku bez čakajúceho odpisu -> celkový odpis 7, nie 12."""
+    """E4: the second round sees a snapshot without the pending write-off -> total write-off 7, not 12."""
     w = world
     loc = _loc(w, "E4-01")
     w.received_stock("X100", 10, to=loc)
@@ -70,23 +70,23 @@ def test_E4_shortage_waiting_for_replan_is_not_written_off_twice(world):
                               "AND s.location_id <> %(l)s AND s.hold_code IS NULL "
                               "AND (l.receipt_part_id IS NULL OR l.erp_confirmed_at IS NOT NULL)",
                               {"i": w.x, "l": loc})
-    _order(w, "X100", free_other + 8)                                       # 8 z 10 rezervovaných
+    _order(w, "X100", free_other + 8)                                       # 8 of 10 reserved
     assert w.stock(loc, w.x)[1] == 8
     for _ in range(2):
         cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
         w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=3)
-        with w.deferred_replans():                                          # odpis ešte čaká (M1)
+        with w.deferred_replans():                                          # the write-off is still waiting (M1)
             w.do("finish_location", count_id=cid, location_id=loc)
     with w.db.connect() as c:
         reqs = c.column(f"SELECT id FROM {S}.replan_request WHERE location_id = %(l)s AND status = 'open'", {"l": loc})
-    assert len(reqs) == 1                                                   # druhé kolo: rozdiel 0
+    assert len(reqs) == 1                                                   # second round: difference 0
     w.do("process_replan", request_id=reqs[0])
     assert w.stock(loc, w.x)[0] == 3
 
 
 def test_E1_tag_counted_in_two_rounds_single_writeoff(world):
-    """E1 (scenár B): nálepka K naskenovaná v kole A, prenesená na B, kde beží iné kolo -> zadanie ostane
-    v kole A, jediný rozdiel −2, presun dohľadateľný."""
+    """E1 (scenario B): tag K scanned in round A, moved to B where another round runs -> the entry stays
+    in round A, the only difference is −2, the move is traceable."""
     w = world
     a, b = _loc(w, "E1-A"), _loc(w, "E1-B")
     (k,) = w.tags(1)
@@ -94,7 +94,7 @@ def test_E1_tag_counted_in_two_rounds_single_writeoff(world):
     ca = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
     cb = w.do("create_count", warehouse_id=w.wh, location_ids=[b])["count_id"]
     w.do("count_scan", count_id=ca, location_id=a, tag_code=k, qty=8)
-    w.do("count_scan", count_id=cb, location_id=b, tag_code=k, qty=8)           # K nájdená na B
+    w.do("count_scan", count_id=cb, location_id=b, tag_code=k, qty=8)           # K found on B
     w.do("finish_location", count_id=cb, location_id=b)
     w.do("finish_location", count_id=ca, location_id=a)
     kid = _tag_id(w, k)
@@ -115,8 +115,8 @@ def test_E10_tag_moved_away_does_not_make_location_incomplete(world):
     w.received_stock("Y200", 4, to=a, tag_code=k1)
     w.received_stock("Y200", 6, to=a, tag_code=k2)
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
-    w.do("count_scan", count_id=cid, location_id=a, tag_code=k1, qty=4)          # prvý sken: K1 aj K2 evidované
-    w.do("tag_move", tag_code=k2, to_location_id=m)                              # K2 riadne odnesená
+    w.do("count_scan", count_id=cid, location_id=a, tag_code=k1, qty=4)          # first scan: both K1 and K2 recorded
+    w.do("tag_move", tag_code=k2, to_location_id=m)                              # K2 properly moved away
     res = w.do("finish_location", count_id=cid, location_id=a)
     assert res["status"] == "done"
     with w.db.connect() as c:
@@ -125,8 +125,8 @@ def test_E10_tag_moved_away_does_not_make_location_incomplete(world):
 
 
 def test_E8_E9_receipt_parts_release_exactly_confirmed(world):
-    """6 + 4 na jeden riadok v dvoch častiach, časť presunutá do nálepky; prvé potvrdenie dvakrát -> rezervovateľných
-    presne 6; s QC na príjemke -> nič (potvrdenie ERP neuvoľní kontrolu kvality)."""
+    """6 + 4 on one line in two parts, a part moved into a tag; first confirmation twice -> exactly 6
+    reservable; with QC on the receipt -> nothing (an ERP confirmation does not release the quality check)."""
     w = world
     loc = _loc(w, "E8-01")
     (k,) = w.tags(1)
@@ -140,7 +140,7 @@ def test_E8_E9_receipt_parts_release_exactly_confirmed(world):
     w.do("putaway", stock_id=r1["stock_id"], to_location_id=loc, qty=6)
     w.do("putaway", stock_id=r2["stock_id"], to_location_id=loc, qty=4)
     s1 = _stock_id(w, loc, w.x)
-    w.do("putaway", stock_id=s1, qty=2, tag_code=k)                               # časť prvej dávky do nálepky
+    w.do("putaway", stock_id=s1, qty=2, tag_code=k)                               # part of the first batch into the tag
     w.do("ack_receipt_part", part_id=p1)
     w.do("ack_receipt_part", part_id=p1)
     with w.db.connect() as c:
@@ -177,7 +177,7 @@ def test_E9_correct_receipt_goes_to_next_part(world):
     res = w.do("close_receipt", order_id=o["order_id"])
     assert res["status"] == "closed" and res["discrepancies"] == 0
     with pytest.raises(DomainError):
-        w.do("correct_receipt", stock_id=r["stock_id"], qty=1, reason="neskoro")   # po uzavretí už iba inventúra
+        w.do("correct_receipt", stock_id=r["stock_id"], qty=1, reason="neskoro")   # after closing only a stock count
 
 
 def test_E2_tag_moved_to_quarantine_replans_reservation(world):
@@ -192,10 +192,10 @@ def test_E2_tag_moved_to_quarantine_replans_reservation(world):
                               "WHERE s.item_id = %(i)s AND le.effective_kind IN ('storage', 'pick') "
                               "AND s.hold_code IS NULL AND (l.receipt_part_id IS NULL OR l.erp_confirmed_at IS NOT NULL)"
                               .replace("{S}", S), {"i": w.y})
-    oid = _order(w, "Y200", free_other)                                          # rezervuje všetko vrátane K
+    oid = _order(w, "Y200", free_other)                                          # reserves everything including K
     kid = _tag_id(w, k)
     assert w.stock(kid, w.y)[1] == 3
-    w.received_stock("Y200", 3, to=alt)                                           # náhrada inde
+    w.received_stock("Y200", 3, to=alt)                                           # replacement elsewhere
     r = w.do("tag_move", tag_code=k, to_location_id=q)
     assert r["replans"]
     for rid in r["replans"]:
@@ -224,7 +224,7 @@ def test_E3_scan_of_empty_tag_with_goods_is_a_signal(world):
         aid = c.scalar(f"SELECT a.id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
                        "WHERE a.order_id = %(o)s AND s.location_id = %(k)s AND a.status = 'open'",
                        {"o": oid, "k": _tag_id(w, k1)})
-    w.do("pick", task_id=w.task(aid), qty=3, parcel_id=pid, tag_code=k1)             # K1 v systéme prázdna
+    w.do("pick", task_id=w.task(aid), qty=3, parcel_id=pid, tag_code=k1)             # K1 empty in the system
     with pytest.raises(DomainError) as e:
         w.do("pick", task_id=w.task(aid), qty=1, parcel_id=pid, tag_code=k1)
     assert e.value.code in ("empty_tag", "over_pick")
@@ -234,8 +234,8 @@ def test_E3_scan_of_empty_tag_with_goods_is_a_signal(world):
 
 
 def test_Z31_swap_within_location_does_not_lock_foreign_order(world):
-    """Skladník A berie z nálepky, ktorú má rezervovanú výdajka B (tá istá lokácia regálu) -> výmena rezervácií;
-    B pokračuje bez zmeny (ide na tú istú lokáciu)."""
+    """Worker A takes from a tag reserved by order B (same shelf location) -> reservations are swapped;
+    B continues unchanged (it goes to the same location)."""
     w = world
     loc = _loc(w, "SW-01")
     with w.db.begin() as c:
@@ -252,7 +252,7 @@ def test_Z31_swap_within_location_does_not_lock_foreign_order(world):
                                   "AND le.effective_id <> %(a)s AND s.hold_code IS NULL "
                                   "AND (l.receipt_part_id IS NULL OR l.erp_confirmed_at IS NOT NULL)"
                                   .replace("{S}", S), {"i": w.y, "a": loc})
-        filler = _order(w, "Y200", free_other) if free_other else None           # ostatná zásoba Y obsadená
+        filler = _order(w, "Y200", free_other) if free_other else None           # the rest of Y stock taken
         oa, ob = _order(w, "Y200", 2), _order(w, "Y200", 2)
         pa, aa = _start_pick(w, oa, "950000000000000001")
         pb, ab = _start_pick(w, ob, "950000000000000002")
@@ -261,7 +261,7 @@ def test_Z31_swap_within_location_does_not_lock_foreign_order(world):
                              f"JOIN {S}.location l ON l.id = s.location_id WHERE a.id = %(a)s", {"a": aa})
         other_tag = k2 if tag_a == k1 else k1
         with pytest.raises(DomainError) as e:
-            w.do("pick", task_id=w.task(aa), qty=1, parcel_id=pa)                  # bez nálepky (Vrstva 1)
+            w.do("pick", task_id=w.task(aa), qty=1, parcel_id=pa)                  # without a tag (Layer 1)
         assert e.value.code == "tag_required"
         r = w.do("pick", task_id=w.task(aa), qty=2, parcel_id=pa, tag_code=other_tag)
         assert r["order_status"] == "picked"
@@ -269,7 +269,7 @@ def test_Z31_swap_within_location_does_not_lock_foreign_order(world):
             b_open = c.all(f"SELECT a.id, l.code FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
                            f"JOIN {S}.location l ON l.id = s.location_id WHERE a.order_id = %(o)s "
                            "AND a.status = 'open'", {"o": ob})
-        assert [x.code for x in b_open] == [tag_a]                               # B dostala pôvodnú nálepku A
+        assert [x.code for x in b_open] == [tag_a]                               # B got the original tag A
         r = w.do("pick", task_id=w.task(b_open[0].id), qty=2, parcel_id=pb, tag_code=tag_a)
         assert r["order_status"] == "picked"
         with w.db.connect() as c:
@@ -281,8 +281,8 @@ def test_Z31_swap_within_location_does_not_lock_foreign_order(world):
 
 
 def test_Z17_Z38_pick_from_location_reserved_by_other_replans_and_repeats(world):
-    """Z17 + Z38 (E5): krok narazí na cudziu rezerváciu na inej lokácii -> pending_replan (nekonečný výsledok);
-    po preplánovaní to isté ID kroku vychystá."""
+    """Z17 + Z38 (E5): a step hits a foreign reservation at another location -> pending_replan (no final result);
+    after replanning the same step ID picks."""
     w = world
     l1, l2, l3 = _loc(w, "Z17-1"), _loc(w, "Z17-2"), _loc(w, "Z17-3")
     w.received_stock("X100", 1, to=l1)
@@ -297,7 +297,7 @@ def test_Z17_Z38_pick_from_location_reserved_by_other_replans_and_repeats(world)
                               {"i": w.x, "a": l1, "b": l2, "c": l3})
     if free_other:
         _order(w, "X100", free_other)
-    oa, ob = _order(w, "X100", 1), _order(w, "X100", 1)                          # A má l1, B má l2; l3 voľná
+    oa, ob = _order(w, "X100", 1), _order(w, "X100", 1)                          # A has l1, B has l2; l3 free
     with w.db.connect() as c:
         locs = {o: c.scalar(f"SELECT s.location_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
                             "WHERE a.order_id = %(o)s AND a.status = 'open'", {"o": o}) for o in (oa, ob)}
@@ -316,11 +316,11 @@ def test_Z17_Z38_pick_from_location_reserved_by_other_replans_and_repeats(world)
         b_loc = c.scalar(f"SELECT s.location_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
                          "WHERE a.order_id = %(o)s AND a.status = 'open'", {"o": ob})
         assert check(c) == {}
-    assert b_loc not in (locs[ob],)                                              # B preplánovaná inam
+    assert b_loc not in (locs[ob],)                                              # B replanned elsewhere
 
 
 def test_R1_short_is_recorded_and_order_completes(world):
-    """Z36: „Nenašiel som“, inde nič -> nedodané sa zapíše a výdajka sa ukončí s jedným potvrdením."""
+    """Z36: "Not found", nothing elsewhere -> the undelivered qty is recorded; the order ends with one confirmation."""
     w = world
     loc = _loc(w, "R1S-01")
     with w.db.begin() as c:
@@ -348,4 +348,4 @@ def test_R1_short_is_recorded_and_order_completes(world):
         assert [(ln["picked"], ln["short"]) for ln in body["lines"]] == [("0", "2"), ("1", "0")]
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
                         "AND status = 'open' AND reason = 'not_found'", {"l": loc, "i": z}) == 1
-    assert w.stock(loc, z)[0] == 2                                                # nič sa neodpísalo
+    assert w.stock(loc, z)[0] == 2                                                # nothing was written off

@@ -381,7 +381,7 @@ class Operator {
       };
 }
 
-/// Systematic flows (Peter 18.12.2026 after test #70: the random simulator found the lost order in 2 runs of 300,
+/// Systematic flows (18.12.2026 after test #70: the random simulator found the lost order in 2 runs of 300,
 /// the pickers at once): every action meets every state of a flow, each combination once. The flow is brought to
 /// the state ([reach]), the action is done (false = not offered there: skipped), the rules of one move are checked
 /// ([checkMove], an exception), and then the careful operator must finish the work ([finish]) — nothing started

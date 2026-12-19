@@ -1,4 +1,4 @@
-"""Front nového tovaru (Z86): čo čaká na spracovanie, fotky a hľadanie podobných artiklov (aj pre MCP)."""
+"""The queue of new goods (Z86): what waits for processing, photos and searching similar items (for MCP too)."""
 import re
 from typing import Literal
 
@@ -10,7 +10,7 @@ from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, MAX_LIMIT, TOP, row_out
 
-router = APIRouter(prefix="/v1/new-goods", tags=["nový tovar"], dependencies=[Depends(staff)])
+router = APIRouter(prefix="/v1/new-goods", tags=["new goods"], dependencies=[Depends(staff)])
 
 SELECT = f"""
 SELECT g.id AS new_goods_id, g.warehouse_id, g.status, g.barcode, g.tag_code, g.qty, g.location_id,
@@ -25,7 +25,7 @@ SELECT g.id AS new_goods_id, g.warehouse_id, g.status, g.barcode, g.tag_code, g.
 
 
 def rows_out(c, rows):
-    """Riadky s fotkami (poradie, veľkosť) a počtom ďalších čakajúcich riadkov s tým istým kódom."""
+    """Rows with photos (order, size) and the number of further waiting rows with the same code."""
     if not rows:
         return []
     p = {}
@@ -47,7 +47,7 @@ def rows_out(c, rows):
              if r.barcode and r.status == "waiting" else 0} for r in rows]
 
 
-@router.get("", summary="Front nového tovaru: čakajúce (predvolene), spracované alebo zamietnuté riadky")
+@router.get("", summary="The queue of new goods: waiting (by default), processed or rejected rows")
 def new_goods(request: Request, status: Literal["waiting", "done", "rejected", "all"] = "waiting",
               warehouse_id: int | None = None, barcode: str | None = None,
               limit: int = Query(200, ge=1, le=MAX_LIMIT), who: Principal = Depends(user)):
@@ -61,7 +61,7 @@ def new_goods(request: Request, status: Literal["waiting", "done", "rejected", "
     if barcode is not None:
         where.append("g.barcode = %(b)s")
         p["b"] = raw_scan(barcode)
-    order = "g.id" if status == "waiting" else "g.id DESC"       # čakajúce od najstaršieho
+    order = "g.id" if status == "waiting" else "g.id DESC"       # waiting ones from the oldest
     with request.app.state.db.connect() as c:
         rows = c.all(SELECT.replace("SELECT", f"SELECT {TOP[c.dialect]}", 1)
                      + (f" WHERE {' AND '.join(where)}" if where else "") + f" ORDER BY {order} {LIMIT[c.dialect]}", p)
@@ -72,10 +72,10 @@ SIMILAR_MAX = 20
 _WORD = re.compile(r"\w{2,}", re.UNICODE)
 
 
-@router.get("/similar", summary="Podobné artikle k textu z fotky: slová v SKU alebo názve, čiarový kód, ďalšie kódy")
+@router.get("/similar", summary="Items similar to a text from a photo: words in the SKU or name, barcode, further codes")
 def similar(request: Request, q: str = Query(..., min_length=1, max_length=200), who: Principal = Depends(user)):
-    """Na rozpoznanie nového tovaru (MCP, web): artikel, ktorého SKU alebo názov obsahuje všetky slová textu,
-    alebo ktorého čiarový kód, SKU či ďalší kód (objednávacie číslo, OE…) sa rovná niektorému slovu."""
+    """For recognizing new goods (MCP, web): an item whose SKU or name contains all words of the text,
+    or whose barcode, SKU or further code (order number, OE…) equals one of the words."""
     words = [w.lower() for w in _WORD.findall(q)][:8]
     if not words:
         return {"rows": []}
@@ -101,23 +101,23 @@ SELECT {TOP[c.dialect]} i.id AS item_id, i.sku, i.name, i.uom, i.category, i.is_
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/{new_goods_id}", summary="Riadok frontu nového tovaru s fotkami")
+@router.get("/{new_goods_id}", summary="A row of the queue of new goods with photos")
 def new_goods_one(new_goods_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         rows = c.all(SELECT + " WHERE g.id = %(g)s", {"g": new_goods_id})
         if not rows:
-            raise ApiError(404, "not_found", f"Nový tovar {new_goods_id} neexistuje")
+            raise ApiError(404, "not_found", "New goods {id} do not exist", id=new_goods_id)
         return rows_out(c, rows)[0]
 
 
-@router.get("/{new_goods_id}/photos/{seq}", summary="Fotka nového tovaru (obrázok; ETag = sha256)",
+@router.get("/{new_goods_id}/photos/{seq}", summary="A photo of new goods (an image; ETag = sha256)",
             response_class=Response)
 def photo(new_goods_id: int, seq: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT content_type, data, sha256 FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s "
                   "AND seq = %(q)s", {"g": new_goods_id, "q": seq})
     if r is None:
-        raise ApiError(404, "not_found", f"Nový tovar {new_goods_id} nemá fotku {seq}")
+        raise ApiError(404, "not_found", "New goods {id} have no photo {seq}", id=new_goods_id, seq=seq)
     etag = f'"{r.sha256.strip()}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})

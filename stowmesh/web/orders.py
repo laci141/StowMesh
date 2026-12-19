@@ -1,14 +1,14 @@
-"""Výdajky a vlny na webe (W5): zoznam a detail výdajok, ručná výdajka v sklade bez ERP, rezervovanie,
-zostavenie vlny z vybraných výdajok, uvoľnenie, vrátenie a zrušenie vlny a sledovanie jej jázd.
+"""Orders and waves on the web (W5): list and detail of orders, a manual order in a warehouse without ERP, allocating,
+building a wave from chosen orders, releasing, taking back and cancelling a wave and following its runs.
 
-Zapisuje sa iba príkazmi domény (domain.run) s tými istými oprávneniami ako cez API (api/commands.ROLES). Každý
-formulár nesie vlastné ID kroku: odoslanie toho istého formulára druhýkrát (obnovenie stránky, dvojklik) vráti
-pôvodný výsledok a nič nezaloží znova (Z8).
+Writing goes only through domain commands (domain.run) with the same permissions as through the API
+(api/commands.ROLES). Every form carries its own step ID: sending the same form a second time (page reload, double
+click) returns the original result and creates nothing again (Z8).
 
-Výdajky z ERP sú na webe iba na čítanie — mení a ruší ich ERP; sklad ich iba rezervuje a skladá do vĺn. Ručná
-výdajka (a jej zrušenie) je iba v systéme, ktorého doklady vznikajú v Stowmeshi (adaptér none alebo doc_source
-wms, core.LOCAL_DOCS). Číslo dostane V<rrmmdd>-<poradie>, kód riadku je kód artikla v tom systéme (alebo jeho
-čiarový kód).
+Orders from ERP are read-only on the web — ERP changes and cancels them; the warehouse only allocates them and puts
+them into waves. A manual order (and cancelling it) exists only in a system whose documents are made in Stowmesh
+(adapter none or doc_source wms, core.LOCAL_DOCS). Its number is V<yymmdd>-<sequence>, the line code is the item
+code in that system (or its barcode).
 """
 import json
 import re
@@ -32,11 +32,11 @@ from ..domain import run
 from ..orders import PRIORITY_OPEN
 from ..parcel_checks import checks_of
 from ..parts import summary as part_summary
-from . import csrf_ok, current_user, env, read_form, render, router, to_login
+from . import csrf_ok, current_user, env, read_form, render, router, say, to_login
 from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, num, query_url,
                       warehouses, when, zone_of)
 
-LIST_MAX = 2000           # P6.4: veľký deň (dnes 1 200 riadkov naraz) bez stránkovania
+LIST_MAX = 2000           # P6.4: a big day (today 1 200 lines at once) without paging
 LINES_MAX = 200
 
 ORDER_STATUS = {
@@ -54,7 +54,7 @@ ACTIVE = ("new", "allocated", "short", "released", "picking", "picked", "packed"
 VIEWS = {"active": "Rozpracované", "pool": "Na vlnu (rezervované bez vlny)", "new": "Na rezervovanie",
          "done": "Odoslané a zrušené", "all": "Všetky"}
 PRIORITIES = {20: "Nízka", 50: "Bežná", 80: "Vysoká"}
-DONE = {   # hlásenie po úspešnom kroku (?done=…) — pevné texty, nie text z adresy
+DONE = {   # message after a successful step (?done=…) — fixed texts, not text from the address
     "created": "Výdajka je založená.", "allocated": "Rezervované.", "cancelled": "Výdajka je zrušená.",
     "wave": "Vlna je zostavená.", "released": "Vlna je uvoľnená — skladníci ju vidia v čítačke.",
     "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
@@ -72,14 +72,14 @@ env.globals.update(order_status=ORDER_STATUS, line_status=LINE_STATUS, wave_stat
                    run_status=RUN_STATUS, check_mode=CHECK_MODE)
 
 
-# ------------------------------------------------------------------ pomocné
+# ------------------------------------------------------------------ helpers
 
 def can(me, command):
     return bool(me.who.roles & set(ROLES[command]))
 
 
 def do(request, me, command, step, **kw):
-    """Príkaz domény za prihláseného človeka: (výsledok, None) alebo (None, text chyby)."""
+    """A domain command on behalf of the signed-in person: (result, None) or (None, error text)."""
     if not can(me, command):
         return None, "Na tento krok nemáte oprávnenie."
     try:
@@ -89,7 +89,7 @@ def do(request, me, command, step, **kw):
     try:
         return run(request.app.state.db, me.who.ctx(step_id), command, **kw), None
     except DomainError as e:
-        return None, str(e)
+        return None, say(e)
 
 
 def local_systems(c):
@@ -97,7 +97,7 @@ def local_systems(c):
 
 
 def _back_url(form):
-    """Návrat na zoznam výdajok s tými istými filtrami (iba cesta /web/orders…, nič cudzie)."""
+    """Back to the order list with the same filters (only the path /web/orders…, nothing foreign)."""
     url = form.get("back") or ""
     return url if url.startswith("/web/orders") and "//" not in url and "\\" not in url else "/web/orders"
 
@@ -107,13 +107,13 @@ def back(path, done):
 
 
 async def posted(request, multi=()):
-    """(prihlásený, formulár) pre POST; None ako prihlásený = presmerovať na prihlásenie."""
+    """(signed-in person, form) for a POST; None as the person = redirect to sign-in."""
     form = await read_form(request, multi)
     me = await run_in_threadpool(current_user, request)
     return me, form
 
 
-# ------------------------------------------------------------------ zoznam výdajok
+# ------------------------------------------------------------------ order list
 
 def _orders(c, view, f, limit=None):
     p, where = {"limit": limit or LIST_MAX}, []
@@ -134,7 +134,7 @@ def _orders(c, view, f, limit=None):
         p["q"] = f["q"]
     picked_by = (f"SELECT MAX(m.user_id) FROM {S}.stock_movement m JOIN {S}.outbound_line l "
                  "ON l.id = m.outbound_line_id WHERE l.order_id = o.id AND m.kind = 'pick'")
-    if f.get("picker"):                       # P6.1: skladník = ten, kto si výdajku vzal, alebo kto z nej vychystal
+    if f.get("picker"):                       # P6.1: picker = who took the order, or who picked from it
         where.append(f"(o.picker_id = %(picker)s OR EXISTS (SELECT 1 FROM {S}.stock_movement m JOIN {S}.outbound_line l "
                      "ON l.id = m.outbound_line_id WHERE l.order_id = o.id AND m.kind = 'pick' AND m.user_id = %(picker)s))")
         p["picker"] = f["picker"]
@@ -201,7 +201,7 @@ def orders_page(request: Request):
 
 @router.post("/orders/allocate")
 async def orders_allocate(request: Request):
-    """Rezervuje vybrané výdajky (každú samostatne; chyba jednej ostatné nezastaví)."""
+    """Allocates the chosen orders (each on its own; an error of one does not stop the others)."""
     me, form = await posted(request, multi=("order_id",))
     if me is None:
         return to_login(request)
@@ -219,7 +219,7 @@ async def orders_allocate(request: Request):
     return back(nxt, "allocated")
 
 
-# ------------------------------------------------------------------ detail výdajky
+# ------------------------------------------------------------------ order detail
 
 def _order(c, order_id):
     head = c.one(f"""
@@ -245,9 +245,9 @@ TIMELINE_MAX = 1000
 
 
 def _trail(c, order_id, lines):
-    """K-5: odkiaľ sa bralo (pri riadkoch), balíky s obsahom a časová os výdajky — stavy výdajky, riadkov a balíkov,
-    vychystania a vrátenia, „Nenašiel som“ na miestach jej rezervácií. Obsah balíka = vychystané doň mínus vrátené
-    z neho, takže ostane viditeľný aj po odoslaní."""
+    """K-5: where it was taken from (at the lines), parcels with their content and the timeline of the order — states
+    of the order, lines and parcels, picks and returns, "Not found" at the places of its allocations. Content of a
+    parcel = picked into it minus returned from it, so it stays visible after shipping too."""
     p = {"o": order_id}
     moves = c.all(f"""
 SELECT m.id, m.occurred_at, m.kind, m.outbound_line_id, m.qty, i.sku, i.uom, lf.id AS from_id, lf.code AS from_code,
@@ -340,7 +340,7 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
         tz = zone_of(warehouses(c), head.warehouse_id)
         taken, parcels, events = _trail(c, order_id, lines)
         order_parts = part_summary(c, [order_id]).get(order_id, [])        # V-D6
-        checks = checks_of(c, [x.id for x in parcels])                     # V-C1: kontroly balíkov
+        checks = checks_of(c, [x.id for x in parcels])                     # V-C1: parcel checks
         checkers = c.all(f"SELECT DISTINCT u.id, u.display_name FROM {S}.app_user u JOIN {S}.user_role r "
                          "ON r.user_id = u.id WHERE u.is_active = %(a)s AND r.role IN ('picker', 'packer', 'supervisor') "
                          "ORDER BY u.display_name", {"a": True}) if can(me, "assign_parcel_check") else []
@@ -378,7 +378,7 @@ async def order_action(request: Request, order_id: int):
         if action == "cancel":
             with request.app.state.db.connect() as c:
                 head, _ = _order(c, order_id)
-            if head is None or not head.local_doc:                # výdajku z ERP ruší ERP
+            if head is None or not head.local_doc:                # an order from ERP is cancelled by ERP
                 return (None, "Výdajku z ERP ruší ERP."), None
             reason = (form.get("reason") or "").strip()[:500]
             if not reason:
@@ -391,7 +391,7 @@ async def order_action(request: Request, order_id: int):
             return do(request, me, "set_order_priority", step, order_id=order_id, priority=priority), "priority"
         if action == "priority_clear":
             return do(request, me, "set_order_priority", step, order_id=order_id), "priority_clear"
-        if action == "check_assign":                                   # V-C1: kontrola balíka
+        if action == "check_assign":                                   # V-C1: parcel check
             mode = form.get("mode") if form.get("mode") in ("items", "qty") else None
             if mode is None:
                 return (None, "Vyberte režim kontroly."), None
@@ -410,13 +410,13 @@ async def order_action(request: Request, order_id: int):
     return back(f"/web/orders/{order_id}", done)
 
 
-# ------------------------------------------------------------------ ručná výdajka
+# ------------------------------------------------------------------ manual order
 
 _SPLIT = re.compile(r"[\t;]+|\s+")
 
 
 def parse_lines(text):
-    """Riadky „kód množstvo“ (aj kód;množstvo alebo stĺpce skopírované z Excelu). Vráti (riadky, chyby)."""
+    """Lines "code quantity" (also code;quantity or columns copied from Excel). Returns (lines, errors)."""
     out, errors = [], []
     for n, raw in enumerate((text or "").splitlines(), 1):
         raw = raw.strip()
@@ -442,7 +442,7 @@ def parse_lines(text):
 
 
 def resolve_codes(c, erp_system_id, lines):
-    """Kód riadku → kód artikla v systéme (SKU, alebo čiarový kód artikla). Vráti ([(kód, množstvo)], chyby)."""
+    """Line code -> item code in the system (SKU, or a barcode of the item). Returns ([(code, quantity)], errors)."""
     out, errors = [], []
     for n, code, qty in lines:
         erp_code = normalize_code(raw_scan(code))
@@ -462,8 +462,8 @@ SELECT DISTINCT r.erp_code FROM {S}.item_barcode b JOIN {S}.erp_item_ref r ON r.
 
 
 def _replayed(db, me, step):
-    """Výsledok formulára ručnej výdajky, ktorý už raz prešiel (druhé odoslanie): číslo dokladu by bolo iné,
-    takže by ho doména nespoznala ako opakovanie — výdajka by vznikla dvakrát."""
+    """Result of a manual order form that already went through once (second sending): the document number would
+    differ, so the domain would not see it as a repeat — the order would be created twice."""
     try:
         step_id = uuid.UUID(step)
     except (TypeError, ValueError):
@@ -501,7 +501,7 @@ def order_new_page(request: Request):
 
 
 def _create(request, me, form):
-    """Založí ručnú výdajku (a ak treba, hneď ju rezervuje). Vráti (id výdajky, chyby)."""
+    """Creates a manual order (and allocates it at once if asked). Returns (order id, errors)."""
     db = request.app.state.db
     with db.connect() as c:
         systems, whs = {s.id: s for s in local_systems(c)}, {w.id: w for w in warehouses(c)}
@@ -534,7 +534,7 @@ def _create(request, me, form):
               lines=[(str(i), code, qty) for i, (code, qty) in enumerate(resolved, 1)],
               customer_ref=_text(form.get("customer"), 100), due_at=due)
     result, err = _replayed(db, me, form.get("step")), None
-    for _ in range(0 if result else 3):    # číslo si súčasne mohol vziať iný človek — skúsi ďalšie
+    for _ in range(0 if result else 3):    # another person may have taken the number meanwhile — try the next
         with db.connect() as c:
             no = _next_doc_no(c, erp, datetime.now(tz).date())
         result, err = do(request, me, "create_outbound_order", form.get("step"), erp_doc_id=no, erp_doc_no=no, **kw)
@@ -565,7 +565,7 @@ async def order_new_submit(request: Request):
 
 @router.post("/waves")
 async def wave_create(request: Request):
-    """Vlna z vybraných výdajok (rezervované, bez vlny, jeden sklad); release=1 ju hneď uvoľní."""
+    """A wave from the chosen orders (allocated, without a wave, one warehouse); release=1 releases it at once."""
     me, form = await posted(request, multi=("order_id",))
     if me is None:
         return to_login(request)

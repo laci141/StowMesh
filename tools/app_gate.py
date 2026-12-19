@@ -1,17 +1,17 @@
-"""Brána pred APK pre skladníka: nová verzia aplikácie ide na zariadenie, až keď prejde celá kontrola.
+"""Gate before the warehouse worker APK: a new app version goes to the device only after the full check passes.
 
-    python -m tools.app_gate                # kontrola + APK + build/app_gate.json (commit, SHA-256 APK)
-    python -m tools.app_gate --no-apk       # iba kontrola (počas vývoja)
-    python -m tools.app_gate --verify X.apk # smie toto APK na zariadenie? (pečiatka, hash, main)
+    python -m tools.app_gate                # check + APK + build/app_gate.json (commit, SHA-256 of the APK)
+    python -m tools.app_gate --no-apk       # check only (during development)
+    python -m tools.app_gate --verify X.apk # may this APK go to the device? (stamp, hash, main)
 
-Poradie: Flutter presne vo verzii z app/.flutter-version → pub get --enforce-lockfile → žiadny preskočený test →
-flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy, rozloženie čítačky a vzorové relácie zo skúšok
-v poli) → vzorové relácie ešte na obrazovke Zebry → simulátory chýb
-obsluhy (vychystávanie, inventúra, príjem, príjem bez dokladu) s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
-Zebry, semienka posunuté podľa commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
-STOWMESH_COMMIT. APK sa staví iba z čistého stromu app/, aby verzia v aplikácii zodpovedala commitu. Na zariadenie
-(server) sa nahráva iba APK, ktoré prejde --verify: jeho SHA-256 je v build/app_gate.json s plným počtom behov
-simulátora a commit je na origin/main.
+Order: Flutter exactly at the version from app/.flutter-version → pub get --enforce-lockfile → no skipped test →
+flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
+sessions) → the sample sessions again on the Zebra screen → operator error
+simulators (picking, count, receiving, receiving without a document) with MONKEY_SEEDS runs (default 1000) on the
+phone and again on Zebra, seeds shifted by commit → the app/ tree is still clean (tests must not change pubspec.lock) →
+flutter build apk --release with STOWMESH_COMMIT. The APK is built only from a clean app/ tree so that the app version
+matches the commit. Only an APK that passes --verify is uploaded to the device (server): its SHA-256 is in
+build/app_gate.json with the full number of simulator runs and the commit is on origin/main.
 """
 import argparse
 import hashlib
@@ -31,18 +31,19 @@ STAMP = ROOT / "build" / "app_gate.json"
 FLUTTER = "flutter.bat" if os.name == "nt" else "flutter"
 FULL_SEEDS = 1000
 SCREENS = ("phone", "zebra")
-# simulátory chýb obsluhy (každý beží na každej obrazovke) — názov do výpisu a súbor testu
+# operator error simulators (each runs on every screen) — name for the output and test file
 SIMULATORS = (
-    ("vychystávanie", "test/operator_monkey_test.dart"),
-    ("inventúra", "test/count_monkey_test.dart"),
-    ("príjem", "test/receive_monkey_test.dart"),
-    ("príjem bez dokladu", "test/receive_free_monkey_test.dart"),
-    ("uloženie nálepiek", "test/tag_store_monkey_test.dart"),
+    ("picking", "test/operator_monkey_test.dart"),
+    ("count", "test/count_monkey_test.dart"),
+    ("receiving", "test/receive_monkey_test.dart"),
+    ("receiving without a document", "test/receive_free_monkey_test.dart"),
+    ("storing tags", "test/tag_store_monkey_test.dart"),
 )
-# vzorové relácie zo skúšok v poli (app/test/field_sessions/README.md): na telefóne bežia v celej sade, tu ešte na Zebre
+# sample field trial sessions (app/test/field_sessions/README.md): run on the phone in the full suite, here also on Zebra
 FIELD_SESSIONS = "test/field_sessions"
-# systematické toky obrazoviek bez simulátora (každá akcia v každom stave): na telefóne v celej sade, tu ešte na Zebre
-FLOWS = ("test/issue_flow_test.dart",)
+# systematic screen flows without a simulator (every action in every state): phone in the full suite, here also Zebra
+FLOWS = ("test/issue_flow_test.dart", "test/parcel_check_flow_test.dart", "test/shelf_check_flow_test.dart",
+         "test/putaway_flow_test.dart", "test/tag_store_flow_test.dart", "test/returns_flow_test.dart")
 
 
 def git(*args):
@@ -50,7 +51,7 @@ def git(*args):
 
 
 def closed(why, code=1):
-    print(f"\nBRÁNA ZATVORENÁ: {why} — APK pre skladníka nevzniká.")
+    print(f"\nGATE CLOSED: {why} — no APK for the warehouse.")
     sys.exit(code)
 
 
@@ -70,7 +71,7 @@ def sha256(path):
 
 
 def flutter_version():
-    """Verzia Fluttera, ktorou brána beží; iná ako pripnutá zatvorí bránu (iný analyzátor, iné závislosti)."""
+    """Flutter version the gate runs with; a different one than pinned closes the gate (other analyzer, other deps)."""
     out = subprocess.run([FLUTTER, "--version", "--machine"], cwd=APP, capture_output=True, text=True).stdout
     return json.loads(out[out.index("{"):])["frameworkVersion"]
 
@@ -79,75 +80,75 @@ SKIP = re.compile(r"\bskip:(?!\s*(?:false|null)\b)")
 
 
 def skipped_tests():
-    """Test so skip: by prešiel ako zelený bez toho, aby niečo overil."""
+    """Test with skip: would pass as green without verifying anything."""
     return [f"{p.relative_to(ROOT).as_posix()}:{i}" for p in sorted((APP / "test").rglob("*.dart"))
             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if SKIP.search(line)]
 
 
 def seed_base(commit):
-    """Každý commit stretne iné behy simulátora (rovnaké pre ten istý commit, aby sa chyba dala zopakovať)."""
+    """Each commit gets different simulator runs (the same for the same commit, so a failure can be reproduced)."""
     return int(commit[:7], 16) % 1_000_000
 
 
 def verify(apk):
-    """Smie APK na zariadenie: hash je v pečiatke brány, simulátor bežal celý na oboch obrazovkách, commit na main."""
+    """May the APK go to the device: hash is in the gate stamp, simulator ran fully on both screens, commit on main."""
     if not STAMP.exists():
-        return "chýba build/app_gate.json — APK neprešlo bránou"
+        return "build/app_gate.json is missing — the APK did not pass the gate"
     stamp = json.loads(STAMP.read_text(encoding="utf-8"))
     problems = []
     if sha256(apk) != stamp.get("sha256"):
-        problems.append("SHA-256 APK nie je v pečiatke brány")
+        problems.append("the SHA-256 of the APK is not in the gate stamp")
     if stamp.get("monkey_seeds", 0) < FULL_SEEDS:
-        problems.append(f"simulátor bežal {stamp.get('monkey_seeds')} behov, treba {FULL_SEEDS}")
+        problems.append(f"the simulator ran {stamp.get('monkey_seeds')} runs, {FULL_SEEDS} are needed")
     if tuple(stamp.get("monkey_screens", ())) != SCREENS:
-        problems.append(f"simulátor nebežal na {', '.join(SCREENS)}")
+        problems.append(f"the simulator did not run on {', '.join(SCREENS)}")
     if missing := [f for _, f in SIMULATORS if f not in stamp.get("monkey_simulators", ())]:
-        problems.append(f"nebežali simulátory {', '.join(missing)}")
+        problems.append(f"simulators did not run: {', '.join(missing)}")
     if subprocess.run(["git", "merge-base", "--is-ancestor", stamp.get("commit", "-"), "origin/main"],
                       cwd=ROOT, capture_output=True).returncode != 0:
-        problems.append(f"commit {stamp.get('commit')} nie je na origin/main")
+        problems.append(f"commit {stamp.get('commit')} is not on origin/main")
     return "; ".join(problems) or None
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--no-apk", action="store_true", help="iba kontrola, APK sa nestaví")
-    ap.add_argument("--seeds", type=int, default=FULL_SEEDS, help="behov simulátora na obrazovku (predvolene 1000)")
-    ap.add_argument("--verify", metavar="APK", help="iba over, či APK smie na zariadenie")
+    ap.add_argument("--no-apk", action="store_true", help="check only, the APK is not built")
+    ap.add_argument("--seeds", type=int, default=FULL_SEEDS, help="simulator runs per screen (default 1000)")
+    ap.add_argument("--verify", metavar="APK", help="only verify whether the APK may go to the device")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if a.verify:
         why = verify(a.verify)
-        print(f"APK {a.verify}: {'NESMIE na zariadenie — ' + why if why else 'smie na zariadenie'}")
+        print(f"APK {a.verify}: {'MUST NOT go to a device — ' + why if why else 'may go to a device'}")
         sys.exit(1 if why else 0)
 
     pinned = (APP / ".flutter-version").read_text(encoding="utf-8").strip()
     have = flutter_version()
     if have != pinned:
-        closed(f"Flutter {have}, brána je pripnutá na {pinned} (app/.flutter-version) — iný Flutter = iný výsledok")
+        closed(f"Flutter {have}, the gate is pinned to {pinned} (app/.flutter-version) — other Flutter, other result")
     dirty = git("status", "--porcelain", "--", "app")
     if dirty and not a.no_apk:
-        print("Strom app/ nie je commitnutý — APK by nezodpovedalo commitu:\n" + dirty)
+        print("The app/ tree is not committed — the APK would not match the commit:\n" + dirty)
         sys.exit(2)
     if skips := skipped_tests():
-        closed("preskočené testy: " + ", ".join(skips))
+        closed("skipped tests: " + ", ".join(skips))
     commit = git("rev-parse", "--short", "HEAD")
     base = seed_base(commit)
     done = [
-        step("závislosti z pubspec.lock", [FLUTTER, "pub", "get", "--enforce-lockfile"]),
+        step("dependencies from pubspec.lock", [FLUTTER, "pub", "get", "--enforce-lockfile"]),
         step("analyze", [FLUTTER, "analyze"]),
-        step("testy aplikácie", [FLUTTER, "test"]),
-        step("vzorové relácie zo skúšok v poli a toky, zebra", [FLUTTER, "test", FIELD_SESSIONS, *FLOWS],
+        step("app tests", [FLUTTER, "test"]),
+        step("sample sessions from field tests and flows, zebra", [FLUTTER, "test", FIELD_SESSIONS, *FLOWS],
              {"MONKEY_SCREEN": "zebra"}),
     ]
     for name, test in SIMULATORS:
         for screen in SCREENS:
-            done.append(step(f"simulátor chýb obsluhy {name}, {screen} ({a.seeds} behov od {base + 1})",
+            done.append(step(f"operator error simulator {name}, {screen} ({a.seeds} runs from {base + 1})",
                              [FLUTTER, "test", test],
                              {"MONKEY_SEEDS": str(a.seeds), "MONKEY_SEED_BASE": str(base), "MONKEY_SCREEN": screen,
                               "MONKEY_STATS": "1"}))
     if a.no_apk:
-        print("\nBRÁNA OTVORENÁ (bez APK).")
+        print("\nGATE OPEN (without APK).")
         return
     if after := git("status", "--porcelain", "--", "app"):
         closed("testy zmenili strom app/ (pubspec.lock?) — APK by nezodpovedalo commitu:\n" + after)
@@ -161,7 +162,7 @@ def main(argv=None):
              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     STAMP.parent.mkdir(exist_ok=True)
     STAMP.write_text(json.dumps(stamp, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nBRÁNA OTVORENÁ: APK {commit}, {len(data)} B, SHA-256 {stamp['sha256']}\n→ {STAMP}")
+    print(f"\nGATE OPEN: APK {commit}, {len(data)} B, SHA-256 {stamp['sha256']}\n→ {STAMP}")
 
 
 if __name__ == "__main__":

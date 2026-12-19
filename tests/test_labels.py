@@ -1,5 +1,5 @@
-"""Tlač štítkov do PDF (Z76): nálepky kusov, štítky artiklov a QR štítky lokácií; PDF bez knižnice musí byť
-platné (xref), QR sa kreslí z matice segno a text nesie aj slovenské znaky."""
+"""Printing labels to PDF (Z76): piece tags, item labels and location QR labels; a PDF without a library must be
+valid (xref), the QR is drawn from the segno matrix and the text carries Slovak characters too."""
 import re
 import zlib
 
@@ -15,7 +15,7 @@ S = "stowmesh"
 
 
 def parse(pdf):
-    """Overí štruktúru PDF (posuny v xref sedia na objekty) a vráti obsahy strán (rozbalené) a kódovanie."""
+    """Verifies the PDF structure (xref offsets point to objects) and returns page contents (inflated) and encoding."""
     assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
     start = int(re.search(rb"startxref\n(\d+)\n", pdf).group(1))
     assert pdf[start:start + 4] == b"xref"
@@ -38,12 +38,12 @@ def texts(stream):
 def test_render_layout_qr_and_text():
     labels = [Label(f"TG00000000{i:02d}", [Line(f"KOD{i}", 11, True), Line("Ťažný čep – ľavý", 8)]) for i in range(25)]
     streams, glyphs = parse(render(labels, cols=3, rows=8))
-    assert len(streams) == 2                                     # 24 na hárku, 25. na druhom
+    assert len(streams) == 2                                     # 24 per sheet, the 25th on the second
     assert texts(streams[1])[0] == "KOD24"
     assert {"Tcaron", "zcaron", "ccaron", "endash", "lcaron"} <= set(glyphs)
     first = texts(streams[0])[1]
-    assert first.startswith("\\") and "\\" in first             # znaky mimo ASCII ako osmičkové kódy 128+
-    # QR: počet obdĺžnikov = počet súvislých tmavých úsekov v riadkoch matice (plný QR, nie Micro)
+    assert first.startswith("\\") and "\\" in first             # non-ASCII characters as octal codes 128+
+    # QR: number of rectangles = number of contiguous dark runs in the matrix rows (full QR, not Micro)
     rows = list(segno.make_qr("TG0000000000", error="m").matrix_iter(scale=1, border=2))
     runs = sum(len(re.findall(r"1+", "".join("1" if v else "0" for v in r))) for r in rows)
     one = streams[0].split(b"BT", 1)[0]
@@ -54,12 +54,12 @@ def test_long_name_wraps_and_shortens():
     name = "Hydraulická hadica vysokotlaková s rýchlospojkou a ochranným návlekom pre mobilné zariadenia dlhá"
     streams, glyphs = parse(render([Label("X", [Line("SKU", 9), Line(name, 8, wrap=2)])], cols=3, rows=8))
     t = texts(streams[0])
-    assert len(t) == 3 and t[1].startswith("Hydraulick")          # SKU + 2 riadky názvu
-    assert t[2].endswith("\\%03o" % (128 + glyphs.index("ellipsis")))    # zvyšok skrátený výpustkou
+    assert len(t) == 3 and t[1].startswith("Hydraulick")          # SKU + 2 name lines
+    assert t[2].endswith("\\%03o" % (128 + glyphs.index("ellipsis")))    # the rest truncated with an ellipsis
 
 
 def test_roll_label_one_per_page():
-    """Tlačiareň s rolkou (Brother QL, 62 mm): strana = jeden štítok, tlačiareň za každou stranou reže."""
+    """Roll printer (Brother QL, 62 mm): page = one label, the printer cuts after every page."""
     pdf = render([Label("C4", [Line("C4", 20, True)]), Label("SPOJ1", [Line("SPOJ1", 20, True)])],
                  cols=1, rows=1, page=(62, 40), margin=(2, 1.5))
     streams, _ = parse(pdf)
@@ -99,7 +99,7 @@ def test_tag_labels(lab):
     assert r.headers["content-type"] == "application/pdf"
     (s,), _ = parse(r.content)
     t = texts(s)
-    assert t[0] == w.blank and t[1] == w.used                   # nepoužitá nálepka iba s kódom, poradie ako zadané
+    assert t[0] == w.blank and t[1] == w.used                   # unused tag with just the code, order as given
     assert t[2:4] == ["X-100", "Filter X"] and re.fullmatch(r"\d+\. \d+\. \d{4}", t[4])
     r = post(w, kind="tags", codes=[w.used, "TG0000000000", "NIECO"])
     assert r.status_code == 422 and r.json()["error"] == "bad_tag"

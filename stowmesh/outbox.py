@@ -1,18 +1,18 @@
-"""Výdaj správ pre ERP (outbox, Z28, B9): adaptér si správy vyzdvihne, spracuje a potvrdí.
+"""Handing out messages for the ERP (outbox, Z28, B9): the adapter picks the messages up, processes and confirms them.
 
-fetch() vydá najstaršie správy, ktorých čas prišiel, a prenajme ich na LEASE sekúnd (stav sent): ak adaptér
-do vtedy nepotvrdí, správa príde znova (doručenie aspoň raz — ERP rozpozná opakovanie podľa idempotency_key).
-Dva adaptéry naraz nedostanú tú istú správu (PG FOR UPDATE SKIP LOCKED, SQL Server UPDLOCK + READPAST).
-Každá správa má obálku: schema_version a idempotency_key (id správy, pri časti príjmu receipt_part:<id>:<číslo
-odoslania>). Každý fetch dá svojim správam nový lease_token; ack a nack ho musia poslať — adaptér, ktorému
-prenájom prepadol a správu medzitým vydal iný fetch, ju už nepotvrdí ani neodmietne (K25).
-Poradie v doklade: správa sa vydá, až keď sú staršie správy toho istého dokladu (seq) vybavené, takže
-shipment.confirmed nepredbehne pick.confirmed; chyba jedného dokladu ostatné nezastaví (R4, R7).
-ack = ERP správu spracovalo; nack s retry = skúsiť neskôr (rastúci odstup), po MAX_ATTEMPTS dead;
-nack bez retry = ERP správu odmietlo (rejected). Odmietnutá aj mŕtva správa blokuje ďalšie správy dokladu (O2),
-kým kancelária nerozhodne: requeue = poslať znova, resolve = vec vyriešená ručne v ERP (resolved, s poznámkou).
-ERP s vlastným opakovaním odmietnutých správ ich vybaví samo — vtedy adaptér svoju odmietnutú správu uzavrie (settle).
-Časť príjmu (receipt.progress) rozhoduje príkaz časti: resend_receipt_part alebo ack_receipt_part (receipt.py).
+fetch() hands out the oldest messages whose time has come and leases them for LEASE seconds (state sent): if the adapter
+does not confirm by then, the message comes again (at-least-once delivery — the ERP recognizes a repeat by idempotency_key).
+Two adapters at once do not get the same message (PG FOR UPDATE SKIP LOCKED, SQL Server UPDLOCK + READPAST).
+Every message has an envelope: schema_version and idempotency_key (message id, for a receipt part receipt_part:<id>:<number
+of the sending>). Every fetch gives its messages a new lease_token; ack and nack must send it — an adapter whose
+lease expired and whose message another fetch handed out meanwhile can no longer confirm or reject it (K25).
+Order within a document: a message is handed out only when the older messages of the same document (seq) are settled, so
+shipment.confirmed does not overtake pick.confirmed; an error of one document does not stop the others (R4, R7).
+ack = the ERP processed the message; nack with retry = try later (growing delay), after MAX_ATTEMPTS dead;
+nack without retry = the ERP rejected the message (rejected). A rejected and a dead message block further messages of the document (O2)
+until the office decides: requeue = send again, resolve = the matter was solved manually in the ERP (resolved, with a note).
+An ERP with its own repeating of rejected messages settles them itself — then the adapter closes its rejected message (settle).
+A receipt part (receipt.progress) is decided by a command of the part: resend_receipt_part or ack_receipt_part (receipt.py).
 """
 import json
 import uuid
@@ -20,13 +20,13 @@ import uuid
 from .core import NOW, S, DomainError, in_list
 from .db import MS, MY, PG
 
-SCHEMA_VERSION = 1          # verzia obálky a obsahu správ (zvýši sa pri nezlučiteľnej zmene)
-LEASE = 120                 # s — kým sa nepotvrdená správa vydá znova
+SCHEMA_VERSION = 1          # version of the envelope and content of messages (raised with an incompatible change)
+LEASE = 120                 # s — until an unconfirmed message is handed out again
 MAX_ATTEMPTS = 10
 BACKOFF_MAX = 3600          # s
 LATER = {PG: "now() + make_interval(secs => %(sec)s)", "mssql": "DATEADD(second, %(sec)s, SYSDATETIMEOFFSET())",
          MY: "NOW(6) + INTERVAL %(sec)s SECOND"}
-OPEN = "('pending', 'sent', 'dead', 'rejected')"          # blokujú ďalšie správy dokladu (O2, K5)
+OPEN = "('pending', 'sent', 'dead', 'rejected')"          # block further messages of the document (O2, K5)
 
 
 def _load(v):
@@ -46,9 +46,9 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
             due = c.all(f"SELECT m.id, m.attempts FROM {S}.outbox_message m WHERE {where} ORDER BY m.id "
                         "LIMIT %(limit)s FOR UPDATE OF m SKIP LOCKED", p)
         elif c.dialect == MY:
-            # MariaDB nemá FOR UPDATE OF: zamykajúce čítanie by zamklo (a so SKIP LOCKED preskočilo) aj riadky
-            # poddotazu — staršia správa zamknutá druhým adaptérom by prestala brániť novšej. Výber teda bez zámku
-            # (ako poddotaz na PG), potom zámok iba na vybrané riadky s overením stavu.
+            # MariaDB has no FOR UPDATE OF: a locking read would lock (and with SKIP LOCKED skip) also the rows
+            # of the subquery — an older message locked by a second adapter would stop holding back a newer one. So the choice without a lock
+            # (like the subquery on PG), then a lock only on the chosen rows with a check of the state.
             ids = c.column(f"SELECT m.id FROM {S}.outbox_message m WHERE {where} ORDER BY m.id LIMIT %(limit)s", p)
             q = {}
             due = c.all(f"SELECT id, attempts FROM {S}.outbox_message WHERE id IN ({in_list('c', ids, q)}) "
@@ -59,20 +59,20 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
                         f"WITH (UPDLOCK, ROWLOCK, READPAST) WHERE {where} ORDER BY m.id", p)
         dead = [r.id for r in due if r.attempts >= MAX_ATTEMPTS]
         give = [r.id for r in due if r.attempts < MAX_ATTEMPTS]
-        # SQL Server: UPDATE môže prechádzať aj riadky druhého adaptéra a čakať na ich zámok — dva súbežné fetch
-        # potom skončia deadlockom 1205; READPAST ich preskočí (vlastné zamknuté riadky nepreskočí)
+        # SQL Server: UPDATE may go through rows of the second adapter too and wait for their lock — two concurrent fetches
+        # then end in deadlock 1205; READPAST skips them (it does not skip its own locked rows)
         mine = " WITH (ROWLOCK, READPAST)" if c.dialect == MS else ""
         if dead:
             q = {}
             c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'dead', last_error = %(err)s "
-                      f"WHERE id IN ({in_list('d', dead, q)})", {**q, "err": f"Nepotvrdené po {MAX_ATTEMPTS} pokusoch"})
+                      f"WHERE id IN ({in_list('d', dead, q)})", {**q, "err": f"Not confirmed after {MAX_ATTEMPTS} attempts"})
         rows = []
         if give:
             q = {"sec": int(lease), "tok": uuid.uuid4().hex}
             ids = in_list("g", give, q)
             c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'sent', attempts = attempts + 1, lease_token = %(tok)s, "
                       f"handed_at = COALESCE(handed_at, {now}), next_attempt_at = {LATER[c.dialect]} WHERE id IN ({ids})", q)
-            # U11: adaptér dostane iba správy s novým tokenom (riadok, ktorý UPDATE preskočil, nie)
+            # U11: the adapter gets only messages with the new token (not a row the UPDATE skipped)
             rows = c.all(f"SELECT id, message_type, aggregate_kind, aggregate_id, seq, payload, attempts, created_at, "
                          f"idempotency_key, lease_token FROM {S}.outbox_message WHERE id IN ({ids}) "
                          "AND lease_token = %(tok)s ORDER BY id", q)
@@ -82,7 +82,7 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
 
 
 def _leases(leases):
-    """[{id, lease_token}] (napr. správy z fetch) → {id: token}."""
+    """[{id, lease_token}] (e.g. messages from fetch) → {id: token}."""
     out = {}
     for m in leases:
         out[int(m["id"])] = str(m["lease_token"])
@@ -90,7 +90,7 @@ def _leases(leases):
 
 
 def ack(db, erp_system_id, leases):
-    """leases = [{id, lease_token}] z fetch. Potvrdí iba správy, ktorých prenájom adaptér drží (lease_lost = nie)."""
+    """leases = [{id, lease_token}] from fetch. Confirms only messages whose lease the adapter holds (lease_lost = no)."""
     want = _leases(leases)
     ids = sorted(want)
     if not ids:
@@ -100,8 +100,8 @@ def ack(db, erp_system_id, leases):
         rows = {r.id: r for r in c.all(f"SELECT id, status, lease_token FROM {S}.outbox_message "
                                        f"WHERE erp_system_id = %(e)s AND id IN ({in_list('i', ids, p)})", p)}
         live = [i for i in ids if i in rows and rows[i].status in ("pending", "sent", "dead")]
-        # M17: stav aj token sa overia v samotnom UPDATE — súbežné odmietnutie (rejected) ani nový prenájom sa
-        # potvrdením neprepíšu
+        # M17: the state and token are checked in the UPDATE itself — a concurrent rejection (rejected) or a new lease
+        # is not overwritten by the confirmation
         todo = [i for i in live if rows[i].lease_token == want[i] and c.execute(
             f"UPDATE {S}.outbox_message SET status = 'acked', last_error = NULL, lease_token = NULL "
             "WHERE id = %(i)s AND status IN ('pending', 'sent', 'dead') AND lease_token = %(t)s",
@@ -113,33 +113,33 @@ def ack(db, erp_system_id, leases):
 
 
 def _row(c, erp_system_id, message_id):
-    """Zamknutá správa; erp_system_id=None = ľubovoľný systém (kancelária)."""
+    """A locked message; erp_system_id=None = any system (office)."""
     lock_hint = " WITH (UPDLOCK, ROWLOCK)" if c.dialect == MS else ""
     mine = "" if erp_system_id is None else " AND erp_system_id = %(e)s"
     r = c.one(f"SELECT id, message_type, status, attempts, lease_token FROM {S}.outbox_message{lock_hint} WHERE id = %(id)s"
               f"{mine}{'' if c.dialect == MS else ' FOR UPDATE'}", {"id": int(message_id), "e": erp_system_id})
     if r is None:
-        raise DomainError("not_found", f"Správa {message_id} pre tento systém ERP neexistuje")
+        raise DomainError("not_found", "Message {id} does not exist for this ERP system", id=message_id)
     return r
 
 
 def _check_lease(r, lease_token):
     if r.status != "sent":
-        raise DomainError("bad_state", f"Správa {r.id} je {r.status}")
+        raise DomainError("bad_state", "Message {id} is {status}", id=r.id, status=r.status)
     if r.lease_token != str(lease_token):
-        raise DomainError("lease_lost", f"Správu {r.id} medzitým vyzdvihol iný adaptér — prenájom prepadol")
+        raise DomainError("lease_lost", "Message {id} was picked up by another adapter meanwhile — the lease expired", id=r.id)
 
 
 def nack(db, erp_system_id, message_id, error, *, lease_token, retry=True, ctx=None):
-    """lease_token z fetch: odmietnuť smie iba adaptér, ktorý správu drží (K25), inak lease_lost.
-    Odmietnutie receipt.progress odmietne aj časť príjmu (ctx = kto, do histórie stavov)."""
+    """lease_token from fetch: only the adapter that holds the message may reject it (K25), otherwise lease_lost.
+    Rejecting receipt.progress also rejects the receipt part (ctx = who, into the state history)."""
     if not error or not str(error).strip():
-        raise DomainError("reason_required", "Odmietnutie správy vyžaduje popis chyby")
+        raise DomainError("reason_required", "Rejecting a message needs a description of the error")
     with db.begin() as c:
         if not retry and c.scalar(f"SELECT message_type FROM {S}.outbox_message WHERE id = %(id)s",
                                   {"id": int(message_id)}) == "receipt.progress":
             if ctx is None:
-                raise DomainError("bad_state", "Odmietnutie časti príjmu potrebuje, kto ho zadal (ctx)")
+                raise DomainError("bad_state", "Rejecting a receipt part needs who entered it (ctx)")
             from .domain import _allowed
             from .receipt import nack_part_message
             c.allowed = _allowed(db, c)
@@ -163,48 +163,49 @@ def nack(db, erp_system_id, message_id, error, *, lease_token, retry=True, ctx=N
     return {"id": r.id, "status": status, "retry_in_s": p.get("sec")}
 
 
-def _undecided(r, what):
+def _undecided(r, requeue):
     if r.status not in ("dead", "rejected"):
-        raise DomainError("bad_state", f"{what} iba dead alebo rejected (správa je {r.status})")
-    if r.message_type == "receipt.progress" and (r.status == "rejected" or what != "Do fronty sa vracia"):
-        raise DomainError("bad_state", "Odmietnutú časť príjmu rieši resend_receipt_part (poslať znova) alebo "
-                                       "ack_receipt_part (zaúčtovaná v ERP ručne)")
+        raise DomainError("bad_state", "Only a dead or rejected message returns to the queue (it is {status})" if requeue
+                          else "Only a dead or rejected message can be resolved manually (it is {status})", status=r.status)
+    if r.message_type == "receipt.progress" and (r.status == "rejected" or not requeue):
+        raise DomainError("bad_state", "A rejected receipt part is handled by resend_receipt_part (send again) or "
+                                       "ack_receipt_part (booked in the ERP manually)")
 
 
 def requeue(db, erp_system_id, message_id):
-    """Vráti mŕtvu správu do fronty s novými pokusmi; handed_at ostáva — ERP ju mohlo zaúčtovať (návrh 10 §2)."""
+    """Returns a dead message to the queue with new attempts; handed_at stays — the ERP may have booked it (design 10 §2)."""
     with db.begin() as c:
         r = _row(c, erp_system_id, message_id)
-        _undecided(r, "Do fronty sa vracia")
+        _undecided(r, requeue=True)
         c.execute(f"UPDATE {S}.outbox_message SET status = 'pending', attempts = 0, lease_token = NULL, "
                   f"next_attempt_at = {NOW[c.dialect]} WHERE id = %(id)s", {"id": r.id})
     return {"id": r.id, "status": "pending"}
 
 
 def resolve(db, message_id, note, *, user_id):
-    """Kancelária vyriešila odmietnutú alebo mŕtvu správu ručne v ERP (O2): správa sa uzavrie ako resolved
-    a uvoľní ďalšie správy dokladu. ERP ju už nedostane."""
+    """The office solved a rejected or dead message manually in the ERP (O2): the message is closed as resolved
+    and releases further messages of the document. The ERP will not get it any more."""
     if not note or not str(note).strip():
-        raise DomainError("reason_required", "Vyriešenie správy vyžaduje poznámku, čo sa v ERP urobilo")
+        raise DomainError("reason_required", "Resolving a message needs a note of what was done in the ERP")
     with db.begin() as c:
         r = _row(c, None, message_id)
-        _undecided(r, "Vyriešiť ručne sa dá")
+        _undecided(r, requeue=False)
         c.execute(f"UPDATE {S}.outbox_message SET status = 'resolved', resolved_by = %(u)s, resolved_note = %(n)s, "
                   "lease_token = NULL WHERE id = %(id)s", {"id": r.id, "u": user_id, "n": str(note).strip()[:500]})
     return {"id": r.id, "status": "resolved"}
 
 
 def settle(db, erp_system_id, message_id, note, *, user_id):
-    """ERP, ktoré má vlastné opakovanie odmietnutých správ (vlastná fronta nespracovaných správ), dalo
-    vedieť, že správu medzitým vybavilo samo: adaptér uzavrie svoju odmietnutú správu ako resolved. Iba rejected
-    (mŕtvu rozhoduje kancelária) a nie časť príjmu (tú rozhoduje príkaz časti)."""
+    """An ERP that has its own repeating of rejected messages (its own queue of unprocessed messages) let
+    us know that it settled the message itself meanwhile: the adapter closes its rejected message as resolved. Only rejected
+    (a dead one is decided by the office) and not a receipt part (that is decided by a command of the part)."""
     if not note or not str(note).strip():
-        raise DomainError("reason_required", "Uzavretie správy vyžaduje poznámku, ako ju ERP vybavilo")
+        raise DomainError("reason_required", "Closing a message needs a note of how the ERP settled it")
     with db.begin() as c:
         r = _row(c, erp_system_id, message_id)
         if r.status != "rejected" or r.message_type == "receipt.progress":
-            raise DomainError("bad_state", f"Adaptér uzaviera iba odmietnutú správu, nie časť príjmu "
-                                           f"(správa {r.id} je {r.message_type} {r.status})")
+            raise DomainError("bad_state", "The adapter closes only a rejected message, not a receipt part "
+                              "(message {id} is {type} {status})", id=r.id, type=r.message_type, status=r.status)
         c.execute(f"UPDATE {S}.outbox_message SET status = 'resolved', resolved_by = %(u)s, resolved_note = %(n)s "
                   "WHERE id = %(id)s", {"id": r.id, "u": user_id, "n": str(note).strip()[:500]})
     return {"id": r.id, "status": "resolved"}

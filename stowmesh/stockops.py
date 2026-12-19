@@ -1,8 +1,8 @@
-"""Zaskladnenie, presun, nálepky (tlač, označenie, presun nálepky) a počiatočný stav (4.2, 4.9, 4.12; Z10, Z26, Z31)."""
+"""Putaway, move, tags (printing, marking, moving a tag) and the opening balance (4.2, 4.9, 4.12; Z10, Z26, Z31)."""
 import re
 from decimal import Decimal
 
-from .core import (PICKABLE, S, DomainError, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
+from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
                    goods_target, in_list, insert, normalize_code,
                    lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
@@ -10,60 +10,60 @@ from .core import (PICKABLE, S, DomainError, Replan, Retry, add_replan, add_stoc
 COMMANDS = ("putaway", "print_tags", "import_tags", "tag_move", "opening")
 
 _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_ck1
-_TAG_FORM = re.compile(r"TG[0-9]{10}")             # vlastné nálepky — cudzí kód taký tvar mať nesmie
+_TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
 
 
 def _target_tag(c, code, item_id, parent_id, wh):
-    """Existujúca alebo nová nálepka (prvý sken ju založí pod rodičom)."""
+    """An existing or new tag (the first scan creates it under the parent)."""
     code = parse_tag(c, code)
     tag = find_tag(c, code)
     if tag is None:
-        parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, "Lokácia")
+        parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, Msg("Location"))
         if parent.kind == "tag":
-            raise DomainError("bad_location", "Nálepka nemôže byť v nálepke")
+            raise DomainError("bad_location", "A tag cannot be in a tag")
         tid = insert(c, "location", dict(warehouse_id=wh, code=code, kind="tag", parent_id=parent.id,
                                          parent_kind=parent.kind, tag_item_id=item_id))
-        return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": tid}, "Nálepka")
+        return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": tid}, Msg("Tag"))
     if tag.tag_item_id != item_id:
-        raise DomainError("wrong_item", f"Nálepka {code} patrí inému artiklu")
-    goods_target(c, tag, wh)            # U15: existujúca nálepka môže byť inde ako naskenovaná lokácia
+        raise DomainError("wrong_item", "Tag {code} belongs to another item", code=code)
+    goods_target(c, tag, wh)            # U15: an existing tag may be elsewhere than the scanned location
     return tag
 
 
 def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None, tag_code=None,
             entry_method="scan"):
-    """Presun zásoby (zaskladnenie z príjmu, presun; dôvod nepovinný — Z10). tag_code = do nálepky:
-    označenie neoznačenej zásoby (E11) — rezervácie na presúvanej časti idú automaticky s ňou."""
+    """A stock move (putaway from receiving, move; reason optional — Z10). tag_code = into a tag:
+    marking unmarked stock (E11) — allocations on the moved part go with it automatically."""
     q = quantity(qty)
-    src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, f"Zásoba {stock_id}")
+    src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, Msg("Stock {id}", id=stock_id))
     if src0.location_id is None:
-        raise DomainError("bad_source", "Zásoba nie je na lokácii")
+        raise DomainError("bad_source", "The stock is not on a location")
     src_eff = effective(c, src0.location_id)
     if tag_code:
         parent = to_location_id if to_location_id is not None else src_eff.effective_id
         tgt_loc = _target_tag(c, tag_code, src0.item_id, parent, src0.warehouse_id)
     else:
         if to_location_id is None:
-            raise DomainError("bad_location", "Chýba cieľ presunu")
-        tgt_loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, "Lokácia")
+            raise DomainError("bad_location", "The move target is missing")
+        tgt_loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, Msg("Location"))
         if tgt_loc.kind == "tag" and tgt_loc.tag_item_id != src0.item_id:
-            raise DomainError("wrong_item", f"Nálepka {tgt_loc.code} patrí inému artiklu")
+            raise DomainError("wrong_item", "Tag {code} belongs to another item", code=tgt_loc.code)
     if tgt_loc.id == src0.location_id:
-        raise DomainError("bad_location", "Cieľ je tá istá lokácia")
-    if src_eff.effective_kind == "loan":                                # Z64: iba požičanie a vrátenie
-        raise DomainError("bad_location", "Na lokáciu výpožičiek a z nej sa presúva iba požičaním a vrátením")
-    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)              # M3: aj vozík a výpožičky
+        raise DomainError("bad_location", "The target is the same location")
+    if src_eff.effective_kind == "loan":                                # Z64: only lending and returning
+        raise DomainError("bad_location", "Goods move to and from a loan location only by lending and returning")
+    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)              # M3: cart and loans too
     tagging = tgt_loc.kind == "tag" and tgt_eff.effective_id == src_eff.effective_id
 
-    # E11: pri označení na tej istej lokácii smie ísť aj rezervovaná časť — rezervácie sa zamknú pred zásobou
+    # E11: when marking on the same location the allocated part may go too — the allocations are locked before the stock
     allocs = []
     if tagging and q > src0.qty - src0.allocated_qty:
         allocs = list(lock_ids(c, "allocation", c.column(
             f"SELECT id FROM {S}.allocation WHERE stock_id = %(s)s AND status = 'open' ORDER BY id",
             {"s": src0.id})).values())
     tgt = find_stock(c, src0.lot_id, tgt_loc.id, None, src0.hold_code)
-    # M2: čakajúci odpis manka (inventúra) patrí tovaru tejto lokácie — presunom by sa stratil a vznikol by tovar,
-    # ktorý fyzicky neexistuje. Odpis sa uplatní na všetky riadky artikla na lokácii, preto sa zamknú všetky.
+    # M2: a pending shortage write-off (count) belongs to the goods of this location — by a move it would be lost and goods
+    # would appear that do not physically exist. The write-off applies to all rows of the item on the location, so all are locked.
     wo = open_writeoff(c, src0.location_id, src0.item_id)
     here = c.column(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s",
                     {"l": src0.location_id, "i": src0.item_id}) if wo > 0 else []
@@ -73,10 +73,10 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
     if wo > 0:
         free = min(free, max(sum(rows[i].qty - rows[i].allocated_qty for i in here) - wo, Decimal(0)))
         if q > free:
-            raise DomainError("insufficient_stock", f"Na lokácii je voľných {free}, nie {q} — čaká odpis manka "
-                                                    f"{wo} z inventúry", data={"available": free, "writeoff": wo})
+            raise DomainError("insufficient_stock", "The location has {free} free, not {q} — a shortage write-off of {wo} "
+                              "from a count is pending", free=free, q=q, wo=wo, data={"available": free, "writeoff": wo})
     if q > src.qty or (q > free and not tagging):
-        raise DomainError("insufficient_stock", f"Na lokácii je voľných {free}, nie {q}")
+        raise DomainError("insufficient_stock", "The location has {have} free, not {q}", have=free, q=q)
     to_id = add_stock(c, ctx, src.warehouse_id, src.item_id, src.lot_id, q, location_id=tgt_loc.id,
                       hold=src.hold_code)
     need = q - free if q > free else Decimal(0)
@@ -88,7 +88,7 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
         if x > 0:
             moved.append(repoint_allocation(c, ctx, a, to_id, x))
             need -= x
-    if need > 0:                            # K26: rezervácie prečítané bez zámku sa medzitým zmenili — znova
+    if need > 0:                            # K26: allocations read without a lock changed meanwhile — again
         raise Retry()
     take_stock(c, src.id, q)
     kind = "tag" if tagging else ("putaway" if reason is None and task_id is None else "move")
@@ -100,7 +100,7 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
         signal(c, ctx, src.warehouse_id, tgt_eff.effective_id, src.item_id, "manual_entry", note="putaway")
     refilled = []
     if (src.hold_code is None and tgt_eff.effective_kind in ("storage", "pick")
-            and src_eff.effective_kind not in ("storage", "pick")):        # P4: zaskladnený tovar sa dá rezervovať
+            and src_eff.effective_kind not in ("storage", "pick")):        # P4: goods put away can be allocated
         from .outbound import refill_short
         refilled = refill_short(c, ctx, src.warehouse_id, [src.item_id])
     return {"from_stock_id": src.id, "to_stock_id": to_id, "to_location_id": tgt_loc.id, "qty": q,
@@ -108,11 +108,11 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
 
 
 def print_tags(c, ctx, *, warehouse_id, count):
-    """Z31 (recenzent 1): kódy iba z jednej číselnej rady, každá séria zapísaná — dve stanice nikdy rovnaký kód.
-    Zariadenie v zázname tlače je to, z ktorého príkaz prišiel (K24), nie údaj z tela požiadavky."""
+    """Z31 (reviewer 1): codes only from one number series, every series written — two stations never get the same code.
+    The device in the print record is the one the command came from (K24), not a value from the request body."""
     n = int(count)
     if not 1 <= n <= 1000:
-        raise DomainError("bad_qty", "Naraz 1 až 1000 nálepiek")
+        raise DomainError("bad_qty", "1 to 1000 tags at once")
     nxt = "SELECT nextval('stowmesh.tag_code_seq')" if c.dialect == "postgresql" else \
         "SELECT NEXT VALUE FOR stowmesh.tag_code_seq"
     nums = sorted(int(c.scalar(nxt)) for _ in range(n))
@@ -130,26 +130,26 @@ def print_tags(c, ctx, *, warehouse_id, count):
 
 
 def import_tags(c, ctx, *, codes, source):
-    """Z72: prevzatie kódov štítkov, ktoré sú už nalepené na tovare z pôvodného systému — ďalej platia ako nálepky
-    (prvý sken alebo počiatočný stav ich založí). Všetko alebo nič: kód v tvare TG…, mimo znakov kódu lokácie,
-    alebo zhodný s lokáciou, čiarovým kódom či SKU artikla sa odmietne (sken by nebol jednoznačný).
-    Kód prevzatý už skôr sa preskočí."""
+    """Z72: adopting label codes already stuck on goods from the original system — they are valid as tags from now on
+    (the first scan or the opening balance creates them). All or nothing: a code of the shape TG…, outside the characters of a
+    location code, or equal to a location, barcode or SKU of an item is refused (a scan would not be unambiguous).
+    A code adopted earlier is skipped."""
     require_role(c, ctx, "office", "admin")
     return take_over_codes(c, ctx, codes, source)
 
 
 def take_over_codes(c, ctx, codes, source):
-    """import_tags bez kontroly roly (volá aj register vydaných nálepiek, Z82)."""
+    """import_tags without a role check (also called by the register of issued tags, Z82)."""
     src = str(source or "").strip()
     if not 1 <= len(src) <= 40:
-        raise DomainError("bad_payload", "Zdroj kódov má 1 až 40 znakov")
+        raise DomainError("bad_payload", "The code source has 1 to 40 characters")
     if isinstance(codes, (str, bytes)) or not codes:
-        raise DomainError("bad_payload", "Kódy sú neprázdny zoznam")
+        raise DomainError("bad_payload", "The codes are a non-empty list")
     wanted = list(dict.fromkeys(normalize_code(x) for x in codes))
     bad = [x for x in wanted if not _LOC_CODE.fullmatch(x) or _TAG_FORM.fullmatch(x)]
     if bad:
-        raise DomainError("bad_tag", f"Kód štítka má 1 až 20 znakov A–Z, 0–9, '-' a nie tvar TG…: {', '.join(bad[:20])}",
-                          data={"codes": bad})
+        raise DomainError("bad_tag", "A label code has 1 to 20 characters A–Z, 0–9, '-' and not the shape TG…: {codes}",
+                          codes=", ".join(bad[:20]), data={"codes": bad})
     p = {}
     lst = in_list("k", wanted, p)
     clash = set()
@@ -159,8 +159,8 @@ def take_over_codes(c, ctx, codes, source):
         clash.update(c.column(sql, p))
     if clash:
         clash = sorted(clash)
-        raise DomainError("duplicate_doc", f"Kód je už lokáciou, čiarovým kódom alebo SKU: {', '.join(clash[:20])}",
-                          data={"codes": clash})
+        raise DomainError("duplicate_doc", "The code is already a location, barcode or SKU: {codes}",
+                          codes=", ".join(clash[:20]), data={"codes": clash})
     have = set(c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({lst})", p))
     added = [x for x in wanted if x not in have]
     for x in added:
@@ -169,16 +169,16 @@ def take_over_codes(c, ctx, codes, source):
 
 
 def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
-    """Presun celej nálepky: mení iba jej rodiča; zásoba ani rezervácie sa nemenia (Z29, Z31).
-    Na lokáciu, z ktorej sa nevychystáva, je presun povolený a rezervácie sa preplánujú (E2)."""
+    """Moving a whole tag: changes only its parent; neither stock nor allocations change (Z29, Z31).
+    A move to a location that is not picked from is allowed and the allocations are replanned (E2)."""
     code = parse_tag(c, tag_code)
     t0 = find_tag(c, code)
     if t0 is None:
-        raise DomainError("not_found", f"Nálepka {code} nie je v systéme")
-    tag = lock(c, "location", t0.id, "Nálepka")
-    dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, "Lokácia")
+        raise DomainError("not_found", "Tag {code} is not in the system", code=code)
+    tag = lock(c, "location", t0.id, Msg("Tag"))
+    dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, Msg("Location"))
     if dest.kind == "tag":
-        raise DomainError("bad_location", f"Nálepku nemožno presunúť na {dest.code}")
+        raise DomainError("bad_location", "The tag cannot be moved to {code}", code=dest.code)
     goods_target(c, dest, tag.warehouse_id)
     if dest.id == tag.parent_id:
         return {"tag_id": tag.id, "moved": False}
@@ -196,7 +196,7 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
             if rid:
                 replans.append(rid)
     refilled = []
-    if dest.kind in PICKABLE and tag.parent_kind not in PICKABLE:     # M11: z príjmu na regál ako putaway (P4)
+    if dest.kind in PICKABLE and tag.parent_kind not in PICKABLE:     # M11: from receiving to a shelf like putaway (P4)
         items = c.column(f"SELECT DISTINCT item_id FROM {S}.stock WHERE location_id = %(t)s AND hold_code IS NULL "
                          "AND qty > allocated_qty", {"t": tag.id})
         if items:
@@ -206,13 +206,13 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
 
 
 def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None):
-    """Z26: počiatočný stav pri prevode z pôvodného systému — iba pred zapnutím prevádzky; nevytvára rozdiel ani správu.
-    best_before = dátum spotreby prevádzanej dávky (P1)."""
+    """Z26: the opening balance when converting from the original system — only before operation is switched on; creates no difference or message.
+    best_before = use-by date of the converted lot (P1)."""
     q = quantity(qty)
-    loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, "Lokácia")
-    goods_target(c, loc, loc.warehouse_id)       # M3: nie výpožičky (požičia sa až potom) ani vozík
+    loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
+    goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor a cart
     if setting(c, loc.warehouse_id, "live") == "1":
-        raise DomainError("live", "Prevádzka je zapnutá — počiatočný stav sa už nedá zapisovať")
+        raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
     target = loc
     if tag_code:
         target = _target_tag(c, tag_code, item_id, loc.id, loc.warehouse_id)

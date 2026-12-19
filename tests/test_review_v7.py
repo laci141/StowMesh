@@ -1,15 +1,15 @@
-"""Nálezy U1–U17 (docs/decisions.md; v texte druhej code review označené V1–V17) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings U1–U17 (docs/decisions.md; labelled V1–V17 in the second code review) — regression tests. Both dialects,
+checker after the module.
 
-U1 (stredné): dorezervovanie po kroku v samostatnej transakcii sa po chybe stratilo — výdajka ostala short, hoci
-    tovar ležal voľný. Teraz každá výdajka vo vlastnej transakcii, plánovač (wave_tick) dorezervuje zvyšok a kontrolór
-    hlási výdajku short s voľnou zásobou jej artikla staršou ako 30 min.
-U2: storno počas zberu na vozík nie je poplach kontrolóra.
-U3 (stredné): osamotená polovica páru UTF-16 (emoji skrátené adaptérom) = 422, nie 500 (adaptér by opakoval).
-U8: dorezervovanie v jednej transakcii zamyká všetky výdajky podľa id pred prvou zásobou.
-U5–U7, U9–U12, U15–U17 (nízke): sken cez dve dávky, nálepka iného skladu, poradie zámkov s erp_system, náhrobok
-    storna voči ERP, zlý čiarový kód, obranná kontrola outbox.fetch, opustená jazda po zámku, príjem na nálepku,
-    porovnanie histórie PG a MSSQL v test_synth (čas vzniku zo scenára), drobnosti API a databázy.
+U1 (medium): re-allocation after a step in a separate transaction was lost after an error — the order stayed short
+    although stock lay free. Now each order has its own transaction, the planner (wave_tick) re-allocates the rest,
+    and the checker reports a short order with free stock of its item older than 30 min.
+U2: a cancel during collection onto a cart is not a checker alarm.
+U3 (medium): a lone UTF-16 surrogate half (emoji truncated by the adapter) = 422, not 500 (the adapter would retry).
+U8: re-allocation in one transaction locks all orders by id before the first stock.
+U5–U7, U9–U12, U15–U17 (low): scan across two lots, tag from another warehouse, lock order with erp_system, cancel
+    tombstone towards ERP, bad barcode, defensive check in outbox.fetch, abandoned run after the lock, receipt to a tag,
+    comparison of PG and MSSQL history in test_synth (creation time from the scenario), API and database details.
 """
 import json
 import uuid
@@ -25,13 +25,13 @@ from tests.dbs import shifted
 from tests.test_review_v6 import (_bearer, _clean, _erp, _item, _loc, _order, _q, _sscc, _status, _stock_id, _task, _x,
                                   api)  # noqa: F401 — fixture
 
-LONE = "Kľúč \ud83d"                       # emoji skrátené podľa dĺžky v UTF-16: ostala polovica páru
+LONE = "Kľúč \ud83d"                       # emoji truncated by UTF-16 length: half of the surrogate pair remained
 
 S = "stowmesh"
 
 
 def _age_stock(w, location_id, item_id, minutes):
-    """Zásoba a potvrdenie jej dávky ERP staršie o minutes (kontrolór hlási až po 30 min)."""
+    """Stock and its ERP lot confirmation older by minutes (the checker reports only after 30 min)."""
     p = dict(l=location_id, i=item_id, m=minutes)
     _x(w, f"UPDATE {S}.stock SET updated_at = {shifted(w.dialect, 'updated_at', '-%(m)s', 'minute')} "
           "WHERE location_id = %(l)s AND item_id = %(i)s", **p)
@@ -50,8 +50,8 @@ def _boom_for(monkeypatch, order_ids):
 
 
 def test_U1_lost_refill_is_swept_by_scheduler(world, monkeypatch):
-    """Dorezervovanie po kroku zlyhá: krok platí, výdajka ostane short. Kontrolór ju po 30 min nahlási a plánovač
-    ju dorezervuje."""
+    """Re-allocation after a step fails: the step stands, the order stays short. The checker reports it after 30 min
+    and the planner re-allocates it."""
     w = world
     iid = _item(w, "V7V1")
     L = _loc(w, "V7V1-01", 10)
@@ -63,7 +63,7 @@ def test_U1_lost_refill_is_swept_by_scheduler(world, monkeypatch):
     assert r["refilled"] == [] and w.stock(L, iid) == (Decimal(5), Decimal(0))
     assert _status(w, "outbound_order", oid) == "short"
     with w.db.connect() as c:
-        assert "12_short_refill_stale" not in check(c)          # čerstvá zásoba — plánovač má ešte čas
+        assert "12_short_refill_stale" not in check(c)          # fresh stock — the planner still has time
     _age_stock(w, L, iid, 31)
     with w.db.connect() as c:
         assert check(c).get("12_short_refill_stale") == [oid]
@@ -76,8 +76,8 @@ def test_U1_lost_refill_is_swept_by_scheduler(world, monkeypatch):
 
 
 def test_U1_one_order_failure_does_not_block_others(world, monkeypatch):
-    """Každá výdajka sa dorezervuje vo vlastnej transakcii: chyba prednostnej výdajky nezastaví ďalšiu. Zvyšok
-    vezme plánovač; chyba je v jeho výsledku."""
+    """Each order is re-allocated in its own transaction: an error in the priority order does not stop the next. The
+    rest goes to the planner; the error is in its result."""
     w = world
     iid = _item(w, "V7V1B")
     L = _loc(w, "V7V1B-01", 10)
@@ -87,7 +87,7 @@ def test_U1_one_order_failure_does_not_block_others(world, monkeypatch):
     r = w.received_stock("V7V1B", 4, to=L)
     assert r["refilled"] == [{"order_id": o2, "status": "allocated"}]
     assert (_status(w, "outbound_order", o1), _status(w, "outbound_order", o2)) == ("short", "allocated")
-    t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)          # chyba pretrváva — je vo výsledku
+    t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)          # the error persists — it is in the result
     assert [e["id"] for e in t["errors"] if e["step"] == "refill_order"] == [o1]
     monkeypatch.undo()
     t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
@@ -99,8 +99,8 @@ def test_U1_one_order_failure_does_not_block_others(world, monkeypatch):
 
 
 def test_U1_freed_by_cancel_is_swept(world, monkeypatch):
-    """Zásobu uvoľnenú stornom inej výdajky dostane výdajka short pri najbližšom ticku plánovača (Q3: storno
-    dorezervuje hneď po kroku — tu sa to dorezervovanie stratí)."""
+    """Stock released by cancelling another order goes to the short order on the next planner tick (Q3: a cancel
+    re-allocates right after the step — here that re-allocation gets lost)."""
     w = world
     iid = _item(w, "V7V1C")
     L = _loc(w, "V7V1C-01", 10)
@@ -120,15 +120,15 @@ def test_U1_freed_by_cancel_is_swept(world, monkeypatch):
 
 
 def test_U8_single_transaction_refill_locks_orders_first(world, monkeypatch):
-    """Dorezervovanie v jednej transakcii (mimo run()) zamkne všetky kandidátske výdajky podľa id skôr, než
-    rezervuje prvú zásobu."""
+    """Re-allocation in one transaction (outside run()) locks all candidate orders by id before it
+    allocates the first stock."""
     import stowmesh.outbound as ob
     w = world
     iid = _item(w, "V7V8")
     L = _loc(w, "V7V8-01", 10)
     o2, _, _ = _order(w, [("1", "V7V8", 1)], release=False)
     o1, _, _ = _order(w, [("1", "V7V8", 1)], release=False, priority=90)
-    _boom_for(monkeypatch, {o1, o2})                            # príjem bez dorezervovania
+    _boom_for(monkeypatch, {o1, o2})                            # receipt without re-allocation
     w.received_stock("V7V8", 2, to=L)
     monkeypatch.undo()
     seen, real_lock, real_alloc = [], ob.lock_ids, ob._allocate_order
@@ -147,7 +147,7 @@ def test_U8_single_transaction_refill_locks_orders_first(world, monkeypatch):
         res = ob.refill(c, w.boss_ctx, warehouse_id=w.wh, item_ids=[iid])
     monkeypatch.undo()
     assert seen[0] == ("lock", "outbound_order", sorted([o1, o2]))
-    assert [s[1] for s in seen if s[0] == "allocate"] == [o1, o2]          # priorita, nie id
+    assert [s[1] for s in seen if s[0] == "allocate"] == [o1, o2]          # priority, not id
     assert {r["order_id"] for r in res["refilled"]} == {o1, o2}
     for o in (o1, o2):
         w.do("cancel_order", order_id=o, reason="koniec testu")
@@ -155,8 +155,8 @@ def test_U8_single_transaction_refill_locks_orders_first(world, monkeypatch):
 
 
 def test_U2_cancel_during_batch_collect_is_not_an_alarm(world):
-    """Batch jazda nazbiera tovar dvoch výdajok na vozík, jednu zrušia, druhá sa dotriedi (jazda done): tovar
-    zrušenej výdajky na vozíku čaká na zaskladnenie — správny stav toku, kontrolór ho nehlási."""
+    """A batch run collects goods of two orders onto a cart, one is cancelled, the other is sorted (run done): goods
+    of the cancelled order on the cart await putaway — a correct flow state, the checker does not report it."""
     w = world
     iid = _item(w, "V7U2")
     L = _loc(w, "V7U2-01", 10)
@@ -187,14 +187,14 @@ def test_U2_cancel_during_batch_collect_is_not_an_alarm(world):
 
 
 def _post_ascii(api, path, token, **body):
-    """JSON s escape sekvenciami (ako ho pošle adaptér): httpx by text s polovicou páru do UTF-8 nezakódoval."""
+    """JSON with escape sequences (as the adapter sends it): httpx would not encode a surrogate half to UTF-8."""
     return api.client.post(path, content=json.dumps(body),
                            headers={**_bearer(token), "Content-Type": "application/json"})
 
 
 def test_U3_lone_surrogate_is_422(world, api):
-    """Osamotená polovica páru UTF-16 v správe z ERP (názov artikla, attrs, ship_to) aj v príkaze = 422 a nič sa
-    neuloží; doslovný text \\u0000 (spätná lomka a písmená) je platný."""
+    """A lone UTF-16 surrogate half in an ERP message (item name, attrs, ship_to) and in a command = 422 and nothing is
+    stored; the literal text \\u0000 (backslash and letters) is valid."""
     w = world
     office = api.login(api.rf2, "ucto", "567890")
     order = {"warehouse_code": "W1", "erp_doc_no": "V7U3", "lines": [["1", "X100", "1"]]}
@@ -208,21 +208,21 @@ def test_U3_lone_surrogate_is_422(world, api):
                     name=LONE)
     assert (r.status_code, r.json()["error"]) == (422, "invalid_value")
     assert not _q(w, f"SELECT id FROM {S}.inbox_message WHERE erp_doc_id = 'V7U3'")
-    with pytest.raises(DomainError) as e:                       # adaptér volajúci doménu priamo
+    with pytest.raises(DomainError) as e:                       # adapter calling the domain directly
         _erp(w)("item", "upsert", "V7U3", 1, {"sku": "V7U3", "name": LONE})
-    assert e.value.code == "invalid_value"                      # Q6: ako cez HTTP
+    assert e.value.code == "invalid_value"                      # Q6: as over HTTP
     r = api.cmd("upsert_issue_reason", office, code="V7U3", name="cesta C:\\u0000\\x")
     assert r.status_code == 200, r.text
-    r = api.client.get("/v1/stock?sku=a%ED%A0%BDb", headers=_bearer(office))     # neplatné UTF-8 v dotaze
+    r = api.client.get("/v1/stock?sku=a%ED%A0%BDb", headers=_bearer(office))     # invalid UTF-8 in the query
     assert r.status_code in (200, 422), r.text
     _clean(w)
 
 
-# ------------------------------------------------------------------ U4, U13, U14: plánovač
+# ------------------------------------------------------------------ U4, U13, U14: planner
 
 def test_U4_any_failure_of_one_part_is_isolated(world, monkeypatch, caplog):
-    """Chyba mimo domény (databáza, kód šablóny) zastaví iba svoju časť: ostatné šablóny a dorezervovanie
-    prebehnú, chyba je vo výsledku a v logu."""
+    """An error outside the domain (database, template code) stops only its own part: other templates and re-allocation
+    proceed, the error is in the result and in the log."""
     w = world
     iid = _item(w, "V7U4")
     L = _loc(w, "V7U4-01", 10)
@@ -254,7 +254,7 @@ def test_U4_any_failure_of_one_part_is_isolated(world, monkeypatch, caplog):
 
 
 def test_U13_wave_tick_over_http_has_no_clock(world, api):
-    """Čas plánovača sa cez HTTP poslať nedá (budúci čas by vrátil rozrobené jazdy a vystrelil šablóny)."""
+    """The planner time cannot be sent over HTTP (a future time would return runs in progress and fire templates)."""
     w = world
     office = api.login(api.rf2, "ucto", "567890")
     r = api.cmd("wave_tick", office, warehouse_id=w.wh, now="2099-01-01T00:00:00+00:00")
@@ -263,8 +263,8 @@ def test_U13_wave_tick_over_http_has_no_clock(world, api):
 
 
 def test_U14_scheduler_from_environment(world, monkeypatch, caplog):
-    """Iný spúšťač ASGI (create_app bez tick_seconds) zapne plánovač podľa STOWMESH_TICK_SECONDS; bez neho
-    plánovač nebeží a v logu je varovanie."""
+    """Another ASGI runner (create_app without tick_seconds) enables the planner via STOWMESH_TICK_SECONDS; without it
+    the planner does not run and the log has a warning."""
     from fastapi.testclient import TestClient
     import stowmesh.api.app as app_mod
     started = []
@@ -283,18 +283,18 @@ def test_U14_scheduler_from_environment(world, monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="stowmesh.api"):
         with TestClient(app_mod.create_app(world.db)):
             pass
-    assert started == [] and any("plánovač" in x.getMessage() for x in caplog.records)
+    assert started == [] and any("scheduler" in x.getMessage() for x in caplog.records)
     monkeypatch.setenv("STOWMESH_TICK_SECONDS", "60")
     with TestClient(app_mod.create_app(world.db)):
         pass
     assert started == [60]
 
 
-# ------------------------------------------------------------------ U5, U6, U15: miesto a nálepka
+# ------------------------------------------------------------------ U5, U6, U15: spot and tag
 
 def test_U5_one_scan_over_two_lots(world):
-    """Dva príjmy na tom istom mieste = dve rezervácie úlohy na rôznych riadkoch zásoby: jeden krok s celým
-    množstvom ich vezme obe (predtým over_pick)."""
+    """Two receipts at the same spot = two task allocations on different stock rows: one step with the full
+    quantity takes both (previously over_pick)."""
     w = world
     _item(w, "V7U5")
     L = _loc(w, "V7U5-01", 10)
@@ -318,8 +318,8 @@ def _other_warehouse_tag(w, code, item_id, suffix):
 
 
 def test_U6_U15_tag_of_other_warehouse_or_inactive_place(world):
-    """Nálepka iného skladu: pri vychystaní wrong_location (ako lokácia, M20), pri príjme a počiatočnom stave
-    bad_location (predtým 422 z cudzieho kľúča / 500). Nálepka na neaktívnom regáli príjem nedostane."""
+    """Tag from another warehouse: wrong_location on picking (like a location, M20), bad_location on receipt and
+    initial stock (previously 422 from a foreign key / 500). A tag on an inactive rack gets no receipt."""
     w = world
     iid = _item(w, "V7U6")
     L = _loc(w, "V7U6-01", 10)
@@ -340,7 +340,7 @@ def test_U6_U15_tag_of_other_warehouse_or_inactive_place(world):
     with pytest.raises(DomainError) as e:
         w.do("opening", ctx=w.boss_ctx, location_id=L, item_id=iid, qty=1, migration_id="V7U6", tag_code=far_tag)
     assert e.value.code == "bad_location"
-    # nálepka na regáli, ktorý medzitým vyradili
+    # tag on a rack that was decommissioned meanwhile
     w.do("receive", inbound_line_id=rline, qty=1, location_id=L, tag_code=near_tag)
     _x(w, f"UPDATE {S}.location SET is_active = %(f)s WHERE id = %(l)s", f=False, l=L)
     try:
@@ -356,8 +356,8 @@ def test_U6_U15_tag_of_other_warehouse_or_inactive_place(world):
 # ------------------------------------------------------------------ U7, U9, U10: ERP
 
 def test_U7_new_version_with_unknown_code_then_item(world):
-    """Nová verzia s kódom bez väzby zamkne systém ERP pred výdajkou (poradie ako upsert_item): riadok čaká
-    v error a upsert artikla ho premapuje."""
+    """A new version with an unbound code locks the ERP system before the order (same order as upsert_item): the line
+    waits in error and the item upsert remaps it."""
     w = world
     _item(w, "V7U7")
     oid, _, _ = _order(w, [("1", "V7U7", 1)], release=False)
@@ -372,8 +372,8 @@ def test_U7_new_version_with_unknown_code_then_item(world):
 
 
 def test_U9_tombstone_answers_and_cancel_is_final(world):
-    """Storno pred dokladom: ERP dostane order.cancel.result ako pri bežnom storne, náhrobok patrí skladu zo
-    storna a novšia verzia zrušenej výdajky je rejected (storno je konečné, docs/erp-protocol.md §5)."""
+    """Cancel before the document: the ERP gets order.cancel.result as on a normal cancel, the tombstone belongs to
+    the cancel's warehouse and a newer version of a cancelled order is rejected (final, docs/erp-protocol.md §5)."""
     w = world
     send = _erp(w)
     r = send("outbound_order", "cancel", "V7-U9", 2, {"reason": "zákazník zrušil", "warehouse_code": "W1"})
@@ -391,7 +391,7 @@ def test_U9_tombstone_answers_and_cancel_is_final(world):
 
 
 def test_U10_bad_barcode_is_skipped_not_blocking(world):
-    """Krátky alebo netlačiteľný kód sa vynechá a vráti vo výsledku — artikel vznikne a jeho doklady nečakajú."""
+    """A short or unprintable code is skipped and returned in the result; the item is created, documents do not wait."""
     w = world
     send = _erp(w)
     r = send("item", "upsert", "V7U10", 1, {"sku": "V7U10", "name": "Kód", "barcodes": ["123", "8590000710001",
@@ -405,10 +405,10 @@ def test_U10_bad_barcode_is_skipped_not_blocking(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ U12: opustená jazda
+# ------------------------------------------------------------------ U12: abandoned run
 
 def test_U12_abandon_rechecks_after_lock(world, monkeypatch):
-    """Skladník urobí krok, kým plánovač čaká na zámok jazdy: po zámku sa čas overí znova a jazda mu ostane."""
+    """The picker steps while the planner waits for the run lock: after the lock time is rechecked, the run stays."""
     import stowmesh.waves as waves
     w = world
     _item(w, "V7U12")
@@ -421,7 +421,7 @@ def test_U12_abandon_rechecks_after_lock(world, monkeypatch):
     now = NOW[w.dialect]
 
     def lock(c, table, row_id, what):
-        if table == "pick_run" and row_id == rid:         # krok skladníka tesne pred zámkom
+        if table == "pick_run" and row_id == rid:         # picker step right before the lock
             c.execute(f"UPDATE {S}.pick_run SET last_seen_at = {now} WHERE id = %(r)s", {"r": rid})
         return real(c, table, row_id, what)
     monkeypatch.setattr(waves, "lock", lock)
@@ -432,12 +432,12 @@ def test_U12_abandon_rechecks_after_lock(world, monkeypatch):
     _clean(w)
 
 
-# ------------------------------------------------------------------ U17: API a databáza
+# ------------------------------------------------------------------ U17: API and database
 
 def test_U17_api_details(world, api):
-    """Skóre s neexistujúcou lokáciou = 404; cudzí aj neexistujúci doklad adaptéra rovnaká odpoveď; limit
-    nečinnosti 1 min sa posúva; telo nad 64 KB bez platného tokenu = 401 skôr, ako sa dočíta; nečitateľné telo
-    a neznáma cesta vo formáte chýb API."""
+    """A score with a nonexistent location = 404; foreign and nonexistent adapter documents give the same response; the
+    idle limit of 1 min slides; a body over 64 KB without a valid token = 401 before it is read; an unreadable body
+    and an unknown path in the API error format."""
     from fastapi.testclient import TestClient
     from stowmesh.api import create_app
     from tests.test_review_v6 import _device, _expires_in_min
@@ -465,7 +465,7 @@ def test_U17_api_details(world, api):
     from stowmesh.api.auth import token_hash
     _x(w, f"UPDATE {S}.api_token SET expires_at = {soon} WHERE token_hash = %(h)s", h=token_hash(tok))
     assert short.get("/v1/auth/me", headers=_bearer(tok)).status_code == 200
-    assert _expires_in_min(w, tok) > 0.8                  # predtým sa pri limite 1 min neposunula nikdy
+    assert _expires_in_min(w, tok) > 0.8                  # previously with a 1 min limit it never slid
 
     big = json.dumps({"step_id": str(uuid.uuid4()), "code": "V7BIG", "name": "x" * 70_000})
     for headers in ({}, _bearer("nie-je-token")):
@@ -474,7 +474,7 @@ def test_U17_api_details(world, api):
         assert (r.status_code, r.json()["error"]) == (401, "invalid_token"), r.text
     r = api.client.post("/v1/commands/upsert_issue_reason", content=big,
                         headers={**_bearer(office), "Content-Type": "application/json"})
-    assert r.status_code == 200, r.text                   # s tokenom sa telo dočíta
+    assert r.status_code == 200, r.text                   # with a token the body is read
     w.do("upsert_issue_reason", ctx=w.clerk_ctx, code="V7BIG", name="Veľké telo")
     deep = "[" * 40_000 + "]" * 40_000
     r = api.client.post("/v1/commands/upsert_issue_reason", content=deep,
@@ -485,8 +485,8 @@ def test_U17_api_details(world, api):
 
 
 def test_U17_pin_counter_follows_user(world, api):
-    """Počítadlo chybných PIN patrí používateľovi, ktorého databáza nájde — zápisy s inou veľkosťou písmen
-    zdieľajú jeden limit (SQL Server ich nájde podľa kolácie, PostgreSQL ich zjednotí casefold)."""
+    """The failed PIN counter belongs to the user the database finds — entries with different letter case
+    share one limit (SQL Server finds them by collation, PostgreSQL unifies them with casefold)."""
     from stowmesh.api.auth import set_pin
     from tests.test_review_v6 import _device
     w = world
@@ -503,7 +503,7 @@ def test_U17_pin_counter_follows_user(world, api):
 
 
 def test_U17_long_in_list(world):
-    """Zoznam IN nad limit parametrov SQL Servera (2 100) prejde — hodnoty idú do textu príkazu."""
+    """An IN list over the SQL Server parameter limit (2 100) passes — the values go into the statement text."""
     from stowmesh.core import in_list
     w = world
     p = {}

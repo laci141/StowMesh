@@ -5,7 +5,7 @@ import '../fake_server.dart';
 import 'field_session.dart';
 
 /// The second paper test (18.12.2026 morning, the manager on the phone camera, 06:20–08:16, record 1218_0527): the
-/// sheet of design/17. Finish later before anything was picked and back with the same label, the order opened and
+/// printed test sheet. Finish later before anything was picked and back with the same label, the order opened and
 /// left again and again, a new label while the parcel was open, "Close" in the middle and the label scanned again
 /// (open again), the order overview with its parcels, a place of another line and the way back, an item while the
 /// place was wanted, a critical quantity, "it is otherwise" on the question, the whole line "nothing here" with a
@@ -48,7 +48,7 @@ void main() {
     final s = await FieldSession.start(tester, 'papierový test 18.12.', sheet());
     await s.tap('menu.pick');
 
-    await s.step('06:21', 'Q1: štítok, miesto, ťuk na názov artikla a späť, artikel, Dokončiť neskôr', () async {
+    await s.step('06:21', 'Q1: label, location, tap on the item name and back, item, Dokončiť neskôr', () async {
       await s.tap('pick.order.3');
       await s.scan('000000000000000033');
       await s.scan('A-01-02');
@@ -67,13 +67,13 @@ void main() {
       expect(find.textContaining('…0033'), findsWidgets, reason: 'the list does not say the parcel is open');
     });
 
-    await s.step('06:23', 'prioritná Q2: poznámka, ROZUMIEM, späť', () async {
+    await s.step('06:23', 'priority Q2: note, ROZUMIEM, back', () async {
       await s.tap('pick.order.4');
       await s.tap('pick.note_ok');
       await s.back();
     });
 
-    await s.step('06:24', 'Q1 znova: ten istý štítok pokračuje v balíku, miesto, artikel, Potvrdiť', () async {
+    await s.step('06:24', 'Q1 again: the same label continues the parcel, location, item, Potvrdiť', () async {
       await s.tap('pick.order.3');
       await s.scan('000000000000000033');
       expect(s.sent('open_parcel'), hasLength(1), reason: 'the same label opened a second parcel');
@@ -85,7 +85,7 @@ void main() {
       await s.tap('pick.finish_later');
     });
 
-    await s.step('06:27', 'Q1 otvorená a späť trikrát', () async {
+    await s.step('06:27', 'Q1 opened and back three times', () async {
       for (var i = 0; i < 3; i++) {
         await s.tap('pick.order.3');
         await s.back();
@@ -94,7 +94,7 @@ void main() {
       expect(s.sent('close_parcel'), isEmpty);
     });
 
-    await s.step('06:28', 'Q1: nový štítok, kým je …0033 otvorený → Uzavrieť, nový balík; štítok ešte raz', () async {
+    await s.step('06:28', 'Q1: a new label while …0033 is open → Uzavrieť, new parcel; the label once more', () async {
       await s.tap('pick.order.3');
       await s.scan('000000000000000040');
       expect(find.text('Uzavrieť, nový balík'), findsOneWidget);
@@ -105,7 +105,7 @@ void main() {
       expect(s.message, 'To je štítok balíka. Balík už máš otvorený — teraz naskenuj miesto B-05-01');
     });
 
-    await s.step('06:35', '1 ks z 3, „Uzavrieť“ v strede → Uzavrieť balík; štítok …0040 → Otvoriť znova', () async {
+    await s.step('06:35', '1 pc of 3, „Uzavrieť“ in the middle → Uzavrieť balík; label …0040 → Otvoriť znova', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       while (s.qty() != '1') {
@@ -124,7 +124,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01');
     });
 
-    await s.step('06:36', 'prehľad výdajky: oba balíky, obsah, späť', () async {
+    await s.step('06:36', 'issue overview: both parcels, contents, back', () async {
       await s.tap('work.doc');
       expect(find.descendant(of: find.byKey(const Key('ov.parcel.000000000000000033')), matching: find.text('uzavretý')),
           findsOneWidget);
@@ -136,7 +136,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto B-05-01', reason: 'the step was lost after the overview');
     });
 
-    await s.step('06:38', 'zvyšné 2 ks: „−“ na 0 → NIČ TU NIE JE, dôvod Poškodené, Uzavrieť balík', () async {
+    await s.step('06:38', 'remaining 2 pcs: „−“ to 0 → NIČ TU NIE JE, reason Poškodené, Uzavrieť balík', () async {
       await s.scan('B-05-01');
       await s.scan('8580000000099');
       while (s.qty() != '0') {
@@ -150,7 +150,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.3')), findsNothing);
     });
 
-    await s.step('06:39', 'Q2: štítok balíka Q1, potom nový štítok', () async {
+    await s.step('06:39', 'Q2: label of the Q1 parcel, then a new label', () async {
       await s.tap('pick.order.4');
       await s.tap('pick.note_ok');
       await s.scan('000000000000000040');
@@ -159,17 +159,17 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('06:39', 'miesto iného riadku → ten ide prvý; artikel tretieho riadku, ktorý tam neleží', () async {
+    await s.step('06:39', 'location of another line → that one goes first; item of the third line, which is not there', () async {
       await s.scan('B-05-01');
       expect(s.message, 'Najprv iný riadok dokladu: FIL-200');
       expect(s.prompt, 'Naskenuj artikel');
-      // in the record "Najprv iný riadok" and a way back to a place where the item was not; today said at once
+      // in the record "Another line first" and a way back to a place where the item was not; today said at once
       await s.scan('8580000000001');
       expect(s.message, 'Na B-05-01 BRZ-100 podľa evidencie nie je. Naskenuj A-01-02.');
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('06:39', 'artikel namiesto miesta, potom miesto, Dokončiť neskôr', () async {
+    await s.step('06:39', 'item instead of the location, then the location, Dokončiť neskôr', () async {
       await s.scan('8580000000001');
       expect(s.message, 'To je artikel. Najprv naskenuj miesto A-01-02, potom artikel');
       expect(s.sent('pick'), hasLength(2), reason: 'only the two picks of Q1');
@@ -178,7 +178,7 @@ void main() {
       expect(find.byKey(const Key('pick.order.4')), findsOneWidget);
     });
 
-    await s.step('06:40', 'Q2 znova: štítok, miesto, artikel, Potvrdiť 8 ks → „Áno, 8 ks“, otázka: Nie, je to inak',
+    await s.step('06:40', 'Q2 again: label, location, item, Potvrdiť 8 pcs → „Áno, 8 ks“, question: Nie, je to inak',
         () async {
       await s.tap('pick.order.4');
       await s.tap('pick.note_ok');
@@ -195,7 +195,7 @@ void main() {
       expect(s.prompt, 'Naskenuj miesto A-01-02');
     });
 
-    await s.step('06:42', 'posledný artikel, Potvrdiť, Uzavrieť balík', () async {
+    await s.step('06:42', 'last item, Potvrdiť, Uzavrieť balík', () async {
       await s.scan('A-01-02');
       await s.scan('8580000000001');
       await s.tap('pick.confirm');
@@ -206,7 +206,7 @@ void main() {
 
     await s.nothingLost();
 
-    await s.step('08:15', 'Kontrola balíka …0040: Vyhodnotiť bez skenu → otázka, Zrušiť; artikel, Vyhodnotiť', () async {
+    await s.step('08:15', 'Parcel check …0040: Vyhodnotiť without a scan → question, Zrušiť; item, Vyhodnotiť', () async {
       s.server.parcelStock[s.server.parcels['000000000000000040']!['parcel_id'] as int] = {41: 1};
       await s.back();
       await s.tap('menu.pcheck');

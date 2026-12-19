@@ -1,4 +1,4 @@
-"""Ovládač MariaDB (stowmesh/db.py) bez schémy Stowmeshu: parametre, čas v UTC, schéma = databáza, chyby, snapshot."""
+"""MariaDB driver (stowmesh/db.py) without the Stowmesh schema: parameters, UTC time, schema = database, errors."""
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -54,7 +54,7 @@ def test_decimal_and_uuid_params(db):
 
 
 def test_schema_is_the_database(db):
-    """„stowmesh.“ v texte = databáza spojenia (na hostingu má iné meno); hodnoty parametrov sa nemenia."""
+    """„stowmesh.“ in text = the connection's database (named differently on hosting); parameter values stay."""
     with db.connect() as c:
         assert c.scalar("SELECT DATABASE()") == "sm_driver"
         assert c.scalar("SELECT COUNT(*) FROM stowmesh.t WHERE %(x)s = 'stowmesh.t'", {"x": "stowmesh.t"}) is not None

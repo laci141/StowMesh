@@ -1,7 +1,7 @@
-"""Plánovač v procese API: každých N sekúnd wave_tick pre každý sklad — opustené jazdy, vlny šablón v čase a
-požiadavky na preplánovanie, ktoré sa po kroku nespracovali (M1). Beží vo vlastnom vlákne; chyba jedného skladu
-ani jedného kola plánovač nezastaví. Viac procesov API naraz neprekáža (každá časť wave_tick má vlastnú transakciu
-a zámky). Kroky zapisuje pod používateľom LOGIN bez PINu a bez rolí — prihlásiť sa ním nedá.
+"""The scheduler in the API process: every N seconds wave_tick for every warehouse — abandoned runs, template waves at times and
+replan requests not processed after the step (M1). It runs in its own thread; an error of one warehouse
+or of one round does not stop the scheduler. More API processes at once do no harm (every part of wave_tick has its own transaction
+and locks). Steps are written under the user LOGIN without a PIN and without roles — nobody can log in with it.
 """
 import logging
 import threading
@@ -14,15 +14,15 @@ LOGIN = "scheduler"
 
 
 def scheduler_user(db, login=LOGIN):
-    """Id používateľa plánovača; pri prvom spustení ho založí."""
+    """Id of the scheduler user; created at the first start."""
     sql = f"SELECT id FROM {S}.app_user WHERE login = %(l)s"
     with db.connect() as c:
         uid = c.scalar(sql, {"l": login})
     if uid is None:
         try:
             with db.begin() as c:
-                uid = insert(c, "app_user", dict(login=login, display_name="Plánovač"))
-        except Exception:                       # iný proces API ho založil súčasne
+                uid = insert(c, "app_user", dict(login=login, display_name="Scheduler"))
+        except Exception:                       # another API process created it at the same time
             with db.connect() as c:
                 uid = c.scalar(sql, {"l": login})
             if uid is None:
@@ -31,7 +31,7 @@ def scheduler_user(db, login=LOGIN):
 
 
 def tick_all(db, ctx):
-    """Jedno kolo: wave_tick pre každý sklad. Vráti {sklad: výsledok}; zlyhaný sklad sa zapíše do logu."""
+    """One round: wave_tick for every warehouse. Returns {warehouse: result}; a failed warehouse is written to the log."""
     from .domain import run
     with db.connect() as c:
         whs = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
@@ -42,7 +42,7 @@ def tick_all(db, ctx):
             for e in res["errors"]:
                 log.warning("sklad %s: %s %s: %s", wh, e["step"], e["id"], e["message"])
         except Exception:
-            log.exception("plánovač: sklad %s", wh)
+            log.exception("scheduler: warehouse %s", wh)
     return out
 
 
@@ -67,5 +67,5 @@ class Scheduler:
             try:
                 ctx = ctx or Ctx(user_id=scheduler_user(self.db, self.login))
                 tick_all(self.db, ctx)
-            except Exception:                   # databáza nedostupná: skúsi v ďalšom kole
-                log.exception("plánovač")
+            except Exception:                   # the database is not available: try in the next round
+                log.exception("scheduler")

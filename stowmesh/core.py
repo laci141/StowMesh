@@ -1,9 +1,9 @@
-"""Spoločné pomocníky doménovej vrstvy: zápis, zámky, stavy, zásoba, pohyby, správy, nastavenia.
+"""Shared helpers of the domain layer: writes, locks, states, stock, movements, messages, settings.
 
-Poradie zámkov v celom systéme (B10, D3), v rámci tabuľky podľa id:
-    výdajka -> riadok výdajky -> (úloha riadka) -> rezervácia -> zásoba (jedným príkazom) -> zásoba v balíku -> balík
-Úlohu vychystania mení iba držiteľ zámku jej riadka (tasks.py), preto sa samostatne nezamyká.
-Lokácia sa nezamyká; výnimka je riadok nálepky pri jej presune (Z31) — ten iný krok nezamyká.
+Lock order in the whole system (B10, D3), within a table by id:
+    outbound order -> order line -> (task of the line) -> allocation -> stock (in one statement) -> stock in parcel -> parcel
+A picking task is changed only by the holder of the lock of its line (tasks.py), so it is not locked separately.
+A location is not locked; the exception is the row of a tag when the tag is moved (Z31) — no other step locks it.
 """
 import json
 import re
@@ -13,91 +13,87 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from .db import MS, MY, PG
+from .i18n import Msg, tr
 
 S = "stowmesh"
 PICKABLE = ("storage", "pick")
 
-# MariaDB: relácia má time_zone +00:00 (db.MY_SESSION) — NOW(6) a CURRENT_DATE sú v UTC ako uložené časy
+# MariaDB: the session has time_zone +00:00 (db.MY_SESSION) — NOW(6) and CURRENT_DATE are in UTC like stored times
 NOW = {PG: "now()", MS: "SYSDATETIMEOFFSET()", MY: "NOW(6)"}
 TODAY = {PG: "CURRENT_DATE", MS: "CAST(SYSDATETIME() AS DATE)", MY: "CURRENT_DATE"}
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
-LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: nebije sa s KEY SHARE kontroly FK pri INSERT
+LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 
-DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník neurčil
-    "pick_count_pct": "0",          # Z30: percento vychystaní s priebežnou inventúrou na lokácii, kde skladník stojí
-    "pick_count_cooldown_days": "90",  # Z30: celá lokácia sa pri vychystávaní ponúkne, ak ju nikto nepočítal toľko dní
-    "surplus_pct": "100",           # Z21: prebytok nad toľko % očakávaného sa zapíše blokovaný
-    "surplus_qty": "50",            # Z21: … pri očakávanom 0 nad toľko kusov
-    "low_qty_confirm": "3",         # Z30: pri zostatku ≤ N sa čítačka opýta „zostalo X?“
-    "tags_enabled": "0",            # Z31: nálepky sa v sklade používajú
-    "signal_half_life_days": "14",  # Z30: polčas útlmu skóre podozrenia
-    "recount_daily": "20",          # Z30: kapacita denného zoznamu prepočtov
-    "recount_min_score": "1",       # Z30: prah skóre pre zoznam
-    "later_limit": "3",             # Z22: „Neskôr“ od toľkých rôznych ľudí = prepočet
-    "live": "0",                    # Z26: po zapnutí prevádzky sa počiatočný stav nedá zapisovať
-    "returns_unannounced": "1",     # Z40: skladník smie založiť vratku bez dokladu z ERP
-    "return_damaged_hold": "DAMAGED",  # Z40: blokovanie poškodeného tovaru z vratky
-    "receipt_damaged_hold": "DAMAGED",  # Z67: blokovanie tovaru poškodeného pri príjme od dodávateľa
-    "issue_unannounced": "1",       # Z63: výdaj bez dokladu z ERP (vedúci, kancelária)
-    "hold_erp_codes": "",           # Z68: kódy blokovania, o ktorých sa ERP dozvie (stock.hold_changed), čiarkou
-    "loan_days": "0",               # Z64: predvolený termín vrátenia výpožičky v dňoch (0 = bez termínu)
-    "pick_help_places": "15",       # V-D5: rozrobenej výdajke s aspoň toľkými miestami pomôže iný skladník (0 = nie)
-    "count_check": "1",             # Z81: inventúra s kontrolou — chýbajúce rozhodnúť, nesediace prepočítať naslepo
-    "parcel_check_block": "0",      # V-C1: balík s rozdielom pri kontrole sa nezabalí ani neodošle, kým ho niekto nevyrieši
-    # docs/behaviour.md 3.5: vychystávanie (vlny, jazdy, zlučovanie, trasa)
-    "pick_grouping": "none",        # najvyššia úroveň zlučovania zásielok: none, pick, handling_unit, parcel
-    "pick_group_key": "customer,ship_to,ship_date",  # čo tvorí zásielku (polia výdajky, attrs.X)
-    "pick_release": "manual",       # predvolené uvoľnenie: manual / continuous („Ďalšia práca“ postaví jazdu)
-    "pick_assign": "pull",          # pull = skladník si vezme jazdu, push = pridelí vedúci
-    "pick_abandon_min": "30",       # nečinná jazda sa po toľkých minútach vráti do zásobníka
-    "route_start": "",              # kód lokácie, kde jazda začína (prázdne = prvá zastávka)
-    "route_end": "",                # kód lokácie, kde jazda končí (prázdne = posledná zastávka)
-    "pick_alloc": "fifo",           # výber zásoby: fifo / distance (bližšie k trase, v tolerancii dní)
-    "pick_alloc_days": "0",         # pri distance: o koľko dní novšia dávka smie predbehnúť staršiu
-    "pick_min_life_days": "0",      # FEFO: rezervuje sa iba dávka, ktorej do dátumu spotreby ostáva aspoň toľko dní
-    "pick_stop_s": "15",            # odhad času na zastávku, kým ho neurčí priestorový model
-    "pick_speed_mps": "1.0",        # rýchlosť chôdze pre hrany zadané iba v metroch
-    "route_version": "0",           # verzia priestorového modelu (každá zmena dá novú; vyrovnávacia pamäť ciest)
+DEFAULTS = {          # warehouse settings (table setting) when the customer has not set them
+    "pick_count_pct": "0",          # Z30: percentage of picks with a cycle count on the location where the picker stands
+    "pick_count_cooldown_days": "90",  # Z30: a whole location is offered during picking if nobody counted it this many days
+    "surplus_pct": "100",           # Z21: a surplus over this % of the expected quantity is written as held
+    "surplus_qty": "50",            # Z21: … with 0 expected, over this many pieces
+    "low_qty_confirm": "3",         # Z30: with a remainder ≤ N the scanner asks "X left?"
+    "tags_enabled": "0",            # Z31: tags are used in the warehouse
+    "signal_half_life_days": "14",  # Z30: half-life of the suspicion score
+    "recount_daily": "20",          # Z30: capacity of the daily recount list
+    "recount_min_score": "1",       # Z30: score threshold for the list
+    "later_limit": "3",             # Z22: "Later" from this many different people = recount
+    "live": "0",                    # Z26: once operation is live, the initial stock cannot be written
+    "returns_unannounced": "1",     # Z40: a worker may create a return without an ERP document
+    "return_damaged_hold": "DAMAGED",  # Z40: hold for damaged goods from a return
+    "receipt_damaged_hold": "DAMAGED",  # Z67: hold for goods damaged at receipt from a supplier
+    "issue_unannounced": "1",       # Z63: issue without an ERP document (supervisor, office)
+    "hold_erp_codes": "",           # Z68: hold codes the ERP is told about (stock.hold_changed), comma separated
+    "loan_days": "0",               # Z64: default due date of a loan in days (0 = no due date)
+    "pick_help_places": "15",       # V-D5: an order in progress with at least this many places gets help (0 = no)
+    "count_check": "1",             # Z81: count with checks — decide missing items, recount mismatches blind
+    "parcel_check_block": "0",      # V-C1: a parcel with a check difference is not packed or shipped until resolved
+    # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
+    "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
+    "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
+    "pick_release": "manual",       # default release: manual / continuous ("Next work" builds a run)
+    "pick_assign": "pull",          # pull = the picker takes a run, push = the supervisor assigns it
+    "pick_abandon_min": "30",       # an idle run goes back to the pool after this many minutes
+    "route_start": "",              # code of the location where a run starts (empty = the first stop)
+    "route_end": "",                # code of the location where a run ends (empty = the last stop)
+    "pick_alloc": "fifo",           # choice of stock: fifo / distance (closer to the route, within a tolerance of days)
+    "pick_alloc_days": "0",         # with distance: how many days newer a lot may overtake an older one
+    "pick_min_life_days": "0",      # FEFO: only a lot with at least this many days to its best-before date is allocated
+    "pick_stop_s": "15",            # estimated time per stop until the space model sets it
+    "pick_speed_mps": "1.0",        # walking speed for edges given only in metres
+    "route_version": "0",           # version of the space model (every change gives a new one; path cache)
 }
 
 
-_DECIMAL = re.compile(r"(?<![\w.,])(\d+)\.(\d+)(?![\w.])")
-
-
-def human_numbers(text):
-    """Množstvá v texte pre človeka: 1.000 -> 1, 2.500 -> 2,5 (pilot 16.12.: „má na vychystanie 1.000, nie 2.000“).
-    Kódy a dátumy s bodkami (A.01.002, 16.12.2026) ostanú — číslo nesmie susediť s ďalšou bodkou ani písmenom."""
-    def one(m):
-        frac = m.group(2).rstrip("0")
-        return m.group(1) + ("," + frac if frac else "")
-    return _DECIMAL.sub(one, text)
-
-
 class DomainError(Exception):
-    """Odmietnutie kroku. signals/replans sa zapíšu samostatnou transakciou po vrátení kroku (Z30, Z38)."""
+    """A refused step. signals/replans are written in a separate transaction after the step is rolled back (Z30, Z38).
 
-    def __init__(self, code, message, *, signals=None, replans=None, data=None):
-        message = human_numbers(message)
-        super().__init__(message)
+    message is an English template with named fields passed as keyword arguments, e.g.
+    DomainError("bad_location", "Location {code} is not active", code=loc.code); str(e) is the English text,
+    e.message_in(lang) the translation (stowmesh/i18n.py)."""
+
+    def __init__(self, code, message, /, *, signals=None, replans=None, data=None, **fields):
+        self.msg = message if isinstance(message, Msg) and not fields else Msg(message, **fields)
+        super().__init__(str(self.msg))
         self.code = code
         self.signals = signals or []
         self.replans = replans or []
         self.data = data or {}
 
+    def message_in(self, lang):
+        return tr(self.msg, lang)
+
 
 class Retry(Exception):
-    """Údaje prečítané pred zamknutím sa medzitým zmenili — run() zopakuje celú transakciu (Z14, Z25)."""
+    """Data read before locking changed meanwhile — run() repeats the whole transaction (Z14, Z25)."""
 
 
 @dataclass(frozen=True)
 class Ctx:
-    """Kto a odkiaľ — zapisuje sa do pohybov a histórie."""
+    """Who and from where — written into movements and history."""
     user_id: int
     device_id: int | None = None
     session_id: int | None = None
     client_step_id: UUID | None = None
     client_time: datetime | None = None
-    inbox: bool = False          # Z57: krok správy z ERP — vlastný priestor krokov, nie priestor zariadenia
+    inbox: bool = False          # Z57: a step of an ERP message — its own step space, not the device's
 
     @property
     def step_scope(self):
@@ -105,7 +101,7 @@ class Ctx:
 
 
 class _DbNow:
-    """Hodnota stĺpca = aktuálny čas databázy (NOW[dialekt]), nie parameter."""
+    """Column value = the current time of the database (NOW[dialect]), not a parameter."""
 
 
 DBNOW = _DbNow()
@@ -116,7 +112,7 @@ def D(x):
 
 
 def j(v):
-    """Výsledok príkazu ako JSON-kompatibilná hodnota (ukladá sa do client_command)."""
+    """Result of a command as a JSON-compatible value (stored in client_command)."""
     if isinstance(v, Decimal):
         return format(v.normalize(), "f")
     if isinstance(v, dict):
@@ -130,7 +126,7 @@ def j(v):
     return v
 
 
-# ------------------------------------------------------------------ SQL pomocníci
+# ------------------------------------------------------------------ SQL helpers
 
 def _value(c, name, v, params):
     if v is DBNOW:
@@ -140,8 +136,8 @@ def _value(c, name, v, params):
 
 
 def insert(c, table, values, *, returning=True):
-    """INSERT; returning=True vráti nové id (PG a MariaDB RETURNING, SQL Server OUTPUT).
-    Tabuľky s triggerom (stock_movement, status_history) iba returning=False."""
+    """INSERT; returning=True returns the new id (PG and MariaDB RETURNING, SQL Server OUTPUT).
+    Tables with a trigger (stock_movement, status_history) only returning=False."""
     params = {}
     cols = ", ".join(values)
     vals = ", ".join(_value(c, k, v, params) for k, v in values.items())
@@ -173,12 +169,12 @@ def in_list(prefix, values, params):
 def one(c, sql, params, what):
     row = c.one(sql, params)
     if row is None:
-        raise DomainError("not_found", f"{what} neexistuje")
+        raise DomainError("not_found", "{what} does not exist", what=what)
     return row
 
 
 def locked(c, table, where, params, order_by=""):
-    """SELECT * so zámkom na zápis (PG FOR UPDATE, SQL Server UPDLOCK+ROWLOCK)."""
+    """SELECT * with a write lock (PG FOR UPDATE, SQL Server UPDLOCK+ROWLOCK)."""
     return c.all(f"SELECT * FROM {S}.{table}{LOCK_AFTER_TABLE[c.dialect]} WHERE {where}"
                  f"{' ORDER BY ' + order_by if order_by else ''}{LOCK_AT_END[c.dialect]}", params)
 
@@ -186,13 +182,13 @@ def locked(c, table, where, params, order_by=""):
 def lock(c, table, row_id, what):
     rows = locked(c, table, "id = %(id)s", {"id": row_id})
     if not rows:
-        raise DomainError("not_found", f"{what} {row_id} neexistuje")
+        raise DomainError("not_found", "{what} {id} does not exist", what=what, id=row_id)
     return rows[0]
 
 
 def lock_ids(c, table, ids):
-    """Zamkne riadky v poradí id (D3). SQL Server neručí poradie zámkov pri IN … ORDER BY (Z16, L1),
-    preto tam po jednom v slučke podľa id; PostgreSQL jedným príkazom."""
+    """Locks rows in the order of id (D3). SQL Server does not guarantee the lock order with IN … ORDER BY (Z16, L1),
+    so there one by one in a loop by id; PostgreSQL in one statement."""
     ids = sorted(set(ids))
     if not ids:
         return {}
@@ -212,8 +208,8 @@ def lock_stock(c, ids):
 
 
 def lock_open(c, table, where, params):
-    """Otvorené riadky podľa podmienky so zámkom: prečítaj bez zámku → zamkni podľa id → over množinu (K10, K14).
-    Keď súbežná transakcia medzitým riadok uzavrela alebo pridala nový, Retry — inak by sa zabudol."""
+    """Open rows matching a condition, locked: read without a lock → lock by id → verify the set (K10, K14).
+    When a concurrent transaction closed a row or added a new one meanwhile, Retry — otherwise it would be missed."""
     sql = f"SELECT id FROM {S}.{table} WHERE status = 'open' AND {where}"
     rows = [r for r in lock_ids(c, table, c.column(sql, params)).values() if r.status == "open"]
     if sorted(c.column(sql, params)) != [r.id for r in rows]:
@@ -231,9 +227,9 @@ def _history(c, ctx, entity, entity_id, frm, to, reason=None, sub_id=None):
 
 def check_transition(c, entity, frm, to, reason):
     if (entity, frm or "*", to) not in c.allowed:
-        raise DomainError("bad_transition", f"Nepovolený prechod {entity}: {frm or '*'} -> {to}")
+        raise DomainError("bad_transition", "Transition not allowed {entity}: {frm} -> {to}", entity=entity, frm=frm or "*", to=to)
     if to in ("cancelled", "rejected") and not reason:
-        raise DomainError("reason_required", f"Prechod {entity} do {to} vyžaduje dôvod")
+        raise DomainError("reason_required", "Transition of {entity} to {to} requires a reason", entity=entity, to=to)
 
 
 def new_status(c, ctx, entity, row_id, status):
@@ -242,7 +238,7 @@ def new_status(c, ctx, entity, row_id, status):
 
 
 def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
-    """Prechod stavu: overí povolenie, zapíše stav (relatívne so strážou) a históriu. entity = tabuľka."""
+    """State transition: checks it is allowed, writes the state (relative, with a guard) and history. entity = table."""
     if frm == to:
         if extra:
             update(c, entity, row_id, extra)
@@ -254,11 +250,11 @@ def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
     p = {"row_id": row_id, "from_status": frm}
     n = c.execute(f"UPDATE {S}.{entity} SET {sets(c, vals, p)} WHERE id = %(row_id)s AND status = %(from_status)s", p)
     if n != 1:
-        raise DomainError("concurrent_change", f"{entity} {row_id} zmenil stav medzitým")
+        raise DomainError("concurrent_change", "{entity} {id} changed its state meanwhile", entity=entity, id=row_id)
     _history(c, ctx, entity, row_id, frm, to, reason)
 
 
-# ------------------------------------------------------------------ zásoba a pohyby
+# ------------------------------------------------------------------ stock and movements
 
 def move(c, ctx, kind, wh, item_id, lot_id, q, **refs):
     insert(c, "stock_movement", dict(
@@ -285,12 +281,12 @@ def find_stock(c, lot_id, location_id, parcel_id, hold):
 
 
 def add_stock(c, ctx, wh, item_id, lot_id, q, *, location_id=None, parcel_id=None, hold=None, order_id=None):
-    """Pripočíta k riadku zásoby (založí ho). Z33: move_seq sa zvýši pri každej zmene qty.
-    order_id = výdajka kusa v spoločnom balíku zásielky (docs/behaviour.md 3.5)."""
+    """Adds to a stock row (creates it). Z33: move_seq goes up with every change of qty.
+    order_id = the outbound order of a piece in a shared parcel of a shipment (docs/behaviour.md 3.5)."""
     where, p = stock_where(lot_id, location_id, parcel_id, hold, order_id)
     rows = locked(c, "stock", where, p)
-    if (rows[0].qty if rows else 0) + q > QTY_MAX:      # K1: CHECK riadku zásoby a pohybu, nie chyba databázy
-        raise DomainError("bad_qty", f"Riadok zásoby by mal viac ako {QTY_MAX}")
+    if (rows[0].qty if rows else 0) + q > QTY_MAX:      # K1: CHECK of the stock row and movement, not a database error
+        raise DomainError("bad_qty", "The stock row would have more than {max}", max=QTY_MAX)
     if rows:
         c.execute(f"UPDATE {S}.stock SET qty = qty + %(q)s, move_seq = move_seq + 1, version = version + 1, "
                   f"updated_at = {NOW[c.dialect]} WHERE id = %(id)s", {"q": q, "id": rows[0].id})
@@ -300,7 +296,7 @@ def add_stock(c, ctx, wh, item_id, lot_id, q, *, location_id=None, parcel_id=Non
         loc = c.one(f"SELECT kind, tag_item_id FROM {S}.location WHERE id = %(id)s", {"id": location_id})
         if loc.kind == "tag":
             if loc.tag_item_id != item_id:
-                raise DomainError("wrong_item", "Nálepka patrí inému artiklu")
+                raise DomainError("wrong_item", "The tag belongs to another item")
             tag_item = item_id
     vals = dict(warehouse_id=wh, item_id=item_id, lot_id=lot_id, location_id=location_id, parcel_id=parcel_id,
                 outbound_order_id=order_id, tag_item_id=tag_item, hold_code=hold, qty=q)
@@ -310,7 +306,7 @@ def add_stock(c, ctx, wh, item_id, lot_id, q, *, location_id=None, parcel_id=Non
 
 
 def take_stock(c, stock_id, q, *, allocated=False):
-    """Uberie zo zásoby; allocated=True aj z rezervovaného jedným príkazom (CHECK platí pred aj po)."""
+    """Takes from stock; allocated=True also from the allocated quantity in one statement (CHECK holds before and after)."""
     if allocated:
         sql = (f"UPDATE {S}.stock SET qty = qty - %(q)s, allocated_qty = allocated_qty - %(q)s, "
                f"move_seq = move_seq + 1, version = version + 1, updated_at = {NOW[c.dialect]} "
@@ -319,7 +315,7 @@ def take_stock(c, stock_id, q, *, allocated=False):
         sql = (f"UPDATE {S}.stock SET qty = qty - %(q)s, move_seq = move_seq + 1, version = version + 1, "
                f"updated_at = {NOW[c.dialect]} WHERE id = %(id)s AND qty - allocated_qty >= %(q)s")
     if c.execute(sql, {"q": q, "id": stock_id}) != 1:
-        raise DomainError("insufficient_stock", f"Zásoba {stock_id} nemá voľných {q}")
+        raise DomainError("insufficient_stock", "Stock {id} does not have {qty} free", id=stock_id, qty=q)
 
 
 def change_allocated(c, stock_id, delta):
@@ -327,33 +323,33 @@ def change_allocated(c, stock_id, delta):
               f"updated_at = {NOW[c.dialect]} WHERE id = %(id)s", {"d": delta, "id": stock_id})
 
 
-NO_ERP = "none"      # adaptér „vlastný kmeň“: sklad bez ERP, artikle a doklady vznikajú v Stowmeshi (Z70)
-# Z70: doklady vznikajú a potvrdzujú sa v Stowmeshi — adaptér none, alebo doc_source wms pri kmeni zo zdroja,
-# ktorý sa iba číta (napr. Dochádzka: artikle a ceny prichádzajú, doklady sa tam nezapisujú)
+NO_ERP = "none"      # adapter "own master data": a warehouse without ERP, items and documents are created in Stowmesh (Z70)
+# Z70: documents are created and confirmed in Stowmesh — adapter none, or doc_source wms with master data from a source
+# that is only read (e.g. an attendance system: items and prices come in, documents are not written there)
 LOCAL_DOCS = "(e.adapter = 'none' OR e.doc_source = 'wms')"
 
 
 def no_erp(c, erp_system_id):
-    """Systém, ktorého doklady vznikajú v Stowmeshi (LOCAL_DOCS): správy sa nezapisujú, doklady čakajúce na ERP
-    sa potvrdia hneď (Z70). Či artikle zakladá Stowmesh, určuje own_master."""
+    """A system whose documents are created in Stowmesh (LOCAL_DOCS): messages are not written, documents waiting
+    for the ERP are confirmed at once (Z70). Whether Stowmesh creates items is decided by own_master."""
     return erp_system_id is not None and bool(c.scalar(
         f"SELECT COUNT(*) FROM {S}.erp_system e WHERE e.id = %(e)s AND {LOCAL_DOCS}", {"e": erp_system_id}))
 
 
 def own_master(c, erp_system_id):
-    """Artikle zakladá a mení kancelária v Stowmeshi iba v systéme s adaptérom none; kmeň iného adaptéra je
-    iba na čítanie (prichádza správami item)."""
+    """Items are created and changed by the office in Stowmesh only in a system with adapter none; master data of
+    another adapter is read-only (it comes in item messages)."""
     return c.scalar(f"SELECT adapter FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id}) == NO_ERP
 
 
 def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, stock_effect=None,
          idempotency_key=None):
-    """Správa pre ERP v tej istej transakcii (B9); seq v rámci dokladu (doklad zamknutý volajúcim).
-    Systému bez ERP (adaptér none, Z70) sa nezapíše nič.
-    stock_effect = [(kód artikla v ERP, ±množstvo)]: ako správa zmení zásobu v ERP. Nástroj mimo WMS, ktorý
-    porovnáva zásobu s ERP (Z61), z neho spočíta tovar na ceste (správy, ktoré ERP ešte nepotvrdilo) — každý druh
-    správy, ktorý mení zásobu, ho musí uviesť.
-    idempotency_key = kľúč, podľa ktorého ERP rozpozná opakovanie (K6); bez neho je kľúčom id správy."""
+    """Message for the ERP in the same transaction (B9); seq within the document (the caller holds the document lock).
+    Nothing is written for a system without ERP (adapter none, Z70).
+    stock_effect = [(ERP item code, ±quantity)]: how the message changes stock in the ERP. A tool outside the WMS that
+    compares stock with the ERP (Z61) computes goods in transit from it (messages the ERP has not confirmed yet) — every
+    kind of message that changes stock must state it.
+    idempotency_key = the key by which the ERP recognises a repeat (K6); without it the key is the message id."""
     if no_erp(c, erp_system_id):
         return
     if stock_effect is not None:
@@ -370,27 +366,28 @@ def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, 
            returning=False)
 
 
-QTY_STEP = Decimal("0.001")          # všetky množstvá a miery sú NUMERIC(…, 3)
-QTY_MAX = Decimal(1000000)           # CHECK stĺpcov množstva zásoby a dokladov
-MEASURE_MAX = Decimal("9999999.999")  # NUMERIC(10, 3): hmotnosť a objem
-SUM_MAX = Decimal("999999999999.999")  # NUMERIC(15, 3): počet na lokácii (Z7)
+QTY_STEP = Decimal("0.001")          # all quantities and measures are NUMERIC(…, 3)
+QTY_MAX = Decimal(1000000)           # CHECK of the quantity columns of stock and documents
+MEASURE_MAX = Decimal("9999999.999")  # NUMERIC(10, 3): weight and volume
+SUM_MAX = Decimal("999999999999.999")  # NUMERIC(15, 3): count on a location (Z7)
 
 
-def quantity(x, *, zero=False, signed=False, maximum=QTY_MAX, what="Množstvo"):
-    """Jediná kontrola množstva na vstupe (K1): konečné číslo s najviac 3 desatinnými miestami v rozsahu stĺpca.
-    Viac desatinných miest by databáza zaokrúhlila inak na zdroji a inak na cieli (tovar z ničoho)."""
+def quantity(x, *, zero=False, signed=False, maximum=QTY_MAX, what=Msg("Quantity")):
+    """The only check of an input quantity (K1): a finite number with at most 3 decimals in the range of the column.
+    More decimals would be rounded by the database differently at the source and at the target (goods from nothing)."""
     try:
         q = x if isinstance(x, Decimal) else Decimal(str(x).strip())
     except (InvalidOperation, ValueError, TypeError):
-        raise DomainError("bad_qty", f"{what} nie je číslo ({x!r})") from None
+        raise DomainError("bad_qty", "{what} is not a number ({value})", what=what, value=repr(x)) from None
     if isinstance(x, bool) or not q.is_finite():
-        raise DomainError("bad_qty", f"{what} nie je číslo ({x!r})")
+        raise DomainError("bad_qty", "{what} is not a number ({value})", what=what, value=repr(x))
     if abs(q) > maximum:
-        raise DomainError("bad_qty", f"{what} je mimo rozsahu (najviac {maximum})")
+        raise DomainError("bad_qty", "{what} is out of range (at most {max})", what=what, max=maximum)
     if q != q.quantize(QTY_STEP):
-        raise DomainError("bad_qty", f"{what} má najviac 3 desatinné miesta ({q})")
+        raise DomainError("bad_qty", "{what} has at most 3 decimals ({q})", what=what, q=q)
     if (q < 0 and not signed) or (q == 0 and not zero):
-        raise DomainError("bad_qty", f"{what} musí byť {'nezáporné' if zero else 'kladné'} ({q})")
+        raise DomainError("bad_qty", "{what} must be non-negative ({q})" if zero else "{what} must be positive ({q})",
+                          what=what, q=q)
     return q.quantize(QTY_STEP)
 
 
@@ -402,93 +399,93 @@ def has_role(c, user_id, *roles):
 
 def require_role(c, ctx, *roles):
     if not has_role(c, ctx.user_id, *roles):
-        raise DomainError("forbidden", f"Krok vyžaduje rolu {' alebo '.join(roles)}")
+        raise DomainError("forbidden", "The step requires the role {roles}", roles=" / ".join(roles))
 
 
 def location(c, location_id):
-    return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, f"Lokácia {location_id}")
+    return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location {id}", id=location_id))
 
 
 def effective(c, location_id):
-    """E2: druh, zóna a trasa lokácie; pre nálepku jej rodiča."""
+    """E2: kind, zone and route of a location; for a tag those of its parent."""
     return one(c, f"SELECT * FROM {S}.location_effective WHERE id = %(id)s", {"id": location_id},
-               f"Lokácia {location_id}")
+               Msg("Location {id}", id=location_id))
 
 
 def goods_target(c, loc, wh):
-    """M3: smie sem tovar bežným pohybom (príjem, zaskladnenie, presun, vrátenie z balíka, počiatočný stav)?
-    Aktívna lokácia toho istého skladu; nie lokácia výpožičiek (tam iba požičanie) ani vozík (tam iba zber jazdy),
-    ani nálepka na nich. Vráti efektívnu lokáciu (pre nálepku jej rodiča; U15: aj rodič musí byť aktívny)."""
+    """M3: may goods go here by an ordinary movement (receipt, putaway, move, return from a parcel, initial stock)?
+    An active location of the same warehouse; not a loan location (only lending goes there) nor a cart (only the
+    collection of a run), nor a tag on them. Returns the effective location (for a tag its parent; U15: it must be active)."""
     if not loc.is_active or loc.warehouse_id != wh:
-        raise DomainError("bad_location", f"Lokácia {loc.code} nie je aktívna lokácia tohto skladu")
+        raise DomainError("bad_location", "Location {code} is not an active location of this warehouse", code=loc.code)
     eff = effective(c, loc.id)
     if not eff.is_active:
-        raise DomainError("bad_location", f"Nálepka {loc.code} je na neaktívnej lokácii")
+        raise DomainError("bad_location", "Tag {code} is on an inactive location", code=loc.code)
     if eff.effective_kind == "loan":
-        raise DomainError("bad_location", f"{loc.code} je lokácia výpožičiek — tovar na ňu ide iba požičaním")
+        raise DomainError("bad_location", "{code} is a loan location — goods go there only by lending", code=loc.code)
     if eff.effective_kind == "cart":
-        raise DomainError("bad_location", f"{loc.code} je vozík — tovar naň ide iba zberom jazdy")
+        raise DomainError("bad_location", "{code} is a cart — goods go there only by collecting a run", code=loc.code)
     return eff
 
 
 def setting(c, wh, name):
-    ov = getattr(c, "setting_overrides", None)          # simulácia (picksim): nastavenia ako vstup, bez zápisu
+    ov = getattr(c, "setting_overrides", None)          # simulation (picksim): settings as input, nothing written
     if ov and (wh, name) in ov:
         return ov[(wh, name)]
     v = c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": wh, "n": name})
     return v if v is not None else DEFAULTS[name]
 
 
-MAX_DEPTH = 64           # Y6: vnorenie JSON (rekurzívne spracovanie by pri ~1 000 úrovniach spadlo — 500)
+MAX_DEPTH = 64           # Y6: JSON nesting (recursive processing would crash at ~1 000 levels — 500)
 
 
 def bad_text(v, max_depth=MAX_DEPTH):
-    """M12/U3: text, ktorý databáza neuloží — znak NUL (PostgreSQL) alebo osamotená polovica páru UTF-16 (napr. emoji
-    skrátené podľa dĺžky v UTF-16; do UTF-8 sa nezakóduje). Prejde aj kľúče a vnorené hodnoty (bez rekurzie);
-    Y6: vnorenie nad max_depth je tiež chyba. Vráti popis chyby alebo None."""
+    """M12/U3: text the database will not store — a NUL character (PostgreSQL) or a lone half of a UTF-16 pair (e.g. an
+    emoji cut by UTF-16 length; it cannot be encoded to UTF-8). Goes through keys and nested values too (no recursion);
+    Y6: nesting over max_depth is an error too. Returns the description of the error or None."""
     stack = [(v, 0)]
     while stack:
         x, depth = stack.pop()
         if isinstance(x, str):
             if "\x00" in x:
-                return "Text obsahuje znak NUL"
+                return Msg("The text contains a NUL character")
             try:
                 x.encode("utf-8")
             except UnicodeEncodeError:
-                return "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)"
+                return Msg("The text contains an invalid character (a lone half of a UTF-16 pair)")
         elif isinstance(x, (dict, list, tuple)):
             if depth >= max_depth:
-                return f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+                return Msg("The data is nested deeper than {depth} levels", depth=MAX_DEPTH)
             items = [y for kv in x.items() for y in kv] if isinstance(x, dict) else x
             stack.extend((y, depth + 1) for y in reversed(items))
     return None
 
 
 def normalize_code(code):
-    """Z11: kód z ERP/čítačky — orezať, NFC, veľké písmená iba pre ASCII."""
+    """Z11: a code from the ERP/scanner — trimmed, NFC, upper case only for ASCII."""
     import unicodedata
     s = unicodedata.normalize("NFC", str(code).strip())
     return "".join(ch.upper() if ch.isascii() else ch for ch in s)
 
 
-_AIM = re.compile(r"^\][A-Za-z][0-9A-Za-z]")             # identifikátor symbológie, napr. ]E0, ]C1, ]d2
+_AIM = re.compile(r"^\][A-Za-z][0-9A-Za-z]")             # symbology identifier, e.g. ]E0, ]C1, ]d2
 _GS1_GTIN = re.compile(r"^(?:\(01\)|01)(\d{14})")
 
 
 def raw_scan(code):
-    """Text zo skenera bez identifikátora symbológie a riadiacich znakov (GS, CR, LF); veľkosť písmen ostáva."""
+    """Text from the scanner without the symbology identifier and control characters (GS, CR, LF); case stays."""
     return _AIM.sub("", "".join(ch for ch in str(code).strip() if ch >= " ")).strip()
 
 
 def scanned_code(code):
-    """Kód lokácie alebo nálepky zo skenera: raw_scan, potom normalize_code."""
+    """Code of a location or tag from the scanner: raw_scan, then normalize_code."""
     return normalize_code(raw_scan(code))
 
 
 def barcode_candidates(code):
-    """Tvary, pod ktorými môže byť naskenovaný čiarový kód artikla uložený.
+    """Forms under which a scanned item barcode may be stored.
 
-    GS1 s AI 01 → GTIN-14; GTIN sa porovnáva aj bez vodiacich núl (EAN-8, UPC-A, EAN-13, GTIN-14 sú to isté číslo)."""
+    GS1 with AI 01 → GTIN-14; a GTIN is compared also without leading zeros (EAN-8, UPC-A, EAN-13, GTIN-14 are one number)."""
     s = raw_scan(code)
     out = [s]
     m = _GS1_GTIN.match(s)
@@ -501,10 +498,10 @@ def barcode_candidates(code):
     return list(dict.fromkeys(out))
 
 
-# ------------------------------------------------------------------ nálepky (Z31)
+# ------------------------------------------------------------------ tags (Z31)
 
 def tag_check_digit(n9):
-    """Kontrolná číslica (Luhn) k 9-miestnemu poradovému číslu."""
+    """Check digit (Luhn) of a 9-digit serial number."""
     total = 0
     for i, ch in enumerate(reversed(n9)):
         d = int(ch)
@@ -522,18 +519,18 @@ def tag_code(n):
 
 
 def parse_tag(c, code):
-    """Overí tvar, kontrolnú číslicu a že kód bol vytlačený (Z31); prevzatý cudzí kód (Z72) musí byť v tag_import.
-    Vráti kód nálepky."""
+    """Checks the form, the check digit and that the code was printed (Z31); an adopted foreign code (Z72) must be in
+    tag_import. Returns the tag code."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
         if code and c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code}):
             return code
-        raise DomainError("bad_tag", f"{code} nie je kód nálepky")
+        raise DomainError("bad_tag", "{code} is not a tag code", code=code)
     if tag_check_digit(code[2:11]) != code[11]:
-        raise DomainError("bad_tag", f"Nálepka {code} má zlú kontrolnú číslicu")
+        raise DomainError("bad_tag", "Tag {code} has a wrong check digit", code=code)
     n = int(code[2:11])
     if not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_print WHERE first_no <= %(n)s AND last_no >= %(n)s", {"n": n}):
-        raise DomainError("tag_not_printed", f"Nálepka {code} nebola vytlačená týmto systémom")
+        raise DomainError("tag_not_printed", "Tag {code} was not printed by this system", code=code)
     return code
 
 
@@ -541,15 +538,15 @@ def find_tag(c, code):
     return c.one(f"SELECT * FROM {S}.location WHERE code = %(c)s AND kind = 'tag'", {"c": code})
 
 
-# ------------------------------------------------------------------ rezervácie
+# ------------------------------------------------------------------ allocations
 
 def repoint_allocation(c, ctx, a, new_stock_id, q, reason="relocated"):
-    """Presunie q z otvoreného zvyšku rezervácie a na iný riadok zásoby: stará sa zmenší alebo uzavrie,
-    vznikne nová (allocation.stock_id sa nikdy nemení). Riadok výdajky sa nemení. Volajúci drží zámky
-    rezervácie aj oboch riadkov zásoby. Vráti id novej rezervácie."""
+    """Moves q of the open remainder of allocation a to another stock row: the old one shrinks or closes, a new one
+    is created (allocation.stock_id never changes). The order line does not change. The caller holds the locks of
+    the allocation and of both stock rows. Returns the id of the new allocation."""
     rest = a.qty - a.picked_qty - a.short_qty
     if q > rest or q <= 0:
-        raise DomainError("over_pick", f"Rezervácia {a.id} má otvorených {rest}, nie {q}")
+        raise DomainError("over_pick", "Allocation {id} has {rest} open, not {q}", id=a.id, rest=rest, q=q)
     shrink_allocation(c, ctx, a, q, reason)
     change_allocated(c, a.stock_id, -q)
     nid = insert(c, "allocation", dict(outbound_line_id=a.outbound_line_id, order_id=a.order_id, stock_id=new_stock_id,
@@ -561,8 +558,8 @@ def repoint_allocation(c, ctx, a, new_stock_id, q, reason="relocated"):
 
 
 def shrink_allocation(c, ctx, a, q, reason):
-    """Zmenší otvorený zvyšok rezervácie o q (bez zmeny zásoby a riadku): celá nevychystaná = cancelled,
-    inak qty = vychystané + skrátené -> done, alebo len menšia qty."""
+    """Shrinks the open remainder of an allocation by q (stock and line unchanged): nothing picked = cancelled,
+    else qty = picked + short -> done, or just a smaller qty."""
     done = a.picked_qty + a.short_qty
     if a.qty - q == done:
         if done == 0:
@@ -572,10 +569,10 @@ def shrink_allocation(c, ctx, a, q, reason):
     else:
         if c.execute(f"UPDATE {S}.allocation SET qty = qty - %(q)s WHERE id = %(id)s AND status = 'open' "
                      "AND qty - %(q)s >= picked_qty + short_qty", {"q": q, "id": a.id}) != 1:
-            raise DomainError("concurrent_change", f"Rezervácia {a.id} sa medzitým zmenila")
+            raise DomainError("concurrent_change", "Allocation {id} changed meanwhile", id=a.id)
 
 
-# ------------------------------------------------------------------ signály (Z30)
+# ------------------------------------------------------------------ signals (Z30)
 
 SIGNAL_WEIGHT = {
     "pick_short": 3, "not_found": 3, "later_repeated": 2, "empty_denied": 3, "low_qty_mismatch": 2,
@@ -593,7 +590,7 @@ def signal(c, ctx, wh, location_id, item_id, kind, note=None, weight=None, count
 
 @dataclass
 class Signal:
-    """Signál, ktorý sa zapíše aj vtedy, keď sa krok odmietne (samostatnou transakciou)."""
+    """A signal that is written even when the step is refused (in a separate transaction)."""
     wh: int
     location_id: int
     item_id: int | None
@@ -610,13 +607,13 @@ class Replan:
     reason: str
     writeoff_qty: Decimal = field(default=Decimal(0))
     count_id: int | None = None
-    qty: Decimal | None = None                  # reserved_by_other: koľko žiadateľ potrebuje (K8)
-    for_allocation_id: int | None = None        # reserved_by_other: rezervácia žiadateľa, s ktorou sa vymení
+    qty: Decimal | None = None                  # reserved_by_other: how much the requester needs (K8)
+    for_allocation_id: int | None = None        # reserved_by_other: the requester's allocation to swap with
 
 
 def same_replan(c, r):
-    """Otvorená požiadavka rovnakého druhu pre tú istú rezerváciu: výmena (K8) iba s tým istým žiadateľom (M19),
-    ostatné bez žiadateľa. Vráti jej id alebo None."""
+    """An open request of the same kind for the same allocation: a swap (K8) only with the same requester (M19),
+    the others without a requester. Returns its id or None."""
     if r.allocation_id is None:
         return None
     p = {"a": r.allocation_id}
@@ -629,7 +626,7 @@ def same_replan(c, r):
 
 
 def add_replan(c, ctx, r):
-    """Požiadavka na preplánovanie (Z25); rovnaká otvorená pre tú istú rezerváciu sa nezdvojí."""
+    """Replan request (Z25); the same open one for the same allocation is not doubled."""
     if same_replan(c, r):
         return None
     rid = insert(c, "replan_request", dict(warehouse_id=r.wh, location_id=r.location_id, item_id=r.item_id,
@@ -638,21 +635,22 @@ def add_replan(c, ctx, r):
                                            created_by=ctx.user_id))
     new_status(c, ctx, "replan_request", rid, "open")
     created = getattr(c, "new_replans", None)
-    if created is not None:                     # run() ich po potvrdení kroku spracuje samostatne (M1)
+    if created is not None:                     # run() processes them separately after the step commits (M1)
         created.append(rid)
     return rid
 
 
-# S1: požiadavka, ktorá o voľný tovar súperí s dorezervovaním (jej rezervácia ešte čaká na náhradu, alebo odpis
-# inventúry); výmena so žiadateľom (reserved_by_other) voľný tovar nepotrebuje. Alias r = replan_request.
+# S1: a request that competes with re-allocation for free goods (its allocation still waits for a replacement, or a
+# count write-off); a swap with a requester (reserved_by_other) does not need free goods. Alias r = replan_request.
 CONTESTING_REPLAN = (f"r.status = 'open' AND r.reason <> 'reserved_by_other' AND (r.allocation_id IS NULL OR EXISTS ("
                      f"SELECT 1 FROM {S}.allocation ra WHERE ra.id = r.allocation_id AND ra.status = 'open'))")
 
 
 def cancel_replans(c, ctx, alloc_ids, reason):
-    """S3: otvorené požiadavky na preplánovanie rezervácií, ktoré už nie sú otvorené (uvoľnené stornom alebo novou
-    verziou), sa zrušia — inak by blokovali dorezervovanie artikla a kontrolór by hlásil 12_replan_closed_allocation.
-    Volajúci drží zámky rezervácií; požiadavka sa zamyká až po nich (poradie ako v process_replan)."""
+    """S3: open replan requests of allocations that are no longer open (released by a cancellation or a new version)
+    are cancelled — otherwise they would block re-allocation of the item and the checker would report
+    12_replan_closed_allocation. The caller holds the allocation locks; a request is locked after them (as in
+    process_replan)."""
     ids = sorted(set(alloc_ids))
     if not ids:
         return []
@@ -672,8 +670,8 @@ def cancel_replans(c, ctx, alloc_ids, reason):
 
 
 def fresh_from(c, life_days=0):
-    """SQL výraz pre P1 (FEFO): najskorší dátum spotreby dávky, ktorá ešte smie ísť von = dnes + life_days
-    podľa hodín databázy. Dávka s best_before menším je prošlá (pri life_days 0) alebo príliš krátka."""
+    """SQL expression for P1 (FEFO): the earliest best-before date of a lot that may still go out = today + life_days
+    by the database clock. A lot with a smaller best_before is expired (with life_days 0) or too short."""
     d = int(life_days)
     if c.dialect == MY:
         return f"{TODAY[c.dialect]} + INTERVAL {d} DAY"
@@ -681,20 +679,20 @@ def fresh_from(c, life_days=0):
 
 
 def expired_lot(c, lot_id):
-    """Dávka je po dátume spotreby (nevydá sa)."""
+    """The lot is past its best-before date (it is not issued)."""
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.lot WHERE id = %(l)s AND best_before < {fresh_from(c)}",
                          {"l": lot_id}))
 
 
 def open_writeoff(c, location_id, item_id):
-    """E4: manko priznané inventúrou, ktoré ešte čaká na preplánovanie (neuplatnené v zásobe)."""
+    """E4: a shortage admitted by a count that still waits for replanning (not applied to stock)."""
     return D(c.scalar(f"SELECT COALESCE(SUM(writeoff_qty), 0) FROM {S}.replan_request "
                       "WHERE location_id = %(l)s AND item_id = %(i)s AND status = 'open'",
                       {"l": location_id, "i": item_id}))
 
 
 def snapshot(c, location_id, item_id):
-    """Z3, Z33, E4: (zostatok − čakajúci odpis, verzia obsahu) pre (lokácia/nálepka, artikel)."""
+    """Z3, Z33, E4: (remainder − pending write-off, content version) for (location/tag, item)."""
     r = c.one(f"SELECT COALESCE(SUM(qty), 0) AS q, COALESCE(SUM(move_seq), 0) AS v FROM {S}.stock "
               "WHERE location_id = %(l)s AND item_id = %(i)s", {"l": location_id, "i": item_id})
     return D(r.q) - open_writeoff(c, location_id, item_id), int(r.v)

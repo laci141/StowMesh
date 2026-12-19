@@ -1,4 +1,4 @@
-"""Demo sklad (tools/demo.py): naplnenie prejde cez doménu bez odchýlok, kódy na štítkoch sú platné."""
+"""Demo warehouse (tools/demo.py): seeding goes through the domain without deviations, codes on labels are valid."""
 import pytest
 
 from stowmesh.ddl import install
@@ -12,8 +12,8 @@ def test_label_codes():
     assert demo.ean13("400638133393") == "4006381333931"
     assert demo.sscc(1) == "020000000000000015" and demo.check_digit(demo.sscc(1)[:-1]) == "5"
     assert len(demo.ean13_modules("4006381333931")) == 95
-    assert len(demo.code128_modules("A-01-1")) == 11 * (1 + 6 + 1) + 13          # štart, 6 znakov, kontrola, stop
-    assert len(demo.code128_modules(demo.sscc(1))) == 11 * (1 + 9 + 1) + 13      # 18 číslic = 9 párov v sade C
+    assert len(demo.code128_modules("A-01-1")) == 11 * (1 + 6 + 1) + 13          # start, 6 characters, check, stop
+    assert len(demo.code128_modules(demo.sscc(1))) == 11 * (1 + 9 + 1) + 13      # 18 digits = 9 pairs in code set C
 
 
 @pytest.mark.parametrize("dialect", DIALECTS)

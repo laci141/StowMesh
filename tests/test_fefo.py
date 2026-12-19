@@ -1,5 +1,5 @@
-"""FEFO (docs/behaviour.md 3.3): dátum spotreby dávky — príjem ho zapíše, rezervácia berie najskôr expirujúcu použiteľnú dávku,
-prošlá (alebo kratšia ako pick_min_life_days) sa nerezervuje ani nevydá."""
+"""FEFO (docs/behaviour.md 3.3): lot expiry date — receipt records it, allocation takes the soonest-expiring usable lot,
+an expired one (or shorter than pick_min_life_days) is neither allocated nor issued."""
 from datetime import timedelta
 
 from tests.conftest import S, ins
@@ -25,7 +25,7 @@ def _item(w):
 
 
 def _receive(w, code, batches):
-    """Jedna dodávka, jedna časť príjmu: [(množstvo, dátum spotreby, lokácia)] -> lot_id podľa poradia."""
+    """One delivery, one receipt part: [(quantity, expiry date, location)] -> lot_id in order."""
     doc = w.next_doc("PRI")
     total = sum(q for q, _, _ in batches)
     o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
@@ -58,7 +58,7 @@ def test_receive_lot_per_best_before(world):
     code, item = _item(w)
     a, b, c_ = _receive(w, code, [(2, today + timedelta(days=9), w.a1), (3, today + timedelta(days=9), w.a1),
                                   (1, today + timedelta(days=4), w.a1)])
-    assert a == b != c_                         # rovnaký dátum = tá istá dávka, iný dátum na obale = iná dávka
+    assert a == b != c_                         # same date = same lot, another date on the package = another lot
     with w.db.connect() as c:
         assert c.scalar(f"SELECT best_before FROM {S}.lot WHERE id = %(l)s", {"l": c_}) == today + timedelta(days=4)
     nd, = _receive(w, code, [(1, None, w.a1)])
@@ -70,13 +70,13 @@ def test_allocate_earliest_usable_first(world):
     w = world
     today = _today(w)
     code, item = _item(w)
-    # prijaté v poradí: dlhá trvanlivosť, krátka (skrátená dodávka), prošlá
+    # received in order: long shelf life, short (shortened delivery), expired
     late, soon, gone = _receive(w, code, [(5, today + timedelta(days=30), w.a1), (5, today + timedelta(days=5), w.a2),
                                           (5, today - timedelta(days=2), w.a3)])
     oid = _order(w, code, 7)
     assert w.do("allocate", order_id=oid)["status"] == "allocated"
     assert [(x.lot_id, x.qty) for x in _allocs(w, oid)] == [(soon, 5), (late, 2)]
-    # prošlú dávku nevezme ani výdajka, ktorej inak chýba tovar
+    # an expired lot is not taken even by an order that is otherwise short of goods
     oid2 = _order(w, code, 5)
     assert w.do("allocate", order_id=oid2)["status"] == "short"
     assert {x.lot_id for x in _allocs(w, oid2)} == {late}
@@ -92,7 +92,7 @@ def test_min_life_days(world):
     try:
         oid = _order(w, code, 1)
         w.do("allocate", order_id=oid)
-        assert [x.lot_id for x in _allocs(w, oid)] == [late]    # odberateľ chce aspoň 10 dní trvanlivosti
+        assert [x.lot_id for x in _allocs(w, oid)] == [late]    # the customer wants at least 10 days of shelf life
     finally:
         w.set("pick_min_life_days", 0)
 
@@ -108,12 +108,12 @@ def test_expired_after_allocation_is_not_picked(world):
     assert a.lot_id == first
     w.do("release", order_id=oid)
     parcel = w.do("open_parcel", order_id=oid, sscc=f"{900000000000000000 + oid:018d}")["parcel_id"]
-    with w.db.begin() as c:                     # medzitým prešiel čas: dávka je po dátume spotreby
+    with w.db.begin() as c:                     # meanwhile time has passed: the lot is past its expiry date
         c.execute(f"UPDATE {S}.lot SET best_before = %(d)s WHERE id = %(l)s",
                   {"d": today - timedelta(days=1), "l": first})
     res = w.do("pick", task_id=w.task(a.id), qty=2, parcel_id=parcel, location_id=w.a1)
     assert res["status"] == "pending_replan" and res["code"] == "expired"
-    assert w.stock(w.a1, item) == (4, 2)        # nič sa nevydalo
+    assert w.stock(w.a1, item) == (4, 2)        # nothing was issued
     w.do("process_replan", ctx=w.boss_ctx, request_id=res["replan_ids"][0])
     b, = _allocs(w, oid)
     assert b.lot_id == second and b.location_id == w.a2

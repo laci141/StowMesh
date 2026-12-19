@@ -1,5 +1,5 @@
-"""Výdaj bez dokladu z ERP (Z63, docs/behaviour.md 3.9): dôvod, voľná a blokovaná zásoba, rezervovaná nie, všetko alebo
-nič, správa stock.issued, vlastník bez ERP, vypínač, rola, opakovanie kroku."""
+"""Issue without an ERP document (Z63, docs/behaviour.md 3.9): reason, free and held stock, not allocated, all or
+nothing, stock.issued message, owner without ERP, switch, role, step retry."""
 import json
 import uuid
 from datetime import date
@@ -90,7 +90,7 @@ def test_issue_oldest_lot_first_and_message(iss):
 
 def test_reserved_stock_is_not_issued(iss):
     w = iss
-    put(w, w.a3, w.y, 5, best_before=date(2029, 1, 1))          # FEFO: rezervácia vezme práve túto dávku
+    put(w, w.a3, w.y, 5, best_before=date(2029, 1, 1))          # FEFO: the allocation takes exactly this lot
     doc = w.next_doc("OBJ")
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "Y200", 3)])
@@ -161,10 +161,10 @@ def test_rules(iss):
         with pytest.raises(DomainError) as e:
             issue(w, one, **kw)
         assert e.value.code == code
-    with pytest.raises(DomainError) as e:                       # skladník bez roly vedúci / kancelária
+    with pytest.raises(DomainError) as e:                       # warehouse worker without the lead / office role
         issue(w, one, ctx=w.ctx)
     assert e.value.code == "forbidden"
-    with pytest.raises(DomainError) as e:                       # vozík = rozpracované vychystanie
+    with pytest.raises(DomainError) as e:                       # cart = picking in progress
         issue(w, [{"location_id": w.cart, "item_id": w.x, "qty": 1}])
     assert e.value.code == "bad_location"
     w.set("issue_unannounced", 0)
@@ -192,7 +192,7 @@ def test_local_equipment_sends_nothing_and_owners_do_not_mix(iss):
 
 
 def test_tagged_stock_issued_by_tag(iss):
-    """Z30/Z31: zásoba na nálepke sa vydá skenom nálepky; sken regálu ju neurčí a povie, ktorú nálepku skenovať."""
+    """Z30/Z31: stock on a tag is issued by scanning the tag; a rack scan can't identify it, says which tag to scan."""
     from tests.test_concurrency_v4 import _item
     w = iss
     item, code = _item(w, "IS-TAG")
@@ -211,7 +211,7 @@ def test_tagged_stock_issued_by_tag(iss):
 
 
 def test_concurrent_issue_and_allocate(iss):
-    """Výdaj a rezervovanie tej istej poslednej zásoby, aj dva výdaje naraz: vyhrá jeden, zásoba nejde do mínusu."""
+    """Issuing and allocating the same last stock, also two issues at once: one wins, stock does not go negative."""
     from tests.test_concurrency_v4 import ROUNDS, _item, _locs, _parallel
     w = iss
     for r in range(max(ROUNDS // 5, 3)):

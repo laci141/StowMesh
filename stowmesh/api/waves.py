@@ -1,8 +1,8 @@
-"""Vlny, jazdy, pravidlá a nastavenia vychystávania cez HTTP (docs/behaviour.md 3.5) — iba čítanie a náhľad.
+"""Waves, runs, rules and settings of picking over HTTP (docs/behaviour.md 3.5) — only reading and preview.
 
-Zapisuje sa cez príkazy (/v1/commands/release_wave, take_next_run, set_pick_rules …). Jazda pre čítačku:
-GET /v1/work/run vráti moju rozbehnutú jazdu so zastávkami v poradí trasy; riadok zastávky = miesto úlohy
-(otvorená rezervácia), krok sa robí ako doteraz príkazom pick s task_id.
+Writing goes through commands (/v1/commands/release_wave, take_next_run, set_pick_rules …). A run for the scanner:
+GET /v1/work/run returns my run in progress with stops in route order; a row of a stop = a place of a task
+(an open allocation), a step is done as before with the command pick with task_id.
 """
 import json
 
@@ -42,7 +42,7 @@ SELECT r.id AS run_id, r.warehouse_id, r.wave_id, w.wave_no, r.method, r.status,
   LEFT JOIN {S}.pick_rule pr ON pr.id = r.rule_id
  WHERE r.id = %(r)s""", {"r": run_id})
     if r is None:
-        raise ApiError(404, "not_found", f"Jazda {run_id} neexistuje")
+        raise ApiError(404, "not_found", "Run {id} does not exist", id=run_id)
     p = {"r": run_id}
     stops = c.all(f"""
 SELECT t.id AS task_id, t.stop_seq, t.slot_no, t.status AS task_status, t.later_at, t.outbound_order_id AS order_id,
@@ -65,7 +65,7 @@ SELECT DISTINCT t.slot_no, t.outbound_order_id AS order_id, o.erp_doc_no, o.stat
        o.shipment_id
   FROM {S}.task t JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
  WHERE t.pick_run_id = %(r)s""", p)
-    # balíky priehradky: vlastné balíky výdajky a spoločné balíky jej zásielky (W6 parcel)
+    # parcels of a slot: own parcels of the order and common parcels of its shipment (W6 parcel)
     parcels, shared = {}, {}
     order_ids = sorted({x.order_id for x in slots})
     if order_ids:
@@ -87,7 +87,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
                     for s in sorted(slots, key=lambda s: ((s.slot_no or 0), s.order_id))]
     out["stops"] = [row_out(s) for s in stops]
     if r.method == "batch" or r.merge_location_id is not None:
-        # zber na vozík (docs/behaviour.md 3.5): zastávka = miesto × artikel so súčtom cez výdajky jazdy (collect_stop)
+        # collecting onto a cart (docs/behaviour.md 3.5): stop = place × item with the sum over the orders of the run (collect_stop)
         groups = {}
         for s in stops:
             if s.location_kind != "cart":
@@ -98,7 +98,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
                 g["qty"] += s.qty_to_pick
                 g["tasks"] += 1
         out["collect"] = list(groups.values())
-        # na vozíku: zozbierané a ešte neroztriedené / nespojené kusy po výdajkách
+        # on the cart: collected and not yet sorted / merged pieces by order
         out["cart"] = [{"order_id": s.order_id, "erp_doc_no": s.erp_doc_no, "slot_no": s.slot_no,
                         "item_id": s.item_id, "sku": s.sku, "item_name": s.item_name, "uom": s.uom,
                         "qty": s.qty_to_pick, "task_id": s.task_id}
@@ -107,7 +107,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
     return out
 
 
-@router.get("/work/run", summary="Moja rozbehnutá jazda so zastávkami v poradí trasy (alebo run = null)")
+@router.get("/work/run", summary="My run in progress with stops in route order (or run = null)")
 def my_run(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
     p, wh = {"u": who.user_id}, ""
     if warehouse_id is not None:
@@ -119,11 +119,11 @@ def my_run(request: Request, who: Principal = Depends(user), warehouse_id: int |
         return {"run": run_detail(c, ids[0]) if ids else None}
 
 
-@router.get("/work/merge", summary="Výdajky, ktorých časti sa spájajú na mieste spojenia (docs/behaviour.md 3.5)")
+@router.get("/work/merge", summary="Orders whose parts are merged at the merge place (docs/behaviour.md 3.5)")
 def merge_work(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
                location_id: int | None = None):
-    """Výdajka s časťami na vozíkoch, ktoré idú na miesto spojenia: koľko častí je odovzdaných (ready = všetky),
-    vozíky častí a otvorené balíky výdajky alebo jej zásielky. Spája sa príkazom merge_order."""
+    """An order with parts on carts that go to the merge place: how many parts are handed over (ready = all),
+    the carts of the parts and open parcels of the order or its shipment. Merged with the command merge_order."""
     where, p = [f"t.kind = 'pick' AND t.status IN {_LIVE} AND r.merge_location_id IS NOT NULL"], {}
     for col, name, val in (("r.warehouse_id", "w", warehouse_id), ("r.merge_location_id", "l", location_id)):
         if val is not None:
@@ -162,19 +162,19 @@ SELECT id, sscc, outbound_order_id FROM {S}.parcel
     return {"rows": [row_out(o) for o in out]}
 
 
-@router.get("/runs/{run_id}", summary="Jazda: priehradky, zastávky, stav úloh")
+@router.get("/runs/{run_id}", summary="A run: slots, stops, state of tasks")
 def run(run_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         return run_detail(c, run_id)
 
 
-@router.get("/runs/{run_id}/sort", summary="Triedenie: kam patrí artikel z vozíka jazdy (výdajka, priehradka, balíky)")
+@router.get("/runs/{run_id}/sort", summary="Sorting: where an item from the cart of a run belongs (order, slot, parcels)")
 def run_sort(run_id: int, item_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         return {"targets": carts.sort_targets(c, run_id, item_id)}
 
 
-@router.get("/runs", summary="Jazdy skladu (živé alebo podľa stavu)")
+@router.get("/runs", summary="Runs of a warehouse (live or by state)")
 def runs(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
          status: str | None = None, wave_id: int | None = None, limit: int = Query(200, ge=1, le=1000)):
     where, p = [], {"limit": limit}
@@ -196,7 +196,7 @@ SELECT {TOP[c.dialect]} r.id AS run_id, r.wave_id, r.method, r.status, r.assigne
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/waves", summary="Vlny skladu (najnovšie prvé)")
+@router.get("/waves", summary="Waves of a warehouse (newest first)")
 def wave_list(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
               status: str | None = None, limit: int = Query(100, ge=1, le=1000)):
     where, p = [], {"limit": limit}
@@ -219,14 +219,14 @@ SELECT {TOP[c.dialect]} w.id AS wave_id, w.wave_no, w.warehouse_id, w.status, w.
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/waves/{wave_id}", summary="Vlna: výdajky a jazdy")
+@router.get("/waves/{wave_id}", summary="A wave: orders and runs")
 def wave(wave_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         w = c.one(f"SELECT w.id AS wave_id, w.wave_no, w.warehouse_id, w.status, w.release_mode, w.cancel_reason, "
                   f"w.cutoff_at, w.created_at, w.released_at, w.done_at, t.code AS template_code FROM {S}.wave w "
                   f"LEFT JOIN {S}.wave_template t ON t.id = w.template_id WHERE w.id = %(w)s", {"w": wave_id})
         if w is None:
-            raise ApiError(404, "not_found", f"Vlna {wave_id} neexistuje")
+            raise ApiError(404, "not_found", "Wave {id} does not exist", id=wave_id)
         orders = c.all(f"SELECT id AS order_id, erp_doc_no, status, priority, due_at, customer_ref, carrier_code, "
                        f"channel FROM {S}.outbound_order WHERE wave_id = %(w)s ORDER BY id", {"w": wave_id})
         rs = c.all(f"SELECT id AS run_id, method, status, assigned_to, part_no, after_run_id, slots, planned_s, "
@@ -234,7 +234,7 @@ def wave(wave_id: int, request: Request, who: Principal = Depends(user)):
     return {**row_out(w), "orders": [row_out(o) for o in orders], "runs": [row_out(r) for r in rs]}
 
 
-@router.get("/pick-rules", summary="Pravidlá vychystávania: platná sada (history=true aj staršie sady)")
+@router.get("/pick-rules", summary="Picking rules: the valid set (history=true older sets too)")
 def pick_rules(request: Request, warehouse_id: int, who: Principal = Depends(user), history: bool = False):
     with request.app.state.db.connect() as c:
         if history:
@@ -247,7 +247,7 @@ def pick_rules(request: Request, warehouse_id: int, who: Principal = Depends(use
                      for r in rows]}
 
 
-@router.get("/wave-templates", summary="Šablóny vĺn skladu a plán odvozov prepravcov")
+@router.get("/wave-templates", summary="Wave templates of a warehouse and the departure plan of carriers")
 def templates(request: Request, warehouse_id: int, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         rows = c.all(f"SELECT * FROM {S}.wave_template WHERE warehouse_id = %(w)s ORDER BY code", {"w": warehouse_id})
@@ -256,7 +256,7 @@ def templates(request: Request, warehouse_id: int, who: Principal = Depends(user
     return {"rows": [row_out(r) for r in rows], "departures": [row_out(d) for d in deps]}
 
 
-@router.get("/settings", summary="Nastavenia skladu (zadané aj predvolené)")
+@router.get("/settings", summary="Warehouse settings (given and default)")
 def settings(request: Request, warehouse_id: int, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         own = {r.name: r.value for r in c.all(f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s",
@@ -266,8 +266,8 @@ def settings(request: Request, warehouse_id: int, who: Principal = Depends(user)
 
 
 @router.get("/space/model", tags=["priestor a trasa"],
-            summary="Priestorový model skladu v tvare pre import_space_model; format=csv → {časť: CSV}, "
-                    "s part=… jedna tabuľka ako text/csv")
+            summary="The space model of a warehouse in the shape for import_space_model; format=csv → {part: CSV}, "
+                    "with part=… one table as text/csv")
 def space_model(request: Request, warehouse_id: int, who: Principal = Depends(user),
                 format: str = Query("json", pattern="^(json|csv)$"),
                 part: str | None = Query(None, pattern="^(" + "|".join(space_csv.COLUMNS) + ")$")):
@@ -282,14 +282,14 @@ def space_model(request: Request, warehouse_id: int, who: Principal = Depends(us
     return parts
 
 
-@router.get("/space/check", tags=["priestor a trasa"], summary="Kontroly priestorového modelu (prázdne = v poriadku)")
+@router.get("/space/check", tags=["space and route"], summary="Checks of the space model (empty = fine)")
 def space_check(request: Request, warehouse_id: int, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         return {"findings": space.check_model(c, warehouse_id)}
 
 
 @router.get("/space/route", tags=["priestor a trasa"],
-            summary="Poradie a odhad trasy cez zadané lokácie (kódy oddelené čiarkou)")
+            summary="Order and estimate of the route through the given locations (codes separated by a comma)")
 def space_route(request: Request, warehouse_id: int, codes: str, who: Principal = Depends(user),
                 start: str | None = None, end: str | None = None, travel_mode: str | None = None):
     names = [x.strip() for x in codes.split(",") if x.strip()][:200]
@@ -299,7 +299,7 @@ def space_route(request: Request, warehouse_id: int, codes: str, who: Principal 
             i = c.scalar(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
                          {"w": warehouse_id, "c": code})
             if i is None:
-                raise ApiError(404, "not_found", f"Lokácia {code} neexistuje")
+                raise ApiError(404, "not_found", "Location {code} does not exist", code=code)
             ids[code] = i
         order, sec, meters = route.sequence(c, warehouse_id, [ids[x] for x in names],
                                             start=ids.get(start), end=ids.get(end), travel_mode=travel_mode)
@@ -314,7 +314,7 @@ class PreviewRequest(BaseModel):
     rules: list[dict] | None = Field(None, max_length=1000)
 
 
-@router.post("/waves/preview", summary="Náhľad: ako by pravidlá (platné alebo zadané) rozdelili zásobník do jaziel")
+@router.post("/waves/preview", summary="Preview: how the rules (valid or given) would split the pool into runs")
 def preview(body: PreviewRequest, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         return waves.preview(c, body.warehouse_id, template_code=body.template_code, rules=body.rules)

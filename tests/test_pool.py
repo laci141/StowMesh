@@ -1,5 +1,5 @@
-"""Zásobník spojení (pool) v stowmesh/db.py: opakované použitie, zahodenie spadnutého spojenia, čisté spojenie
-po chybe, plný zásobník = čakanie a potom Overloaded."""
+"""Connection pool in stowmesh/db.py: reuse, discarding a dead connection, a clean connection
+after an error, full pool = waiting and then Overloaded."""
 import threading
 import time
 
@@ -27,10 +27,10 @@ def pool(world):
 
 
 def ident(c):
-    """Identita spojenia (číslo relácie sa po zatvorení môže prideliť znova, preto aj čas / GUID spojenia)."""
+    """Connection identity (a session number may be reassigned after close, hence also the connection time / GUID)."""
     if c.dialect == PG:
         r = c.one("SELECT pid, backend_start AS uid FROM pg_stat_activity WHERE pid = pg_backend_pid()")
-    elif c.dialect == MY:                   # MariaDB číslo spojenia znova nepridelí (rastie)
+    elif c.dialect == MY:                   # MariaDB does not reassign a connection number (it grows)
         r = c.one("SELECT CONNECTION_ID() AS pid, CONNECTION_ID() AS uid")
     else:
         r = c.one("SELECT session_id AS pid, connection_id AS uid FROM sys.dm_exec_connections "
@@ -64,8 +64,8 @@ def test_commands_reuse_connections(world):
 
 
 def test_command_uses_one_connection(world, pool):
-    """Príkaz si požičia iba jedno spojenie, aj prvý na novej Database (načítanie prechodov stavov). Inak pri plnom
-    zásobníku všetky vlákna držia jedno spojenie a čakajú na druhé — zásobník sa zasekne (tools/stress.py)."""
+    """A statement borrows only one connection, even the first on a new Database (loading state transitions). Otherwise
+    with a full pool all threads hold one connection and wait for another — the pool deadlocks (tools/stress.py)."""
     from stowmesh.domain import Ctx, run
     db = pool(pool_size=1, pool_timeout=0.5)
     out = run(db, Ctx(user_id=world.worker), "print_tags", warehouse_id=world.wh, count=1)
@@ -89,7 +89,7 @@ def test_idle_connection_is_checked_before_use(world, pool):
     db = pool(idle_check=0)
     first = pid(db)
     kill(world.dialect, first)
-    assert pid(db) != first                   # bez chyby: SELECT 1 odhalil mŕtve spojenie, otvorilo sa nové
+    assert pid(db) != first                   # no error: SELECT 1 detected the dead connection, a new one was opened
     assert db.opened == 2
 
 
@@ -108,10 +108,10 @@ def test_connection_returns_clean(world, pool, how):
                 if how == "begin_exception":
                     1 / 0
                 c.execute(f"SELECT no_such_column FROM {S}.hold_code")
-    with db.connect() as c:                   # to isté spojenie, bez rozrobenej transakcie
+    with db.connect() as c:                   # the same connection, without an open transaction
         assert ident(c) == first
         assert hold_codes(c, code) == 0
-    with db.begin() as c:                     # a dá sa ďalej normálne zapisovať
+    with db.begin() as c:                     # and writes work normally
         c.execute(f"INSERT INTO {S}.hold_code (code, name) VALUES (%(c)s, 'x')", {"c": code})
     with world.db.connect() as c:
         assert hold_codes(c, code) == 1
@@ -170,8 +170,8 @@ def test_closed_database_refuses(world, pool):
 
 
 def test_driver_error_while_fetching_or_committing_is_retryable():
-    """SQL Server ohlási deadlock (1205) často až pri čítaní výsledku; chyba ovládača pri fetchall aj pri commit
-    musí prísť ako DatabaseError, inak ju run() neopakuje (nález záťažového testu)."""
+    """SQL Server often reports a deadlock (1205) only when reading the result; a driver error on fetchall and on commit
+    must come as DatabaseError, otherwise run() does not retry it (stress test finding)."""
     deadlock = pymssql.OperationalError(1205, b"Transaction was deadlocked")
 
     class Cur:

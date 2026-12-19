@@ -1,9 +1,11 @@
-"""Chyby API: každá odpoveď s chybou má tvar {"error": kód, "message": text[, "data"|"fields"]}.
+"""API errors: every error response is {"error": code, "message": text, "lang": language of the text[, "data"|"fields"]}.
 
-Kód je strojovo čitateľný (čítačka podľa neho zobrazí hlášku), text je pre človeka. Doménové kódy sa prekladajú
-na HTTP stav: forbidden 403, not_found 404, chybné zadanie 422, všetko ostatné (stav dokladu, súbeh, nedostatok
-zásoby …) 409. Hodnota, ktorú odmietne databáza (CHECK, dĺžka, rozsah) = 422 invalid_value. Plný zásobník
-spojení = 503 s Retry-After; neočakávaná chyba databázy = 500 bez podrobností.
+The code is machine-readable (the scanner shows its own text for it), the message is for a person. It is written in
+the language of the caller: the logged-in user's language, else the first supported Accept-Language, else the
+server's default (STOWMESH_LANG, English) — stowmesh/i18n.py. Domain codes map to HTTP statuses: forbidden 403,
+not_found 404, bad input 422, everything else (document state, concurrency, not enough stock …) 409. A value the
+database refuses (CHECK, length, range) = 422 invalid_value. Connection pool exhausted = 503 with Retry-After; an
+unexpected database error = 500 without details.
 """
 import email.message
 import json
@@ -21,10 +23,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..core import MAX_DEPTH, DomainError, bad_text
 from ..db import DatabaseError, Overloaded, is_data_error
+from ..i18n import DEFAULT_LANG, Msg, accept_language, pick_language, tr
 
 log = logging.getLogger("stowmesh.api")
 
-# chybné zadanie od klienta (oprava je na strane klienta, nie stav skladu)
+# bad input from the client (the fix is on the client's side, not in the state of the warehouse)
 INVALID = {"bad_qty", "bad_kind", "bad_mode", "bad_reason", "bad_scope", "bad_sscc", "bad_tag", "reason_required",
            "item_required", "tag_required", "device_required", "step_required", "bad_rules", "bad_setting",
            "bad_template", "bad_cart", "bad_space", "bad_payload", "bad_wave", "cart_required",
@@ -34,8 +37,11 @@ STATUS = {"forbidden": 403, "not_found": 404}
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message):
-        super().__init__(message)
+    """An error of the API layer; message is an English template with named fields, like DomainError."""
+
+    def __init__(self, status, code, message, /, **fields):
+        self.msg = message if isinstance(message, Msg) and not fields else Msg(message, **fields)
+        super().__init__(str(self.msg))
         self.status, self.code = status, code
 
 
@@ -43,42 +49,66 @@ def domain_status(code):
     return STATUS.get(code) or (422 if code in INVALID else 409)
 
 
-def _body(code, message, **extra):
-    return {"error": code, "message": message, **{k: v for k, v in extra.items() if v}}
+def _header(headers, name):
+    """Value of a header from Starlette headers or from raw ASGI scope headers."""
+    if hasattr(headers, "get") and not isinstance(headers, (list, tuple)):
+        return headers.get(name)
+    raw = name.encode("latin-1")
+    return next((v.decode("latin-1") for k, v in headers or () if k == raw), None)
 
 
-MAX_BODY = 16 * 1024 * 1024        # M22: telo požiadavky najviac 16 MB (najväčšie je import priestoru)
-OPEN_BODY = 64 * 1024              # U17: väčšie telo sa číta až po overení tokenu (inak zahltenie bez prihlásenia)
+def scope_lang(scope, user_lang=None):
+    """Language of the messages for one request: the user's language, Accept-Language, the server's default."""
+    state = getattr(scope.get("app"), "state", None)
+    return (pick_language(user_lang, *accept_language(_header(scope.get("headers"), "accept-language")),
+                          getattr(state, "lang", None)) or DEFAULT_LANG)
+
+
+def request_lang(request: Request):
+    return scope_lang(request.scope, getattr(request.state, "lang", None))
+
+
+def _body(code, message, lang, **extra):
+    return {"error": code, "message": tr(message, lang), "lang": lang, **{k: v for k, v in extra.items() if v}}
+
+
+MAX_BODY = 16 * 1024 * 1024        # M22: request body at most 16 MB (the largest is the import of the space model)
+OPEN_BODY = 64 * 1024              # U17: a larger body is read only after the token is verified (flooding without login)
 MAX_QUERY_PARAMS = 200
-# \u0000 a \uD800–\uDFFF v JSON aj surové bajty polovice páru (CESU-8; json.loads ich prepustí cez surrogatepass) —
-# Y13: obe podoby dostanú ten istý kód invalid_value. S6: dva výrazy bez alternatívy — každý použije rýchle
-# hľadanie podľa prvého bajtu (s alternatívou prechádzal celé telo znak po znaku v slučke udalostí)
+# \u0000 and \uD800–\uDFFF in JSON and raw bytes of half a pair (CESU-8; json.loads lets them through surrogatepass) —
+# Y13: both forms get the same code invalid_value. S6: two expressions without alternation — each uses the fast
+# search by the first byte (with an alternation it went through the whole body char by char in the event loop)
 _ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})")
 _CESU = re.compile(rb"\xed[\xa0-\xbf]")
-UNREADABLE = f"Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 vnorený najviac {MAX_DEPTH} úrovní"
+UNREADABLE = Msg("The request body cannot be read: it must be JSON in UTF-8 nested at most {depth} levels",
+                 depth=MAX_DEPTH)
+TOO_DEEP = Msg("The data is nested deeper than {depth} levels", depth=MAX_DEPTH)
+OVERLOADED = "The server is overloaded, try again in a moment"
+INVALID_TOKEN = "Invalid or expired token"
+INTERNAL = "Internal server error"
 
 
 def _needs_check(body):
-    """Čo treba v tele overiť: (text, hĺbka). Text = escape NUL alebo polovice páru, surová polovica páru; hĺbka (S4)
-    = viac zátvoriek ako dovolená hĺbka — hlboké telo tak dostane invalid_value s escape aj bez neho."""
+    """What must be checked in the body: (text, depth). Text = escaped NUL or half of a pair, a raw half of a pair;
+    depth (S4) = more brackets than the allowed depth — a deep body thus gets invalid_value with or without escapes."""
     text = (b"\\u" in body and _ESCAPE.search(body) is not None) or (b"\xed" in body and _CESU.search(body) is not None)
     return text, body.count(b"{") + body.count(b"[") > MAX_DEPTH + 1
 
 
-# T1: presný test hĺbky v C. Zátvorky mimo reťazcov vnorené najviac MAX_DEPTH + 1 úrovní (ako _body_problem počíta od
-# koreňa). Druh zátvorky sa nekontroluje: nespárované telo nie je JSON a koncový bod ho odmietne rovnako.
+# T1: exact depth test in C. Brackets outside strings nested at most MAX_DEPTH + 1 levels (as _body_problem counts from
+# the root). The kind of bracket is not checked: an unpaired body is not JSON and the endpoint refuses it the same way.
 _STRUCTURE_ONLY = bytes(b for b in range(256) if b not in b'{}[]"')
 _nested = b""
 for _ in range(MAX_DEPTH + 1):
     _nested = rb"(?:[\[{]" + _nested + rb"[\]}])*+"
 _SHALLOW = re.compile(_nested)
-INLINE_CHECK = 1024 * 1024           # T1: väčšie telo (iba s prihlásením) sa meria mimo slučky udalostí
+INLINE_CHECK = 1024 * 1024           # T1: a larger body (only with login) is measured outside the event loop
 
 
 def _structure(body):
-    """Zátvorky tela mimo reťazcov; None = nepárne úvodzovky (nie je JSON). Escape \\\\ a \\" preč, nechať iba
-    zátvorky a úvodzovky, vyhodiť obsah reťazcov. Dve susedné úvodzovky sú prázdny reťazec alebo dva reťazce bez
-    zátvorky medzi nimi — ich vyhodenie štruktúru nezmení a split je potom lacný."""
+    """Brackets of the body outside strings; None = odd quotes (not JSON). Escapes \\\\ and \\" removed, only
+    brackets and quotes kept, contents of strings dropped. Two adjacent quotes are an empty string or two strings
+    without a bracket between them — dropping them does not change the structure and the split is then cheap."""
     t = body.replace(b"\\\\", b"").replace(b'\\"', b"").translate(None, _STRUCTURE_ONLY).replace(b'""', b"")
     if b'"' in t:
         parts = t.split(b'"')
@@ -89,17 +119,17 @@ def _structure(body):
 
 
 def _depth_ok(body):
-    """True = telo nie je vnorené hlbšie, než dovoľuje _body_problem (pre platný JSON presne; pre neplatný na tom
-    nezáleží — json.loads ho odmietne). Bez parsovania: _structure, potom jeden posesívny regulárny výraz."""
+    """True = the body is not nested deeper than _body_problem allows (exact for valid JSON; for invalid JSON it does
+    not matter — json.loads refuses it). Without parsing: _structure, then one possessive regular expression."""
     t = _structure(body)
     return t is not None and _SHALLOW.fullmatch(t) is not None
 
 
 def _json_body(scope):
-    """T6: telo sa kontroluje iba vtedy, keď ho FastAPI číta ako JSON — bez Content-Type, application/json alebo
-    application/*+json (inak ho koncový bod odmietne sám, rovnako pri plytkom aj hlbokom tele). H3: hlavička sa
-    číta ako vo FastAPI — latin-1 a email.message (str.strip odstráni aj \\xa0 a \\x85, ktoré h11 prepustí)."""
-    head = next((v for k, v in scope.get("headers") or () if k == b"content-type"), None)   # prvá ako Starlette
+    """T6: the body is checked only when FastAPI reads it as JSON — no Content-Type, application/json or
+    application/*+json (otherwise the endpoint refuses it itself, the same for a shallow and a deep body). H3: the
+    header is read as in FastAPI — latin-1 and email.message (str.strip also removes \\xa0 and \\x85 that h11 lets in)."""
+    head = next((v for k, v in scope.get("headers") or () if k == b"content-type"), None)   # the first, as Starlette
     if not head:
         return True
     message = email.message.Message()
@@ -111,8 +141,8 @@ def _json_body(scope):
 
 
 class InputGuard:
-    """M12/M22 na jednom mieste, pred každým koncovým bodom: znak NUL v ceste, dotaze alebo tele (JSON \\u0000)
-    = 422 (PostgreSQL ho v texte neprijme a ovládač by vyhodil chybu → 500); telo nad MAX_BODY = 413."""
+    """M12/M22 in one place, before every endpoint: a NUL character in the path, query or body (JSON \\u0000)
+    = 422 (PostgreSQL does not accept it in text and the driver would raise → 500); a body over MAX_BODY = 413."""
 
     def __init__(self, app, max_body=MAX_BODY):
         self.app, self.max_body = app, max_body
@@ -123,10 +153,10 @@ class InputGuard:
         query = scope.get("query_string") or b""
         raw = (scope.get("raw_path") or b"") + b"?" + query
         if b"%00" in raw or "\x00" in scope.get("path", ""):
-            return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
-        if query.count(b"&") >= MAX_QUERY_PARAMS:     # M22: opakované ?status=…; SQL Server najviac 2 100 parametrov
+            return await self._reject(scope, receive, send, 422, "invalid_value", "The request contains a NUL character")
+        if query.count(b"&") >= MAX_QUERY_PARAMS:     # M22: repeated ?status=…; SQL Server at most 2 100 parameters
             return await self._reject(scope, receive, send, 422, "invalid_value",
-                                      f"Dotaz má viac ako {MAX_QUERY_PARAMS} parametrov")
+                                      Msg("The query has more than {n} parameters", n=MAX_QUERY_PARAMS))
         messages, size, verified = [], 0, False
         while True:
             m = await receive()
@@ -135,30 +165,29 @@ class InputGuard:
                 break
             size += len(m.get("body", b""))
             if size > self.max_body:
-                return await self._reject(scope, receive, send, 413, "too_large", f"Telo požiadavky má viac ako {self.max_body} B")
+                return await self._reject(scope, receive, send, 413, "too_large",
+                                          Msg("The request body is larger than {n} B", n=self.max_body))
             if size > OPEN_BODY and not verified:
                 try:
                     who = await run_in_threadpool(_token_ok, scope)
-                except Overloaded:                     # Y8: ako v koncových bodoch — 503 s Retry-After, nie 500
-                    log.warning("preťažené: %s %s", scope.get("method"), scope.get("path"))
-                    return await self._reject(scope, receive, send, 503, "overloaded",
-                                              "Server je preťažený, skúste znova o chvíľu", {"Retry-After": "1"})
+                except Overloaded:                     # Y8: as in the endpoints — 503 with Retry-After, not 500
+                    log.warning("overloaded: %s %s", scope.get("method"), scope.get("path"))
+                    return await self._reject(scope, receive, send, 503, "overloaded", OVERLOADED,
+                                              {"Retry-After": "1"})
                 if not who:
-                    return await self._reject(scope, receive, send, 401, "invalid_token",
-                                              "Neplatný alebo expirovaný token")
-                if who == "device":                    # Q8: veľké telo iba s prihláseným používateľom alebo ERP
-                    return await self._reject(scope, receive, send, 403, "login_required",
-                                              "Najprv sa prihláste (PIN)")
+                    return await self._reject(scope, receive, send, 401, "invalid_token", INVALID_TOKEN)
+                if who == "device":                    # Q8: a large body only with a logged-in user or the ERP
+                    return await self._reject(scope, receive, send, 403, "login_required", "Log in first (PIN)")
                 verified = True
             if not m.get("more_body"):
                 break
         body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
-        if b"\x00" in body:          # S4: surový NUL v JSON nie je (napr. UTF-16) — ako každé nečitateľné telo
+        if b"\x00" in body:          # S4: a raw NUL is not in JSON (e.g. UTF-16) — like every unreadable body
             return await self._reject(scope, receive, send, 422, "invalid_request", UNREADABLE)
-        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text; S4: aj hĺbka (T1: najprv lacno v C)
+        # U3: \u0000 or \uD800–\uDFFF in JSON — the text is checked; S4: also the depth (T1: cheaply in C first)
         text, deep = _needs_check(body) if _json_body(scope) else (False, False)
         if text or (deep and (len(body) > INLINE_CHECK or not _depth_ok(body))):
-            problem = await _off_loop(_body_problem, body, text)    # Y7: veľké telo neblokuje slučku udalostí
+            problem = await _off_loop(_body_problem, body, text)    # Y7: a large body does not block the event loop
             if problem:
                 return await self._reject(scope, receive, send, 422, "invalid_value", problem)
 
@@ -168,11 +197,12 @@ class InputGuard:
 
     @staticmethod
     async def _reject(scope, receive, send, status, code, message, headers=None):
-        await JSONResponse(_body(code, message), status_code=status, headers=headers)(scope, receive, send)
+        await JSONResponse(_body(code, message, scope_lang(scope)), status_code=status,
+                           headers=headers)(scope, receive, send)
 
 
-# Q8: kontrola tela nezaberie vlákna synchrónnym koncovým bodom. S2: limiter pre každú slučku udalostí — spoločný
-# limiter by čakajúcich z inej slučky nezobudil a zasekol sa natrvalo (testy s viacerými klientmi, vnorený server)
+# Q8: checking the body does not take the threads of synchronous endpoints. S2: a limiter for each event loop — a
+# shared limiter would not wake up waiters of another loop and hang for good (tests with several clients, nested server)
 _BODY_CHECKS = RunVar("stowmesh_body_checks")
 BODY_CHECK_THREADS = 2
 
@@ -191,37 +221,36 @@ async def _off_loop(fn, *args):
 
 
 def _body_problem(body, text=True):
-    """Chyba textu v tele. Q6: hĺbka sa počíta od koreňa tela — o úroveň voľnejšie ako doména a inbox, ktoré ju
-    počítajú od argumentov príkazu a od payload (rovnaký vstup = rovnaká odpoveď s escape aj bez neho).
-    T1: bez podozrivého textu môže byť chybou iba hĺbka — tá sa zmeria v C a pomalý prechod bad_text sa vynechá.
-    Hĺbka sa meria na texte tela, takže sa počíta aj hodnota zdvojeného kľúča, ktorú json.loads zahodí.
-    H2: bez podozrivého textu sa telo neparsuje ani vtedy, keď je hlboké — stačí, že úvodzovky aj počty zátvoriek
-    sedia (inak to nie je JSON a parsovanie rozhodne, že odpovie koncový bod)."""
-    deep = f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+    """Text error in the body. Q6: the depth is counted from the root of the body — one level looser than the domain
+    and the inbox, which count it from the arguments of the command and from the payload (same input = same answer
+    with and without escapes). T1: without suspicious text only the depth can be wrong — it is measured in C and the
+    slow pass of bad_text is skipped. The depth is measured on the text of the body, so the value of a duplicate key,
+    which json.loads drops, counts too. H2: without suspicious text the body is not parsed even when it is deep — it
+    is enough that quotes and bracket counts match (otherwise it is not JSON and parsing decides the endpoint answers)."""
     t = _structure(body)
     shallow = t is not None and _SHALLOW.fullmatch(t) is not None
     if not text:
         if shallow:
             return None
         if t is not None and t.count(b"{") + t.count(b"[") == t.count(b"}") + t.count(b"]"):
-            return deep
+            return TOO_DEEP
     try:
         data = json.loads(body)
-    except ValueError:                                 # nie je JSON: odpovie koncový bod
+    except ValueError:                                 # not JSON: the endpoint answers
         return None
     except RecursionError:
-        return deep
-    return (bad_text(data, MAX_DEPTH + 1) or (None if shallow else deep)) if text else deep
+        return TOO_DEEP
+    return (bad_text(data, MAX_DEPTH + 1) or (None if shallow else TOO_DEEP)) if text else TOO_DEEP
 
 
 def _token_ok(scope):
-    """Token v hlavičke Authorization (bez posunutia relácie — to urobí koncový bod): None = neplatný,
-    "device" = token zariadenia bez prihlásenia, inak True."""
+    """Token in the Authorization header (without extending the session — the endpoint does that): None = invalid,
+    "device" = a device token without login, else True."""
     from .auth import authenticate
     state = getattr(scope.get("app"), "state", None)
     db = getattr(state, "db", None)
     if db is None:
-        return True                                    # aplikácia bez databázy (nemá čo chrániť)
+        return True                                    # an application without a database (nothing to protect)
     head = dict(scope.get("headers") or ()).get(b"authorization", b"").decode("latin-1")
     scheme, _, token = head.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
@@ -233,54 +262,54 @@ def _token_ok(scope):
 
 
 def install(app: FastAPI):
+    def reply(request, code, message, status, headers=None, **extra):
+        return JSONResponse(_body(code, message, request_lang(request), **extra), status_code=status, headers=headers)
+
     @app.exception_handler(ApiError)
     def api_error(request: Request, e: ApiError):
-        return JSONResponse(_body(e.code, str(e)), status_code=e.status)
+        return reply(request, e.code, e.msg, e.status)
 
     @app.exception_handler(DomainError)
     def domain_error(request: Request, e: DomainError):
-        return JSONResponse(_body(e.code, str(e), data=e.data), status_code=domain_status(e.code))
+        return reply(request, e.code, e.msg, domain_status(e.code), data=e.data)
 
     @app.exception_handler(Overloaded)
     def overloaded(request: Request, e: Overloaded):
-        log.warning("preťažené: %s %s", request.method, request.url.path)
-        return JSONResponse(_body("overloaded", "Server je preťažený, skúste znova o chvíľu"), status_code=503,
-                            headers={"Retry-After": "1"})
+        log.warning("overloaded: %s %s", request.method, request.url.path)
+        return reply(request, "overloaded", OVERLOADED, 503, headers={"Retry-After": "1"})
 
     @app.exception_handler(DatabaseError)
     def database_error(request: Request, e: DatabaseError):
-        if is_data_error(e):          # hodnota mimo stĺpca alebo obmedzenia (CHECK, dĺžka, rozsah, cudzí kľúč) — K24
-            log.info("odmietnutá hodnota %s %s: %s", request.method, request.url.path, e)
-            return JSONResponse(_body("invalid_value", "Hodnota v požiadavke je mimo povoleného rozsahu"),
-                                status_code=422)
-        log.error("chyba databázy: %s %s", request.method, request.url.path, exc_info=e)
-        return JSONResponse(_body("internal", "Interná chyba servera"), status_code=500)
+        if is_data_error(e):          # a value outside the column or constraint (CHECK, length, range, foreign key) — K24
+            log.info("refused value %s %s: %s", request.method, request.url.path, e)
+            return reply(request, "invalid_value", "A value in the request is out of the allowed range", 422)
+        log.error("database error: %s %s", request.method, request.url.path, exc_info=e)
+        return reply(request, "internal", INTERNAL, 500)
 
     @app.exception_handler(UnicodeEncodeError)
-    def unencodable(request: Request, e: UnicodeEncodeError):     # U3: poistka za InputGuard (napr. text v dotaze)
-        log.info("nezakódovateľný text %s %s", request.method, request.url.path)
-        return JSONResponse(_body("invalid_value", "Text obsahuje neplatný znak"), status_code=422)
+    def unencodable(request: Request, e: UnicodeEncodeError):     # U3: a safety net behind InputGuard (e.g. text in a query)
+        log.info("unencodable text %s %s", request.method, request.url.path)
+        return reply(request, "invalid_value", "The text contains an invalid character", 422)
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, e: Exception):
-        # exc_info=e: v handleri už nie je aktívna výnimka, log.exception by zapísal „NoneType: None“ (K24)
-        log.error("neočakávaná chyba: %s %s", request.method, request.url.path, exc_info=e)
-        return JSONResponse(_body("internal", "Interná chyba servera"), status_code=500)
+        # exc_info=e: there is no active exception in the handler any more, log.exception would write "NoneType: None"
+        log.error("unexpected error: %s %s", request.method, request.url.path, exc_info=e)
+        return reply(request, "internal", INTERNAL, 500)
 
     @app.exception_handler(StarletteHTTPException)
     def http_error(request: Request, e: StarletteHTTPException):
-        # U17: aj chyby rámca (neznáma cesta, zlá metóda, nečitateľné telo — napr. hlboko vnorený JSON) vo formáte API
+        # U17: errors of the framework too (unknown path, wrong method, unreadable body — e.g. deeply nested JSON)
         if e.status_code == 404:
-            return JSONResponse(_body("not_found", "Neznáma cesta"), status_code=404)
-        if e.status_code == 400:   # Q6: telo sa nedá rozparsovať (nie UTF-8, extrémne vnorenie) = chybné zadanie
-            log.info("nečitateľné telo %s %s: %s", request.method, request.url.path, e.detail)
-            return JSONResponse(_body("invalid_request", UNREADABLE), status_code=422)
-        return JSONResponse(_body("invalid_request", str(e.detail)), status_code=e.status_code,
-                            headers=getattr(e, "headers", None))
+            return reply(request, "not_found", "Unknown path", 404)
+        if e.status_code == 400:   # Q6: the body cannot be parsed (not UTF-8, extreme nesting) = bad input
+            log.info("unreadable body %s %s: %s", request.method, request.url.path, e.detail)
+            return reply(request, "invalid_request", UNREADABLE, 422)
+        return reply(request, "invalid_request", str(e.detail), e.status_code, headers=getattr(e, "headers", None))
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, e: RequestValidationError):
         fields = [{"field": ".".join(str(x) for x in err["loc"] if x != "body"), "message": err["msg"]}
                   for err in e.errors()]
-        log.info("neplatná požiadavka %s: %s", request.url.path, ", ".join(f["field"] for f in fields))
-        return JSONResponse(_body("invalid_request", "Neplatné údaje v požiadavke", fields=fields), status_code=422)
+        log.info("invalid request %s: %s", request.url.path, ", ".join(f["field"] for f in fields))
+        return reply(request, "invalid_request", "Invalid data in the request", 422, fields=fields)

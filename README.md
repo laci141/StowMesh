@@ -32,8 +32,13 @@ The goal is that a warehouse running Stowmesh never depends on a single person o
 
 The core (data model, domain rules, concurrency), the HTTP API and the scanner app are done and tested; they are not
 yet in production use. There is no office UI yet — documents come from the ERP, configuration is done with commands and
-SQL. No ERP adapter is published yet. Code comments, messages and the app's texts are mostly in Slovak; English
-translation is planned.
+SQL. No ERP adapter is published yet.
+
+Code, comments and server messages are in English. A server message is an English template with a stable error code;
+it is translated to the caller's language (`Accept-Language`, or the language of the logged-in person) from a catalog
+in `stowmesh/locale/` (`stowmesh/i18n.py`), and untranslated text falls back to English. The scanner app has its own
+translations (`app/lib/l10n/`, 14 languages, English is the reference). The office web pages under `/web/` are still
+Slovak only.
 
 ## Documentation
 

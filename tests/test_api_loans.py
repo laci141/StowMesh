@@ -1,5 +1,5 @@
-"""HTTP API — výdaj bez dokladu (Z63) a výpožičky (Z64): scenár požičať – vrátiť časť – stratiť zvyšok cez HTTP,
-roly, čítania (dôvody, výdaje, držitelia, výpožičky po termíne) a token adaptéra ERP bez prístupu."""
+"""HTTP API — issue without a document (Z63) and loans (Z64): lend – return part – lose the rest scenario via HTTP,
+roles, reads (reasons, issues, holders, overdue loans) and an ERP adapter token without access."""
 import uuid
 from datetime import date, timedelta
 
@@ -29,7 +29,7 @@ class Http:
             set_pin(w.db, login, "123456")
         self.client = TestClient(create_app(w.db))
         self.tok = {}
-        for n, login in enumerate(("vydajna", "ucto", "jano")):           # jedna relácia na zariadenie
+        for n, login in enumerate(("vydajna", "ucto", "jano")):           # one session per device
             if n:
                 register_device(w.db, f"RF-0{n + 1}", "scanner")
             self.tok[login] = self.login(issue_token(w.db, f"RF-0{n + 1}"), login)
@@ -41,7 +41,7 @@ class Http:
         assert r.status_code == 200, r.text
         return r.json()["token"]
 
-    def cmd(self, who, command, /, **args):                    # príkaz môže mať vlastný argument name
+    def cmd(self, who, command, /, **args):                    # a command may have its own name argument
         r = self.client.post(f"/v1/commands/{command}", json={"step_id": str(uuid.uuid4()), **args},
                              headers={"Authorization": f"Bearer {self.tok[who]}"})
         return r.status_code, r.json()
@@ -64,12 +64,12 @@ def test_lend_return_part_lose_rest_over_http(h):
     assert h.get("vydajna", "/v1/issue-reasons")[1]["rows"] == [{"code": "LOST", "name": "Strata", "project_required": False}]
 
     status, body = h.cmd("jano", "lend", location_id=h.shelf, item_id=w.x, qty="2", ident="EXT-1", name="Technik")
-    assert (status, body["error"]) == (403, "forbidden")                    # skladník bez roly lender nepožičia
+    assert (status, body["error"]) == (403, "forbidden")                    # worker without the lender role cannot lend
     status, lent = h.cmd("vydajna", "lend", location_id=h.shelf, item_id=w.x, qty="2", ident="ext-1",
                          name="Technik Ext", due_on=str(date.today() + timedelta(days=1)))
     assert status == 200, lent
     lid = lent["loan_id"]
-    with w.db.begin() as c:              # termín uplynul (termín v minulosti sa pri požičaní zadať nedá — M23)
+    with w.db.begin() as c:              # due date passed (a past due date cannot be entered when lending — M23)
         c.execute(f"UPDATE {S}.loan SET due_on = %(d)s WHERE id = %(i)s", {"d": date.today() - timedelta(days=1), "i": lid})
 
     (b,) = h.get("vydajna", "/v1/borrowers", ident="EXT-1")[1]["rows"]
@@ -79,7 +79,7 @@ def test_lend_return_part_lose_rest_over_http(h):
 
     assert h.cmd("vydajna", "return_loan", loan_id=lid, qty="1", location_id=h.shelf)[0] == 200
     status, body = h.cmd("vydajna", "lose_loan", loan_id=lid, qty="1", reason="LOST")
-    assert (status, body["error"]) == (403, "forbidden")                    # stratu zapíše kancelária
+    assert (status, body["error"]) == (403, "forbidden")                    # the office records the loss
     status, lost = h.cmd("ucto", "lose_loan", loan_id=lid, qty="1", reason="LOST", note="nenašiel")
     assert status == 200 and lost["status"] == "closed", lost
 
@@ -101,7 +101,7 @@ def test_issue_over_http_and_erp_adapter_sees_nothing(h):
     w = h.w
     status, body = h.cmd("vydajna", "issue_stock", warehouse_id=w.wh, reason="LOST",
                          issue_lines=[{"location_id": h.shelf, "item_id": w.x, "qty": "1"}])
-    assert (status, body["error"]) == (403, "forbidden")                    # výdaj iba vedúci / kancelária
+    assert (status, body["error"]) == (403, "forbidden")                    # issue only lead / office
     status, body = h.cmd("ucto", "issue_stock", warehouse_id=w.wh, reason="LOST",
                          issue_lines=[{"location_id": h.shelf, "item_id": w.x, "qty": "1", "extra": 1}])
     assert (status, body["error"]) == (422, "invalid_request")
@@ -114,8 +114,8 @@ def test_issue_over_http_and_erp_adapter_sees_nothing(h):
 
 
 def test_issue_to_project_with_the_app_payload(h):
-    """Výdaj na projekt tak, ako ho posiela čítačka (app/lib/screens/issue.dart): dôvod povie, či projekt treba,
-    projekty na výber dá /v1/projects (iba aktívne), výdaj uloží projekt; cenu nezapisuje (Z85)."""
+    """Issue to a project as the scanner sends it (app/lib/screens/issue.dart): the reason says if a project is needed,
+    /v1/projects offers the projects (active only), the issue stores the project; it records no price (Z85)."""
     w = h.w
     w.do("opening", ctx=w.boss_ctx, location_id=h.shelf, item_id=w.x, qty=4, migration_id=2)
     assert h.cmd("ucto", "upsert_issue_reason", code="PROJ", name="Na projekt", project_required=True)[0] == 200
@@ -134,6 +134,6 @@ def test_issue_to_project_with_the_app_payload(h):
     with w.db.connect() as c:
         rows = c.all(f"SELECT p.code, m.qty, m.unit_price, m.currency FROM {S}.stock_issue i "
                      f"JOIN {S}.project p ON p.id = i.project_id JOIN {S}.stock_movement m ON m.issue_id = i.id "
-                     "WHERE i.id = %(i)s", {"i": done["issue_id"]})          # pohyb na každý riadok zásoby
+                     "WHERE i.id = %(i)s", {"i": done["issue_id"]})          # a movement per stock row
     assert sum(r.qty for r in rows) == 2
     assert {(r.code, r.unit_price, r.currency) for r in rows} == {("HALA-12", None, None)}

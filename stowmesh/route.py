@@ -1,19 +1,19 @@
-"""Priestorový model a trasa (docs/behaviour.md 3.5): vzdialenosť a čas medzi lokáciami a poradie zastávok jazdy.
+"""Space model and route (docs/behaviour.md 3.5): distance and time between locations and the order of stops of a run.
 
-Model skladu = strom celkov (space), uzly (route_node) a hrany (route_edge) s metrami a/alebo sekundami, smerom
-a povolenými spôsobmi presunu. Lokácia sa do grafu dostane:
-  * cez svoj uzol (location.node_id) — najvyšší detail;
-  * inak pravidlom vnútra svojho celku k uzlom celku (vstupom), prípadne k vstupom najbližšieho nadradeného
-    celku, ktorý vstupy má: coords (súradnice, pravouhlo), sequence (walk_seq × krok, uzol má poradie v x),
-    fixed (pevné metre/sekundy). Dve lokácie toho istého celku sa porovnajú aj priamo jeho pravidlom.
-Najkratšia cesta (Dijkstra) beží nad stavmi (uzol, spôsob presunu): na uzle s transfer_s sa dá prestúpiť
-(napr. pešo → auto na parkovisku); začína a končí sa prvým spôsobom zo zoznamu. Optimalizuje sa čas.
+The warehouse model = a tree of areas (space), nodes (route_node) and edges (route_edge) with metres and/or seconds, direction
+and allowed travel modes. A location gets into the graph:
+  * through its node (location.node_id) — the highest detail;
+  * otherwise by the inner rule of its area to the nodes of the area (entries), or to the entries of the nearest parent
+    area that has entries: coords (coordinates, rectangular), sequence (walk_seq × step, the node has an order in x),
+    fixed (fixed metres/seconds). Two locations of the same area are also compared directly by its rule.
+The shortest path (Dijkstra) runs over states (node, travel mode): at a node with transfer_s one can change
+(e.g. walking → car at the car park); it starts and ends with the first mode of the list. Time is optimized.
 
-Sklad bez celkov model nemá — poradie je podľa walk_seq ako doteraz (docs/behaviour.md 3.5).
+A warehouse without areas has no model — the order is by walk_seq as before (docs/behaviour.md 3.5).
 
-Výpočet je v Pythone a deterministický (rovnaké poradie na PG aj MSSQL, Linuxe aj Windows). Model sa drží
-v pamäti procesu podľa verzie modelu (nastavenie route_version, každá zmena dá novú); najkratšie cesty sa
-predpočítajú po celkoch podľa ich obsahu (route_cells), takže po zmene sa prepočíta iba zmenený celok.
+The computation is in Python and deterministic (the same order on PG and MSSQL, Linux and Windows). The model is held
+in the process memory by model version (setting route_version, every change gives a new one); shortest paths are
+precomputed per area by their content (route_cells), so after a change only the changed area is recomputed.
 """
 import json
 import time
@@ -25,8 +25,8 @@ from .db import MY, PG
 from .route_cells import Cells
 
 INF = float("inf")
-EXACT_MAX = 10              # do toľkých zastávok presné poradie (Held–Karp), nad to heuristika
-TIME_LIMIT_S = 1.0          # časový limit heuristiky (2-opt)
+EXACT_MAX = 10              # up to this many stops the exact order (Held–Karp), above that a heuristic
+TIME_LIMIT_S = 1.0          # time limit of the heuristic (2-opt)
 _MODELS = OrderedDict()
 _MAX_MODELS = 16
 
@@ -106,9 +106,9 @@ class Model:
     def speed(self, mode):
         return self.speeds.get(mode, self.default_speed)
 
-    # ---------------------------------------------------------------- vnútro celku
+    # ---------------------------------------------------------------- inside of an area
     def _inner(self, sid, a, b):
-        """(metre, sekundy navyše) medzi bodmi a, b vnútri celku sid podľa jeho pravidla; None = nevie."""
+        """(metres, extra seconds) between points a, b inside area sid by its rule; None = does not know."""
         sp = self.spaces[sid]
         rule, p = sp["inner_rule"], sp["params"]
         lift = float(p.get("lift_s_per_m", 0))
@@ -126,14 +126,14 @@ class Model:
             return abs(pa - pb) * float(p.get("step_m", 1.0)), dz
         if rule == "fixed":
             return float(p.get("move_m", 0)), float(p.get("move_s", 0)) + dz
-        return None                                            # graph: lokácia potrebuje svoj uzol
+        return None                                            # graph: the location needs its node
 
     def _node_point(self, nid, rule):
         n = self.nodes[nid]
         return {"x": n["x"], "y": n["y"], "z": n["z"], "pos": n["x"] if rule == "sequence" else None}
 
     def anchors(self, loc, mode):
-        """Kde lokácia vstupuje do grafu: [(uzol, sekundy, metre)]."""
+        """Where a location enters the graph: [(node, seconds, metres)]."""
         if loc["node_id"] is not None:
             return [(loc["node_id"], 0.0, 0.0)]
         sid = loc["space_id"]
@@ -154,11 +154,11 @@ class Model:
 
     # ---------------------------------------------------------------- graf
     def node_cost(self, a, b, modes):
-        """(sekundy, metre) z uzla a do uzla b (route_cells: predpočet po celkoch); None = nedá sa doraziť."""
+        """(seconds, metres) from node a to node b (route_cells: precomputed per area); None = cannot be reached."""
         return self.cells.path(a, b, tuple(modes))
 
     def cost(self, a, b, modes):
-        """(sekundy, metre) z lokácie a do lokácie b (riadky z locations()); None = nedá sa doraziť."""
+        """(seconds, metres) from location a to location b (rows from locations()); None = cannot be reached."""
         if a["effective_id"] == b["effective_id"]:
             return 0.0, 0.0
         m0 = modes[0]
@@ -187,7 +187,7 @@ class Model:
 
 
 def model(c, wh):
-    """Model skladu alebo None, ak sklad celky nemá."""
+    """The warehouse model or None if the warehouse has no areas."""
     version = setting(c, wh, "route_version")
     db = c.scalar({PG: "SELECT current_database()", MY: "SELECT DATABASE()"}.get(c.dialect, "SELECT DB_NAME()"))
     ov = getattr(c, "setting_overrides", None)
@@ -204,8 +204,8 @@ def model(c, wh):
 
 
 def bump(c, wh):
-    """Zmena modelu skladu: nová verzia (vyrovnávacia pamäť sa nepoužije). Verzia je náhodná, nie počítadlo:
-    model načítaný v transakcii, ktorá sa potom vrátila, by inak platil pre inú zmenu s rovnakým číslom."""
+    """A change of the warehouse model: a new version (the cache is not used). The version is random, not a counter:
+    a model loaded in a transaction that was then rolled back would otherwise be valid for another change with the same number."""
     v = uuid.uuid4().hex
     p = {"w": wh, "n": "route_version", "v": v}
     if not c.execute(f"UPDATE {S}.setting SET value = %(v)s WHERE warehouse_id = %(w)s AND name = %(n)s", p):
@@ -214,7 +214,7 @@ def bump(c, wh):
 
 
 def locations(c, ids):
-    """Údaje lokácií pre trasu (nálepka = jej lokácia regálu)."""
+    """Location data for the route (a tag = its shelf location)."""
     out = {}
     ids = sorted(set(ids))
     for i in range(0, len(ids), 900):
@@ -232,14 +232,14 @@ SELECT l.id, le.effective_id, el.code, el.walk_seq, el.space_id, el.node_id, el.
 
 
 def modes_of(m, travel_mode):
-    """Zoznam spôsobov presunu jazdy (prvý = ním sa začína a končí, ostatné cez prestup); bez zadania všetky
-    spôsoby skladu od najpomalšieho (začína sa pešo), alebo 'walk', ak sklad žiadne nemá."""
+    """The list of travel modes of a run (the first = it starts and ends with it, the others through a transfer); without input all
+    modes of the warehouse from the slowest (it starts walking), or 'walk' if the warehouse has none."""
     if travel_mode:
         return tuple(x.strip() for x in str(travel_mode).split(",") if x.strip())
     return tuple(sorted(m.speeds, key=lambda k: (m.speeds[k], k))) if m and m.speeds else ("walk",)
 
 
-# ------------------------------------------------------------------ poradie zastávok
+# ------------------------------------------------------------------ order of stops
 
 def _walk_key(loc):
     return (loc["walk_seq"] is None, loc["walk_seq"] or 0, loc["code"], loc["id"])
@@ -324,8 +324,8 @@ def _solve(idx, d, s, e, deadline):
 
 
 def _solve_tree(m, locs, idx, d, s, e, deadline, depth=0):
-    """Nad EXACT_MAX zastávok sa celky neopúšťajú zbytočne (docs/behaviour.md 3.5): heuristika určí poradie celkov
-    na danej úrovni stromu (podľa prvej návštevy), každý celok sa potom prejde celý a rovnako sa ide hlbšie."""
+    """Above EXACT_MAX stops areas are not left needlessly (docs/behaviour.md 3.5): a heuristic decides the order of areas
+    at the given level of the tree (by the first visit), each area is then walked whole and the same goes deeper."""
     if len(idx) <= EXACT_MAX:
         return _solve(idx, d, s, e, deadline)
     rough = _heuristic(idx, d, s, e, deadline)
@@ -351,9 +351,9 @@ def _solve_tree(m, locs, idx, d, s, e, deadline, depth=0):
 
 
 def sequence(c, wh, location_ids, *, start=None, end=None, travel_mode=None, classes=None, no_return=False):
-    """Poradie zastávok (lokácie) jazdy: (zoradené lokácie, sekundy cesty alebo None, metre alebo None).
-    classes: {lokácia: poradie triedy} (ťažké najprv = 0, bežné = 1, krehké nakoniec = 2).
-    no_return: do celku najvyššej úrovne sa jazda nevracia."""
+    """Order of the stops (locations) of a run: (sorted locations, seconds of the way or None, metres or None).
+    classes: {location: class rank} (heavy first = 0, usual = 1, fragile last = 2).
+    no_return: the run does not return into an area of the highest level."""
     ids = list(dict.fromkeys(location_ids))
     m = model(c, wh)
     locs = locations(c, ids + [x for x in (start, end) if x is not None])
@@ -398,7 +398,7 @@ def sequence(c, wh, location_ids, *, start=None, end=None, travel_mode=None, cla
 
 
 def estimate(c, wh, location_ids, travel_mode=None):
-    """Rýchly odhad času jazdy (s) cez zastávky: najbližší sused, bez vylepšenia — pri plnení jazdy."""
+    """A quick estimate of the time of a run (s) through the stops: nearest neighbour, without improvement — when filling a run."""
     ids = list(dict.fromkeys(location_ids))
     m = model(c, wh)
     stop = float(setting(c, wh, "pick_stop_s"))

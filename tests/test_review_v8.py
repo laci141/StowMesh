@@ -1,12 +1,12 @@
-"""Nálezy Y1–Y14 (docs/decisions.md; v texte tretej code review označené W1–W14) — regresné testy. Oba dialekty,
-kontrolór po module.
+"""Findings Y1–Y14 (docs/decisions.md; labelled W1–W14 in the third code review) — regression tests. Both dialects,
+checker after the module.
 
-Y1 (stredné): riadok s neznámym kódom, ktorý po príchode artikla z ERP dostal stav open, sa už nikdy
-    nedorezervoval — plánovač aj kontrolór hľadali iba riadky short a výdajka visela potichu.
-Y2 (stredné): čísla zásielok (tracking) sa cez HTTP nedali poslať — slovník 422, text 500.
-Y3–Y14 (nízke): izolácia a poradie dorezervovania v plánovači, čiarové kódy = CHECK, hlboký JSON, kontrola tela
-    mimo slučky udalostí, preťaženie pri overení tokenu, HTTP:// v aplikácii (flutter test), relácie a premenné
-    prostredia, delený ručný sken, kódy chýb pri polovici páru, uzavretá kontrola „Nenašiel som“ v kontrolórovi.
+Y1 (medium): a line with an unknown code that got state open after the item arrived from the ERP was never
+    re-allocated — the planner and the checker looked only for short lines and the order hung silently.
+Y2 (medium): tracking numbers could not be sent over HTTP — dict 422, text 500.
+Y3–Y14 (low): isolation and order of re-allocation in the planner, barcodes = CHECK, deep JSON, body check
+    off the event loop, overload during token verification, HTTP:// in the app (flutter test), sessions and environment
+    variables, split manual scan, error codes for a surrogate half, closed "Not found" check in the checker.
 """
 import json
 import uuid
@@ -27,11 +27,11 @@ from tests.test_review_v7 import _age_stock, _boom_for
 S = "stowmesh"
 
 
-# ------------------------------------------------------------------ Y1: riadok open po premapovaní
+# ------------------------------------------------------------------ Y1: open line after remapping
 
 def test_Y1_doc_before_item_then_receipt(world):
-    """Doklad príde skôr ako artikel: riadok čaká v error, výdajka sa rezervuje bez neho. Artikel z ERP riadok
-    premapuje (výdajka short) a príjem artikla ho dorezervuje."""
+    """The document arrives before the item: the line waits in error, the order is allocated without it. The item from
+    the ERP remaps the line (order short) and the item receipt re-allocates it."""
     w = world
     _item(w, "V8Y1A")
     L = _loc(w, "V8Y1-01", 10)
@@ -41,7 +41,7 @@ def test_Y1_doc_before_item_then_receipt(world):
     r = w.do("upsert_item", ctx=w.boss_ctx, erp_system_id=w.erp, erp_code="V8Y1B", sku="V8Y1B", name="Nový")
     iid = r["item_id"]
     assert r["remapped"]
-    # dorezervovanie po kroku riadok open skúsilo (tovar ešte nie je) — predtým ostal open navždy
+    # re-allocation after the step tried the open line (no goods yet) — previously it stayed open forever
     assert (_status(w, "outbound_order", oid), _status(w, "outbound_line", lb)) == ("short", "short")
     r = w.received_stock("V8Y1B", 4, to=L)
     assert r["refilled"] == [{"order_id": oid, "status": "allocated"}]
@@ -51,7 +51,7 @@ def test_Y1_doc_before_item_then_receipt(world):
 
 
 def test_Y1_new_code_for_stocked_item(world):
-    """ERP pošle nový kód pre artikel, ktorý už leží na regáli: riadok sa premapuje a dorezervuje hneď po kroku."""
+    """The ERP sends a new code for an item already on the rack: the line is remapped and re-allocated right after."""
     w = world
     iid = _item(w, "V8Y1C")
     L = _loc(w, "V8Y1C-01", 10)
@@ -67,8 +67,8 @@ def test_Y1_new_code_for_stocked_item(world):
 
 
 def test_Y1_lost_refill_of_open_line_is_watched_and_swept(world, monkeypatch):
-    """Dorezervovanie po premapovaní sa stratí: kontrolór výdajku s riadkom open po 30 min nahlási a plánovač ju
-    dorezervuje."""
+    """Re-allocation after remapping gets lost: the checker reports the order with an open line after 30 min and the
+    planner re-allocates it."""
     w = world
     iid = _item(w, "V8Y1D")
     L = _loc(w, "V8Y1D-01", 10)
@@ -91,7 +91,7 @@ def test_Y1_lost_refill_of_open_line_is_watched_and_swept(world, monkeypatch):
     _clean(w)
 
 
-# ------------------------------------------------------------------ Y2: čísla zásielok cez HTTP
+# ------------------------------------------------------------------ Y2: tracking numbers over HTTP
 
 def _login_role(w, api, login, role, device):
     with w.db.begin() as c:
@@ -103,7 +103,7 @@ def _login_role(w, api, login, role, device):
 
 
 def test_Y2_tracking_over_http(world, api):
-    """Čísla zásielok {balík: číslo} prejdú cez HTTP (predtým slovník 422 a text 500); zlý tvar = 422."""
+    """Tracking numbers {parcel: number} pass over HTTP (previously dict 422 and text 500); bad shape = 422."""
     w = world
     _item(w, "V8Y2")
     L = _loc(w, "V8Y2-01", 10)
@@ -124,7 +124,7 @@ def test_Y2_tracking_over_http(world, api):
 
 
 def test_Y2_tracking_shape_in_domain():
-    """Adaptér volajúci doménu priamo dostane rovnakú chybu ako HTTP (invalid_value), nie AttributeError."""
+    """An adapter calling the domain directly gets the same error as HTTP (invalid_value), not AttributeError."""
     assert tracking_numbers(None) == {} and tracking_numbers({"7": " A1 "}) == {7: "A1"}
     for bad in ("DPD", ["7"], {"x": "A"}, {"7": ""}, {"7": None}, {"7": "x" * 65}):
         with pytest.raises(DomainError) as e:
@@ -132,11 +132,11 @@ def test_Y2_tracking_shape_in_domain():
         assert e.value.code == "invalid_value"
 
 
-# ------------------------------------------------------------------ Y3, Y4: dorezervovanie v plánovači
+# ------------------------------------------------------------------ Y3, Y4: re-allocation in the planner
 
 def test_Y3_refill_failure_in_scheduler_is_isolated(world, monkeypatch):
-    """Chyba pri výbere výdajok na dorezervovanie (napr. časový limit dotazu) zastaví iba dorezervovanie:
-    šablóny prebehnú a chyba je vo výsledku ticku."""
+    """An error while selecting orders for re-allocation (e.g. query timeout) stops only the re-allocation:
+    templates proceed and the error is in the tick result."""
     import stowmesh.domain as dom
     import stowmesh.waves as waves
     w = world
@@ -160,8 +160,8 @@ def test_Y3_refill_failure_in_scheduler_is_isolated(world, monkeypatch):
 
 
 def test_Y3_refill_failure_after_step_keeps_step(world, monkeypatch):
-    """Chyba pri výbere výdajok po potvrdenom kroku nevyletí z run() (krok platí, neopakuje sa) — výdajku
-    dorezervuje plánovač."""
+    """An error while selecting orders after a confirmed step does not escape run() (the step stands, not repeated) —
+    the planner re-allocates the order."""
     import stowmesh.outbound as ob
     w = world
     iid = _item(w, "V8Y3")
@@ -183,9 +183,9 @@ def test_Y3_refill_failure_after_step_keeps_step(world, monkeypatch):
 
 
 def test_Y4_replan_before_refill(world):
-    """Uvoľnená výdajka A čaká na preplánovanie (manko pod jej rezerváciou), storno C uvoľní tovar: plánovač ho
-    najprv dá A (preplánovanie), až potom dorezervuje neuvoľnené výdajky. Predtým ho vzala neuvoľnená S a A
-    skončila s trvalým mankom."""
+    """Released order A awaits replanning (shortage under its allocation), cancelling C frees goods: the planner
+    first gives them to A (replanning), only then re-allocates unreleased orders. Previously unreleased S took them and
+    A ended up with a permanent shortage."""
     from tests.test_review_v6 import _backdate, _open_allocs
     w = world
     _item(w, "V8Y4")
@@ -200,7 +200,7 @@ def test_Y4_replan_before_refill(world):
     with w.deferred_replans():
         (rid,) = w.do("pick_short", task_id=_task(w, lx), location_id=L)["replans"]
     _backdate(w, "replan_request", rid, 3)
-    w.do("cancel_order", order_id=oc, reason="storno")      # S1: dorezervovanie po storne požiadavku spracuje samo
+    w.do("cancel_order", order_id=oc, reason="storno")      # S1: re-allocation after cancel handles the request
     assert _status(w, "replan_request", rid) == "done"
     r = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
     assert not r["errors"]
@@ -211,15 +211,15 @@ def test_Y4_replan_before_refill(world):
     _clean(w)
 
 
-# ------------------------------------------------------------------ Y5, Y6, Y7, Y8: vstup od ERP a stabilita API
+# ------------------------------------------------------------------ Y5, Y6, Y7, Y8: ERP input and API stability
 
 def _barcodes(w, item_id):
     return sorted(x.barcode for x in _q(w, f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", i=item_id))
 
 
 def test_Y5_barcode_rules_match_check(world):
-    """Kód v tvare nálepky a znak mimo BMP sa vynechajú (predtým CHECK odmietol celý artikel a jeho riadky ostali
-    error); zoznam iba zo zlých kódov platné kódy nezmaže."""
+    """A code shaped like a tag and a non-BMP character are skipped (previously CHECK rejected the whole item and its
+    lines stayed in error); a list of only bad codes does not delete the valid codes."""
     from tests.test_review_v6 import _erp
     w = world
     send = _erp(w)
@@ -231,9 +231,9 @@ def test_Y5_barcode_rules_match_check(world):
     assert _barcodes(w, iid) == ["8590000810001"]
     r = send("item", "upsert", "V8Y5", 2, {"sku": "V8Y5", "name": "Kód", "barcodes": ["TG0000005678", "12"]})
     assert r["status"] == "applied" and r["result"]["skipped_barcodes"] == ["12", "TG0000005678"]
-    assert _barcodes(w, iid) == ["8590000810001"]                 # platný kód ostal
+    assert _barcodes(w, iid) == ["8590000810001"]                 # the valid code remained
     r = send("item", "upsert", "V8Y5", 3, {"sku": "V8Y5", "name": "Kód", "barcodes": []})
-    assert r["status"] == "applied" and _barcodes(w, iid) == []    # prázdny zoznam = žiadne kódy (ako predtým)
+    assert r["status"] == "applied" and _barcodes(w, iid) == []    # empty list = no codes (as before)
     with pytest.raises(DomainError) as e:
         w.do("add_item_barcodes", ctx=w.boss_ctx, erp_system_id=w.erp, erp_code="V8Y5", barcodes=["TG0000001234"])
     assert e.value.code == "bad_payload"
@@ -245,7 +245,7 @@ def _deep(n):
 
 
 def test_Y6_deep_json_is_422(world, api):
-    """Hlboko vnorený JSON (bez escape v tele) v správe z ERP aj v príkaze = 422, nie 500 (adaptér by opakoval)."""
+    """Deeply nested JSON (no escapes in the body) in an ERP message and a command = 422, not 500 (adapter retries)."""
     w = world
     office = api.login(api.rf2, "ucto", "567890")
     for n in (100, 900, 5000):
@@ -260,14 +260,14 @@ def test_Y6_deep_json_is_422(world, api):
                             headers={"Authorization": f"Bearer {office}", "Content-Type": "application/json"})
         assert r.status_code in (400, 422) and "error" in r.json(), (n, r.status_code, r.text[:200])
     assert not _q(w, f"SELECT id FROM {S}.inbox_message WHERE erp_doc_id = 'V8Y6'")
-    with pytest.raises(DomainError) as e:                       # doména volaná priamo
+    with pytest.raises(DomainError) as e:                       # domain called directly
         w.do("set_pick_rules", ctx=w.clerk_ctx, warehouse_id=w.wh, reason="x", rules=[json.loads(_deep(100))])
     assert e.value.code == "invalid_value"
     _clean(w)
 
 
 def test_Y8_overloaded_token_check_is_503(world, api, monkeypatch):
-    """Plný zásobník spojení pri overení tokenu pred veľkým telom = 503 s Retry-After (predtým 500)."""
+    """A full connection pool during token verification before a large body = 503 with Retry-After (previously 500)."""
     import stowmesh.api.errors as errors
     from stowmesh.db import Overloaded
 
@@ -281,7 +281,7 @@ def test_Y8_overloaded_token_check_is_503(world, api, monkeypatch):
 
 
 def test_Y7_body_check_off_event_loop(monkeypatch):
-    """Kontrola tela s escape sekvenciou beží vo vlákne (Q8: s vlastným limitom vlákien), nie v slučke udalostí."""
+    """The body check with an escape sequence runs in a thread (Q8: own thread limit), not in the event loop."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import stowmesh.api.errors as errors
@@ -301,11 +301,11 @@ def test_Y7_body_check_off_event_loop(monkeypatch):
     assert r.status_code == 200 and seen == ["_body_problem"]
 
 
-# ------------------------------------------------------------------ Y10: relácie a spúšťanie
+# ------------------------------------------------------------------ Y10: sessions and startup
 
 def test_Y10_session_lasts_full_idle_after_request(world, api):
-    """Po každej požiadavke platí relácia aspoň idle minút (aplikácia s tým počíta); predtým pri idle 2 min
-    po požiadavke v 40. sekunde iba 80 s."""
+    """After every request the session is valid for at least idle minutes (the app relies on it); previously with
+    idle 2 min only 80 s after a request at second 40."""
     from fastapi.testclient import TestClient
     from stowmesh.api import create_app
     from stowmesh.api.auth import token_hash
@@ -321,7 +321,7 @@ def test_Y10_session_lasts_full_idle_after_request(world, api):
 
 
 def test_Y11_split_manual_scan_writes_one_signal(world):
-    """Ručne zadaný sken cez dve dávky na jednom mieste = jeden signál manual_entry (predtým dva)."""
+    """A manually entered scan across two lots at one spot = one manual_entry signal (previously two)."""
     w = world
     iid = _item(w, "V8Y11")
     L = _loc(w, "V8Y11-01", 10)
@@ -336,7 +336,7 @@ def test_Y11_split_manual_scan_writes_one_signal(world):
 
 
 def test_Y13_raw_and_escaped_surrogate_same_code(world, api):
-    """Polovica páru UTF-16 ako escape aj ako surové bajty (CESU-8) = ten istý kód invalid_value."""
+    """A UTF-16 surrogate half both as an escape and as raw bytes (CESU-8) = the same code invalid_value."""
     body = ('{"doc_kind":"item","action":"upsert","erp_doc_id":"V8Y13","erp_version":1,'
             '"payload":{"sku":"V8Y13","name":"%s"}}')
     head = {"Authorization": f"Bearer {api.erp}", "Content-Type": "application/json"}
@@ -347,8 +347,8 @@ def test_Y13_raw_and_escaped_surrogate_same_code(world, api):
 
 
 def test_Y14_closed_not_found_check_waits(world, monkeypatch):
-    """Zásoba uvoľnená uzavretím kontroly „Nenašiel som“ sa nehlási ako zabudnuté dorezervovanie hneď,
-    ale až 30 min po uzavretí kontroly."""
+    """Stock released by closing a "Not found" check is not reported as a forgotten re-allocation right away,
+    but only 30 min after the check is closed."""
     w = world
     iid = _item(w, "V8Y14")
     L = _loc(w, "V8Y14-01", 10)
@@ -371,8 +371,8 @@ def test_Y14_closed_not_found_check_waits(world, monkeypatch):
 
 
 def test_Y10_create_app_reads_environment(world, monkeypatch):
-    """create_app bez parametrov číta STOWMESH_IDLE_MINUTES a STOWMESH_SESSION_HOURS; nekonečný alebo záporný
-    interval plánovača zastaví štart chybou (predtým tiché zlyhanie vlákna plánovača)."""
+    """create_app without parameters reads STOWMESH_IDLE_MINUTES and STOWMESH_SESSION_HOURS; an infinite or negative
+    planner interval stops startup with an error (previously a silent failure of the planner thread)."""
     from stowmesh.api import create_app
     monkeypatch.setenv("STOWMESH_IDLE_MINUTES", "7")
     monkeypatch.setenv("STOWMESH_SESSION_HOURS", "2.5")

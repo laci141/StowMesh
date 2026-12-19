@@ -1,16 +1,16 @@
-"""Vrátenie vydanej nálepky (Z82): tovar s nálepkou, ktorý podľa záznamov zo skladu odišiel (výdaj v Stowmeshi alebo
-ešte v pôvodnom systéme), sa znova našiel na polici — skladník ho naskladní späť na miesto, kde stojí.
+"""Returning an issued tag (Z82): goods with a tag that left the warehouse according to the records (an issue in Stowmesh or
+still in the original system) were found on a shelf again — the warehouse worker stocks them back at the place where they stand.
 
-- import_issued_tags: register nálepiek vydaných v pôvodnom systéme (kód, artikel, vydané množstvo, dátum a komu);
-  kód sa zároveň prevezme ako cudzí štítok (Z72), aby po vrátení platil ako nálepka;
-- tag_return: najviac vydané množstvo; zapíše pohyb tag_return (zásoba odnikiaľ na nálepku) a riadok tag_return
-  s pôvodným výdajom, kto a kedy vrátil; nálepka sa založí alebo presunie na miesto;
-- cancel_tag_return: vedúci vrátenie zruší, kým je na nálepke celé vrátené množstvo a nič z neho nie je rezervované —
-  pohyb tag_return zásobu odoberie a nálepka je znova vydaná (dá sa vrátiť znova).
+- import_issued_tags: a register of tags issued in the original system (code, item, issued quantity, date and to whom);
+  the code is adopted as a foreign label at the same time (Z72), so that after the return it is valid as a tag;
+- tag_return: at most the issued quantity; writes a movement tag_return (stock from nowhere onto the tag) and a row tag_return
+  with the original issue, who returned it and when; the tag is created or moved to the place;
+- cancel_tag_return: the supervisor cancels the return while the whole returned quantity is on the tag and nothing of it is allocated —
+  the movement tag_return takes the stock away and the tag is issued again (it can be returned again).
 
-Nič z toho nejde automaticky do ERP (Z69 — rozdiely iba dávkou, ktorú skontroluje človek).
+None of this goes to the ERP automatically (Z69 — differences only by a batch a person checks).
 """
-from .core import (DBNOW, PICKABLE, S, DomainError, add_stock, find_tag, goods_target, in_list, insert, lock, lock_stock,
+from .core import (DBNOW, PICKABLE, S, DomainError, Msg, add_stock, find_tag, goods_target, in_list, insert, lock, lock_stock,
                    move, normalize_code, one, parse_tag, quantity, require_role, take_stock, update)
 from .stockops import _LOC_CODE, _TAG_FORM, take_over_codes
 
@@ -20,9 +20,9 @@ MAX_TO = 200            # tag_issued.issued_to
 
 
 def issued_tag(c, code):
-    """Výdaj, ktorým nálepka `code` odišla zo skladu a ktorý sa dá vrátiť, alebo None (nálepka má zásobu, nebola
-    vydaná alebo už je vrátená). Dict: code, warehouse_id, item_id, sku, name, uom, qty (vydané), issued_on,
-    issued_to, source, tag_issued_id | issue_id, tag_id (existujúca lokácia nálepky alebo None)."""
+    """The issue by which tag `code` left the warehouse and which can be returned, or None (the tag has stock, was not
+    issued or is already returned). Dict: code, warehouse_id, item_id, sku, name, uom, qty (issued), issued_on,
+    issued_to, source, tag_issued_id | issue_id, tag_id (the existing location of the tag or None)."""
     code = normalize_code(code)
     tag = find_tag(c, code)
     if tag is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE location_id = %(t)s AND qty > 0",
@@ -39,7 +39,7 @@ SELECT t.id, t.warehouse_id, t.item_id, t.qty, t.issued_on, t.issued_to, t.sourc
                     issue_id=None, tag_id=tag.id if tag else None)
     if tag is None:
         return None
-    # výdaj v Stowmeshi: posledný odchod tovaru z nálepky bol výdaj (zrušené vrátenie sa nepočíta)
+    # an issue in Stowmesh: the last departure of goods from the tag was an issue (a cancelled return does not count)
     m = c.one(f"""
 SELECT m.issue_id FROM {S}.stock_movement m
  WHERE m.id = (SELECT MAX(x.id) FROM {S}.stock_movement x WHERE x.from_location_id = %(t)s AND x.kind <> 'tag_return')""",
@@ -62,19 +62,19 @@ SELECT si.created_at, COALESCE(pr.name, si.recipient) AS issued_to, i.sku, i.nam
 
 
 def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
-    """Register nálepiek vydaných v pôvodnom systéme: issued_lines = [{code, item_code (SKU alebo kód v ERP), qty
-    (vydané), issued_on, issued_to (komu/projekt)}]. Kód už registrovaný alebo nálepka, ktorú Stowmesh má, sa
-    preskočí (skipped). Riadok, ktorý sa prevziať nedá (zlé údaje, tvar kódu, kód je lokáciou/čiarovým kódom/SKU,
-    neznámy artikel), je v refused {kód: dôvod} — staré záznamy bývajú neúplné a jeden zlý nesmie zastaviť ostatné.
-    Kódy sa prevezmú ako cudzie štítky (Z72)."""
+    """A register of tags issued in the original system: issued_lines = [{code, item_code (SKU or code in the ERP), qty
+    (issued), issued_on, issued_to (to whom/project)}]. A code already registered or a tag Stowmesh has is
+    skipped (skipped). A row that cannot be adopted (bad data, code shape, the code is a location/barcode/SKU,
+    unknown item) is in refused {code: reason} — old records tend to be incomplete and one bad one must not stop the others.
+    The codes are adopted as foreign labels (Z72)."""
     from datetime import date
     require_role(c, ctx, "office", "admin", "integration")
     if isinstance(issued_lines, (str, bytes)) or not issued_lines:
-        raise DomainError("bad_payload", "Riadky sú neprázdny zoznam")
+        raise DomainError("bad_payload", "The lines are a non-empty list")
     src = str(source or "").strip()
     if not 1 <= len(src) <= 40:
-        raise DomainError("bad_payload", "Zdroj kódov má 1 až 40 znakov")
-    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, f"Sklad {warehouse_id}")
+        raise DomainError("bad_payload", "The code source has 1 to 40 characters")
+    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
     rows, refused = {}, {}
     for ln in issued_lines:
         code = normalize_code(str(ln.get("code") or "")) if isinstance(ln, dict) else ""
@@ -85,10 +85,10 @@ def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
             if not code or not item_code:
                 raise ValueError
         except (TypeError, ValueError, KeyError, AttributeError, DomainError):
-            refused[code or str(ln)[:40]] = "zlé údaje riadku"
+            refused[code or str(ln)[:40]] = "bad data of the row"
             continue
         if not _LOC_CODE.fullmatch(code) or _TAG_FORM.fullmatch(code):
-            refused[code] = "tvar kódu štítka (1 až 20 znakov A–Z, 0–9, '-', nie TG…)"
+            refused[code] = "shape of a label code (1 to 20 characters A–Z, 0–9, '-', not TG…)"
             continue
         rows[code] = (item_code, q, day, (str(ln.get("issued_to") or "").strip()[:MAX_TO]) or None)
     todo = {}
@@ -96,7 +96,7 @@ def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
         p = {}
         lst = in_list("k", list(rows), p)
         skip = set(c.column(f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", p))
-        # nálepku, ktorú Stowmesh už má, sleduje sám (aj jej výdaj v Stowmeshi)
+        # a tag Stowmesh already has it tracks itself (its issue in Stowmesh too)
         skip |= set(c.column(f"SELECT code FROM {S}.location WHERE kind = 'tag' AND code IN ({lst})", p))
         clash = set()
         for sql in (f"SELECT code FROM {S}.location WHERE kind <> 'tag' AND code IN ({lst})",
@@ -104,7 +104,7 @@ def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
                     f"SELECT sku FROM {S}.item WHERE sku IN ({lst})"):
             clash.update(c.column(sql, p))
         for k in sorted(clash - skip):
-            refused[k] = "kód je už lokáciou, čiarovým kódom alebo SKU"
+            refused[k] = "the code is already a location, barcode or SKU"
         todo = {k: v for k, v in rows.items() if k not in skip and k not in clash}
     items = {}
     if todo:
@@ -115,7 +115,7 @@ def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
             items.setdefault(r.k, set()).add(r.id)
         for k, v in list(todo.items()):
             if len(items.get(v[0], ())) != 1:
-                refused[k] = f"neznámy alebo nejednoznačný artikel {v[0]}"
+                refused[k] = f"unknown or ambiguous item {v[0]}"
                 del todo[k]
     if todo:
         take_over_codes(c, ctx, list(todo), src)
@@ -127,28 +127,29 @@ def import_issued_tags(c, ctx, *, warehouse_id, issued_lines, source):
 
 
 def tag_return(c, ctx, *, tag_code, to_location_id, qty):
-    """Vráti vydanú nálepku na miesto to_location_id (najviac vydané množstvo). Nálepka, ktorá nie je vydaná alebo
-    má zásobu, sa odmietne (not_issued) — taká sa presúva príkazom tag_move."""
+    """Returns an issued tag to the place to_location_id (at most the issued quantity). A tag that is not issued or
+    has stock is refused (not_issued) — such a one is moved by the command tag_move."""
     code = normalize_code(tag_code)
     q = quantity(qty)
     tag = find_tag(c, code)
     if tag is not None:
-        tag = lock(c, "location", tag.id, "Nálepka")
+        tag = lock(c, "location", tag.id, Msg("Tag"))
     got = issued_tag(c, code)
     if got is None:
-        raise DomainError("not_issued", f"Nálepka {code} nie je vydaná — nie je čo vrátiť")
+        raise DomainError("not_issued", "Tag {code} is not issued — there is nothing to return", code=code)
     if q > got["qty"]:
-        raise DomainError("bad_qty", f"Vrátiť sa dá najviac {got['qty']} — toľko bolo na nálepke {code} vydané",
+        raise DomainError("bad_qty", "At most {max} can be returned — that much was issued on tag {code}", max=got["qty"],
+                          code=code,
                           data={"max": str(got["qty"])})
-    dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, "Lokácia")
+    dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, Msg("Location"))
     if dest.kind == "tag":
-        raise DomainError("bad_location", f"Nálepku nemožno vrátiť do nálepky {dest.code}")
+        raise DomainError("bad_location", "A tag cannot be returned into tag {code}", code=dest.code)
     if dest.warehouse_id != got["warehouse_id"]:
-        raise DomainError("bad_location", f"Nálepka {code} patrí inému skladu")
+        raise DomainError("bad_location", "Tag {code} belongs to another warehouse", code=code)
     goods_target(c, dest, dest.warehouse_id)
     wh, item = dest.warehouse_id, got["item_id"]
     if tag is None:
-        parse_tag(c, code)                                  # cudzí kód je prevzatý (import_issued_tags)
+        parse_tag(c, code)                                  # a foreign code is adopted (import_issued_tags)
         tid = insert(c, "location", dict(warehouse_id=wh, code=code, kind="tag", parent_id=dest.id,
                                          parent_kind=dest.kind, tag_item_id=item))
     else:
@@ -166,7 +167,7 @@ def tag_return(c, ctx, *, tag_code, to_location_id, qty):
                                        to_location_id=dest.id, user_id=ctx.user_id, device_id=ctx.device_id,
                                        session_id=ctx.session_id, client_step_id=ctx.client_step_id))
     refilled = []
-    if dest.kind in PICKABLE:                                # P4: vrátený tovar na regáli sa dá rezervovať
+    if dest.kind in PICKABLE:                                # P4: returned goods on a shelf can be allocated
         from .outbound import refill_short
         refilled = refill_short(c, ctx, wh, [item])
     return {"tag_return_id": rid, "tag_id": tid, "tag_code": code, "location_id": dest.id, "qty": q,
@@ -174,17 +175,17 @@ def tag_return(c, ctx, *, tag_code, to_location_id, qty):
 
 
 def cancel_tag_return(c, ctx, *, tag_return_id):
-    """Zruší vrátenie: celé vrátené množstvo musí byť na nálepke voľné (nič vychystané, presunuté ani rezervované)."""
+    """Cancels a return: the whole returned quantity must be free on the tag (nothing picked, moved or allocated)."""
     require_role(c, ctx, "office", "supervisor")
-    r = lock(c, "tag_return", tag_return_id, "Naskladnenie späť")
+    r = lock(c, "tag_return", tag_return_id, Msg("Stocking back"))
     if r.cancelled_at is not None:
-        raise DomainError("already_cancelled", "Naskladnenie späť je už zrušené")
+        raise DomainError("already_cancelled", "The stocking back is already cancelled")
     sid = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(t)s AND lot_id = %(l)s AND hold_code IS NULL",
                    {"t": r.tag_id, "l": r.lot_id})
     st = lock_stock(c, [sid])[sid] if sid else None
     if st is None or st.qty < r.qty or st.qty - st.allocated_qty < r.qty:
-        raise DomainError("stock_changed", "Tovar naskladnený späť sa medzitým použil (vychystal, presunul alebo rezervoval) "
-                                           "— naskladnenie späť sa už nedá zrušiť")
+        raise DomainError("stock_changed", "The goods stocked back were used meanwhile (picked, moved or allocated) "
+                                           "— the stocking back can no longer be cancelled")
     take_stock(c, st.id, r.qty)
     move(c, ctx, "tag_return", r.warehouse_id, r.item_id, r.lot_id, r.qty, from_location_id=r.tag_id,
          stock_from_id=st.id, reason_code="cancel")

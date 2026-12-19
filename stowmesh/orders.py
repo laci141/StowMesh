@@ -1,8 +1,8 @@
-"""Doklady z ERP: príjemka a výdajka (R6, Z9, Z11) a nová verzia výdajky (R2, Z28)."""
+"""Documents from the ERP: receipt and outbound order (R6, Z9, Z11) and a new version of an order (R2, Z28)."""
 import json
 from decimal import Decimal
 
-from .core import (CONTESTING_REPLAN, DBNOW, D, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids,
+from .core import (CONTESTING_REPLAN, DBNOW, D, S, DomainError, Msg, cancel_replans, emit, in_list, insert, lock, lock_ids,
                    lock_open, lock_stock, new_status, normalize_code, quantity, set_status, sets, shrink_allocation,
                    change_allocated, update)
 from .outbound import _allocate_lines, _candidates, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
@@ -10,20 +10,21 @@ from .tasks import settle
 
 COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_order", "set_order_priority")
 
-PRIORITY_OPEN = ("new", "allocated", "short", "released", "picking")      # kým sa vychystáva, poradie má zmysel
+PRIORITY_OPEN = ("new", "allocated", "short", "released", "picking")      # while it is being picked, the order makes sense
 
 
 def set_order_priority(c, ctx, *, order_id, priority=None):
-    """P9.1, P9.6: človek zmení prioritu výdajky (0–100, bežná 50); zapíše sa kto a kedy a taká priorita má
-    prednosť pred prioritou z ďalšej verzie dokladu z ERP (change_outbound_order). priority=None zruší ručnú
-    prioritu: platí znova priorita z ERP (erp_priority, bez nej bežná 50) aj z jeho ďalších verzií. Každá zmena
-    aj zrušenie ide do event_log (order_priority) s tým, kto ju urobil."""
+    """P9.1, P9.6: a person changes the priority of an order (0–100, usual 50); who and when is written and such a priority
+    wins over the priority from a later version of the document from the ERP (change_outbound_order). priority=None cancels
+    the manual priority: the priority from the ERP applies again (erp_priority, without it the usual 50) and from its later
+    versions too. Every change and cancellation goes to event_log (order_priority) with who made it."""
     if priority is not None and (isinstance(priority, bool) or not isinstance(priority, int)
                                  or not 0 <= priority <= 100):
-        raise DomainError("bad_payload", "Priorita je celé číslo 0–100 (bežná 50)")
-    order = lock(c, "outbound_order", order_id, "Výdajka")
+        raise DomainError("bad_payload", "The priority is a whole number 0–100 (usual 50)")
+    order = lock(c, "outbound_order", order_id, Msg("Order"))
     if order.status not in PRIORITY_OPEN:
-        raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status} — priorita sa už nemení")
+        raise DomainError("bad_state", "Order {doc} is {status} — the priority no longer changes", doc=order.erp_doc_no,
+                          status=order.status)
     manual = priority is not None
     if not manual:
         priority = 50 if order.erp_priority is None else order.erp_priority
@@ -35,33 +36,33 @@ def set_order_priority(c, ctx, *, order_id, priority=None):
            returning=False)
     return {"order_id": order.id, "priority": priority, "manual": manual}
 
-# nová verzia sa uplatní iba pred koncom vychystávania; potom už ERP dostalo pick.confirmed
+# a new version applies only before the end of picking; after that the ERP already got pick.confirmed
 VERSION_OPEN = ("new", "allocated", "short", "released", "picking")
 
 
 def map_item(c, erp_system_id, erp_code):
-    """R6: kód z ERP -> artikel; neznámy alebo nejednoznačný kód zastaví iba riadok (Z9)."""
+    """R6: code from the ERP -> item; an unknown or ambiguous code stops only the line (Z9)."""
     sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(erp)s AND erp_code = %(code)s"
     p = {"erp": erp_system_id, "code": erp_code}
     ids = c.column(sql, p)
     if not ids:
-        # M5: väzbu kódu zakladá upsert_item pod zámkom systému ERP — tu sa počká na rozbehnutý upsert a kód sa
-        # prečíta znova; inak by riadok ostal error a jeho premapovanie by už nikto nespustil
-        lock(c, "erp_system", erp_system_id, "Systém ERP")
+        # M5: the code binding is created by upsert_item under the lock of the ERP system — here we wait for an upsert in
+        # progress and read the code again; otherwise the line would stay error and nobody would start its remapping
+        lock(c, "erp_system", erp_system_id, Msg("ERP system"))
         ids = c.column(sql, p)
     if len(ids) == 1:
         return ids[0], None
-    return None, (f"Neznámy kód artikla {erp_code}" if not ids else f"Kód {erp_code} patrí {len(ids)} artiklom")
+    return None, (f"Unknown item code {erp_code}" if not ids else f"Code {erp_code} belongs to {len(ids)} items")
 
 
 def _doc_lines(lines, zero=False):
-    """Riadky dokladu z ERP: (erp_line_id, kód, množstvo); erp_line_id je v doklade jedinečné (K2)."""
+    """Lines of a document from the ERP: (erp_line_id, code, quantity); erp_line_id is unique in the document (K2)."""
     out, seen = [], set()
     for ln in lines:
         lid, code, qty = ln
         lid = str(lid).strip()
         if not lid or lid in seen:
-            raise DomainError("bad_payload", f"Riadok v ERP {lid!r} je prázdny alebo sa v doklade opakuje")
+            raise DomainError("bad_payload", "ERP line {id} is empty or repeats in the document", id=repr(lid))
         seen.add(lid)
         out.append((lid, normalize_code(code), quantity(qty, zero=zero)))
     return out
@@ -71,9 +72,9 @@ REMAP = {"inbound_order": ("expected", "receiving", "received"), "outbound_order
 
 
 def remap_error_lines(c, ctx, erp_system_id, code):
-    """K7: riadky otvorených dokladov s kódom, ktorý sklad nepoznal (error), sa priradia, keď artikel príde;
-    ERP dostane order.ack s novým stavom riadkov. Výdajka po rezervácii prejde do short — riadok open dorezervuje
-    krok po potvrdení, príjem artikla alebo plánovač (Y1)."""
+    """K7: lines of open documents with a code the warehouse did not know (error) are assigned when the item comes;
+    the ERP gets order.ack with the new state of the lines. An order after allocation goes to short — an open line is
+    re-allocated by the step after the commit, by a receipt of the item or by the scheduler (Y1)."""
     item_id, err = map_item(c, erp_system_id, code)
     if err:
         return []
@@ -85,7 +86,7 @@ def remap_error_lines(c, ctx, erp_system_id, code):
                         "WHERE o.erp_system_id = %(e)s AND l.erp_item_code = %(c)s AND l.status = 'error' "
                         f"AND o.status IN ({in_list('s', states, p)}) ORDER BY o.id", p)
         for oid in oids:
-            order = lock(c, table, oid, "Doklad")
+            order = lock(c, table, oid, Msg("Document"))
             if order.status not in states:
                 continue
             ids = c.column(f"SELECT id FROM {S}.{lt} WHERE order_id = %(o)s AND erp_item_code = %(c)s "
@@ -96,7 +97,7 @@ def remap_error_lines(c, ctx, erp_system_id, code):
                                extra={"item_id": item_id, "error_text": None})
             if table == "outbound_order" and order.status != "new":
                 _order_progress(c, ctx, order)
-                refill_short(c, ctx, order.warehouse_id, [item_id])    # Y1: riadok open čaká na dorezervovanie
+                refill_short(c, ctx, order.warehouse_id, [item_id])    # Y1: an open line waits for re-allocation
             lines = c.all(f"SELECT id AS line_id, erp_line_id, erp_item_code, status, error_text FROM {S}.{lt} "
                           "WHERE order_id = %(o)s ORDER BY line_no", {"o": oid})
             emit(c, erp_system_id, "order.ack", table, oid, {"erp_doc_id": order.erp_doc_id,
@@ -107,12 +108,12 @@ def remap_error_lines(c, ctx, erp_system_id, code):
 
 
 def _new_doc(c, table, erp_system_id, erp_doc_id):
-    """Ten istý doklad ERP druhýkrát = zrozumiteľná chyba hneď (nie 6 opakovaní a surová chyba unikátnosti).
-    Zmena dokladu je nová verzia toho istého riadku (R2) — change_outbound_order."""
+    """The same ERP document a second time = an understandable error at once (not 6 repetitions and a raw unique error).
+    A change of a document is a new version of the same row (R2) — change_outbound_order."""
     v = c.scalar(f"SELECT erp_version FROM {S}.{table} WHERE erp_system_id = %(e)s AND erp_doc_id = %(d)s",
                  {"e": erp_system_id, "d": erp_doc_id})
     if v is not None:
-        raise DomainError("duplicate_doc", f"Doklad {erp_doc_id} už existuje (verzia {v})")
+        raise DomainError("duplicate_doc", "Document {doc} already exists (version {v})", doc=erp_doc_id, v=v)
 
 
 def create_inbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, erp_doc_no, lines,
@@ -145,38 +146,38 @@ def _outbound_line(c, ctx, order_id, erp_system_id, no, erp_line_id, code, qty, 
 
 
 def _note(v, n, what):
-    """Poznámka z ERP (P1.2, P1.4): text ako prišiel, prázdna = žiadna; dlhšia ako stĺpec je chyba dokladu."""
+    """A note from the ERP (P1.2, P1.4): the text as it came, empty = none; longer than the column is an error of the document."""
     v = str(v).strip()
     if len(v) > n:
-        raise DomainError("bad_payload", f"{what} má najviac {n} znakov")
+        raise DomainError("bad_payload", "{what} has at most {n} characters", what=what, n=n)
     return v or None
 
 
 def _line_notes(line_notes, lines):
-    """{erp_line_id: poznámka} pre riadky dokladu; riadok, ktorý v doklade nie je, je chyba adaptéra."""
+    """{erp_line_id: note} for the lines of a document; a line that is not in the document is an error of the adapter."""
     ids = {lid for lid, _, _ in lines}
     out = {}
     for lid, v in (line_notes or {}).items():
         lid = str(lid).strip()
         if lid not in ids:
-            raise DomainError("bad_payload", f"Poznámka k riadku {lid!r}, ktorý v doklade nie je")
-        out[lid] = None if v is None else _note(v, 1000, f"Poznámka riadka {lid}")
+            raise DomainError("bad_payload", "A note for line {id}, which is not in the document", id=repr(lid))
+        out[lid] = None if v is None else _note(v, 1000, Msg("Note of line {id}", id=lid))
     return out
 
 
 def _header(customer_ref=None, ship_to=None, carrier_code=None, channel=None, due_at=None, attrs=None, note=None):
-    """Polia hlavičky výdajky, ktoré dodá adaptér ERP (docs/behaviour.md 3.5): sklad ich neodhaduje."""
-    out = {} if note is None else {"note": _note(note, 4000, "Poznámka výdajky")}
+    """Fields of the order header supplied by the ERP adapter (docs/behaviour.md 3.5): the warehouse does not guess them."""
+    out = {} if note is None else {"note": _note(note, 4000, Msg("Note of the order"))}
     for name, v, n in (("customer_ref", customer_ref, 100), ("carrier_code", carrier_code, 20), ("channel", channel, 40)):
         if v is not None:
             v = str(v).strip()
             if len(v) > n:
-                raise DomainError("bad_payload", f"{name} má najviac {n} znakov")
+                raise DomainError("bad_payload", "{what} has at most {n} characters", what=name, n=n)
             out[name] = v or None
     for name, v in (("ship_to", ship_to), ("attrs", attrs)):
         if v is not None:
             if not isinstance(v, dict):
-                raise DomainError("bad_payload", f"{name} musí byť objekt")
+                raise DomainError("bad_payload", "{name} must be an object", name=name)
             out[name] = json.dumps(v, sort_keys=True, ensure_ascii=False)
     if due_at is not None:
         out["due_at"] = due_at
@@ -187,8 +188,8 @@ def create_outbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, er
                           priority=50, erp_version=1, customer_ref=None, ship_to=None, carrier_code=None,
                           channel=None, due_at=None, attrs=None, note=None, line_notes=None):
     """lines: [(erp_line_id, erp_item_code, qty_ordered), …]. customer_ref, ship_to, carrier_code, channel, due_at
-    (čas odoslania) a attrs (ľubovoľné polia z ERP) sú podklad pre pravidlá vychystávania a zlučovanie zásielok.
-    note = poznámka výdajky, line_notes = {erp_line_id: poznámka riadka} — skladník ich vidí na čítačke (P1.2, P1.4)."""
+    (dispatch time) and attrs (any fields from the ERP) are the basis for the picking rules and merging of shipments.
+    note = note of the order, line_notes = {erp_line_id: note of the line} — the picker sees them on the scanner (P1.2, P1.4)."""
     _new_doc(c, "outbound_order", erp_system_id, erp_doc_id)
     doc = _doc_lines(lines)
     notes = _line_notes(line_notes, doc)
@@ -205,12 +206,12 @@ def create_outbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, er
     return {"order_id": oid, "lines": out}
 
 
-# ------------------------------------------------------------------ nová verzia výdajky
+# ------------------------------------------------------------------ new version of an order
 
 def release_allocations(c, ctx, allocs, reason, cancel=True):
-    """Zruší otvorený zvyšok rezervácií (zamknutých volajúcim spolu s ich zásobou a riadkami); úlohy bez
-    otvorenej rezervácie sa uzavrú. Vráti {line_id: uvoľnené}. cancel=False: požiadavky na preplánovanie zruší
-    volajúci naraz pre všetky riadky (T4)."""
+    """Cancels the open rest of allocations (locked by the caller together with their stock and lines); tasks without
+    an open allocation are closed. Returns {line_id: released}. cancel=False: replan requests are cancelled by
+    the caller at once for all lines (T4)."""
     freed = {}
     for a in sorted(allocs, key=lambda x: x.id):
         rest = a.qty - a.picked_qty - a.short_qty
@@ -224,12 +225,12 @@ def release_allocations(c, ctx, allocs, reason, cancel=True):
                   {"q": q, "id": line_id})
         settle(c, ctx, line_id, reason)
     if cancel:
-        cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
+        cancel_replans(c, ctx, [a.id for a in allocs], f"Allocation released ({reason})")
     return freed
 
 
 def _newest_cuts(allocs, q):
-    """Koľko zo ktorej otvorenej rezervácie riadka ubrať, aby sa uvoľnilo q, od najnovšej: [(rezervácia, množstvo)]."""
+    """How much to take from which open allocation of the line to release q, from the newest: [(allocation, quantity)]."""
     out, left = [], q
     for a in sorted(allocs, key=lambda x: -x.id):
         if left <= 0:
@@ -242,8 +243,8 @@ def _newest_cuts(allocs, q):
 
 
 def _shrink_newest(c, ctx, allocs, q, reason):
-    """Zmenší otvorené rezervácie riadka o q, od najnovšej (staršie FIFO rezervácie ostanú). Požiadavky na
-    preplánovanie zruší volajúci (T4)."""
+    """Shrinks the open allocations of the line by q, from the newest (older FIFO allocations stay). Replan
+    requests are cancelled by the caller (T4)."""
     cut = Decimal(0)
     for a, x in _newest_cuts(allocs, q):
         shrink_allocation(c, ctx, a, x, reason)
@@ -253,16 +254,16 @@ def _shrink_newest(c, ctx, allocs, q, reason):
 
 
 def _line_cuts(ln, qty):
-    """Zmenené množstvo riadka: (o koľko ubrať nedodané, o koľko rezervácie) — zníženie uvoľní najprv nedodané."""
+    """Changed quantity of a line: (how much to take from undelivered, how much from allocations) — a decrease releases undelivered first."""
     excess = ln.qty_allocated + ln.qty_picked + ln.qty_short - qty
     short_cut = min(ln.qty_short, max(excess, Decimal(0)))
     return short_cut, max(excess - short_cut, Decimal(0))
 
 
 def _version_frees(old, wanted, by_line):
-    """T2: zásoba, ktorú nová verzia uvoľní {stock_id: množstvo} — rovnaký výpočet ako zrušenie riadka
-    (release_allocations) a zníženie (_shrink_newest). Plán rezervácie s ňou počíta ako s voľnou, takže nový alebo
-    zvýšený riadok dostane tovar, ktorý výdajka práve pustila (uvoľnená výdajka by inak ostala natrvalo short)."""
+    """T2: stock the new version releases {stock_id: quantity} — the same computation as cancelling a line
+    (release_allocations) and a decrease (_shrink_newest). The allocation plan counts it as free, so a new or
+    increased line gets the goods the order just let go (a released order would otherwise stay short for good)."""
     out = {}
     for erp_line_id, ln in old.items():
         if ln.status == "cancelled":
@@ -281,14 +282,14 @@ def _version_frees(old, wanted, by_line):
 
 
 def _version_limits(c, order, frees, alloc_rows, priority, due_at):
-    """Koľko si neuvoľnená výdajka smie pri novej verzii nových rezervácií vziať z artikla, ktorý uvoľňuje
-    {item_id: qty}; artikel bez súpera limit nemá (J1: tovar si ponechá hneď v tej istej transakcii). Súperi sú
-    tí, ktorých dorezervovanie obslúži skôr (H1, A1): každá súperiaca požiadavka na preplánovanie (CONTESTING_REPLAN
-    — dorezervovanie ju spracuje prvú bez ohľadu na poradie jej výdajky, Q1) — rezervácia inej výdajky potrebuje
-    svoj zvyšok, inventúrne manko (A2) odpis, ktorý voľný tovar jeho lokácie nepokryje; potom výdajka short
-    s vyšším poradím (priorita, termín, id; poradie C podľa hlavičky novej verzie) s otvoreným alebo nedodaným
-    riadkom artikla. Limit = voľný tovar artikla vrátane uvoľňovaného − potreba súperov (X1: aj tovar, ktorý už na
-    riadku zásoby ležal voľný; X2: súperom sa odloží iba to, čo potrebujú)."""
+    """How much an unreleased order may take of new allocations in a new version from an item it releases
+    {item_id: qty}; an item without a competitor has no limit (J1: it keeps the goods at once in the same transaction). Competitors are
+    those that re-allocation serves earlier (H1, A1): every competing replan request (CONTESTING_REPLAN
+    — re-allocation processes it first regardless of the order of its order, Q1) — an allocation of another order needs
+    its rest, a count shortage (A2) the write-off that the free goods of its location do not cover; then a short order
+    with a higher rank (priority, due date, id; rank C by the header of the new version) with an open or undelivered
+    line of the item. Limit = free goods of the item including those released − the need of competitors (X1: also goods that already
+    lay free on the stock row; X2: only what competitors need is put aside for them)."""
     item_of = {a.stock_id: a.item_id for a in alloc_rows}
     items = sorted({item_of[sid] for sid in frees})
     if not items:
@@ -299,7 +300,7 @@ def _version_limits(c, order, frees, alloc_rows, priority, due_at):
         due = "o.due_at < %(d)s OR (o.due_at = %(d)s AND o.id < %(o)s)"
     ahead = f"o.id <> %(o)s AND (o.priority > %(p)s OR (o.priority = %(p)s AND ({due})))"
     need, writeoff = {}, {}
-    for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
+    for k in range(0, len(items), 1000):                 # SQL Server: at most 2,100 parameters in a statement
         p = {"wh": order.warehouse_id, "o": order.id, "p": priority, **({"d": due_at} if due_at is not None else {})}
         cond = f"IN ({in_list('i', items[k:k + 1000], p)})"
         for r in c.all(
@@ -317,7 +318,7 @@ def _version_limits(c, order, frees, alloc_rows, priority, due_at):
                        f"WHERE r.warehouse_id = %(wh)s AND r.item_id {cond} AND r.allocation_id IS NULL "
                        f"AND r.writeoff_qty > 0 AND {CONTESTING_REPLAN} GROUP BY r.location_id, r.item_id", p):
             writeoff[(r.location_id, r.item_id)] = D(r.q)
-    if writeoff:                    # A2: odpis berie najprv voľné na lokácii (aj uvoľňované), zvyšok rezervácie
+    if writeoff:                    # A2: the write-off takes the free goods on the location first (released too), the rest allocations
         p = {}
         for st in c.all(f"SELECT id, location_id, item_id, qty - allocated_qty AS free FROM {S}.stock "
                         f"WHERE location_id IN ({in_list('l', sorted({x for x, _ in writeoff}), p)}) "
@@ -335,36 +336,36 @@ def _version_limits(c, order, frees, alloc_rows, priority, due_at):
 
 
 def _version_problems(order, old, new):
-    """Dôvody odmietnutia verzie (Z28 order.version.rejected); prázdny zoznam = verzia sa dá uplatniť."""
+    """Reasons to reject a version (Z28 order.version.rejected); an empty list = the version can be applied."""
     if order.status not in VERSION_OPEN:
-        return [f"Výdajka je {order.status} — zmena sa už nedá uplatniť"]
+        return [f"The order is {order.status} — the change can no longer be applied"]
     out = []
     seen = set()
     for erp_line_id, code, qty in new:
         if erp_line_id in seen:
-            out.append(f"Riadok {erp_line_id} je v dokladu dvakrát")
+            out.append(f"Line {erp_line_id} is in the document twice")
         seen.add(erp_line_id)
         ln = old.get(erp_line_id)
         if ln is None:
             continue
         if ln.status == "cancelled":
-            out.append(f"Riadok {erp_line_id} bol zrušený — nový riadok potrebuje nové ID")
+            out.append(f"Line {erp_line_id} was cancelled — a new line needs a new ID")
         elif code != ln.erp_item_code:
-            out.append(f"Riadok {erp_line_id}: zmena artikla {ln.erp_item_code} -> {code} — zruš riadok a pošli nový")
+            out.append(f"Line {erp_line_id}: change of item {ln.erp_item_code} -> {code} — cancel the line and send a new one")
         elif qty < ln.qty_picked:
-            out.append(f"Riadok {erp_line_id}: {qty} je menej ako vychystané {ln.qty_picked}")
+            out.append(f"Line {erp_line_id}: {qty} is less than the picked {ln.qty_picked}")
         elif qty > ln.qty_ordered and ln.status == "picked":
-            out.append(f"Riadok {erp_line_id} je vychystaný — zvýšenie pošli ako nový riadok")
+            out.append(f"Line {erp_line_id} is picked — send an increase as a new line")
     for erp_line_id, ln in old.items():
         if erp_line_id not in seen and ln.status != "cancelled" and ln.qty_picked > 0:
-            out.append(f"Riadok {erp_line_id}: vychystané {ln.qty_picked}, riadok sa nedá zrušiť")
+            out.append(f"Line {erp_line_id}: picked {ln.qty_picked}, the line cannot be cancelled")
     return out
 
 
 def _version_need(c, order, old, new):
-    """Potreba rezervácie po uplatnení novej verzie {item_id: qty} — kandidátov treba zamknúť spolu so zásobou
-    starých rezervácií jedným príkazom (R5). Zmenený riadok: nové množstvo − rezervované − vychystané − nedodané
-    (zníženie uvoľní práve toľko, aby potreba bola 0); nový riadok so známym artiklom: celé množstvo."""
+    """Allocation need after applying a new version {item_id: qty} — the candidates must be locked together with the stock
+    of the old allocations in one statement (R5). A changed line: new quantity − allocated − picked − undelivered
+    (a decrease releases just enough so that the need is 0); a new line with a known item: the whole quantity."""
     out = {}
     for erp_line_id, code, qty in new:
         ln = old.get(erp_line_id)
@@ -384,13 +385,13 @@ def _version_need(c, order, old, new):
 
 def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None, customer_ref=None, ship_to=None,
                           carrier_code=None, channel=None, due_at=None, attrs=None, note=None, line_notes=None):
-    """Nová verzia výdajky z ERP (R2): lines = celý nový doklad [(erp_line_id, erp_item_code, qty), …].
-    line_notes ako lines opisuje celý nový doklad (riadok bez poznámky ju stratí); None = adaptér poznámky neposiela,
-    ostanú. note None = hlavička bez zmeny poznámky, prázdna = zmazať.
-    Riadky sa párujú podľa erp_line_id: chýbajúci sa zruší, nový pribudne, zmenené množstvo sa prerezervuje
-    (zníženie uvoľní najprv nedodané, potom najnovšie rezervácie). Uplatní sa celá alebo nič: zníženie pod
-    vychystané, zmena artikla na riadku alebo výdajka po vychystaní -> order.version.rejected, nič sa nezmení.
-    Staršia alebo tá istá verzia (opakované doručenie) nič nezmení."""
+    """A new version of an order from the ERP (R2): lines = the whole new document [(erp_line_id, erp_item_code, qty), …].
+    line_notes like lines describes the whole new document (a line without a note loses it); None = the adapter does not
+    send notes, they stay. note None = the header without a change of the note, empty = delete.
+    Lines are paired by erp_line_id: a missing one is cancelled, a new one is added, a changed quantity is re-allocated
+    (a decrease releases undelivered first, then the newest allocations). It applies whole or nothing: a decrease below
+    picked, a change of the item on a line or an order after picking -> order.version.rejected, nothing changes.
+    An older or the same version (repeated delivery) changes nothing."""
     v = int(erp_version)
     erp = c.scalar(f"SELECT erp_system_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": order_id})
     codes = sorted({code for _, code, _ in _doc_lines(lines)})
@@ -399,10 +400,10 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         known = set(c.column(f"SELECT erp_code FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s "
                              f"AND erp_code IN ({in_list('c', codes, p)})", p))
         if set(codes) - known:
-            # U7: map_item zamkne systém ERP pri neznámom kóde, upsert_item ho drží a premapovanie chce výdajku —
-            # poradie zámkov je preto systém ERP pred výdajkou
-            lock(c, "erp_system", erp, "Systém ERP")
-    order = lock(c, "outbound_order", order_id, "Výdajka")
+            # U7: map_item locks the ERP system for an unknown code, upsert_item holds it and remapping wants the order —
+            # the lock order is therefore the ERP system before the order
+            lock(c, "erp_system", erp, Msg("ERP system"))
+    order = lock(c, "outbound_order", order_id, Msg("Order"))
     if v <= order.erp_version:
         return {"order_id": order.id, "status": "stale" if v < order.erp_version else "already",
                 "erp_version": order.erp_version}
@@ -416,15 +417,15 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
              {"erp_doc_id": order.erp_doc_id, "erp_version": v, "current_version": order.erp_version,
               "reasons": problems})
         return {"order_id": order.id, "status": "rejected", "erp_version": order.erp_version, "reasons": problems}
-    erp_priority = priority                     # P9.6: priorita z ERP sa pamätá aj pod ručnou (po zrušení platí)
+    erp_priority = priority                     # P9.6: the priority from the ERP is remembered under a manual one too (applies after cancelling)
     if order.priority_set_by is not None:
-        priority = None                         # P9.1: priorita, ktorú zmenil človek, má prednosť pred ERP
+        priority = None                         # P9.1: a priority changed by a person wins over the ERP
 
     reason = f"verzia {v}"
     live = {k: ln for k, ln in old.items() if ln.status not in ("cancelled", "error")}
     p = {}
     alloc_rows = lock_open(c, "allocation", f"outbound_line_id IN ({in_list('l', [ln.id for ln in live.values()], p)})",
-                           p) if live else []                       # K10: výmena nálepiek medzitým
+                           p) if live else []                       # K10: a tag swap meanwhile
     by_line = {}
     for a in alloc_rows:
         by_line.setdefault(a.outbound_line_id, []).append(a)
@@ -432,9 +433,9 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     plan, limit = None, {}
     if order.status != "new":
         frees = _version_frees(old, wanted, by_line)
-        # H1: vlastný uvoľňovaný tovar si uvoľnená výdajka ponechá; neuvoľnená pri artikloch bez súpera tiež (J1),
-        # inak súperom s vyšším poradím nechá voľné toľko, koľko potrebujú (Q1, S5, X1–X3). H5: uvoľňované
-        # rezervácie nie sú zastávkou pri rezervácii podľa vzdialenosti
+        # H1: a released order keeps its own released goods; an unreleased one too for items without a competitor (J1),
+        # otherwise it leaves free for competitors with a higher rank as much as they need (Q1, S5, X1–X3). H5: released
+        # allocations are not a stop in allocation by distance
         if order.status not in ("released", "picking"):
             limit = _version_limits(c, order, frees, alloc_rows, order.priority if priority is None else priority,
                                     order.due_at if due_at is None else due_at)
@@ -466,8 +467,8 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         changed += 1
         if ln.status != "error":
             touched.append(ln.id)
-    # T4: požiadavky uvoľnených rezervácií naraz, zámky v poradí id (po riadkoch sa dve verzie zamykali krížom)
-    cancel_replans(c, ctx, [a.id for a in alloc_rows], f"Rezervácia uvoľnená ({reason})")
+    # T4: requests of released allocations at once, locks in the order of id (by lines two versions locked crosswise)
+    cancel_replans(c, ctx, [a.id for a in alloc_rows], f"Allocation released ({reason})")
     no = max((ln.line_no for ln in old.values()), default=0)
     for erp_line_id, code, qty in new:
         if erp_line_id in old:
@@ -490,15 +491,15 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     hp = {"id": order.id}
     c.execute(f"UPDATE {S}.outbound_order SET {sets(c, head, hp)} WHERE id = %(id)s", hp)
 
-    if order.status != "new":                   # rezervovaná výdajka sa prerezervuje hneď; nová čaká na allocate
+    if order.status != "new":                   # an allocated order is re-allocated at once; a new one waits for allocate
         lines_now = list(lock_ids(c, "outbound_line", touched).values())
         _allocate_lines(c, ctx, order, [ln for ln in lines_now if ln.status != "cancelled"], plan=plan, limit=limit)
         for ln in lines_now:
             _settle_line(c, ctx, order, ln.id)
-        status = _order_progress(c, ctx, lock(c, "outbound_order", order.id, "Výdajka"))
+        status = _order_progress(c, ctx, lock(c, "outbound_order", order.id, Msg("Order")))
     else:
         status = "new"
-    # S5: uvoľnený tovar sa ponúkne výdajkám short v poradí priority ako po storne (Q3)
+    # S5: released goods are offered to short orders by priority as after a cancellation (Q3)
     refilled = refill_short(c, ctx, order.warehouse_id, sorted(freed_items)) if freed_items else []
     return {"order_id": order.id, "status": status, "erp_version": v, "changed": changed, "added": added,
             "removed": removed, "refilled": refilled}

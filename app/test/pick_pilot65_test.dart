@@ -66,7 +66,7 @@ void main() {
     expect(find.byKey(const Key('pick.nothing_here')), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('pick.qty')), '5'); // typed over the task
-    await tester.pump(); // "Nič tu nie je" turns back into Potvrdiť
+    await tester.pump(); // "Nothing here" turns back into Confirm
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
     expect(message(tester), 'Z tohto miesta treba vziať najviac 2 ks');

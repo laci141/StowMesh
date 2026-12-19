@@ -1,16 +1,16 @@
-// Stowmesh – téma aplikácie (Material 3)
+// Stowmesh – app theme (Material 3)
 //
-// Zdroj: dizajnový systém Stowmesh (plátno „Stowmesh – nový dizajn aplikácie
-// pre skladníkov“, stránka Dizajnový systém). Hodnoty tu a na plátne sa musia
-// zhodovať – pri zmene uprav obe.
+// Source: the Stowmesh design system (canvas „Stowmesh – new app design
+// for warehouse workers“, page Design system). The values here and on the canvas must
+// match – when changing one, update both.
 //
-// Požiadavky: Flutter 3.32 alebo novší (Dart 3), iba Flutter SDK.
+// Requirements: Flutter 3.32 or newer (Dart 3), Flutter SDK only.
 //
-// Písma:
-//   * Roboto – systémové písmo Androidu, netreba ho pribaľovať.
-//   * Roboto Mono – na kódy (miesto, artikel, doklad, SSCC). Apache 2.0.
-//     Stiahni RobotoMono-Medium.ttf a RobotoMono-Bold.ttf z
-//     https://github.com/googlefonts/RobotoMono a pridaj do pubspec.yaml:
+// Fonts:
+//   * Roboto – the Android system font, no need to bundle it.
+//   * Roboto Mono – for codes (location, item, document, SSCC). Apache 2.0.
+//     Download RobotoMono-Medium.ttf and RobotoMono-Bold.ttf from
+//     https://github.com/googlefonts/RobotoMono and add them to pubspec.yaml:
 //
 //       flutter:
 //         fonts:
@@ -21,52 +21,52 @@
 //               - asset: assets/fonts/RobotoMono-Bold.ttf
 //                 weight: 700
 //
-// Ikony: Material Symbols cez balík material_symbols_icons (Apache 2.0).
+// Icons: Material Symbols via the material_symbols_icons package (Apache 2.0).
 //
-// Použitie:
+// Usage:
 //
 //   MaterialApp(
 //     theme: StowTheme.light(),
 //     darkTheme: StowTheme.dark(),
-//     themeMode: ThemeMode.light, // predvolená je svetlá; tmavá voliteľne
+//     themeMode: ThemeMode.light, // light is the default; dark is optional
 //   );
 //
-//   final c = context.stowColors;   // farby krokov a stavov
-//   final t = context.stowText;     // veľké písmo: miesto, počet, cieľ skenu
+//   final c = context.stowColors;   // step and state colors
+//   final t = context.stowText;     // large type: location, quantity, scan target
 //
-// Pravidlá, ktoré téma nevynúti a treba ich dodržať vo widgetoch:
-//   * Na obrazovke je iba jedno FilledButton (hlavná akcia), vždy dole
-//     v SafeArea, na celú šírku. V Row ho obaľ Expanded.
-//   * Nedostupné hlavné tlačidlo sa nikdy neskrýva (onPressed: null).
-//   * Sken nikdy nečaká na fokus TextFieldu – číta ho globálny listener.
+// Rules the theme does not enforce and widgets must follow:
+//   * There is only one FilledButton on a screen (the main action), always at the bottom
+//     in a SafeArea, full width. In a Row, wrap it in Expanded.
+//   * A disabled main button is never hidden (onPressed: null).
+//   * A scan never waits for TextField focus – a global listener reads it.
 
 import 'package:flutter/material.dart';
 
 // ---------------------------------------------------------------------------
-// Paleta (surové hodnoty). Vo widgetoch používaj ColorScheme a StowColors,
-// nie tieto konštanty priamo.
+// Palette (raw values). In widgets use ColorScheme and StowColors,
+// not these constants directly.
 // ---------------------------------------------------------------------------
 
 abstract final class StowPalette {
-  // Svetlá téma – plochy a text
-  static const ground = Color(0xFFEEF0EC); // pozadie obrazovky
-  static const white = Color(0xFFFFFFFF); // karty, lišty
-  static const ink = Color(0xFF0B0F0D); // text, hlavná akcia
-  static const ink2 = Color(0xFF2C3430); // sekundárny text
-  static const ink3 = Color(0xFF4A524D); // popisy, štítky (7,9:1 na bielej)
-  static const outline = Color(0xFF8E978F); // obrys tlačidla
-  static const outlineVariant = Color(0xFFD5D9D3); // deliaca čiara
+  // Light theme – surfaces and text
+  static const ground = Color(0xFFEEF0EC); // screen background
+  static const white = Color(0xFFFFFFFF); // cards, bars
+  static const ink = Color(0xFF0B0F0D); // text, main action
+  static const ink2 = Color(0xFF2C3430); // secondary text
+  static const ink3 = Color(0xFF4A524D); // descriptions, labels (7.9:1 on white)
+  static const outline = Color(0xFF8E978F); // button outline
+  static const outlineVariant = Color(0xFFD5D9D3); // divider
   static const subtle = Color(0xFFF1F2EF);
   static const containerHigh = Color(0xFFE4E7E2);
   static const containerHighest = Color(0xFFDDE1DB);
   static const disabled = Color(0xFFC9CEC8);
 
-  // Svetlá téma – typ kroku (čo skenovať)
-  static const location = Color(0xFF1F4FD1); // miesto
-  static const article = Color(0xFF6B2BD9); // artikel / nálepka
-  static const package = Color(0xFFA3195B); // balík (SSCC)
+  // Light theme – step type (what to scan)
+  static const location = Color(0xFF1F4FD1); // location
+  static const article = Color(0xFF6B2BD9); // item / tag
+  static const package = Color(0xFFA3195B); // parcel (SSCC)
 
-  // Svetlá téma – stavy
+  // Light theme – states
   static const done = Color(0xFF13803B);
   static const doneContainer = Color(0xFFDDF3E3);
   static const onDoneContainer = Color(0xFF0A4A21);
@@ -76,9 +76,9 @@ abstract final class StowPalette {
   static const warn = Color(0xFFB34D00);
   static const warnContainer = Color(0xFFFFE8D1);
   static const onWarnContainer = Color(0xFF5C2800);
-  static const quarantine = Color(0xFFFFC400); // + ink pruhy
+  static const quarantine = Color(0xFFFFC400); // + ink stripes
 
-  // Tmavá téma
+  // Dark theme
   static const darkGround = Color(0xFF0B0F0D);
   static const darkSurface = Color(0xFF182019);
   static const darkSurfaceHigh = Color(0xFF222B25);
@@ -104,33 +104,33 @@ abstract final class StowPalette {
   static const darkWarnContainer = Color(0xFF4A2400);
   static const darkOnWarnContainer = Color(0xFFFFD9B3);
 
-  static const scrim = Color(0x9E0B0F0D); // 62 % ink pod spodným panelom
+  static const scrim = Color(0x9E0B0F0D); // 62 % ink under the bottom sheet
 }
 
 // ---------------------------------------------------------------------------
-// Rozmery a časy
+// Sizes and durations
 // ---------------------------------------------------------------------------
 
 /// The small screen of a reader (Zebra MC3300x, 320 dp wide): the compact theme and compact layouts.
 bool isCompact(BuildContext context) => MediaQuery.sizeOf(context).width < 380;
 
 abstract final class StowSizes {
-  static const double touchMin = 56; // minimum každej dotykovej plochy
-  static const double primaryButton = 72; // hlavná akcia
-  static const double answerButton = 88; // Áno / Nie v otázke
-  static const double qtyButton = 80; // −/+ pri počte
+  static const double touchMin = 56; // minimum for every touch target
+  static const double primaryButton = 72; // main action
+  static const double answerButton = 88; // Yes / No in a question
+  static const double qtyButton = 80; // −/+ next to the quantity
   static const double appBar = 64;
-  // čítačka Zebra (úzka a nízka obrazovka): menšie, stále pohodlné na dotyk v rukavici
+  // Zebra scanner (narrow, short screen): smaller, still comfortable to tap with a glove
   static const double appBarCompact = 48;
   static const double primaryCompact = 52;
   static const double touchCompact = 44;
   static const double qtyButtonCompact = 52;
-  static const double progressBar = 4; // načítavanie pod hlavičkou
-  static const double stepBar = 8; // pruh postupu krokov
-  static const double errorFrame = 8; // červený rám obrazovky pri chybe
+  static const double progressBar = 4; // loading bar under the header
+  static const double stepBar = 8; // step progress bar
+  static const double errorFrame = 8; // red screen frame on error
 
-  static const double gapPrimary = 16; // medzi hlavnou a vedľajšou akciou
-  static const double gapSecondary = 12; // medzi vedľajšími akciami
+  static const double gapPrimary = 16; // between the main and a side action
+  static const double gapSecondary = 12; // between side actions
   static const double screenPadding = 16;
 
   static const double radiusButton = 12;
@@ -142,18 +142,18 @@ abstract final class StowSizes {
   static const Duration successFlash = Duration(milliseconds: 1500);
   static const Duration errorFrameFlash = Duration(milliseconds: 1500);
   static const Duration stepChange = Duration(milliseconds: 200);
-  static const Duration waitShown = Duration(milliseconds: 400); // potom karta „Čakám na server…“
+  static const Duration waitShown = Duration(milliseconds: 400); // then the „Waiting for server…“ card
 }
 
-/// Typ kroku – určuje farbu a ikonu pruhu „Čo skenovať“.
+/// Step type – sets the color and icon of the „What to scan“ strip.
 ///
-/// Ikony (material_symbols_icons): location → Symbols.shelves,
+/// Icons (material_symbols_icons): location → Symbols.shelves,
 /// article → Symbols.barcode, package → Symbols.package_2,
-/// count → Symbols.pin (alebo „123“).
+/// count → Symbols.pin (or „123“).
 enum ScanKind { location, article, package, count }
 
 // ---------------------------------------------------------------------------
-// StowColors – farby, ktoré ColorScheme nemá
+// StowColors – colors that ColorScheme lacks
 // ---------------------------------------------------------------------------
 
 @immutable
@@ -185,7 +185,7 @@ class StowColors extends ThemeExtension<StowColors> {
     required this.onDisabled,
   });
 
-  /// Výplne pruhu „Čo skenovať“ (text na nich je [onScan], pri počte [onCount]).
+  /// Fills of the „What to scan“ strip (text on them is [onScan], for the quantity [onCount]).
   final Color location;
   final Color article;
   final Color package;
@@ -193,34 +193,34 @@ class StowColors extends ThemeExtension<StowColors> {
   final Color onScan;
   final Color onCount;
 
-  /// Farba kódu na karte (napr. veľké „A-01-1“), keď sa práve skenuje.
+  /// Code color on the card (e.g. the large „A-01-1“) while it is being scanned.
   final Color locationText;
   final Color articleText;
   final Color packageText;
 
-  /// Hotovo: [done] na ikony a text na ploche, [doneBlock] ako výplň s bielym
-  /// textom (pruh úspechu, obrazovka Hotovo).
+  /// Done: [done] for icons and text on a surface, [doneBlock] as a fill with white
+  /// text (success strip, Done screen).
   final Color done;
   final Color doneBlock;
   final Color doneContainer;
   final Color onDoneContainer;
 
-  /// Chyba: [errorBlock] je plný červený blok s bielym textom a rám obrazovky.
+  /// Error: [errorBlock] is a solid red block with white text, and the screen frame.
   final Color error;
   final Color errorBlock;
   final Color errorContainer;
   final Color onErrorContainer;
 
-  /// Pozor: oranžový podklad [warnContainer] s okrajmi [warn].
+  /// Warning: orange background [warnContainer] with [warn] borders.
   final Color warn;
   final Color warnContainer;
   final Color onWarnContainer;
 
-  /// Karanténa a poškodený tovar: žlto-čierne pruhy (QuarantineStripesPainter).
+  /// Quarantine and damaged goods: yellow-black stripes (QuarantineStripesPainter).
   final Color quarantine;
   final Color onQuarantine;
 
-  /// Nedostupné hlavné tlačidlo (sivé, nikdy nezmizne).
+  /// Disabled main button (grey, never disappears).
   final Color disabled;
   final Color onDisabled;
 
@@ -384,7 +384,7 @@ class StowColors extends ThemeExtension<StowColors> {
 }
 
 // ---------------------------------------------------------------------------
-// StowText – veľké písmo, ktoré TextTheme nemá
+// StowText – large type that TextTheme lacks
 // ---------------------------------------------------------------------------
 
 const String kStowMono = 'RobotoMono';
@@ -407,31 +407,31 @@ class StowText extends ThemeExtension<StowText> {
     required this.headline,
   });
 
-  /// Miesto v karte úlohy: „A-01-1“, Mono 76/700. Na Zebre použi 52.
+  /// Location on the task card: „A-01-1“, Mono 76/700. Use 52 on a Zebra.
   final TextStyle locationHero;
 
-  /// Počet: „4“, Roboto 68/900, tabuľkové číslice. Na Zebre 52.
+  /// Quantity: „4“, Roboto 68/900, tabular figures. 52 on a Zebra.
   final TextStyle countHero;
 
-  /// Jednotka za počtom: „ks“, 26/700.
+  /// Unit after the quantity: „pcs“, 26/700.
   final TextStyle countUnit;
 
-  /// „NASKENUJ MIESTO“ v pruhu, 15/800, prestrkané.
+  /// „SCAN LOCATION“ in the strip, 15/800, letter-spaced.
   final TextStyle scanLabel;
 
-  /// Cieľ skenu v pruhu: „A-01-1“, Mono 36/700.
+  /// Scan target in the strip: „A-01-1“, Mono 36/700.
   final TextStyle scanTarget;
 
-  /// Cieľ skenu slovom: „Štítok balíka“, 28/900.
+  /// Scan target as a word: „Parcel label“, 28/900.
   final TextStyle scanTitle;
 
-  /// Kód v riadku a v texte: „ZS-K6“, Mono 22/700.
+  /// Code in a line and in text: „ZS-K6“, Mono 22/700.
   final TextStyle code;
 
-  /// Štítok nad údajom: „MIESTO“, „POČET“, 13/700, veľké písmená.
+  /// Label above a value: „LOCATION“, „QUANTITY“, 13/700, uppercase.
   final TextStyle label;
 
-  /// Nadpis chyby / otázky: „Iný artikel“, 30/900.
+  /// Error / question title: „Different item“, 30/900.
   final TextStyle headline;
 
   factory StowText.forColors({required Color ink, required Color muted}) {
@@ -501,7 +501,7 @@ class StowText extends ThemeExtension<StowText> {
     );
   }
 
-  /// Menšia verzia pre čítačku Zebra (~360 dp šírka).
+  /// Smaller version for the Zebra scanner (~360 dp wide).
   StowText compact() => copyWith(
         locationHero: locationHero.copyWith(fontSize: 40),
         countHero: countHero.copyWith(fontSize: 40),
@@ -557,15 +557,15 @@ class StowText extends ThemeExtension<StowText> {
 }
 
 // ---------------------------------------------------------------------------
-// Téma
+// Theme
 // ---------------------------------------------------------------------------
 
 abstract final class StowTheme {
   static ThemeData light() => _build(_lightScheme, StowColors.light);
   static ThemeData dark() => _build(_darkScheme, StowColors.dark);
 
-  /// Téma pre čítačku Zebra (MC3300x: 320 × 533 dp): rovnaké farby, menšie veľké písmo, nižšia hlavička
-  /// a tlačidlá, aby sa na obrazovku zmestila aj karta úlohy.
+  /// Theme for the Zebra scanner (MC3300x: 320 × 533 dp): same colors, smaller large type, a lower header
+  /// and buttons, so that the task card also fits on the screen.
   static ThemeData compact(ThemeData base) {
     final text = base.extension<StowText>()!;
     final primary = base.filledButtonTheme.style!;
@@ -706,7 +706,7 @@ abstract final class StowTheme {
         StowText.forColors(ink: cs.onSurface, muted: cs.onSurfaceVariant),
       ],
 
-      // Hlavička 64 dp: späť, malý názov procesu, číslo dokladu.
+      // Header 64 dp: back, small process name, document number.
       appBarTheme: AppBarTheme(
         toolbarHeight: StowSizes.appBar,
         backgroundColor: card,
@@ -726,10 +726,10 @@ abstract final class StowTheme {
         ),
       ),
 
-      // Hlavná akcia: 72 dp, ink, celá šírka, VEĽKÉ písmená v texte.
+      // Main action: 72 dp, ink, full width, UPPERCASE text.
       filledButtonTheme: FilledButtonThemeData(style: _primaryStyle(cs, sc)),
 
-      // Vedľajšia akcia: 56 dp, obrys 2 dp.
+      // Side action: 56 dp, 2 dp outline.
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: _secondaryStyle(cs, isDark),
       ),
@@ -789,7 +789,7 @@ abstract final class StowTheme {
         ),
       ),
 
-      // Otázky áno/nie a dialógy idú do spodného panelu (pod palec).
+      // Yes/no questions and dialogs go into the bottom sheet (under the thumb).
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: card,
         modalBackgroundColor: card,
@@ -807,7 +807,7 @@ abstract final class StowTheme {
         ),
       ),
 
-      // Načítavanie: tenký pruh pod hlavičkou, nikdy neblokuje sken.
+      // Loading: a thin bar under the header, never blocks scanning.
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: cs.onSurface,
         linearTrackColor: cs.outlineVariant,
@@ -821,7 +821,7 @@ abstract final class StowTheme {
         space: 1,
       ),
 
-      // Polia (pripojenie, prihlásenie, ručné zadanie kódu).
+      // Fields (connection, sign-in, manual code entry).
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: card,
@@ -853,7 +853,7 @@ abstract final class StowTheme {
         disabledBorder: _inputBorder(cs.outlineVariant, 2),
       ),
 
-      // Odznak s počtom práce na dlaždici Domov.
+      // Badge with the amount of work on a Home tile.
       badgeTheme: BadgeThemeData(
         backgroundColor: cs.primary,
         textColor: cs.onPrimary,
@@ -950,11 +950,11 @@ abstract final class StowTheme {
   }
 
   // -------------------------------------------------------------------------
-  // Štýly pre konkrétne miesta. Odovzdaj ich do `style:` tlačidla – zlúčia sa
-  // s témou (vyplnené hodnoty majú prednosť).
+  // Styles for specific places. Pass them to a button's `style:` – they are merged
+  // with the theme (set values take precedence).
   // -------------------------------------------------------------------------
 
-  /// ÁNO v spodnom paneli otázky: FilledButton.icon(style: answerYes(...)).
+  /// YES in the question bottom sheet: FilledButton.icon(style: answerYes(...)).
   static ButtonStyle answerYes() => const ButtonStyle(
         minimumSize: WidgetStatePropertyAll(
           Size.fromHeight(StowSizes.answerButton),
@@ -972,20 +972,20 @@ abstract final class StowTheme {
         iconSize: WidgetStatePropertyAll(32),
       );
 
-  /// NIE v spodnom paneli otázky: OutlinedButton.icon(style: answerNo(cs)).
+  /// NO in the question bottom sheet: OutlinedButton.icon(style: answerNo(cs)).
   static ButtonStyle answerNo(ColorScheme cs) => answerYes().copyWith(
         side: WidgetStatePropertyAll(BorderSide(color: cs.onSurface, width: 3)),
       );
 
-  /// Nevratná akcia (Vrátiť posledný sken, Zrušiť vratku): červený obrys.
-  /// Vždy s potvrdením.
+  /// Irreversible action (Undo last scan, Cancel return): red outline.
+  /// Always with a confirmation.
   static ButtonStyle destructive(StowColors sc) => ButtonStyle(
         side: WidgetStatePropertyAll(BorderSide(color: sc.error, width: 2)),
         foregroundColor: WidgetStatePropertyAll(sc.error),
         iconColor: WidgetStatePropertyAll(sc.error),
       );
 
-  /// −/+ pri počte: IconButton.outlined(style: qtyButton(cs)).
+  /// −/+ next to the quantity: IconButton.outlined(style: qtyButton(cs)).
   static ButtonStyle qtyButton(ColorScheme cs) => ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
           Size.square(StowSizes.qtyButton),
@@ -996,7 +996,7 @@ abstract final class StowTheme {
         foregroundColor: WidgetStatePropertyAll(cs.onSurface),
       );
 
-  /// Ikonové tlačidlá na farebnom pruhu „Čo skenovať“ (klávesnica, fotoaparát).
+  /// Icon buttons on the colored „What to scan“ strip (keyboard, camera).
   static ButtonStyle onScanBar(Color onFill) => ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
           Size.square(StowSizes.touchMin),
@@ -1018,7 +1018,7 @@ abstract final class StowTheme {
 }
 
 // ---------------------------------------------------------------------------
-// Pomôcky
+// Helpers
 // ---------------------------------------------------------------------------
 
 extension StowThemeContext on BuildContext {
@@ -1026,7 +1026,7 @@ extension StowThemeContext on BuildContext {
   StowText get stowText => Theme.of(this).extension<StowText>()!;
 }
 
-/// Žlto-čierne pruhy pre karanténu a poškodený tovar (45°, 12 dp).
+/// Yellow-black stripes for quarantine and damaged goods (45°, 12 dp).
 ///
 ///   CustomPaint(
 ///     painter: const QuarantineStripesPainter(),

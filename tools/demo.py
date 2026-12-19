@@ -1,13 +1,13 @@
-"""Demo sklad na skúšanie aplikácie app/ (čítačka alebo mobil s fotoaparátom) bez ostrých dát.
+"""Demo warehouse for trying out the app/ application (scanner or phone with camera) without live data.
 
-    .venv\\Scripts\\python tools\\demo.py setup          # databáza stowmesh_demo + štítky build/demo/labels.html
-    .venv\\Scripts\\python tools\\demo.py serve          # API na 0.0.0.0:8080 + štítky a APK na http://<PC>:8080/demo
+    .venv\\Scripts\\python tools\\demo.py setup          # database stowmesh_demo + labels build/demo/labels.html
+    .venv\\Scripts\\python tools\\demo.py serve          # API on 0.0.0.0:8080 + labels and APK at http://<PC>:8080/demo
 
-setup založí nanovo malý sklad v lokálnom kontajneri (tests/dbs.py, predvolene PostgreSQL): 12 lokácií, 12 artiklov
-s EAN, zásobu, 3 výdajky na vychystanie, 2 príjemky, tovar na rampe na zaskladnenie, inventúru dvoch miest a nálepky.
-Používateľ demo, PIN 123456. Štítky (QR pripojenia, lokácie, tovar, balíky, nálepky) sa dajú vytlačiť alebo skenovať
-priamo z obrazovky. QR pripojenia obsahuje token zariadenia — súbor je iba v build/ (mimo gitu).
-Demo beží na http bez TLS, preto APK pre demo treba zostaviť s povoleným http: STOWMESH_HTTP_HOSTS=* (app/README.md).
+setup recreates a small warehouse in a local container (tests/dbs.py, PostgreSQL by default): 12 locations, 12 items
+with EAN, stock, 3 outbound orders to pick, 2 receipts, goods on the dock for putaway, a count of two places and tags.
+User demo, PIN 123456. Labels (connection QR, locations, goods, parcels, tags) can be printed or scanned
+directly from the screen. The connection QR contains the device token — the file is only in build/ (outside git).
+The demo runs over http without TLS, so build the demo APK with http allowed: STOWMESH_HTTP_HOSTS=* (app/README.md).
 """
 import argparse
 import html
@@ -27,11 +27,11 @@ OUT = ROOT / "build" / "demo"
 APK_DIR = ROOT / "app" / "build" / "app" / "outputs" / "flutter-apk"
 LOGIN, PIN, DEVICE = "demo", "123456", "DEMO-01"
 
-# (kód, druh)
+# (code, kind)
 LOCATIONS = [("PRIJEM", "receiving"), ("A-01-1", "storage"), ("A-01-2", "storage"), ("A-01-3", "storage"),
              ("A-02-1", "storage"), ("A-02-2", "storage"), ("A-02-3", "storage"), ("B-01-1", "storage"),
              ("B-01-2", "storage"), ("C-01-1", "storage"), ("C-01-2", "storage"), ("KARANTENA", "quarantine")]
-# (sku, názov, prvých 12 číslic EAN — 20… je rozsah pre vnútorné kódy, nikdy nekoliduje so skutočným tovarom)
+# (sku, name, first 12 digits of the EAN — 20… is the range for internal codes, never collides with real goods)
 ITEMS = [("OF-100", "Olejový filter OF-100", "200000100001"),
          ("VF-310", "Vzduchový filter VF-310", "200000100002"),
          ("ZS-K6", "Zapaľovacia sviečka K6", "200000100003"),
@@ -44,26 +44,26 @@ ITEMS = [("OF-100", "Olejový filter OF-100", "200000100001"),
          ("MA-M8", "Matica M8 (bal. 100 ks)", "200000100010"),
          ("AK-60", "Autobatéria 60 Ah", "200000100011"),
          ("OL-5W30", "Motorový olej 5W-30 4 l", "200000100012")]
-# počiatočná zásoba: (lokácia, sku, ks); polica A-01-1 má tri artikle — na skúšku „celá polica jednou fotkou“
+# initial stock: (location, sku, pcs); shelf A-01-1 has three items — to try out "whole shelf in one photo"
 STOCK = [("A-01-1", "OF-100", 12), ("A-01-1", "VF-310", 6), ("A-01-1", "ZS-K6", 20), ("A-01-2", "BD-220", 8),
          ("A-01-3", "ZH7-55", 30), ("A-02-1", "ST-550", 10), ("A-02-2", "PO-10", 15), ("A-02-3", "KR-13", 5),
          ("C-01-1", "SK-M8", 7), ("C-01-2", "MA-M8", 3)]
-TAGGED = ("B-01-1", "BD-220", 4)                      # paleta s nálepkou na regáli B
+TAGGED = ("B-01-1", "BD-220", 4)                      # pallet with a tag on rack B
 ORDERS = [("OBJ-1001", [("OF-100", 2), ("ZH7-55", 4)]),
           ("OBJ-1002", [("BD-220", 2), ("ST-550", 1), ("PO-10", 1)]),
           ("OBJ-1003", [("ZS-K6", 4), ("KR-13", 1), ("VF-310", 1)])]
 RECEIPTS = [("PRI-2001", [("AK-60", 2), ("OL-5W30", 6)]),
             ("PRI-2002", [("ST-550", 10), ("ZH7-55", 20)])]
-ON_DOCK = ("OF-100", 6)                               # prijaté a potvrdené, čaká na zaskladnenie
+ON_DOCK = ("OF-100", 6)                               # received and confirmed, waiting for putaway
 COUNT_AT = ["C-01-1", "C-01-2"]
 RETURN_REASONS = [("ZLY_DIEL", "Nesprávny diel"), ("NEPOTREBNY", "Zákazník nepotrebuje"),
                   ("PREPRAVA", "Poškodené pri preprave"), ("NEFUNKCNY", "Nefunkčný (reklamácia)")]
-RETURNS = [("DV-3001", [("OF-100", 1), ("ZS-K6", 2)])]   # vratka ohlásená z ERP
+RETURNS = [("DV-3001", [("OF-100", 1), ("ZS-K6", 2)])]   # return announced from ERP
 PARCELS, SPARE_TAGS = 8, 4
 
 
 def check_digit(body):
-    """Kontrolná číslica GS1 (EAN-13, SSCC): váhy 3 a 1 sprava."""
+    """GS1 check digit (EAN-13, SSCC): weights 3 and 1 from the right."""
     s = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
     return str((10 - s % 10) % 10)
 
@@ -77,7 +77,7 @@ def sscc(serial):
     return body + check_digit(body)
 
 
-# ------------------------------------------------------------------ čiarové kódy (SVG)
+# ------------------------------------------------------------------ barcodes (SVG)
 
 _L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"]
 _G = ["0100111", "0110011", "0011011", "0100001", "0011101", "0111001", "0000101", "0010001", "0001001", "0010111"]
@@ -101,13 +101,13 @@ def ean13_modules(code):
 
 
 def code128_modules(text):
-    """Code 128: číslice v páre (sada C), inak sada B."""
+    """Code 128: digits in pairs (set C), otherwise set B."""
     if len(text) % 2 == 0 and text.isdigit():
         vals = [105] + [int(text[i:i + 2]) for i in range(0, len(text), 2)]
     else:
         vals = [104] + [ord(ch) - 32 for ch in text]
         if any(not 0 <= v <= 94 for v in vals[1:]):
-            raise ValueError(f"Code 128 B nepozná znak v {text!r}")
+            raise ValueError(f"Code 128 B has no character for {text!r}")
     vals.append((vals[0] + sum(i * v for i, v in enumerate(vals[1:], 1))) % 103)
     bits = ""
     for v in vals + [106]:
@@ -139,10 +139,10 @@ def qr_img(data, size_mm=45):
     return f'<img src="{uri}" style="width:{size_mm}mm;height:{size_mm}mm" alt="QR">'
 
 
-# ------------------------------------------------------------------ demo sklad
+# ------------------------------------------------------------------ demo warehouse
 
 def lan_ip():
-    """Adresa PC v miestnej sieti (bez odosielania dát — UDP socket iba zvolí rozhranie)."""
+    """PC address on the local network (no data is sent — the UDP socket only selects the interface)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("10.255.255.255", 1))
@@ -154,7 +154,7 @@ def lan_ip():
 
 
 def seed(db):
-    """Naplní prázdnu databázu (po install) demo skladom; vráti, čo treba na štítky."""
+    """Fills an empty database (after install) with the demo warehouse; returns what the labels need."""
     with db.begin() as c:
         wh = _insert(c, "warehouse", dict(code="DEMO", name="Demo sklad"))
         zone = _insert(c, "zone", dict(warehouse_id=wh, code="A", name="Regály"))
@@ -185,11 +185,11 @@ def seed(db):
                   lines=[(str(n), sku, q) for n, (sku, q) in enumerate(lines, 1)], kind=kind)
 
     def confirm(order_id):
-        """ERP potvrdí prijaté a príjemka sa uzavrie (v zozname príjmu ostanú iba demo príjemky)."""
+        """ERP confirms receipt and the receipt is closed (only demo receipts remain in the receiving list)."""
         do("ack_receipt_part", part_id=do("close_receipt_part", order_id=order_id)["part_id"])
         do("close_receipt", order_id=order_id)
 
-    # počiatočný stav: príjem na rampu, potvrdenie ERP, zaskladnenie na miesta; paleta s nálepkou na B-01-1
+    # initial state: receiving to the dock, ERP confirmation, putaway to places; pallet with a tag on B-01-1
     tags = do("print_tags", warehouse_id=wh, count=1 + SPARE_TAGS)["codes"]
     pallet_tag, spare_tags = tags[0], tags[1:]
     first = inbound("PRI-0001", [(sku, q) for _, sku, q in STOCK] + [(TAGGED[1], TAGGED[2])])
@@ -208,7 +208,7 @@ def seed(db):
         do("allocate", order_id=o["order_id"])
         do("release", order_id=o["order_id"])
 
-    dock = inbound("PRI-0002", [ON_DOCK])                  # po rezerváciách, aby výdajky nebrali z rampy
+    dock = inbound("PRI-0002", [ON_DOCK])                  # after allocations so orders do not take from the dock
     do("receive", inbound_line_id=dock["lines"][0]["line_id"], qty=ON_DOCK[1], location_id=loc["PRIJEM"])
     confirm(dock["order_id"])
 
@@ -222,7 +222,7 @@ def seed(db):
     return dict(ean=ean, pallet_tag=pallet_tag, spare_tags=spare_tags)
 
 
-# ------------------------------------------------------------------ štítky
+# ------------------------------------------------------------------ labels
 
 CSS = """
 body { font-family: Arial, sans-serif; margin: 10mm; color: #000; }
@@ -311,7 +311,7 @@ def labels_html(info, server, connect):
     return "\n".join(out)
 
 
-# ------------------------------------------------------------------ príkazy
+# ------------------------------------------------------------------ commands
 
 def cmd_setup(a):
     from stowmesh.api.auth import connect_link, issue_token, register_device, set_pin
@@ -330,14 +330,14 @@ def cmd_setup(a):
         with db.connect() as c:
             bad = check(c)
         if bad:
-            raise SystemExit(f"kontrolór invariantov: {bad}")
+            raise SystemExit(f"invariant checker: {bad}")
     finally:
         db.close()
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "labels.html").write_text(labels_html(info, server, connect), encoding="utf-8")
     (OUT / "dialect").write_text(a.dialect, encoding="utf-8")
-    print(f"databáza {DB_NAME} ({a.dialect}) hotová; štítky: {OUT / 'labels.html'}")
-    print(f"server pre aplikáciu: {server}  (spusti: python tools/demo.py serve --port {a.port})")
+    print(f"database {DB_NAME} ({a.dialect}) ready; labels: {OUT / 'labels.html'}")
+    print(f"server for the app: {server}  (start: python tools/demo.py serve --port {a.port})")
 
 
 def cmd_serve(a):
@@ -364,9 +364,9 @@ def cmd_serve(a):
             if (APK_DIR / name).exists():
                 return FileResponse(APK_DIR / name, media_type="application/vnd.android.package-archive",
                                     filename="stowmesh.apk")
-        return HTMLResponse("APK nie je zostavené (cd app && STOWMESH_HTTP_HOSTS=* flutter build apk)", status_code=404)
+        return HTMLResponse("The APK is not built (cd app && STOWMESH_HTTP_HOSTS=* flutter build apk)", status_code=404)
 
-    print(f"štítky: http://{lan_ip()}:{a.port}/demo", flush=True)
+    print(f"labels: http://{lan_ip()}:{a.port}/demo", flush=True)
     try:
         uvicorn.run(app, host=a.host, port=a.port)
     finally:
@@ -378,7 +378,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("setup")
     s.add_argument("--dialect", choices=(PG, MS, MY), default=PG)
-    s.add_argument("--server", help="adresa servera pre QR pripojenia (predvolene IP tohto PC v miestnej sieti)")
+    s.add_argument("--server", help="server address for the connection QR (default: IP of this PC on the LAN)")
     s.add_argument("--port", type=int, default=8080)
     v = sub.add_parser("serve")
     v.add_argument("--host", default="0.0.0.0")

@@ -1,6 +1,6 @@
-"""Tabuľa vychystávania na webe (docs/decisions.md: K-1, K-3): výdajky po stavoch s firmou, prioritou,
-termínom, skladníkom, priebehom, balíkmi a časom od začatia; Problémy — manko, „Nenašiel som“, rozrobené dlhšie
-ako N hodín, chyby prenosu do ERP aj z ERP."""
+"""Picking board on the web (docs/decisions.md: K-1, K-3): orders by state with company, priority,
+due date, picker, progress, parcels and time since the start; Problems — shortage, "Not found", in progress longer
+than N hours, transfer errors to ERP and from ERP."""
 import json
 import re
 import uuid
@@ -56,7 +56,7 @@ def test_k1_k3_board_and_problems(tb):
     w.do("pick", task_id=w.task(_alloc(w, pick)), qty=1, parcel_id=parcel)
     with w.db.begin() as c:
         assert c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": pick}) == "picking"
-        # história je iba na zápis: začiatok pred 6 h = starší záznam toho istého prechodu
+        # history is write-only: a start 6 h ago = an older record of the same transition
         _insert(c, "status_history", dict(entity="outbound_order", entity_id=pick, from_status="released",
                                           to_status="picking",
                                           changed_at=datetime.now(timezone.utc) - timedelta(hours=6)),
@@ -74,12 +74,12 @@ def test_k1_k3_board_and_problems(tb):
     page = w.c.get("/web/picking")
     assert page.status_code == 200, page.text
     html = page.text
-    assert 'http-equiv="refresh"' in html                                        # dnešná tabuľa sa obnovuje
+    assert 'http-equiv="refresh"' in html                                        # today's board refreshes
     waiting, picking = _section(html, "col-waiting"), _section(html, "col-picking")
     assert wait_no in waiting and pick_no not in waiting
     card = picking[picking.index(pick_no):]
     assert "PRIORITA" in card and "Moto Baláž" in card and "balíky 1" in card and "riadky 0/1" in card
-    assert "text-danger" in card                                                   # termín je za nami
+    assert "text-danger" in card                                                   # the due date has passed
     assert re.search(r"6 h 0\d min", card)
 
     problems = _section(html, "problems")
@@ -95,13 +95,14 @@ def test_k1_k3_board_and_problems(tb):
     problems = _section(w.c.get("/web/picking").text, "problems")
     assert "Manko" in problems and "chýba 2 z 2" in problems and "Nenašiel som" in problems
 
-    old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text                # iný deň: bez obnovy
+    old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text                # another day: no refresh
     assert 'http-equiv="refresh"' not in old and "Nenašiel som" not in _section(old, "problems")
-    assert pick_no in old.split('id="col-waiting"')[1]                         # rozrobené sú na tabuli vždy
+    assert pick_no in old.split('id="col-waiting"')[1]                         # in progress: always on the board
 
 
 def test_k2_k4_pickers_and_day(tb):
-    """K-2: kto na čom robí, posledný sken, dnes riadky/kusy a tempo; K-4: deň po hodinách a čo ostáva do termínu."""
+    """K-2: who works on what, last scan, today's lines/pieces and pace; K-4: the day by hours and what is left
+    until the due time."""
     w = tb
     w.received_stock("X100", 10, to=w.a3)
     now = datetime.now(timezone.utc)
@@ -121,21 +122,21 @@ def test_k2_k4_pickers_and_day(tb):
     assert name in row and late_no in row and "pred " in row
     hours = _section(html, "hours")
     sums = re.findall(r"(\d+) r · (\d+) ks(?: · (\d+) výd\.)?", hours)
-    # oba testy modulu: riadky 1 + 1, kusy 1 + 2; celé vychystané (mankom) sú dve výdajky z prvého testu
+    # both tests of the module: lines 1 + 1, pieces 1 + 2; two orders of the first test fully picked (shortage)
     assert [sum(int(x[i] or 0) for x in sums) for i in range(3)] == [2, 3, 2]
     due = _section(html, "due")
     assert "Po termíne" in due and "Neskôr" in due and "text-danger" in due
     late_row = re.search(r'id="due-late".*?</div>', due, re.S).group(0)
-    assert "1 r" in late_row and "1 ks" in late_row                                   # z 3 ks ostáva 1
+    assert "1 r" in late_row and "1 ks" in late_row                                   # of 3 pcs 1 is left
 
     old = w.c.get("/web/picking", params={"day": "2026-01-01"}).text
-    assert "V tento deň nikto nevychystával" not in _section(old, "pickers")          # rozrobená výdajka ostáva
+    assert "V tento deň nikto nevychystával" not in _section(old, "pickers")          # the order in progress stays
     assert "Žiadne vychystanie" in _section(old, "hours")
 
 
 def test_k5_order_detail_parcels_and_timeline(tb):
-    """K-5: detail výdajky — pri riadku odkiaľ sa bralo, kto a kedy; balíky s obsahom; časová os stavov, vychystaní
-    a „Nenašiel som“ na miestach jej rezervácií (červeno)."""
+    """K-5: order detail — at a line where it was taken from, who and when; parcels with content; timeline of states,
+    picks and "Not found" at the places of its allocations (in red)."""
     w = tb
     with w.db.connect() as c:
         sku = c.scalar(f"SELECT sku FROM {S}.item WHERE id = %(i)s", {"i": w.x})
@@ -148,7 +149,7 @@ def test_k5_order_detail_parcels_and_timeline(tb):
     tl = _section(html, "timeline")
     assert f"Vychystané {sku} 2" in tl and f"do balík …{sscc[-4:]}" in tl and f"Balík …{sscc[-4:]}: otvorený" in tl
     assert "Výdajka: Uvoľnená → Vychystáva sa" in tl
-    assert tl.index("Výdajka založená") < tl.index("Vychystané")                     # po poradí času
+    assert tl.index("Výdajka založená") < tl.index("Vychystané")                     # in time order
 
     tl = _section(w.c.get(f"/web/orders/{w.short_order}").text, "timeline")
     assert re.search(rf'<tr class="align-top text-danger">\s*<td[^>]*>[^<]*</td>\s*<td[^>]*>Nenašiel som: {sku} na {a1}',
@@ -157,8 +158,9 @@ def test_k5_order_detail_parcels_and_timeline(tb):
 
 
 def test_v_d6_pick_areas_and_parts_on_board_and_detail(tb):
-    """V-D1, V-D5, V-D6 na webe: vedúci nastaví zóne celok a prah pomoci; kancelária celok nezmení; tabuľa a detail
-    delenej výdajky ukážu časti (celok, skladník, miesta hotové/spolu) a balík časti."""
+    """V-D1, V-D5, V-D6 on the web: the supervisor sets a zone's picking area and the help threshold; the office does
+    not change the area; the board and the detail of a split order show the parts (area, picker, places
+    done/total) and the part's parcel."""
     w = tb
     with w.db.begin() as c:
         zone = _insert(c, "zone", dict(warehouse_id=w.wh, code="DB", name="Budova D"))
@@ -183,7 +185,7 @@ def test_v_d6_pick_areas_and_parts_on_board_and_detail(tb):
     with w.db.connect() as c:
         assert c.scalar(f"SELECT pick_area FROM {S}.zone WHERE id = %(z)s", {"z": zone}) == "D"
         assert setting(c, w.wh, "pick_help_places") == "5"
-    office = w.c.get("/web/pick-areas").text                                   # kancelária: celok iba vidí
+    office = w.c.get("/web/pick-areas").text                                   # office: only sees the area
     assert 'name="pick_area"' not in office and 'name="pick_help_places"' in office
     r = w.c.post("/web/pick-areas", data={**form, "csrf": w.c.cookies.get("sm_csrf"), "step": _step(office)},
                  follow_redirects=False)
@@ -210,7 +212,7 @@ def test_v_d6_pick_areas_and_parts_on_board_and_detail(tb):
     assert sscc in detail and f"časť: celok D — {worker}" in detail
     r = sc.post("/web/pick-areas", data={**form, "step": _step(sc.get("/web/pick-areas").text), "pick_area": ""},
                 follow_redirects=False)
-    assert r.status_code == 303                                               # späť: zóna v hlavnom celku
+    assert r.status_code == 303                                               # back: the zone in the main area
 
 
 def _step(html):

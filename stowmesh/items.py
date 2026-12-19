@@ -1,10 +1,10 @@
-"""Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
+"""Master data of an item from the ERP (inbox doc_kind 'item'): creating or changing an item and its code in the ERP."""
 import base64
 import binascii
 import hashlib
 import re
 
-from .core import (DBNOW, LOCAL_DOCS, MEASURE_MAX, NOW, S, DomainError, barcode_candidates, in_list, insert, lock,
+from .core import (DBNOW, LOCAL_DOCS, MEASURE_MAX, NOW, S, DomainError, Msg, barcode_candidates, in_list, insert, lock,
                    normalize_code, own_master, one, quantity, raw_scan, require_role, scanned_code, update)
 
 from .orders import remap_error_lines
@@ -24,26 +24,26 @@ def _measure(v, what):
 def _category(v):
     v = None if v is None else str(v).strip()
     if v and len(v) > 40:
-        raise DomainError("bad_payload", "Kategória artikla má najviac 40 znakov")
+        raise DomainError("bad_payload", "An item category has at most 40 characters")
     return v or None
 
 
 def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None, category=None, min_qty=None,
                 names=None, pack_qty=None, critical=None, other_codes=None):
-    """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
-    names = názvy v iných jazykoch {"en": "Brake pads"} — celý zoznam (None = nemeniť; V-K6).
-    Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
-    fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť).
-    category, min_qty = kategória a minimálne množstvo pre prehľad „pod minimom“ (Z70; None = nemeniť).
-    pack_qty, critical = kusy v balení a kritická položka (V-P1/V-P2; None = nemeniť, inak set_item_handling).
-    other_codes = ďalšie kódy s druhom {"oe": ["1K0615301AA"], "plu": ["4711"]} — celý zoznam (None = nemeniť; P3.3)."""
+    """An item by its code in the ERP (erp_item_ref); without a binding it is looked up by the SKU of the ERP owner, otherwise created.
+    names = names in other languages {"en": "Brake pads"} — the whole list (None = do not change; V-K6).
+    Owner = the owner of the ERP system. barcodes = the whole list of barcodes (None = do not change).
+    fragile = fragile goods (route order "fragile last", docs/behaviour.md 3.5; None = do not change).
+    category, min_qty = category and minimum quantity for the "below minimum" overview (Z70; None = do not change).
+    pack_qty, critical = pieces in a pack and a critical item (V-P1/V-P2; None = do not change, otherwise set_item_handling).
+    other_codes = further codes with a kind {"oe": ["1K0615301AA"], "plu": ["4711"]} — the whole list (None = do not change; P3.3)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
-        raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
+        raise DomainError("item_required", "An item needs a code in the ERP, an SKU and a name")
     owner = c.scalar(f"SELECT owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id})
     if owner is None:
-        raise DomainError("not_found", f"Systém ERP {erp_system_id} neexistuje")
+        raise DomainError("not_found", "ERP system {id} does not exist", id=erp_system_id)
     vals = dict(sku=sku, name=str(name).strip(), uom=uom, tag_tracked=bool(tag_tracked), is_active=bool(is_active),
                 weight_kg=_measure(weight_kg, "weight_kg"), volume_l=_measure(volume_l, "volume_l"))
     if fragile is not None:
@@ -51,38 +51,38 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
     if category is not None:
         vals["category"] = _category(category)
     if min_qty is not None:
-        vals["min_qty"] = quantity(min_qty, zero=True, what="Minimálne množstvo")
+        vals["min_qty"] = quantity(min_qty, zero=True, what=Msg("Minimum quantity"))
     if pack_qty is not None:
-        vals["pack_qty"] = quantity(pack_qty, what="Počet kusov v balení")
+        vals["pack_qty"] = quantity(pack_qty, what=Msg("Number of pieces in a pack"))
     if critical is not None:
         vals["critical"] = bool(critical)
     ref_sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s"
     ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if not ref:
-        # M5: nová väzba pod zámkom systému ERP (ten istý berie map_item pri neznámom kóde) — doklad, ktorý kód
-        # práve nenašiel, je potom už potvrdený a premapovanie ho uvidí
-        lock(c, "erp_system", erp_system_id, "Systém ERP")
+        # M5: a new binding under the lock of the ERP system (map_item takes the same one for an unknown code) — a document
+        # that just did not find the code is then already committed and remapping sees it
+        lock(c, "erp_system", erp_system_id, Msg("ERP system"))
         ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if len(ref) > 1:
-        raise DomainError("bad_state", f"Kód {code} patrí {len(ref)} artiklom — oprava v kmeňových dátach")
+        raise DomainError("bad_state", "Code {code} belongs to {n} items — fix it in the master data", code=code, n=len(ref))
     item_id = ref[0] if ref else c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s",
                                           {"o": owner, "s": sku})
     created = item_id is None
     if created:
         item_id = insert(c, "item", dict(owner_id=owner, **vals))
     else:
-        lock(c, "item", item_id, "Artikel")
+        lock(c, "item", item_id, Msg("Item"))
         clash = c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s AND id <> %(i)s",
                          {"o": owner, "s": sku, "i": item_id})
         if clash is not None:
-            raise DomainError("duplicate_doc", f"SKU {sku} už má iný artikel ({clash})")
+            raise DomainError("duplicate_doc", "SKU {sku} already has another item ({other})", sku=sku, other=clash)
         p = {**vals, "i": item_id}
         c.execute(f"UPDATE {S}.item SET {', '.join(f'{k} = %({k})s' for k in vals)}, "
                   f"updated_at = {NOW[c.dialect]} WHERE id = %(i)s", p)
     if not ref:
         insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id),
                returning=False)
-    remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: vždy — je idempotentné
+    remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: always — it is idempotent
     skipped = set_barcodes(c, item_id, barcodes) if barcodes is not None else []
     if names is not None:
         set_names(c, item_id, names)
@@ -93,18 +93,18 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
 
 
 def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
-    """Doplní čiarové kódy existujúcemu artiklu podľa kódu v ERP; ostatné kódy ostanú (ERP, ktorý posiela kódy
-    samostatne bez celého artikla)."""
+    """Adds barcodes to an existing item by its code in the ERP; the other codes stay (an ERP that sends codes
+    separately without the whole item)."""
     code = normalize_code(erp_code)
     item_id = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
                        {"e": erp_system_id, "c": code})
     if item_id is None:
-        raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
+        raise DomainError("not_found", "An item with code {code} is not in the warehouse — item master data first", code=code)
     given = sorted({_code_text(b) for b in barcodes or ()})
     wanted = _not_tags(c, [b for b in given if _barcode_ok(b)])
     if not wanted:
-        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
-    lock(c, "item", item_id, "Artikel")
+        raise DomainError("bad_payload", "A barcode must have 4 to 64 printable characters and must not look like a tag")
+    lock(c, "item", item_id, Msg("Item"))
     have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
     added = [b for b in wanted if b not in have]
     for b in added:
@@ -114,17 +114,17 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
 
 
 def set_names(c, item_id, names):
-    """Názvy artikla v iných jazykoch (V-K6: anglický názov v detaile tovaru na čítačke) — celý zoznam:
-    chýbajúci jazyk sa zmaže, prázdny názov = bez názvu v tom jazyku."""
+    """Names of an item in other languages (V-K6: the English name in the goods detail on the scanner) — the whole list:
+    a missing language is deleted, an empty name = no name in that language."""
     if not isinstance(names, dict):
-        raise DomainError("bad_payload", "Názvy artikla sú {jazyk: názov}")
+        raise DomainError("bad_payload", "Item names are an object language: name")
     want = {}
     for lang, name in names.items():
         lang, name = str(lang).strip(), "" if name is None else str(name).strip()
         if not _LANG.fullmatch(lang):
-            raise DomainError("bad_payload", f"Jazyk {lang!r} nie je kód jazyka (en, de, pt-BR …)")
+            raise DomainError("bad_payload", "Language {lang} is not a language code (en, de, pt-BR …)", lang=repr(lang))
         if len(name) > 200:
-            raise DomainError("bad_payload", f"Názov artikla v jazyku {lang} má najviac 200 znakov")
+            raise DomainError("bad_payload", "The item name in language {lang} has at most 200 characters", lang=lang)
         if name:
             want[lang] = name
     have = {r.lang: r.name for r in c.all(f"SELECT lang, name FROM {S}.item_text WHERE item_id = %(i)s",
@@ -146,30 +146,31 @@ MAX_OTHER_CODES = 200
 
 
 def code_key(code):
-    """Tvar ďalšieho kódu artikla na uloženie aj hľadanie (P3.3): veľké písmená, bez medzier, pomlčiek, bodiek a
-    lomiek — „1K0 615-301.AA“ a „1k0615301aa“ je ten istý OE kód."""
+    """Shape of a further item code for storing and searching (P3.3): upper case, without spaces, dashes, dots and
+    slashes — "1K0 615-301.AA" and "1k0615301aa" are the same OE code."""
     return _SEPARATORS.sub("", str(code)).upper()
 
 
 def set_other_codes(c, item_id, other_codes):
-    """Ďalšie kódy artikla s druhom {druh: [kódy]} (P3.3: katalóg, PLU, OE, TecDoc, zákaznícky…) — celý zoznam.
-    Na rozdiel od čiarových kódov nemusia byť jedinečné: jeden OE kód má viac artiklov rôznych výrobcov."""
+    """Further codes of an item with a kind {kind: [codes]} (P3.3: catalogue, PLU, OE, TecDoc, customer…) — the whole list.
+    Unlike barcodes they need not be unique: one OE code has more items of different makers."""
     if not isinstance(other_codes, dict):
-        raise DomainError("bad_payload", "Ďalšie kódy artikla sú {druh: [kódy]}")
+        raise DomainError("bad_payload", "Further item codes are an object kind: list of codes")
     want = set()
     for kind, codes in other_codes.items():
         kind = str(kind).strip().lower()
         if not _KIND.fullmatch(kind):
-            raise DomainError("bad_payload", f"Druh kódu {kind!r} má 1 až 20 znakov a–z, 0–9 alebo _")
+            raise DomainError("bad_payload", "Code kind {kind} has 1 to 20 characters a–z, 0–9 or _", kind=repr(kind))
         if not isinstance(codes, list):
-            raise DomainError("bad_payload", f"Kódy druhu {kind} sú zoznam")
+            raise DomainError("bad_payload", "Codes of kind {kind} are a list", kind=kind)
         for code in codes:
             key = code_key(code)
             if not 1 <= len(key) <= 64 or not key.isprintable():
-                raise DomainError("bad_payload", f"Kód {code!r} ({kind}) má mať 1 až 64 tlačiteľných znakov")
+                raise DomainError("bad_payload", "Code {code} ({kind}) must have 1 to 64 printable characters",
+                                  code=repr(code), kind=kind)
             want.add((kind, key))
     if len(want) > MAX_OTHER_CODES:
-        raise DomainError("bad_payload", f"Artikel má najviac {MAX_OTHER_CODES} ďalších kódov")
+        raise DomainError("bad_payload", "An item has at most {n} further codes", n=MAX_OTHER_CODES)
     have = {(r.kind, r.code) for r in c.all(f"SELECT kind, code FROM {S}.item_code WHERE item_id = %(i)s",
                                            {"i": item_id})}
     for kind, code in sorted(have - want):
@@ -180,32 +181,32 @@ def set_other_codes(c, item_id, other_codes):
 
 
 def image_bytes(data_base64, content_type):
-    """Fotka z base64: overí druh (podľa obsahu, nie iba hlavičky) a veľkosť; vráti (bajty, sha256)."""
+    """A photo from base64: checks the type (by the content, not only the header) and size; returns (bytes, sha256)."""
     try:
         data = base64.b64decode(data_base64 or "", validate=True)
     except (binascii.Error, ValueError, TypeError):
-        raise DomainError("bad_payload", "Fotka nie je v base64") from None
+        raise DomainError("bad_payload", "The photo is not in base64") from None
     magic = IMAGE_TYPES.get(content_type)
     if magic is None:
-        raise DomainError("bad_payload", f"Fotka je {', '.join(IMAGE_TYPES)}")
+        raise DomainError("bad_payload", "A photo is {types}", types=", ".join(IMAGE_TYPES))
     if not data.startswith(magic) or (content_type == "image/webp" and data[8:12] != b"WEBP"):
-        raise DomainError("bad_payload", f"Obsah fotky nie je {content_type}")
+        raise DomainError("bad_payload", "The content of the photo is not {type}", type=content_type)
     if len(data) > IMAGE_MAX:
-        raise DomainError("bad_payload", f"Fotka má najviac {IMAGE_MAX // 1_000_000} MB")
+        raise DomainError("bad_payload", "A photo has at most {n} MB", n=IMAGE_MAX // 1_000_000)
     return data, hashlib.sha256(data).hexdigest()
 
 
 def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content_type=None, seq=1):
-    """Fotka artikla (V-K6: fotky v detaile tovaru na čítačke) podľa kódu v ERP; seq = poradie fotky
-    (1 = hlavná). data_base64 None = fotku zmaž. Tá istá fotka znova nič nemení (adaptér môže posielať všetko)."""
+    """A photo of an item (V-K6: photos in the goods detail on the scanner) by its code in the ERP; seq = order of the photo
+    (1 = main). data_base64 None = delete the photo. The same photo again changes nothing (the adapter may send everything)."""
     code = normalize_code(erp_code)
     item_id = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
                        {"e": erp_system_id, "c": code})
     if item_id is None:
-        raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
+        raise DomainError("not_found", "An item with code {code} is not in the warehouse — item master data first", code=code)
     if not 1 <= seq <= IMAGE_SEQ_MAX:
-        raise DomainError("bad_payload", f"Poradie fotky je 1 až {IMAGE_SEQ_MAX}")
-    lock(c, "item", item_id, "Artikel")
+        raise DomainError("bad_payload", "The order of a photo is 1 to {n}", n=IMAGE_SEQ_MAX)
+    lock(c, "item", item_id, Msg("Item"))
     p = {"i": item_id, "q": seq}
     old = c.scalar(f"SELECT sha256 FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s", p)
     if data_base64 is None:
@@ -223,36 +224,36 @@ def set_item_image(c, ctx, *, erp_system_id, erp_code, data_base64=None, content
 
 
 def set_item_handling(c, ctx, *, item_id, pack_qty=None, critical=False):
-    """V-P1/V-P2/V-P3: kusy v balení (None = tovar sa nebalí po viac kusoch) a kritická položka (pred
-    potvrdením počtu druhá otázka „kusy, nie balenia?“). ERP ich často nemá — nastavuje ich vedúci alebo kancelária pri
-    akomkoľvek artikli, aj z ERP; ERP ich prepíše, iba keď ich samo pošle."""
-    one(c, f"SELECT id FROM {S}.item WHERE id = %(i)s", {"i": item_id}, f"Artikel {item_id}")
-    pack = None if pack_qty is None else quantity(pack_qty, what="Počet kusov v balení")
-    lock(c, "item", item_id, "Artikel")
+    """V-P1/V-P2/V-P3: pieces in a pack (None = the goods are not packed by more pieces) and a critical item (before
+    confirming a count a second question "pieces, not packs?"). The ERP often does not have them — the supervisor or the office
+    sets them for any item, from the ERP too; the ERP overwrites them only when it sends them itself."""
+    one(c, f"SELECT id FROM {S}.item WHERE id = %(i)s", {"i": item_id}, Msg("Item {id}", id=item_id))
+    pack = None if pack_qty is None else quantity(pack_qty, what=Msg("Number of pieces in a pack"))
+    lock(c, "item", item_id, Msg("Item"))
     update(c, "item", item_id, {"pack_qty": pack, "critical": bool(critical), "updated_at": DBNOW})
     return {"item_id": item_id, "pack_qty": pack, "critical": bool(critical)}
 
 
 def learn_barcode(c, ctx, *, item_id, barcode):
-    """Z75: neznámy čiarový kód zo skenu priradí obsluha k artiklu (učenie EAN, napr. pri preskladnení). Iba artiklu
-    systému s dokladmi v Stowmeshi (LOCAL_DOCS) — kmeň z ERP posiela kódy sám. Kód, ktorý by sken nerozlíšil (kód
-    iného artikla aj v inom tvare GTIN, SKU, kód lokácie, prevzatý štítok, tvar nálepky), sa odmietne. GS1 s AI 01
-    sa uloží ako GTIN-14. Kód, ktorý artikel už má, nič nezmení."""
+    """Z75: an unknown barcode from a scan is assigned to an item by the staff (learning an EAN, e.g. at a relocation). Only to an
+    item of a system with documents in Stowmesh (LOCAL_DOCS) — master data from an ERP send codes themselves. A code that a scan
+    would not tell apart (a code of another item also in another GTIN shape, SKU, location code, adopted label, tag shape) is refused.
+    GS1 with AI 01 is stored as GTIN-14. A code the item already has changes nothing."""
     require_role(c, ctx, "receiver", "office", "supervisor")
-    it = one(c, f"SELECT id, sku, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id}, f"Artikel {item_id}")
+    it = one(c, f"SELECT id, sku, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id}, Msg("Item {id}", id=item_id))
     erp = c.column(f"SELECT e.id FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id "
                    f"WHERE r.item_id = %(i)s AND {LOCAL_DOCS} ORDER BY e.id", {"i": it.id})
     if not erp:
-        raise DomainError("erp_owner", f"Čiarové kódy artikla {it.sku} posiela ERP")
+        raise DomainError("erp_owner", "Barcodes of item {sku} are sent by the ERP", sku=it.sku)
     if not it.is_active:
-        raise DomainError("bad_state", f"Artikel {it.sku} je vyradený")
+        raise DomainError("bad_state", "Item {sku} is retired", sku=it.sku)
     s = raw_scan(_code_text(barcode))
     cands = barcode_candidates(s)
     code = next((x for x in cands[1:] if len(x) == 14), s) if len(s) > 14 else s
     if not _barcode_ok(code):
-        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
-    lock(c, "erp_system", erp[0], "Systém ERP")        # dve priradenia toho istého kódu naraz
-    lock(c, "item", it.id, "Artikel")
+        raise DomainError("bad_payload", "A barcode must have 4 to 64 printable characters and must not look like a tag")
+    lock(c, "erp_system", erp[0], Msg("ERP system"))        # two assignments of the same code at once
+    lock(c, "item", it.id, Msg("Item"))
     p = {"i": it.id, "s": s, "l": scanned_code(s)}
     lst = in_list("b", cands, p)
     have = c.column(f"SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({lst})", p)
@@ -262,7 +263,7 @@ def learn_barcode(c, ctx, *, item_id, barcode):
              or c.column(f"SELECT id FROM {S}.location WHERE code = %(l)s", p)
              or c.column(f"SELECT code FROM {S}.tag_import WHERE code = %(l)s", p))
     if clash:
-        raise DomainError("duplicate_doc", f"Kód {s} je už čiarovým kódom, SKU, lokáciou alebo štítkom")
+        raise DomainError("duplicate_doc", "Code {code} is already a barcode, SKU, location or label", code=s)
     insert(c, "item_barcode", dict(item_id=it.id, barcode=code, learned_by=ctx.user_id, learned_at=DBNOW),
            returning=False)
     return {"item_id": it.id, "barcode": code, "added": True}
@@ -270,20 +271,20 @@ def learn_barcode(c, ctx, *, item_id, barcode):
 
 def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weight_kg=None, volume_l=None,
               tag_tracked=False, is_active=True, barcodes=None, fragile=False, category=None, min_qty=None):
-    """Z70: artikel skladu bez ERP (systém ERP s adaptérom none) zakladá a mení kancelária v Stowmeshi.
-    Kód v ERP = SKU. item_id None = nový artikel (SKU nesmie existovať), inak zmena celého záznamu (category
-    a min_qty None = bez kategórie/minima; barcodes None = kódy nemeniť). SKU sa mení iba artiklu bez pohybov
-    a bez riadkov dokladov — inak by história a doklady ukazovali na iný kód."""
+    """Z70: an item of a warehouse without an ERP (ERP system with adapter none) is created and changed by the office in Stowmesh.
+    Code in the ERP = SKU. item_id None = a new item (the SKU must not exist), otherwise a change of the whole record (category
+    and min_qty None = without a category/minimum; barcodes None = do not change the codes). The SKU changes only for an item
+    without movements and without document lines — otherwise history and documents would point to another code."""
     require_role(c, ctx, "office", "admin")
     erp = one(c, f"SELECT id, code, owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id},
-              f"Systém ERP {erp_system_id}")
+              Msg("ERP system {id}", id=erp_system_id))
     if not own_master(c, erp.id):
-        raise DomainError("erp_owner", f"Artikle systému ERP {erp.code} prichádzajú z ERP")
+        raise DomainError("erp_owner", "Items of ERP system {code} come from the ERP", code=erp.code)
     sku = str(sku).strip()
     if not 1 <= len(sku) <= 40 or not str(name).strip():
-        raise DomainError("item_required", "Artikel potrebuje SKU (1–40 znakov) a názov")
+        raise DomainError("item_required", "An item needs an SKU (1–40 characters) and a name")
     code = normalize_code(sku)
-    lock(c, "erp_system", erp.id, "Systém ERP")      # dve založenia toho istého SKU naraz
+    lock(c, "erp_system", erp.id, Msg("ERP system"))      # two creations of the same SKU at once
     taken = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
                      {"e": erp.id, "c": code})
     if taken is None:
@@ -291,23 +292,24 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
                          {"o": erp.owner_id, "s": sku})
     if item_id is None:
         if taken is not None:
-            raise DomainError("duplicate_doc", f"Artikel so SKU {sku} už existuje ({taken})")
+            raise DomainError("duplicate_doc", "An item with SKU {sku} already exists ({other})", sku=sku, other=taken)
     else:
         old = c.scalar(f"SELECT erp_code FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND item_id = %(i)s",
                        {"e": erp.id, "i": item_id})
         if old is None:
-            raise DomainError("not_found", f"Artikel {item_id} v sklade {erp.code} nie je")
+            raise DomainError("not_found", "Item {id} is not in warehouse {code}", id=item_id, code=erp.code)
         if taken is not None and taken != item_id:
-            raise DomainError("duplicate_doc", f"SKU {sku} už má iný artikel ({taken})")
+            raise DomainError("duplicate_doc", "SKU {sku} already has another item ({other})", sku=sku, other=taken)
         if old != code:
-            lock(c, "item", item_id, "Artikel")
+            lock(c, "item", item_id, Msg("Item"))
             p = {"i": item_id}
             used = c.scalar(f"SELECT CASE WHEN EXISTS (SELECT 1 FROM {S}.stock_movement WHERE item_id = %(i)s) "
                             f"OR EXISTS (SELECT 1 FROM {S}.inbound_line WHERE item_id = %(i)s) "
                             f"OR EXISTS (SELECT 1 FROM {S}.outbound_line WHERE item_id = %(i)s) "
                             "THEN 1 ELSE 0 END", p)
             if used:
-                raise DomainError("bad_state", f"Artikel {item_id} už má pohyby alebo doklady — SKU sa nedá zmeniť")
+                raise DomainError("bad_state", "Item {id} already has movements or documents — the SKU cannot be changed",
+                                  id=item_id)
             c.execute(f"UPDATE {S}.erp_item_ref SET erp_code = %(c)s WHERE erp_system_id = %(e)s AND item_id = %(i)s",
                       {"c": code, "e": erp.id, "i": item_id})
     r = upsert_item(c, ctx, erp_system_id=erp.id, erp_code=code, sku=sku, name=name, uom=uom, weight_kg=weight_kg,
@@ -315,28 +317,28 @@ def save_item(c, ctx, *, erp_system_id, sku, name, item_id=None, uom="ks", weigh
     if barcodes is not None:
         skipped = set_barcodes(c, r["item_id"], barcodes, keep_learned=False)
         r = {**r, **({"skipped_barcodes": skipped} if skipped else {})}
-    min_qty = None if min_qty is None else quantity(min_qty, zero=True, what="Minimálne množstvo")
+    min_qty = None if min_qty is None else quantity(min_qty, zero=True, what=Msg("Minimum quantity"))
     update(c, "item", r["item_id"], {"category": _category(category), "min_qty": min_qty})
     return {**r, "sku": sku}
 
 
-_TAG_LIKE = re.compile(r"TG[0-9]{10}")            # tvar nálepky (item_barcode_ck2) — kód by sa s ňou plietol
+_TAG_LIKE = re.compile(r"TG[0-9]{10}")            # tag shape (item_barcode_ck2) — the code would be confused with it
 
 
 def _code_text(b):
-    """S4: None z Pythonu je prázdny (zlý) kód, nie text "None"."""
+    """S4: None from Python is an empty (bad) code, not the text "None"."""
     return "" if b is None else str(b).strip()
 
 
 def _barcode_ok(b):
-    """Tie isté pravidlá ako CHECK item_barcode (Y5): 4 až 64 tlačiteľných znakov v BMP (SQL Server
-    DATALENGTH = 2*LEN), nie tvar nálepky."""
+    """The same rules as CHECK item_barcode (Y5): 4 to 64 printable characters in the BMP (SQL Server
+    DATALENGTH = 2*LEN), not a tag shape."""
     return (4 <= len(b) <= 64 and b.isprintable() and all(ord(ch) <= 0xFFFF for ch in b)
             and not _TAG_LIKE.fullmatch(b))
 
 
 def _not_tags(c, codes):
-    """Z72: prevzatý kód štítka (tag_import) nie je čiarový kód artikla — sken by nebol jednoznačný."""
+    """Z72: an adopted label code (tag_import) is not a barcode of an item — a scan would not be unambiguous."""
     if not codes:
         return codes
     p = {}
@@ -345,16 +347,16 @@ def _not_tags(c, codes):
 
 
 def set_barcodes(c, item_id, barcodes, *, keep_learned=True):
-    """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú). U10: neplatný kód (mimo 4 až 64
-    tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Keď nie je platný ani
-    jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Z79: zoznam z kmeňa (správa item) nahrádza iba kódy
-    kmeňa — kód naučený zo skenu (Z75, learned_by) ostane; kancelária (save_item, keep_learned=False) mení všetky.
-    Vráti vynechané kódy."""
+    """The whole list of barcodes of an item (missing ones are deleted, new ones added). U10: an invalid code (outside 4 to 64
+    printable characters) is skipped and returned — the item and its documents do not wait because of it. When not even one of
+    the sent codes is valid, the codes of the item stay unchanged (Y5). Z79: a list from master data (message item) replaces only
+    master-data codes — a code learned from a scan (Z75, learned_by) stays; the office (save_item, keep_learned=False) changes all.
+    Returns the skipped codes."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
-        raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
-    given = sorted({_code_text(b) for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
+        raise DomainError("bad_payload", "Barcodes are a list")
+    given = sorted({_code_text(b) for b in barcodes})    # Q5: an empty text is a bad code, not "without codes"
     wanted = _not_tags(c, [b for b in given if _barcode_ok(b)])
-    if given and not wanted:              # Y5: zoznam iba zo zlých kódov je chyba zdroja, nie „zmaž všetky“
+    if given and not wanted:              # Y5: a list of only bad codes is an error of the source, not "delete all"
         return given
     p = {"i": item_id}
     c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"

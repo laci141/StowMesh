@@ -1,5 +1,5 @@
-"""Blokovanie a uvoľnenie zásoby (Z68, docs/behaviour.md 3.11): iba voľná časť, pohyby hold/release, správa
-stock.hold_changed iba pri kódoch z hold_erp_codes, uvoľnený tovar sa dovychystá, rola, nastavenie."""
+"""Holding and releasing stock (Z68, docs/behaviour.md 3.11): only the free part, hold/release movements, message
+stock.hold_changed only for codes from hold_erp_codes, released goods get picked, role, setting."""
 import json
 import uuid
 from decimal import Decimal
@@ -85,7 +85,7 @@ def test_erp_message_only_for_listed_codes(hw):
                         "lines": [{"erp_item_code": "X100", "qty": "3"}]}
         assert "stock_effect" not in body
         held = r["to_stock_id"]
-        w.do("hold_stock", ctx=w.boss_ctx, stock_id=held, qty=1, hold="QC")         # z REK na QC: ERP sa dozvie
+        w.do("hold_stock", ctx=w.boss_ctx, stock_id=held, qty=1, hold="QC")         # from REK to QC: the ERP is told
         w.do("release_stock", ctx=w.boss_ctx, stock_id=held, qty=2)
         assert [(b["from_hold"], b["to_hold"], b["lines"][0]["qty"]) for _, b in messages(w, held)] == [
             ("REK", "QC", "1"), ("REK", None, "2")]
@@ -115,7 +115,7 @@ def test_reserved_part_is_not_held(hw):
 
 
 def test_released_stock_refills_short_order(hw):
-    """Výdajka, ktorej chýbal tovar, dostane uvoľnenú zásobu hneď (ako pri zaskladnení, P4)."""
+    """An order that was short of goods gets the released stock immediately (as with putaway, P4)."""
     from tests.test_concurrency_v4 import _item
     w = hw
     item, code = _item(w, "HO-REFILL")
@@ -142,10 +142,10 @@ def test_rules(hw):
             w.do("hold_stock", ctx=w.boss_ctx, **kw)
         assert e.value.code == code, kw
     with pytest.raises(DomainError) as e:
-        w.do("release_stock", ctx=w.boss_ctx, stock_id=sid, qty=1)          # nie je blokovaná
+        w.do("release_stock", ctx=w.boss_ctx, stock_id=sid, qty=1)          # not on hold
     assert e.value.code == "bad_hold"
     with pytest.raises(DomainError) as e:
-        w.do("hold_stock", ctx=w.ctx, stock_id=sid, qty=1, hold="QC")       # skladník bez roly
+        w.do("hold_stock", ctx=w.ctx, stock_id=sid, qty=1, hold="QC")       # warehouse worker without the role
     assert e.value.code == "forbidden"
     assert rows(w, w.h[5], w.x) == [("", 3, 0)]
 

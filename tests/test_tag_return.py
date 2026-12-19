@@ -1,5 +1,5 @@
-"""Vrátenie vydanej nálepky (Z82): tovar s nálepkou vydanou v pôvodnom systéme (register import_issued_tags) alebo
-v Stowmeshi (issue_stock) sa znova našiel — skladník ho naskladní späť, vedúci vrátenie môže zrušiť."""
+"""Returning an issued tag (Z82): goods with a tag issued in the original system (register import_issued_tags) or
+in Stowmesh (issue_stock) were found again — the warehouse worker puts them back, the lead can cancel the return."""
 from datetime import date
 from decimal import Decimal
 
@@ -51,19 +51,19 @@ def test_register_imports_once_and_refuses_bad_lines(tr):
     got = cand(w, "1c22c8ak")
     assert (got["item_id"], got["qty"], got["issued_on"], got["issued_to"], got["tag_id"]) == (
         w.uhol, Decimal("10.000"), date(2022, 1, 20), "Bezemek P. - súkromná spotreba", None)
-    with w.db.connect() as c:                       # kód je prevzatý ako cudzí štítok (Z72)
+    with w.db.connect() as c:                       # the code is taken over as a foreign label (Z72)
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '1C22C8AG'") == 1
-    # zlý riadok nezastaví ostatné: je v refused a dobrý sa prevezme
+    # a bad line does not stop the others: it is in refused and the good one is taken over
     got = imp(w, [line("ZZ1", sku="NEEXISTUJE"), line("ZZ2", qty=0), line("ZZ3", day="20.1.2022"),
                   line("TG0000000001"), line("A-01"), line("UHOLNIK-90"), line("ZZ4", sku="VRUT-90")])
     assert got["imported"] == 1 and got["skipped"] == []
     assert sorted(got["refused"]) == ["A-01", "TG0000000001", "UHOLNIK-90", "ZZ1", "ZZ2", "ZZ3"]
-    assert "artikel NEEXISTUJE" in got["refused"]["ZZ1"] and "lokáciou" in got["refused"]["A-01"]
+    assert "item NEEXISTUJE" in got["refused"]["ZZ1"] and "location" in got["refused"]["A-01"]
     assert cand(w, "ZZ4")["item_id"] == w.vrut
     with pytest.raises(DomainError) as e:
         imp(w, [])
     assert e.value.code == "bad_payload"
-    with pytest.raises(DomainError) as e:            # skladník register nepreberá
+    with pytest.raises(DomainError) as e:            # the warehouse worker does not take over the register
         imp(w, [line("ZZ1")], ctx=w.ctx)
     assert e.value.code == "forbidden"
     assert cand(w, "ZZ1") is None
@@ -74,7 +74,7 @@ def test_return_puts_tag_on_place_up_to_issued_qty(tr):
     imp(w, [line("1C22CLKE")])
     with pytest.raises(DomainError) as e:
         w.do("tag_return", tag_code="1C22CLKE", to_location_id=w.a1, qty=11)
-    assert e.value.code == "bad_qty" and "najviac 10 " in str(e.value)
+    assert e.value.code == "bad_qty" and "At most 10 " in str(e.value)
     r = w.do("tag_return", tag_code="1c22clke", to_location_id=w.a1, qty=8)
     t = tag(w, "1C22CLKE")
     assert (t.parent_id, t.tag_item_id, r["tag_id"], Decimal(r["qty"])) == (w.a1, w.uhol, t.id, 8)
@@ -86,11 +86,11 @@ def test_return_puts_tag_on_place_up_to_issued_qty(tr):
     assert (m.kind, m.from_location_id, m.qty, m.user_id) == ("tag_return", None, 8, w.worker)
     assert (x.to_location_id, x.issue_id, x.user_id, x.device_id, x.cancelled_at) == (w.a1, None, w.worker, w.device,
                                                                                        None)
-    assert cand(w, "1C22CLKE") is None               # vrátená nálepka je obyčajná nálepka
+    assert cand(w, "1C22CLKE") is None               # a returned tag is an ordinary tag
     with pytest.raises(DomainError) as e:
         w.do("tag_return", tag_code="1C22CLKE", to_location_id=w.a1, qty=1)
     assert e.value.code == "not_issued"
-    with pytest.raises(DomainError) as e:            # nálepka so zásobou a neznámy kód nie sú vydané
+    with pytest.raises(DomainError) as e:            # a tag with stock and an unknown code are not issued
         w.do("tag_return", tag_code="NIKDY-NEBOL", to_location_id=w.a1, qty=1)
     assert e.value.code == "not_issued"
     assert w.do("tag_move", tag_code="1C22CLKE", to_location_id=w.a2)["moved"] is True
@@ -100,7 +100,7 @@ def test_cancel_takes_stock_away_and_tag_can_return_again(tr):
     w = tr
     imp(w, [line("1C22CLKC")])
     rid = w.do("tag_return", tag_code="1C22CLKC", to_location_id=w.a1, qty=10)["tag_return_id"]
-    with pytest.raises(DomainError) as e:            # zrušiť smie vedúci alebo kancelária
+    with pytest.raises(DomainError) as e:            # the lead or the office may cancel
         w.do("cancel_tag_return", tag_return_id=rid)
     assert e.value.code == "forbidden"
     assert w.do("cancel_tag_return", ctx=w.boss_ctx, tag_return_id=rid)["cancelled"] is True
@@ -109,7 +109,7 @@ def test_cancel_takes_stock_away_and_tag_can_return_again(tr):
     with pytest.raises(DomainError) as e:
         w.do("cancel_tag_return", ctx=w.boss_ctx, tag_return_id=rid)
     assert e.value.code == "already_cancelled"
-    assert cand(w, "1C22CLKC")["qty"] == 10          # znova vydaná
+    assert cand(w, "1C22CLKC")["qty"] == 10          # issued again
     w.do("tag_return", tag_code="1C22CLKC", to_location_id=w.a2, qty=10)
     assert tag(w, "1C22CLKC").parent_id == w.a2 and w.stock(t.id, w.uhol) == (10, 0)
     with w.db.connect() as c:

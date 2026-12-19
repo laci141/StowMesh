@@ -9,6 +9,8 @@ const deviceToken = 'dev-token';
 
 /// Minimal fake of the server: device token, one user (jano / 1234) with the picker role, one order to pick.
 /// Commands remember their step id like the real server: the same step again returns the stored answer.
+/// Refusals are in Slovak on purpose: the real server answers a Slovak reader in Slovak (Accept-Language,
+/// stowmesh/locale/sk.py), and the app shows such a message as it is (errorText, legacy language sk).
 class FakeServer {
   String? session;
   bool loggedOut = false;
@@ -32,7 +34,7 @@ class FakeServer {
   final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
   final newGoods = <Map<String, dynamic>>[]; // the new goods queue (Z86)
   final parcelChecks = <Map<String, dynamic>>[]; // checks the office gave (GET /v1/work/parcel-checks, V-C1)
-  final history = <Map<String, dynamic>>[]; // GET /v1/work/my-history rows (Peter 18.12.)
+  final history = <Map<String, dynamic>>[]; // GET /v1/work/my-history rows (18.12.)
   Map<String, String>? lastHistoryQuery;
   final parcelStock = <int, Map<int, num>>{}; // parcel id -> item id -> pieces in it (finish_parcel_check)
   bool parcelCheckBlock = false; // the warehouse stops packing a parcel with a difference

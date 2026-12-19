@@ -1,6 +1,6 @@
-"""Súbežnosť etapy 4 vychystávania (docs/behaviour.md 3.5): zbery na vozíky a triedenie naraz, dve jazdy na tom istom artikli a mieste,
-dvaja triediči na tom istom vozíku, dve jazdy o ten istý vozík. Chyba = deadlock, ktorý neprešiel opakovaním,
-nesprávny výsledok alebo nález kontrolóra invariantov."""
+"""Concurrency of picking stage 4 (docs/behaviour.md 3.5): cart picks and sorting at once, two runs on one item/place,
+two sorters on the same cart, two runs for the same cart. Error = a deadlock that did not pass on retry,
+a wrong result or a finding of the invariant checker."""
 import uuid
 
 from stowmesh.domain import DomainError
@@ -26,9 +26,9 @@ def _err_code(fn):
 
 
 def test_batch_collects_and_sorting_at_once(world):
-    """Dve batch jazdy zbierajú ten istý artikel z toho istého miesta naraz, potom sa triedi naraz z oboch vozíkov
-    (dvaja triediči aj na tom istom vozíku a artikli). Pred zberom si obe jazdy naraz pýtajú ten istý vozík —
-    dostane ho práve jedna."""
+    """Two batch runs pick the same item from the same place at once, then sorting runs at once from both carts
+    (two sorters also on the same cart and item). Before picking, both runs request the same cart at once —
+    exactly one gets it."""
     w = world
     _loc(w, "CE4-TR", 9500, kind="shipping")
     w.do("set_pick_rules", w.clerk_ctx, warehouse_id=w.wh, reason="test",
@@ -47,7 +47,7 @@ def test_batch_collects_and_sorting_at_once(world):
             w.do("assign_run", w.boss_ctx, run_id=ra, user_id=w.worker)
             w.do("assign_run", w.boss_ctx, run_id=rb, user_id=w.boss)
 
-            # obe jazdy naraz o ten istý vozík: dostane ho práve jedna, druhá cart_busy
+            # both runs request the same cart at once: exactly one gets it, the other cart_busy
             res, errors = _parallel(lambda: _err_code(lambda: w.do("start_run", run_id=ra, cart_code=_code(w, ca))),
                                     lambda: _err_code(lambda: w.do("start_run", w.boss_ctx, run_id=rb,
                                                                    cart_code=_code(w, ca))))
@@ -59,7 +59,7 @@ def test_batch_collects_and_sorting_at_once(world):
                 w.do("start_run", run_id=ra, cart_code=_code(w, cb))
                 carts = {ra: cb, rb: ca}
 
-            # zbery naraz: ten istý artikel z toho istého miesta pre dve jazdy, dva artikle jednej jazdy
+            # picks at once: the same item from the same place for two runs, two items of one run
             _, errors = _parallel(
                 lambda: w.do("collect_stop", run_id=ra, item_id=x, qty=3, location_id=lx),
                 lambda: w.do("collect_stop", run_id=ra, item_id=y, qty=1, location_id=ly),
@@ -69,7 +69,7 @@ def test_batch_collects_and_sorting_at_once(world):
             assert w.stock(lx, x) == (5, 0) and w.stock(ly, y) == (8, 0)
             assert w.stock(carts[ra], x) == (3, 3) and w.stock(carts[rb], x) == (2, 2)
 
-            # triedenie naraz z oboch vozíkov; dvaja triediči na tom istom vozíku a artikli
+            # sorting at once from both carts; two sorters on the same cart and item
             parcels = {o: w.do("open_parcel", order_id=o, sscc=f"77{uuid.uuid4().int % 10**16:016d}")["parcel_id"]
                        for o in (a1, a2, b1, b2)}
             _, errors = _parallel(

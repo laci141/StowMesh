@@ -1,11 +1,12 @@
-"""Prehľady na webe (W4): stav skladu s hodnotou, treba doobjednať, pohyby, výdaje podľa projektu, kategórie, dôvodu
-alebo artikla, hľadanie nálepky, artikla alebo lokácie a export do CSV, ktoré otvorí Excel (bodkočiarka, desatinná
-čiarka, UTF-8 s BOM).
+"""Overviews on the web (W4): stock with value, to reorder, movements, issues by project, category, reason or item,
+search for a tag, item or location, and export to CSV that Excel opens (semicolon, decimal comma, UTF-8 with
+BOM).
 
-Čísla berú tie isté funkcie ako API (/v1/reports, /v1/stock …), web nič nepočíta po svojom. Vlastný dopyt má iba
-zoznam pohybov celého skladu (API ho číta len pre artikel alebo lokáciu): najnovšie prvé, po stránkach. Kto pohyb
-urobil, vidia v API iba vedúci, kancelária a inventúra (K23) — do webu smú iba tie roly (a admin), preto ho web
-ukazuje vždy. Čas sa zobrazuje v časovom pásme vybraného skladu, bez výberu v pásme prvého skladu.
+The numbers come from the same functions as the API (/v1/reports, /v1/stock …), the web computes nothing its own way.
+Only the movement list of the whole warehouse has its own query (the API reads it only for an item or a location):
+newest first, by pages. Who made a movement is shown in the API only to supervisors, the office and counting (K23) —
+only those roles (and admin) may enter the web, so the web always shows it. Times are shown in the time zone of the
+chosen warehouse, without a choice in the zone of the first warehouse.
 """
 import csv
 import inspect
@@ -44,10 +45,10 @@ KINDS = {
 GROUP_LABELS = {"project": "Projekt", "category": "Kategória", "reason": "Dôvod", "item": "Artikel"}
 
 
-# ------------------------------------------------------------------ pomocné
+# ------------------------------------------------------------------ helpers
 
 def api(fn, request, **kw):
-    """Zavolá funkciu API priamo: chýbajúce parametre dostanú predvolenú hodnotu z Query(...), Depends = prihlásený."""
+    """Calls an API function directly: missing parameters get the default of Query(...), Depends = signed-in person."""
     for name, p in inspect.signature(fn).parameters.items():
         if name == "request" or name in kw:
             continue
@@ -61,7 +62,7 @@ def api(fn, request, **kw):
 
 
 def num(v, places=None):
-    """Číslo po slovensky: medzera medzi tisícami, desatinná čiarka; bez places bez koncových núl."""
+    """A number the Slovak way: space between thousands, decimal comma; without places no trailing zeros."""
     if v is None or v == "":
         return "—"
     d = Decimal(str(v))
@@ -103,7 +104,7 @@ def _text(v, size=64):
 
 
 def _cell(v):
-    """Text do CSV: bunka začínajúca =, +, - alebo @ by sa v Exceli spustila ako vzorec."""
+    """Text for CSV: a cell starting with =, +, - or @ would run as a formula in Excel."""
     s = "" if v is None else str(v)
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
@@ -131,8 +132,8 @@ EXPORTS = ("csv", "xlsx")
 
 
 def export_response(fmt, name, header, rows):
-    """P7: všetky riadky podľa filtra do CSV (bodkočiarka, desatinná čiarka) alebo XLSX (čísla ako čísla).
-    rows = surové hodnoty: None prázdne, Decimal/int/float číslo, ostatné text."""
+    """P7: all rows by the filter to CSV (semicolon, decimal comma) or XLSX (numbers as numbers).
+    rows = raw values: None empty, Decimal/int/float a number, the rest text."""
     if fmt == "xlsx":
         return Response(xlsx.workbook(name, header, rows),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -143,7 +144,7 @@ def export_response(fmt, name, header, rows):
 
 
 def query_url(path, params, **over):
-    """Odkaz na tú istú stránku s inými parametrami (None a False sa vynechajú, "" ostane)."""
+    """Link to the same page with other parameters (None and False are left out, "" stays)."""
     q = {k: v for k, v in ({**params, **over}).items() if v is not None and v is not False}
     return path + ("?" + urlencode(q) if q else "")
 
@@ -161,7 +162,7 @@ def page(request, template, me, **ctx):
     return render(request, template, me=me, **ctx)
 
 
-# ------------------------------------------------------------------ stav skladu a treba doobjednať
+# ------------------------------------------------------------------ stock and to reorder
 
 def _stock_all(request, **f):
     rows, after = [], None
@@ -207,7 +208,7 @@ def to_order_page(request: Request):
     return _stock_page(request, True, "/web/to-order", "Treba doobjednať", "treba-doobjednat")
 
 
-# ------------------------------------------------------------------ výdaje
+# ------------------------------------------------------------------ issues
 
 @router.get("/issues")
 def issues_page(request: Request):
@@ -230,11 +231,11 @@ def issues_page(request: Request):
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         projects = c.all(f"SELECT code, name FROM {S}.project WHERE is_active = %(t)s ORDER BY code", {"t": True})
-    params = {"group": group, "since": since.isoformat() if since else "",        # "" = od začiatku (nie tento mesiac)
+    params = {"group": group, "since": since.isoformat() if since else "",        # "" = from the start (not this month)
               "until": until.isoformat() if until else None, "warehouse": wh, "project": project}
     drill = {"kind": "issue", "since": since and params["since"], "until": params["until"], "warehouse": wh,
              "project": project}
-    key = group if group != "category" else None      # preklik na pohyby výdaja (kategóriu pohyby nefiltrujú)
+    key = group if group != "category" else None      # link to issue movements (they do not filter by category)
     for x in rows:
         x["href"] = query_url("/web/movements", drill, **{key: x["key"]}) if key and x["key"] else None
     return page(request, "issues.html", me, rows=rows, groups=GROUP_LABELS,
@@ -248,12 +249,12 @@ TAG_MOVE = "tag_move"
 
 
 def moves(c, f, tz, limit):
-    """Pohyby zásoby a preloženia nálepok (tag_move) spolu, od najnovších podľa filtra f.
+    """Stock movements and tag moves (tag_move) together, newest first by the filter f.
 
-    Preloženie nálepky nie je pohyb zásoby (mení iba rodiča nálepky, Z29), ale je to práca skladníka, ktorú vedúci
-    chce vidieť. Každý zdroj sa číta po id zostupne a obe sa zlúčia podľa času; ďalšia stránka pokračuje v každom
-    zdroji od jeho posledného zobrazeného id (0 = zdroj je vyčerpaný). Množstvo pri preložení je súčasný obsah nálepky.
-    Vráti (riadky, kurzor ďalšej stránky {"before", "before_tag"} alebo None)."""
+    Moving a tag is not a stock movement (it only changes the tag's parent, Z29), but it is work of a picker the
+    supervisor wants to see. Each source is read by id descending and both are merged by time; the next page continues
+    in each source from its last shown id (0 = source used up). The quantity of a tag move is the tag's content now.
+    Returns (rows, cursor of the next page {"before", "before_tag"} or None)."""
     f = {**f, "tz": tz}
     kind, cur_m, cur_t = f.get("kind"), f.get("before"), f.get("before_tag")
     mrows = [] if kind == TAG_MOVE or cur_m == 0 else _stock_moves(c, f, limit)
@@ -405,7 +406,7 @@ def movements_page(request: Request):
                 csv_url=query_url("/web/movements", params, format="csv"))
 
 
-# ------------------------------------------------------------------ hľadanie a detail
+# ------------------------------------------------------------------ search and detail
 
 def _like(text):
     return "%" + text.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_").replace("[", "![") + "%"
@@ -425,7 +426,7 @@ SELECT l.id, l.code, l.kind, l.warehouse_id, p.code AS parent_code, i.sku, i.nam
   FROM {S}.location l LEFT JOIN {S}.location p ON p.id = l.parent_id LEFT JOIN {S}.item i ON i.id = l.tag_item_id
  WHERE l.code = %(c)s ORDER BY l.warehouse_id, l.id""", {"c": scanned_code(text)})
             p = {"p": _like(text), "limit": FOUND_MAX}
-            exact = [r["item_id"] for r in api(RD.items, request, code=text)["rows"]]   # kód alebo čiarový kód
+            exact = [r["item_id"] for r in api(RD.items, request, code=text)["rows"]]   # code or barcode
             also = f"OR i.id IN ({in_list('ex', exact, p)})" if exact else ""
             items = c.all(f"""
 SELECT {TOP[c.dialect]} i.id, i.sku, i.name, i.category, i.uom, i.is_active FROM {S}.item i
@@ -449,7 +450,7 @@ def item_page(request: Request, item_id: int):
 
 
 def item_view(request, me, item_id, status=200, errors=None, form=None):
-    """Karta artikla; errors + form = neuložené kusy v balení / kritická (V-P3) s chybou."""
+    """Item card; errors + form = unsaved pieces in a pack / critical (V-P3) with an error."""
     try:
         summary = api(RD.item_stock, request, item_id=item_id)
     except ApiError:

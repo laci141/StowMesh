@@ -1,24 +1,25 @@
-"""Čítanie dokladov cez HTTP: príjemky (riadky, časti príjmu), výdajky (riadky, priebeh, balíky), balíky.
+"""Reading documents over HTTP: receipts (lines, receipt parts), orders (lines, progress, parcels), parcels.
 
-Pravidlá ako v reads.py: číta každý prihlásený používateľ, zoznamy sa stránkujú podľa id, množstvá ako text.
-Token adaptéra ERP vidí iba príjemky a výdajky svojho systému ERP; zásielky a balíky nie.
+Rules as in reads.py: every logged-in user reads, lists are paged by id, quantities as text.
+An ERP adapter token sees only receipts and orders of its ERP system; not shipments and parcels.
 """
 import json
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from ..core import S, scanned_code
+from ..i18n import Msg
 from ..parcel_checks import checks_of
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
 from .work import _customers
 
-router = APIRouter(prefix="/v1", tags=["čítanie"])
+router = APIRouter(prefix="/v1", tags=["reading"])
 
 
 def _filters(p, **conds):
-    """WHERE časti pre zadané filtre; zoznam hodnôt = IN (…)."""
+    """WHERE parts for the given filters; a list of values = IN (…)."""
     where = []
     for col, val in conds.items():
         if val is None or val == []:
@@ -37,16 +38,16 @@ def _filters(p, **conds):
 
 
 def _not_found(what, doc_id):
-    return ApiError(404, "not_found", f"{what} {doc_id} neexistuje")
+    return ApiError(404, "not_found", "{what} {id} does not exist", what=what, id=doc_id)
 
 
 def _visible(who, head, what, doc_id):
-    """Doklad iného systému ERP adaptér nevidí — ako keby neexistoval (K12)."""
+    """An adapter does not see a document of another ERP system — as if it did not exist (K12)."""
     if head is None or who.erp_system_id not in (None, head.erp_system_id):
         raise _not_found(what, doc_id)
 
 
-# ------------------------------------------------------------------ príjemky
+# ------------------------------------------------------------------ receipts
 
 INBOUND = """o.id AS order_id, o.warehouse_id, o.erp_system_id, o.erp_doc_id, o.erp_doc_no, o.erp_version, o.kind,
        o.supplier_ref, o.expected_at, o.hold_on_receipt, o.origin, o.orig_doc_no, o.status, o.cancel_reason,
@@ -58,10 +59,10 @@ INBOUND_JOIN = f"""LEFT JOIN (SELECT order_id, COUNT(*) AS line_count, SUM(qty_e
                      FROM {S}.inbound_line WHERE status <> 'cancelled' GROUP BY order_id) t ON t.order_id = o.id"""
 
 
-@router.get("/inbound-orders", summary="Príjemky (filtre: sklad, stav, číslo dokladu ERP)")
+@router.get("/inbound-orders", summary="Receipts (filters: warehouse, state, ERP document number)")
 def inbound_orders(request: Request, who: Principal = Depends(user),
                    warehouse_id: int | None = None, erp_system_id: int | None = None,
-                   erp_doc_no: str | None = None, status: list[str] = Query([], description="Jeden alebo viac stavov"),
+                   erp_doc_no: str | None = None, status: list[str] = Query([], description="One or more states"),
                    kind: list[str] = Query([], description="purchase, customer_return, transfer_in"),
                    after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
@@ -75,12 +76,12 @@ def inbound_orders(request: Request, who: Principal = Depends(user),
     return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
-@router.get("/inbound-orders/{order_id}", summary="Príjemka s riadkami a časťami príjmu")
+@router.get("/inbound-orders/{order_id}", summary="A receipt with lines and receipt parts")
 def inbound_order(order_id: int, request: Request, who: Principal = Depends(user)):
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {INBOUND}, {INBOUND_SUMS} FROM {S}.inbound_order o {INBOUND_JOIN} WHERE o.id = %(o)s", p)
-        _visible(who, head, "Príjemka", order_id)
+        _visible(who, head, Msg("Receipt"), order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom,
        l.qty_expected, l.qty_received, l.status, l.error_text, l.cancel_reason, l.return_reason, l.return_condition
@@ -98,21 +99,21 @@ SELECT rp.id AS part_id, rp.part_no, rp.status, rp.cancel_reason, rp.created_at,
     return {**row_out(head), "lines": [row_out(r) for r in lines], "parts": [row_out(r) for r in parts]}
 
 
-@router.get("/return-reasons", summary="Dôvody vrátenia tovaru zákazníkom")
+@router.get("/return-reasons", summary="Reasons of goods returned by customers")
 def return_reasons(request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         rows = c.all(f"SELECT code, name FROM {S}.return_reason ORDER BY code")
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/short-reasons", summary="Dôvody manka, ktoré čítačka ponúkne pri „Nenašiel som“ (P4.2)")
+@router.get("/short-reasons", summary="Shortage reasons the scanner offers with \"Not found\" (P4.2)")
 def short_reasons(request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         rows = c.all(f"SELECT code, name FROM {S}.short_reason WHERE is_active = %(a)s ORDER BY name", {"a": True})
     return {"rows": [row_out(r) for r in rows]}
 
 
-# ------------------------------------------------------------------ výdajky
+# ------------------------------------------------------------------ orders
 
 OUTBOUND = """o.id AS order_id, o.warehouse_id, o.erp_system_id, o.erp_doc_id, o.erp_doc_no, o.erp_version, o.kind,
        o.customer_ref, o.carrier_code, o.priority, o.due_at, o.wave_id, o.shipment_id, o.status, o.cancel_reason,
@@ -124,10 +125,10 @@ OUTBOUND = """o.id AS order_id, o.warehouse_id, o.erp_system_id, o.erp_doc_id, o
 OUTBOUND_FROM = f"FROM {S}.outbound_order o LEFT JOIN {S}.outbound_order_progress pr ON pr.order_id = o.id"
 
 
-@router.get("/outbound-orders", summary="Výdajky s priebehom (filtre: sklad, stav, vlna, číslo dokladu ERP)")
+@router.get("/outbound-orders", summary="Orders with progress (filters: warehouse, state, wave, ERP document number)")
 def outbound_orders(request: Request, who: Principal = Depends(user),
                     warehouse_id: int | None = None, erp_system_id: int | None = None, wave_id: int | None = None,
-                    erp_doc_no: str | None = None, status: list[str] = Query([], description="Jeden alebo viac stavov"),
+                    erp_doc_no: str | None = None, status: list[str] = Query([], description="One or more states"),
                     after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
     where = ["o.id > %(after)s"] + _filters(p, o__warehouse_id=warehouse_id,
@@ -139,12 +140,12 @@ def outbound_orders(request: Request, who: Principal = Depends(user),
     return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
-@router.get("/outbound-orders/{order_id}", summary="Výdajka s riadkami, rezerváciami a balíkmi")
+@router.get("/outbound-orders/{order_id}", summary="An order with lines, allocations and parcels")
 def outbound_order(order_id: int, request: Request, who: Principal = Depends(user)):
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {OUTBOUND}, o.ship_to, o.attrs, o.note {OUTBOUND_FROM} WHERE o.id = %(o)s", p)
-        _visible(who, head, "Výdajka", order_id)
+        _visible(who, head, Msg("Order"), order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name,
        i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason,
@@ -182,17 +183,17 @@ SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, c
  ORDER BY r.part_no, r.id""", p)
     out = row_out(head)
     for k in ("ship_to", "attrs"):
-        if isinstance(out[k], str):                          # JSON prichádza ako text (db.py)
+        if isinstance(out[k], str):                          # JSON comes as text (db.py)
             out[k] = json.loads(out[k])
-    # časti výdajky (jazdy); pri spojení (docs/behaviour.md 3.5) je časť pripravená, keď je všetko na vozíku a vozík
-    # odovzdaný na mieste spojenia
+    # parts of the order (runs); with a merge (docs/behaviour.md 3.5) a part is ready when everything is on the cart and the cart
+    # is handed over at the merge place
     out_parts = [{**row_out(r), "ready": r.status in ("done", "cancelled") or (
                   r.on_shelves == 0 and r.cart_dropped_at is not None)} for r in parts]
     return {**out, "lines": [row_out(r) for r in lines], "allocations": [row_out(r) for r in allocs],
             "parcels": [{**row_out(r), "checks": [row_out(k) for k in checks.get(r.parcel_id, [])]} for r in parcels], "parts": out_parts}
 
 
-# ------------------------------------------------------------------ výdaje bez dokladu
+# ------------------------------------------------------------------ issues without a document
 
 ISSUE_LINES = f"""m.id AS movement_id, m.occurred_at, si.id AS issue_id, si.issue_no, si.warehouse_id, si.erp_system_id,
        si.reason_code, p.code AS project, p.external_ref AS project_ref, m.item_id, i.sku,
@@ -208,13 +209,13 @@ ISSUE_LINES_FROM = f"""FROM {S}.stock_movement m
   LEFT JOIN {S}.tag_import ti ON ti.code = lf.code AND lf.kind = 'tag'"""
 
 
-@router.get("/issue-lines", summary="Pohyby výdajov bez dokladu po jednom (pre iný systém, napr. náklady projektu)")
+@router.get("/issue-lines", summary="Movements of issues without a document one by one (for another system, e.g. project costs)")
 def issue_lines(request: Request, who: Principal = Depends(user), erp_system_id: int | None = None,
                 warehouse_id: int | None = None, project: str | None = None,
-                after_id: int = Query(0, description="Iba pohyby s väčším movement_id (stránkovanie)"),
+                after_id: int = Query(0, description="Only movements with a greater movement_id (paging)"),
                 limit: int = Query(100, ge=1, le=MAX_LIMIT)):
-    """Z78: každý pohyb výdaja s projektom, nálepkou, z ktorej odišiel (tag_source = prevzatý kód, Z72), a cenou
-    z času výdaja (Z74). Token adaptéra ERP vidí iba výdaje svojho systému ERP (K12)."""
+    """Z78: every movement of an issue with the project, the tag it left from (tag_source = adopted code, Z72), and the price
+    from the time of the issue (Z74). An ERP adapter token sees only issues of its ERP system (K12)."""
     p = {"after": after_id}
     where = ["m.kind = 'issue'", "m.id > %(after)s"] + _filters(
         p, si__erp_system_id=erp_scope(who, erp_system_id), si__warehouse_id=warehouse_id,
@@ -225,9 +226,9 @@ def issue_lines(request: Request, who: Principal = Depends(user), erp_system_id:
     return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
-# ------------------------------------------------------------------ zásielky
+# ------------------------------------------------------------------ shipments
 
-@router.get("/shipments/{shipment_id}", summary="Zásielka (docs/behaviour.md 3.5): výdajky a balíky, ktoré odchádzajú spolu")
+@router.get("/shipments/{shipment_id}", summary="A shipment (docs/behaviour.md 3.5): orders and parcels that leave together")
 def shipment(shipment_id: int, request: Request, who: Principal = Depends(staff)):
     p = {"s": shipment_id}
     with request.app.state.db.connect() as c:
@@ -235,7 +236,7 @@ def shipment(shipment_id: int, request: Request, who: Principal = Depends(staff)
 SELECT id AS shipment_id, warehouse_id, merge_level, carrier_code, status, cancel_reason, carrier_doc_no, created_at,
        shipped_at FROM {S}.shipment WHERE id = %(s)s""", p)
         if head is None:
-            raise _not_found("Zásielka", shipment_id)
+            raise _not_found(Msg("Shipment"), shipment_id)
         orders = c.all(f"SELECT {OUTBOUND} {OUTBOUND_FROM} WHERE o.shipment_id = %(s)s ORDER BY o.id", p)
         parcels = c.all(f"""
 SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_code, pc.tracking_no,
@@ -247,12 +248,12 @@ SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_
     return {**row_out(head), "orders": [row_out(r) for r in orders], "parcels": [row_out(r) for r in parcels]}
 
 
-# ------------------------------------------------------------------ balíky
+# ------------------------------------------------------------------ parcels
 
-@router.get("/parcels/{ref}", summary="Balík podľa id alebo SSCC (18 číslic) s obsahom")
+@router.get("/parcels/{ref}", summary="A parcel by id or SSCC (18 digits) with its content")
 def parcel(ref: str, request: Request, who: Principal = Depends(staff)):
-    if not (ref.isascii() and ref.isdigit()) or len(ref) > 18:      # „²“ je tiež isdigit (K24)
-        raise ApiError(422, "invalid_request", "Balík sa hľadá podľa id alebo SSCC")
+    if not (ref.isascii() and ref.isdigit()) or len(ref) > 18:      # "²" is isdigit too (K24)
+        raise ApiError(422, "invalid_request", "A parcel is looked up by id or SSCC")
     col, val = ("p.sscc", ref) if len(ref) == 18 else ("p.id", int(ref))
     with request.app.state.db.connect() as c:
         head = c.one(f"""
@@ -265,12 +266,12 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, o.erp_doc_no, p.shipment_
   LEFT JOIN {S}.order_part op ON op.id = p.order_part_id
  WHERE {col} = %(v)s""", {"v": val})
         if head is None:
-            raise _not_found("Balík", ref)
+            raise _not_found(Msg("Parcel"), ref)
         content = c.all(f"""
 SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id, s.qty, s.outbound_order_id
   FROM {S}.stock s JOIN {S}.item i ON i.id = s.item_id
  WHERE s.parcel_id = %(p)s AND s.qty > 0 ORDER BY s.id""", {"p": head.parcel_id})
-        # komu balík patrí, ako to skladník pozná (V-B7: „Balík …0100 patrí výdajke Moto Baláž“)
+        # whom the parcel belongs to, as the worker knows it (V-B7: "Parcel …0100 belongs to the order Moto Baláž")
         customer = _customers(c, [head.outbound_order_id]).get(head.outbound_order_id) \
             if head.outbound_order_id is not None else None
         checks = [row_out(k) for k in checks_of(c, [head.parcel_id]).get(head.parcel_id, [])]

@@ -1,8 +1,8 @@
-"""Čítanie stavu cez HTTP (GET /v1/...): zásoba a artikle.
+"""Reading the state over HTTP (GET /v1/...): stock and items.
 
-Čítať smie každý prihlásený používateľ (relácia alebo služobný účet), token zariadenia sám nestačí.
-Zoznamy sa stránkujú podľa id (after_id + limit): odpoveď nesie next_after_id, kým sú ďalšie riadky.
-Množstvá idú ako text ("5.000"), aby sa nestratila presnosť; časy v ISO 8601.
+Every logged-in user may read (a session or a service account), a device token alone is not enough.
+Lists are paged by id (after_id + limit): the answer carries next_after_id while there are more rows.
+Quantities go as text ("5.000"), so that precision is not lost; times in ISO 8601.
 """
 from datetime import date, datetime
 from decimal import Decimal
@@ -33,14 +33,14 @@ def row_out(r):
 
 
 def page(c, select, from_where, params, *, order, last, limit):
-    """Stránka zoznamu `SELECT {select} {from_where} ORDER BY {order}`; podmienku {order} > after_id má from_where.
-    Vráti riadky a next_after_id (hodnota stĺpca `last` posledného riadku, ak je stránka plná)."""
+    """A page of the list `SELECT {select} {from_where} ORDER BY {order}`; from_where has the condition {order} > after_id.
+    Returns rows and next_after_id (the value of the column `last` of the last row, if the page is full)."""
     rows = c.all(f"SELECT {TOP[c.dialect]} {select} {from_where} ORDER BY {order} {LIMIT[c.dialect]}",
                  {**params, "limit": limit})
     return rows, (rows[-1][last] if len(rows) == limit else None)
 
 
-router = APIRouter(prefix="/v1", tags=["čítanie"], dependencies=[Depends(staff)])
+router = APIRouter(prefix="/v1", tags=["reading"], dependencies=[Depends(staff)])
 
 STOCK_SELECT = """s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
        lt.fifo_date, lt.best_before, lt.received_at,
@@ -50,21 +50,21 @@ STOCK_SELECT = """s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS 
        s.parcel_id, s.hold_code, s.qty, s.allocated_qty, s.updated_at"""
 
 
-@router.get("/stock", summary="Zásoba po riadkoch (artikel, lokácia, nálepka, dávka, balík)")
+@router.get("/stock", summary="Stock by rows (item, location, tag, lot, parcel)")
 def stock(request: Request, who: Principal = Depends(user),
           warehouse_id: int | None = None, item_id: int | None = None,
-          sku: str | None = Query(None, description="Kód artikla (všetci vlastníci)"),
-          barcode: str | None = Query(None, description="Čiarový kód artikla"),
-          location_id: int | None = Query(None, description="Lokácia vrátane nálepiek v nej"),
-          location_code: str | None = Query(None, description="Kód lokácie vrátane nálepiek v nej"),
-          tag_code: str | None = Query(None, description="Kód nálepky (TG…)"),
+          sku: str | None = Query(None, description="Item code (all owners)"),
+          barcode: str | None = Query(None, description="Barcode of the item"),
+          location_id: int | None = Query(None, description="Location including the tags in it"),
+          location_code: str | None = Query(None, description="Location code including the tags in it"),
+          tag_code: str | None = Query(None, description="Tag code (TG…)"),
           lot_id: int | None = None, parcel_id: int | None = None,
-          held: bool | None = Query(None, description="true = iba blokované, false = iba neblokované"),
-          include_empty: bool = Query(False, description="Aj prázdne riadky (qty = 0)"),
+          held: bool | None = Query(None, description="true = only held, false = only not held"),
+          include_empty: bool = Query(False, description="Empty rows too (qty = 0)"),
           after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     where, p = ["s.id > %(after)s"], {"after": after_id}
     if not include_empty:
-        where.append("s.qty > 0")             # literál, nie parameter: zapne filtrovaný index stock_item
+        where.append("s.qty > 0")             # a literal, not a parameter: enables the filtered index stock_item
     for col, name, val in (("s.warehouse_id", "wh", warehouse_id), ("s.item_id", "item", item_id),
                            ("i.sku", "sku", sku), ("s.lot_id", "lot", lot_id), ("s.parcel_id", "parcel", parcel_id)):
         if val is not None:
@@ -102,7 +102,7 @@ def stock(request: Request, who: Principal = Depends(user),
     return {"rows": result, "next_after_id": nxt}
 
 
-@router.get("/items", summary="Artikel podľa kódu alebo čiarového kódu (presná zhoda)")
+@router.get("/items", summary="An item by code or barcode (exact match)")
 def items(request: Request, code: str = Query(..., min_length=1), who: Principal = Depends(user)):
     p = {"c": raw_scan(code)}
     bcs = in_list("bc", barcode_candidates(code), p)
@@ -118,12 +118,12 @@ SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_ac
 SEARCH_MAX = 50
 
 
-@router.get("/items/search", summary="Hľadanie artikla podľa ktoréhokoľvek kódu: SKU, čiarový kód, kód v ERP, "
-                                     "ďalšie kódy (katalóg, PLU, OE, TecDoc…)")
+@router.get("/items/search", summary="Searching an item by any code: SKU, barcode, code in the ERP, "
+                                     "further codes (catalogue, PLU, OE, TecDoc…)")
 def items_search(request: Request, code: str = Query(..., min_length=1, max_length=100),
                  who: Principal = Depends(user)):
-    """P3.3 (obrazovka Info na čítačke, web): na rozdiel od /v1/items (sken v krokoch práce) vráti aj viac artiklov —
-    jeden OE kód má viac výrobcov. matched_kind = podľa čoho sa našiel (sku, barcode, erp, alebo druh kódu)."""
+    """P3.3 (the Info screen on the scanner, web): unlike /v1/items (a scan in work steps) it also returns more items —
+    one OE code has more makers. matched_kind = what it was found by (sku, barcode, erp, or the code kind)."""
     raw = raw_scan(code)
     p = {"c": raw, "e": normalize_code(raw), "k": code_key(code)}
     bcs = in_list("bc", barcode_candidates(code), p)
@@ -149,12 +149,12 @@ SELECT h.item_id, h.matched_kind FROM (
                      for r in sorted(rows, key=lambda r: order[r.item_id])]}
 
 
-TYPO = {"O": "0", "0": "O", "I": "1", "1": "I"}     # znaky, ktoré si človek pri písaní kódu zamení
-MAX_TYPO = 8                                        # najviac 2^8 tvarov jedného kódu
+TYPO = {"O": "0", "0": "O", "I": "1", "1": "I"}     # characters a person confuses when typing a code
+MAX_TYPO = 8                                        # at most 2^8 shapes of one code
 
 
 def typo_variants(code):
-    """Iné tvary ručne napísaného kódu so zámenou O/0 a I/1 (pôvodný tvar nie)."""
+    """Other shapes of a typed code with the confusion O/0 and I/1 (not the original shape)."""
     spots = [i for i, ch in enumerate(code) if ch in TYPO]
     if not spots or len(spots) > MAX_TYPO:
         return []
@@ -168,15 +168,15 @@ def typo_variants(code):
     return out
 
 
-@router.get("/locations", summary="Lokácia alebo nálepka podľa kódu (presná zhoda, čítačka po skene miesta)")
+@router.get("/locations", summary="A location or tag by code (exact match, the scanner after a scan of a place)")
 def locations(request: Request, code: str = Query(..., min_length=1), warehouse_id: int | None = None,
-              typed: bool = Query(False, description="Kód napísaný ručne (iba informácia; zámenu O/0 a I/1 "
-                                                      "server skúša pri každom kóde)"),
+              typed: bool = Query(False, description="The code was typed by hand (information only; the server tries "
+                                                      "the confusion O/0 and I/1 with every code)"),
               who: Principal = Depends(user)):
-    """Nálepka bez zásoby, ktorá bola vydaná, alebo neznámy kód vydanej nálepky z pôvodného systému vráti aj
-    `issued` (Z82: čo a koľko bolo vydané, kedy a komu) — čítačka ponúkne vrátenie (tag_return).
-    Bez presnej zhody nájde jediný kód so zámenou O/0 alebo I/1 (corrected_from) — aj pri skene, lebo
-    kód v pôvodnom systéme mohol napísať človek ručne (nálepka 5922CFL0 je v Dochádzke ako 5922CFLO)."""
+    """A tag without stock that was issued, or an unknown code of an issued tag from the original system also returns
+    `issued` (Z82: what and how much was issued, when and to whom) — the scanner offers a return (tag_return).
+    Without an exact match it finds the only code with the confusion O/0 or I/1 (corrected_from) — with a scan too, because
+    a code in the original system may have been typed by a person (the tag 5922CFL0 is in Dochádzka as 5922CFLO)."""
     from ..tagreturn import issued_tag
     asked = scanned_code(code)
     p, wh = {"c": asked}, ""
@@ -206,7 +206,7 @@ SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code 
             "issued": row_out(issued) if issued is not None else None}
 
 
-@router.get("/zones", summary="Zóny skladov s počtom lokácií a poslednou založenou lokáciou (Z80)")
+@router.get("/zones", summary="Zones of warehouses with the number of locations and the last created location (Z80)")
 def zones(request: Request, warehouse_id: int | None = None, who: Principal = Depends(user)):
     p, wh = {}, ""
     if warehouse_id is not None:
@@ -222,15 +222,15 @@ SELECT z.id AS zone_id, z.warehouse_id, w.code AS warehouse_code, z.code, z.name
     return {"rows": [row_out(r) for r in rows]}
 
 
-@router.get("/items/{item_id}", summary="Detail artikla: kódy, čiarové kódy, názvy v iných jazykoch, zoznam fotiek")
+@router.get("/items/{item_id}", summary="Item detail: codes, barcodes, names in other languages, list of photos")
 def item_detail(item_id: int, request: Request, who: Principal = Depends(user)):
-    """V-K6: ťuk na názov tovaru na čítačke — fotky (posúvať), anglický názov, EAN, kód."""
+    """V-K6: a tap on the goods name on the scanner — photos (to swipe), the English name, EAN, code."""
     p = {"i": item_id}
     with request.app.state.db.connect() as c:
         it = c.one(f"SELECT id AS item_id, owner_id, sku, name, uom, is_active, pack_qty, critical FROM {S}.item "
                    "WHERE id = %(i)s", p)
         if it is None:
-            raise ApiError(404, "not_found", f"Artikel {item_id} neexistuje")
+            raise ApiError(404, "not_found", "Item {id} does not exist", id=item_id)
         barcodes = c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode", p)
         erp_codes = c.column(f"SELECT DISTINCT erp_code FROM {S}.erp_item_ref WHERE item_id = %(i)s ORDER BY erp_code", p)
         names = {r.lang: r.name for r in c.all(f"SELECT lang, name FROM {S}.item_text WHERE item_id = %(i)s "
@@ -242,14 +242,14 @@ def item_detail(item_id: int, request: Request, who: Principal = Depends(user)):
             "codes": [{"kind": r.kind, "code": r.code} for r in codes], "images": [row_out(r) for r in images]}
 
 
-@router.get("/items/{item_id}/images/{seq}", summary="Fotka artikla (obrázok; ETag = sha256)",
+@router.get("/items/{item_id}/images/{seq}", summary="A photo of an item (an image; ETag = sha256)",
             response_class=Response)
 def item_image(item_id: int, seq: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT content_type, data, sha256 FROM {S}.item_image WHERE item_id = %(i)s AND seq = %(q)s",
                   {"i": item_id, "q": seq})
     if r is None:
-        raise ApiError(404, "not_found", f"Artikel {item_id} nemá fotku {seq}")
+        raise ApiError(404, "not_found", "Item {id} has no photo {seq}", id=item_id, seq=seq)
     etag = f'"{r.sha256.strip()}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
@@ -257,13 +257,13 @@ def item_image(item_id: int, seq: int, request: Request, who: Principal = Depend
                     headers={"ETag": etag, "Cache-Control": "private, max-age=86400"})
 
 
-@router.get("/items/{item_id}/stock", summary="Súhrn zásoby artikla po skladoch (na sklade, voľné, blokované …)")
+@router.get("/items/{item_id}/stock", summary="Summary of the stock of an item by warehouse (in stock, free, held …)")
 def item_stock(item_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
         it = c.one(f"SELECT id AS item_id, owner_id, sku, name, uom, tag_tracked, is_active FROM {S}.item "
                    "WHERE id = %(i)s", {"i": item_id})
         if it is None:
-            raise ApiError(404, "not_found", f"Artikel {item_id} neexistuje")
+            raise ApiError(404, "not_found", "Item {id} does not exist", id=item_id)
         barcodes = c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s ORDER BY barcode",
                             {"i": item_id})
         sums = c.all(f"""

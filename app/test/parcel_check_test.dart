@@ -8,7 +8,7 @@ import 'zebra_screen.dart';
 
 const _sscc = '358000000000000100';
 
-/// Parcel check on the reader (V-C1, Peter 18.12.): the picker checks his own parcel blind, or does a check the
+/// Parcel check on the reader (V-C1, 18.12.): the picker checks his own parcel blind, or does a check the
 /// office gave; the server says what is missing, extra or of another count. Nothing in the stock changes.
 void main() {
   setUpAll(loadRealFonts);
@@ -94,7 +94,7 @@ void main() {
     expect(find.byKey(const Key('pcheck.given.31')), findsNothing, reason: 'done checks leave the list');
   });
 
-  testWidgets('phone without a scanner: the big SKENOVAŤ with words, Vyhodnotiť under it (Peter 18.12.)',
+  testWidgets('phone without a scanner: the big SKENOVAŤ with words, Vyhodnotiť under it (18.12.)',
       (tester) async {
     final server = warehouse();
     final (_, hub) = await openTile(tester, server, 'menu.pcheck');

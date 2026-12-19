@@ -27,8 +27,8 @@ class T {
     return null;
   }
 
-  /// The server writes its messages in this language.
-  static const serverLanguage = 'sk';
+  /// Language of the messages of a server that does not say it (before 0.2.0+37 the server wrote only Slovak).
+  static const legacyServerLanguage = 'sk';
 
   bool has(String key) => _lang.texts.containsKey(key) || _en.texts.containsKey(key);
 

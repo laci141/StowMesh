@@ -1,28 +1,28 @@
-"""Správy z ERP (inbox, Z28): prijatie, spracovanie cez príkazy domény a výsledok pre ERP.
+"""Messages from the ERP (inbox, Z28): receiving, processing through domain commands and the result for the ERP.
 
-accept() správu uloží a hneď spracuje. Kľúč (systém ERP, druh dokladu, doklad, verzia) robí opakované doručenie
-neškodným: tá istá správa vráti uložený výsledok, rovnaký kľúč s iným obsahom je chyba message_conflict.
-Storno je nová verzia toho istého dokladu (R2). Staršia verzia, než aká už bola uplatnená, sa nespracuje (superseded).
+accept() stores the message and processes it at once. The key (ERP system, document kind, document, version) makes a repeated
+delivery harmless: the same message returns the stored result, the same key with another content is the error message_conflict.
+A cancellation is a new version of the same document (R2). A version older than the one already applied is not processed (superseded).
 
-Spracovanie beží cez run() s ID kroku odvodeným z id správy — ak proces spadne medzi príkazom a zápisom výsledku,
-opakované doručenie príkaz nezopakuje, iba dopíše výsledok. Po uplatnení príjemky alebo výdajky ide do outboxu
-order.ack s výsledkom po riadkoch (R3); odmietnutie bez dokladu v sklade vidí ERP v odpovedi a v stave správy.
+Processing runs through run() with a step ID derived from the message id — if the process crashes between the command and
+writing the result, a repeated delivery does not repeat the command, it only writes the result. After a receipt or order is applied
+order.ack with the result by lines goes to the outbox (R3); a refusal without a document in the warehouse the ERP sees in the answer and in the message state.
 
-Druhy správ (doc_kind / action, payload):
-  item / upsert            {sku, name, uom?, weight_kg?, volume_l?, tag_tracked?, is_active?, barcodes?}; erp_doc_id = kód v ERP
+Kinds of messages (doc_kind / action, payload):
+  item / upsert            {sku, name, uom?, weight_kg?, volume_l?, tag_tracked?, is_active?, barcodes?}; erp_doc_id = code in the ERP
   inbound_order / upsert   {warehouse_code | warehouse_id, erp_doc_no, kind?, hold_on_receipt?, lines: [{erp_line_id, item_code, qty}]}
   outbound_order / upsert  {warehouse_code | warehouse_id, erp_doc_no, kind?, priority?, customer_ref?, ship_to?,
-                            carrier_code?, channel?, due_at?, attrs?, lines: […]} — existujúca = nová verzia
+                            carrier_code?, channel?, due_at?, attrs?, lines: […]} — an existing one = a new version
   outbound_order / cancel  {reason?}
-  receipt_part / ack|nack  {reason (pri nack)}; erp_doc_id = id časti príjmu (part_id) a verzia = číslo odoslania
-                           (send_no) zo správy receipt.progress; odpoveď na staršie odoslanie = superseded (K25)
+  receipt_part / ack|nack  {reason (with nack)}; erp_doc_id = id of the receipt part (part_id) and version = number of the sending
+                           (send_no) from the message receipt.progress; an answer to an older sending = superseded (K25)
 """
 import json
 import logging
 import uuid
 from datetime import datetime
 
-from .core import NOW, S, Ctx, DomainError, bad_text, emit, insert, lock, normalize_code, own_master
+from .core import NOW, S, Ctx, DomainError, Msg, bad_text, emit, insert, lock, normalize_code, own_master
 from .db import DatabaseError, IntegrityError, is_data_error
 from .domain import run
 
@@ -31,8 +31,8 @@ log = logging.getLogger("stowmesh.inbox")
 KINDS = {("item", "upsert"), ("inbound_order", "upsert"), ("inbound_order", "cancel"), ("outbound_order", "upsert"),
          ("outbound_order", "cancel"), ("receipt_part", "ack"), ("receipt_part", "nack")}
 STEP_NS = uuid.UUID("7d0c3e52-6f53-4a8e-9a43-3f5b8e1c2a10")
-MAX_ATTEMPTS = 5                      # failed: koľkokrát process_pending správu skúsi; potom ju rieši kancelária
-TRANSIENT = {"concurrent_change"}     # súbeh, nie chyba údajov — správa sa zopakuje (K2)
+MAX_ATTEMPTS = 5                      # failed: how many times process_pending tries a message; then the office solves it
+TRANSIENT = {"concurrent_change"}     # a race, not a data error — the message is repeated (K2)
 DOC_ID_MAX, VERSION_MAX = 64, 2147483647   # inbox_message.erp_doc_id VARCHAR(64), erp_version INTEGER
 MAX_LINES = 1000
 
@@ -53,19 +53,19 @@ def _stored(m):
 
 
 def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version, payload):
-    """Uloží a spracuje správu z ERP; vráti {message_id, status, result} (status applied/rejected/superseded,
-    pri prechodnej chybe failed — rovnaké doručenie ju spracuje znova)."""
+    """Stores and processes a message from the ERP; returns {message_id, status, result} (status applied/rejected/superseded,
+    with a transient error failed — the same delivery processes it again)."""
     if (doc_kind, action) not in KINDS:
-        raise DomainError("bad_kind", f"Neznámy druh správy {doc_kind}/{action}")
+        raise DomainError("bad_kind", "Unknown message kind {kind}/{action}", kind=doc_kind, action=action)
     erp_doc_id, v = str(erp_doc_id).strip(), int(erp_version)
     if doc_kind == "item":
-        erp_doc_id = normalize_code(erp_doc_id)       # kód artikla sa páruje normalizovaný (orders.map_item)
+        erp_doc_id = normalize_code(erp_doc_id)       # an item code is paired normalized (orders.map_item)
     if not erp_doc_id or v < 1:
-        raise DomainError("bad_kind", "Správa potrebuje erp_doc_id a verziu >= 1")
-    if len(erp_doc_id) > DOC_ID_MAX or v > VERSION_MAX:     # obálka mimo stĺpca = trvalá chyba údajov, nie 500 (K2)
-        raise DomainError("bad_payload", f"erp_doc_id najviac {DOC_ID_MAX} znakov, verzia najviac {VERSION_MAX}")
-    problem = bad_text(erp_doc_id) or bad_text(payload)    # M12, U3: NUL a osamotená polovica páru UTF-16
-    if problem:            # Q6, S4: ten istý kód aj text ako InputGuard a príkazy (s escape aj bez neho)
+        raise DomainError("bad_kind", "A message needs erp_doc_id and a version >= 1")
+    if len(erp_doc_id) > DOC_ID_MAX or v > VERSION_MAX:     # an envelope outside the column = a permanent data error, not 500 (K2)
+        raise DomainError("bad_payload", "erp_doc_id at most {n} characters, version at most {v}", n=DOC_ID_MAX, v=VERSION_MAX)
+    problem = bad_text(erp_doc_id) or bad_text(payload)    # M12, U3: NUL and a lone half of a UTF-16 pair
+    if problem:            # Q6, S4: the same code and text as InputGuard and commands (with and without escape)
         raise DomainError("invalid_value", problem)
     body = _canon(payload or {})
     key = {"e": erp_system_id, "k": doc_kind, "d": erp_doc_id, "v": v}
@@ -74,23 +74,24 @@ def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version,
             insert(c, "inbox_message", dict(erp_system_id=erp_system_id, doc_kind=doc_kind, action=action,
                                             erp_doc_id=erp_doc_id, erp_version=v, payload=body), returning=False)
     except IntegrityError:
-        pass                                    # opakované doručenie (alebo súbežné) — rozhodne uložená správa
+        pass                                    # repeated delivery (or concurrent) — the stored message decides
     with db.connect() as c:
         m = c.one(f"SELECT * FROM {S}.inbox_message WHERE erp_system_id = %(e)s AND doc_kind = %(k)s "
                   "AND erp_doc_id = %(d)s AND erp_version = %(v)s", key)
     if m is None:
-        raise DomainError("not_found", f"Systém ERP {erp_system_id} neexistuje")
+        raise DomainError("not_found", "ERP system {id} does not exist", id=erp_system_id)
     if m.action != action or _canon(_load(m.payload)) != body:
-        raise DomainError("message_conflict", f"Správa {doc_kind} {erp_doc_id} v{v} už prišla s iným obsahom")
+        raise DomainError("message_conflict", "Message {kind} {doc} v{v} already came with another content", kind=doc_kind,
+                          doc=erp_doc_id, v=v)
     if m.status not in ("received", "failed"):
         return {**_stored(m), "replayed": True}
     return _process(db, ctx, m)
 
 
 def process_pending(db, ctx, limit=100, erp_system_id=None):
-    """Dospracuje správy v stave received (pád servera počas spracovania) a failed (prechodná chyba), ktoré ešte
-    nevyčerpali MAX_ATTEMPTS pokusov; erp_system_id = iba správy toho systému ERP. Chyba jednej správy nezastaví
-    ďalšie (K2)."""
+    """Finishes messages in state received (a server crash during processing) and failed (a transient error) that have not
+    used up MAX_ATTEMPTS attempts yet; erp_system_id = only messages of that ERP system. An error of one message does not stop
+    the others (K2)."""
     p, erp = {"n": MAX_ATTEMPTS}, ""
     if erp_system_id is not None:
         p["e"], erp = erp_system_id, "AND erp_system_id = %(e)s "
@@ -105,8 +106,8 @@ def process_pending(db, ctx, limit=100, erp_system_id=None):
                           {"id": mid})
             if m is not None:
                 out.append(_process(db, ctx, m))
-        except Exception:  # noqa: BLE001 — výsledok sa nedal zapísať (napr. výpadok DB); správa ostane na neskôr
-            log.exception("inbox: správa %s sa nedala spracovať", mid)
+        except Exception:  # noqa: BLE001 — the result could not be written (e.g. a DB outage); the message stays for later
+            log.exception("inbox: message %s could not be processed", mid)
     return out
 
 
@@ -124,7 +125,7 @@ def _process(db, ctx, m):
         return _finish(db, m, "superseded", {"current_version": newer})
     try:
         if not isinstance(payload, dict):
-            raise DomainError("bad_payload", "Obsah správy musí byť objekt JSON")
+            raise DomainError("bad_payload", "The content of a message must be a JSON object")
         status, result, ack = HANDLERS[m.doc_kind](db, step_ctx, m, payload)
     except DomainError as e:
         if e.code in TRANSIENT:
@@ -132,31 +133,31 @@ def _process(db, ctx, m):
         return _finish(db, m, "rejected", {"error": e.code, "message": str(e), **({"data": e.data} if e.data else {})})
     except DatabaseError as e:
         if not is_data_error(e):
-            log.warning("inbox: správa %s — chyba databázy: %s", m.id, e)    # M22: text DB iba do logu servera
-            return _fail(db, m, "database", "chyba databázy (podrobnosti v logu servera)")
-        log.warning("inbox: správa %s porušuje obmedzenie databázy: %s", m.id, e)
+            log.warning("inbox: message %s — database error: %s", m.id, e)    # M22: DB text only into the server log
+            return _fail(db, m, "database", "database error (details in the server log)")
+        log.warning("inbox: message %s violates a database constraint: %s", m.id, e)
         return _finish(db, m, "rejected", {"error": "bad_payload",
-                                           "message": "Údaje správy porušujú pravidlá skladu (rozsah, dĺžka, odkaz)"})
-    except Exception as e:  # noqa: BLE001 — neznáma chyba: správa sa skúsi znova, ďalšie správy idú ďalej (K2)
-        log.exception("inbox: správa %s zlyhala", m.id)
-        return _fail(db, m, "internal", "interná chyba (podrobnosti v logu servera)")
+                                           "message": "The data of the message breaks the rules of the warehouse (range, length, reference)"})
+    except Exception as e:  # noqa: BLE001 — an unknown error: the message is tried again, other messages go on (K2)
+        log.exception("inbox: message %s failed", m.id)
+        return _fail(db, m, "internal", "internal error (details in the server log)")
     return _finish(db, m, status, result, ack)
 
 
 def _fail(db, m, code, detail):
-    """Prechodná chyba: správa ostane na opakovanie (process_pending alebo nové doručenie), najviac MAX_ATTEMPTS."""
+    """A transient error: the message stays for a repeat (process_pending or a new delivery), at most MAX_ATTEMPTS."""
     with db.begin() as c:
         c.execute(f"UPDATE {S}.inbox_message SET status = 'failed', attempts = attempts + 1, last_error = %(e)s "
                   "WHERE id = %(id)s AND status IN ('received', 'failed')", {"e": f"{code}: {detail}"[:2000], "id": m.id})
         n = c.scalar(f"SELECT attempts FROM {S}.inbox_message WHERE id = %(id)s", {"id": m.id})
     return {"message_id": m.id, "status": "failed", "erp_version": m.erp_version, "attempts": n,
-            "result": {"error": code, "message": "Správu sa nepodarilo spracovať, skúsi sa znova"}}
+            "result": {"error": code, "message": "The message could not be processed, it will be tried again"}}
 
 
 def _need(p, key):
     v = p.get(key)
     if v is None or (isinstance(v, str) and not v.strip()):
-        raise DomainError("bad_payload", f"V správe chýba {key}")
+        raise DomainError("bad_payload", "{key} is missing in the message", key=key)
     return v
 
 
@@ -164,11 +165,11 @@ def _int(v, what):
     try:
         return int(v)
     except (TypeError, ValueError):
-        raise DomainError("bad_payload", f"{what} musí byť celé číslo ({v!r})") from None
+        raise DomainError("bad_payload", "{what} must be a whole number ({v})", what=what, v=repr(v)) from None
 
 
 def _bool(p, key, default):
-    """M18: prísne áno/nie — bool("false") by bolo True."""
+    """M18: strict yes/no — bool("false") would be True."""
     v = p.get(key, default)
     if v is None or isinstance(v, bool):
         return v
@@ -176,28 +177,28 @@ def _bool(p, key, default):
         return bool(v)
     if isinstance(v, str) and v.strip().lower() in ("true", "false", "1", "0"):
         return v.strip().lower() in ("true", "1")
-    raise DomainError("bad_payload", f"{key} musí byť true alebo false ({v!r})")
+    raise DomainError("bad_payload", "{key} must be true or false ({v})", key=key, v=repr(v))
 
 
 def _barcodes(v):
-    """M18: zoznam textov alebo nič — iný tvar je chyba správy (rejected), nie pokus na opakovanie."""
+    """M18: a list of texts or nothing — another shape is an error of the message (rejected), not an attempt to repeat."""
     if v is None:
         return None
     if not isinstance(v, list) or not all(isinstance(b, (str, int)) and not isinstance(b, bool) for b in v):
-        raise DomainError("bad_payload", f"barcodes musí byť zoznam kódov ({v!r})")
+        raise DomainError("bad_payload", "barcodes must be a list of codes ({v})", v=repr(v))
     return [str(b) for b in v]
 
 
 def _finish(db, m, status, result, ack=None):
-    """Výsledok správy; pri uplatnenom doklade v tej istej transakcii order.ack po riadkoch."""
+    """Result of a message; for an applied document order.ack by lines in the same transaction."""
     with db.begin() as c:
-        cur = lock(c, "inbox_message", m.id, "Správa")      # súbežné doručenia zapíšu výsledok po jednom (K25)
-        if cur.status not in ("received", "failed"):        # súbežné doručenie už výsledok zapísalo
+        cur = lock(c, "inbox_message", m.id, Msg("Message"))      # concurrent deliveries write the result one by one (K25)
+        if cur.status not in ("received", "failed"):        # a concurrent delivery already wrote the result
             return {**_stored(c.one(f"SELECT * FROM {S}.inbox_message WHERE id = %(id)s", {"id": m.id})),
                     "replayed": True}
         if ack is not None:
             table, order_id = ack
-            order = lock(c, table, order_id, "Doklad")
+            order = lock(c, table, order_id, Msg("Document"))
             lines = c.all(f"SELECT id AS line_id, erp_line_id, erp_item_code, status, error_text "
                           f"FROM {S}.{table.replace('order', 'line')} "
                           "WHERE order_id = %(o)s ORDER BY line_no", {"o": order_id})
@@ -216,29 +217,29 @@ def _warehouse(db, payload):
     with db.connect() as c:
         wh = c.scalar(f"SELECT id FROM {S}.warehouse WHERE code = %(c)s", {"c": code})
     if wh is None:
-        raise DomainError("not_found", f"Sklad {code} neexistuje")
+        raise DomainError("not_found", "Warehouse {code} does not exist", code=code)
     return wh
 
 
 def _lines(payload):
     lines = _need(payload, "lines")
     if not isinstance(lines, list):
-        raise DomainError("bad_payload", "lines musí byť zoznam riadkov")
-    if len(lines) > MAX_LINES:              # M22: ako príkazy cez API; SQL Server berie najviac 2 100 parametrov dotazu
-        raise DomainError("bad_payload", f"Doklad má {len(lines)} riadkov, najviac {MAX_LINES}")
+        raise DomainError("bad_payload", "lines must be a list of lines")
+    if len(lines) > MAX_LINES:              # M22: like commands through the API; SQL Server takes at most 2,100 parameters of a query
+        raise DomainError("bad_payload", "The document has {n} lines, at most {max}", n=len(lines), max=MAX_LINES)
     out = []
     for ln in lines:
         if isinstance(ln, dict):
             ln = (ln.get("erp_line_id"), ln.get("item_code"), ln.get("qty"))
         if not isinstance(ln, (list, tuple)) or len(ln) != 3 or any(x is None for x in ln):
-            raise DomainError("bad_payload", f"Riadok {ln!r} potrebuje erp_line_id, item_code a qty")
+            raise DomainError("bad_payload", "Line {line} needs erp_line_id, item_code and qty", line=repr(ln))
         out.append(tuple(str(x) for x in ln))
     return out
 
 
 def _line_notes(payload):
-    """P1.4: poznámky riadkov {erp_line_id: text} z riadkov-objektov s kľúčom note; keď ho nemá žiadny riadok,
-    adaptér poznámky neposiela (None — nová verzia ich nezmení)."""
+    """P1.4: notes of lines {erp_line_id: text} from line objects with the key note; when no line has it,
+    the adapter does not send notes (None — a new version does not change them)."""
     lines = [ln for ln in payload.get("lines") or [] if isinstance(ln, dict)]
     if not any("note" in ln for ln in lines):
         return {}
@@ -246,8 +247,8 @@ def _line_notes(payload):
 
 
 def _head(p):
-    """Polia hlavičky výdajky pre pravidlá vychystávania (docs/behaviour.md 3.5): odberateľ, adresa, prepravca, kanál,
-    čas odoslania (ISO 8601 s časovou zónou) a attrs — čokoľvek ďalšie, čo sklad v pravidlách potrebuje."""
+    """Fields of the order header for the picking rules (docs/behaviour.md 3.5): customer, address, carrier, channel,
+    dispatch time (ISO 8601 with a time zone) and attrs — anything else the warehouse needs in its rules."""
     out = {k: p[k] for k in ("customer_ref", "ship_to", "carrier_code", "channel", "attrs", "note")
            if p.get(k) is not None}
     out.update(_line_notes(p))
@@ -255,16 +256,16 @@ def _head(p):
         try:
             due = datetime.fromisoformat(str(p["due_at"]))
         except ValueError:
-            raise DomainError("bad_payload", f"due_at {p['due_at']!r} nie je čas ISO 8601") from None
+            raise DomainError("bad_payload", "due_at {v} is not an ISO 8601 time", v=repr(p["due_at"])) from None
         if due.tzinfo is None:
-            raise DomainError("bad_payload", "due_at potrebuje časovú zónu (napr. 2026-12-05T15:00:00+01:00)")
+            raise DomainError("bad_payload", "due_at needs a time zone (e.g. 2026-12-05T15:00:00+01:00)")
         out["due_at"] = due
     return out
 
 
 def _existing(db, table, m, ctx):
-    """Doklad v sklade; None aj vtedy, keď ho založil krok tejto správy a proces spadol pred zápisom výsledku —
-    spracovanie potom zopakuje ten istý create_* a run() vráti uložený výsledok (K3)."""
+    """The document in the warehouse; None also when a step of this message created it and the process crashed before writing
+    the result — processing then repeats the same create_* and run() returns the stored result (K3)."""
     with db.connect() as c:
         if c.scalar(f"SELECT command FROM {S}.client_command WHERE step_scope = 0 AND client_step_id = %(s)s",
                     {"s": ctx.client_step_id}) == f"create_{table}":
@@ -275,8 +276,8 @@ def _existing(db, table, m, ctx):
 
 def _item(db, ctx, m, p):
     with db.connect() as c:
-        if own_master(c, m.erp_system_id):       # Z84: kmeň prevzal Stowmesh — zdroj ho už neprepíše
-            raise DomainError("erp_owner", "Artikle tohto systému vedie Stowmesh — správa item sa neuplatní")
+        if own_master(c, m.erp_system_id):       # Z84: Stowmesh took over the master data — the source no longer overwrites it
+            raise DomainError("erp_owner", "Items of this system are kept by Stowmesh — the item message is not applied")
     r = run(db, ctx, "upsert_item", erp_system_id=m.erp_system_id, erp_code=m.erp_doc_id, sku=_need(p, "sku"),
             name=_need(p, "name"), uom=p.get("uom", "ks"), weight_kg=p.get("weight_kg"), volume_l=p.get("volume_l"),
             tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
@@ -289,11 +290,12 @@ def _item(db, ctx, m, p):
 def _inbound(db, ctx, m, p):
     old = _existing(db, "inbound_order", m, ctx)
     if m.action == "cancel":
-        raise DomainError("unsupported", "Storno príjemky z ERP zatiaľ sklad nepodporuje — vyrieši kancelária")
+        raise DomainError("unsupported", "The warehouse does not support a receipt cancellation from the ERP yet — the office solves it")
     if old is not None:
         if old.erp_version > m.erp_version:
             return "superseded", {"order_id": old.id, "current_version": old.erp_version}, None
-        raise DomainError("unsupported", f"Zmena príjemky {m.erp_doc_id} (verzia {m.erp_version}) sklad nepodporuje")
+        raise DomainError("unsupported", "The warehouse does not support a change of receipt {doc} (version {v})", doc=m.erp_doc_id,
+                          v=m.erp_version)
     r = run(db, ctx, "create_inbound_order", warehouse_id=_warehouse(db, p), erp_system_id=m.erp_system_id,
             erp_doc_id=m.erp_doc_id, erp_doc_no=_need(p, "erp_doc_no"), lines=_lines(p), kind=p.get("kind", "purchase"),
             hold_on_receipt=p.get("hold_on_receipt"), erp_version=m.erp_version)
@@ -303,7 +305,7 @@ def _inbound(db, ctx, m, p):
 def _outbound(db, ctx, m, p):
     old = _existing(db, "outbound_order", m, ctx)
     if m.action == "cancel":
-        # storno predbehlo doklad: náhrobok je riadok výdajky (M6) — staršia verzia potom skončí ako superseded
+        # the cancellation overtook the document: the tombstone is an order row (M6) — an older version then ends as superseded
         wh = _warehouse(db, p) if p.get("warehouse_id") is not None or p.get("warehouse_code") else None
         r = run(db, ctx, "cancel_erp_order", erp_system_id=m.erp_system_id, erp_doc_id=m.erp_doc_id,
                 erp_version=m.erp_version, reason=p.get("reason") or "storno z ERP", warehouse_id=wh)
@@ -315,14 +317,14 @@ def _outbound(db, ctx, m, p):
                     kind=p.get("kind", "sale"), priority=_int(p.get("priority", 50), "priority"),
                     erp_version=m.erp_version, **_head(p))
             return "applied", r, ("outbound_order", r["order_id"])
-        except DomainError as e:      # súbežná iná verzia doklad práve založila — táto je jeho zmena (K25)
+        except DomainError as e:      # a concurrent other version just created the document — this one is its change (K25)
             if e.code not in ("duplicate_doc", "duplicate") or (old := _existing(db, "outbound_order", m, ctx)) is None:
                 raise
     r = run(db, ctx, "change_outbound_order", order_id=old.id, erp_version=m.erp_version, lines=_lines(p),
             priority=None if p.get("priority") is None else _int(p["priority"], "priority"), **_head(p))
     if r["status"] == "stale":
         return "superseded", r, None
-    if r["status"] == "rejected":            # doména už poslala order.version.rejected s dôvodmi
+    if r["status"] == "rejected":            # the domain already sent order.version.rejected with the reasons
         return "rejected", {"error": "version_rejected", **r}, None
     return "applied", r, (None if r["status"] == "already" else ("outbound_order", old.id))
 
@@ -331,17 +333,17 @@ def _owned(db, sql, m, what):
     doc = _int(m.erp_doc_id, "erp_doc_id")
     with db.connect() as c:
         if c.scalar(sql, {"id": doc, "e": m.erp_system_id}) is None:
-            raise DomainError("not_found", f"{what} {m.erp_doc_id} pre tento systém ERP neexistuje")
+            raise DomainError("not_found", "{what} {doc} does not exist for this ERP system", what=what, doc=m.erp_doc_id)
     return doc
 
 
 def _receipt_part(db, ctx, m, p):
     part = _owned(db, f"SELECT rp.id FROM {S}.receipt_part rp JOIN {S}.inbound_order o ON o.id = rp.order_id "
-                      "WHERE rp.id = %(id)s AND o.erp_system_id = %(e)s", m, "Časť príjmu")
+                      "WHERE rp.id = %(id)s AND o.erp_system_id = %(e)s", m, Msg("Receipt part"))
     if m.action == "ack":
         r = run(db, ctx, "ack_receipt_part", part_id=part, send_no=m.erp_version)
     else:
-        r = run(db, ctx, "reject_receipt_part", part_id=part, reason=p.get("reason") or "odmietnuté v ERP",
+        r = run(db, ctx, "reject_receipt_part", part_id=part, reason=p.get("reason") or "rejected in the ERP",
                 send_no=m.erp_version)
     return ("superseded" if r.get("stale") else "applied"), r, None
 

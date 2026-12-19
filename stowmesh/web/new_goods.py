@@ -1,7 +1,8 @@
-"""Web: front nového tovaru (Z86) — čo skladníci zachytili v aplikácii (fotky, kód výrobcu, náš štítok, počet,
-miesto). Kancelária riadok spracuje: priradí existujúci artikel (SKU alebo čiarový kód, alebo z podobných podľa
-textu z fotky), založí nový artikel kmeňa bez ERP, alebo riadok zamietne s dôvodom. Riadok s miestom sa pri
-spracovaní hneď prijme; bez miesta sa naskladní neskôr bežným príjmom bez dokladu.
+"""Web: queue of new goods (Z86) — what the pickers captured in the app (photos, maker's code, our label, count,
+place). The office handles a row: assigns an existing item (SKU or barcode, or one of the similar ones by the
+text from the photo), creates a new item of the master data without ERP, or rejects the row with a reason. A row
+with a place is received at once when handled; without a place it is stocked later by an ordinary receipt without
+a document.
 """
 import uuid
 

@@ -1,4 +1,4 @@
-"""Brána pred APK (tools/app_gate.py): pripnutý Flutter, preskočené testy, semienka, --verify."""
+"""Gate before the APK (tools/app_gate.py): pinned Flutter, skipped tests, seeds, --verify."""
 import json
 import re
 from pathlib import Path
@@ -22,13 +22,13 @@ def test_skip_is_found_but_not_skip_false():
 
 
 def test_only_findings_of_the_simulators_are_skipped():
-    """Preskočený test zatvorí bránu. Preskočiť smie iba nález simulátora, ktorý čaká na opravu v main
-    (app/test/found_by_sim_test.dart, skupina s dôvodom 'nález Sxx'); nič iné."""
+    """A skipped test closes the gate. Only a simulator finding awaiting a fix in main may be skipped
+    (app/test/found_by_sim_test.dart, group with reason 'finding Sxx'); nothing else."""
     for where in app_gate.skipped_tests():
         path, line = where.rsplit(":", 1)
         assert path == "app/test/found_by_sim_test.dart", where
         text = (ROOT / path).read_text(encoding="utf-8").splitlines()[int(line) - 1]
-        assert re.search(r"skip: 'nález S\d+ — oprava v main'", text), where
+        assert re.search(r"skip: 'finding S\d+ — fix in main'", text), where
 
 
 def test_the_gate_runs_every_simulator_and_each_exists():
@@ -40,7 +40,7 @@ def test_the_gate_runs_every_simulator_and_each_exists():
 
 
 def test_the_gate_replays_every_field_test_session():
-    """Každá skúška v poli má vzorovú reláciu (app/test/field_sessions) a je v tabuľke README; brána ich púšťa aj na Zebre."""
+    """Each field trial has a sample session (app/test/field_sessions) and a README row; the gate runs it on Zebra."""
     folder = ROOT / "app" / app_gate.FIELD_SESSIONS
     sessions = sorted(p.name for p in folder.glob("*_test.dart"))
     assert {"pilot65_picker_test.dart", "pilot67_picker_test.dart", "pilot70_picker_test.dart"} <= set(sessions)
@@ -50,7 +50,7 @@ def test_the_gate_replays_every_field_test_session():
 
 
 def test_the_gate_runs_the_flow_tests_on_zebra_too():
-    """Systematické toky mimo simulátorov existujú a sú v README simulátorov."""
+    """Systematic flows outside the simulators exist and are in the simulators' README."""
     readme = (ROOT / "app" / "test" / "README_sim.md").read_text(encoding="utf-8")
     for f in app_gate.FLOWS:
         assert (ROOT / "app" / f).exists(), f
@@ -68,14 +68,14 @@ def test_verify_refuses_an_apk_the_gate_did_not_stamp_fully(tmp_path, monkeypatc
     apk.write_bytes(b"apk")
     stamp = tmp_path / "app_gate.json"
     monkeypatch.setattr(app_gate, "STAMP", stamp)
-    assert "chýba" in app_gate.verify(apk)
+    assert "missing" in app_gate.verify(apk)
 
     good = {"sha256": app_gate.sha256(apk), "monkey_seeds": 1000, "monkey_screens": ["phone", "zebra"],
             "monkey_simulators": [f for _, f in app_gate.SIMULATORS],
             "commit": app_gate.git("rev-parse", "--short", "origin/main")}
     stamp.write_text(json.dumps(good), encoding="utf-8")
     assert app_gate.verify(apk) is None
-    for change, why in [({"monkey_seeds": 1}, "behov"), ({"monkey_screens": ["phone"]}, "nebežal"),
+    for change, why in [({"monkey_seeds": 1}, "runs"), ({"monkey_screens": ["phone"]}, "did not run"),
                         ({"sha256": "0" * 64}, "SHA-256"), ({"commit": "0000000"}, "origin/main"),
                         ({"monkey_simulators": ["test/operator_monkey_test.dart"]}, "count_monkey_test")]:
         stamp.write_text(json.dumps({**good, **change}), encoding="utf-8")

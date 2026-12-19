@@ -1,38 +1,39 @@
-"""Priestorový model skladu (docs/behaviour.md 3.5): celky, uzly, hrany, spôsoby presunu a umiestnenie lokácií.
+"""Space model of the warehouse (docs/behaviour.md 3.5): areas, nodes, edges, travel modes and placement of locations.
 
-Model sa zadáva v takom detaile, aký sklad potrebuje; trasu a vzdialenosti z neho počíta route.py.
-  * upsert_travel_mode — spôsob presunu (pešo, vozík, VZV, auto …) a jeho rýchlosť;
-  * import_space_model — model alebo jeho časť v JSON (rovnaký tvar vracia export_model) alebo v CSV
-    (space_csv: tabuľka na časť); scope = kód celku,
-    ktorého vnútro import nahradí (spresnenie jednej haly nemení zvyšok), „*“ = celý model skladu;
-  * generate_layout — šablóna bloku uličiek: celok bloku, celky uličiek, uzly na koncoch uličiek, hrany
-    a lokácie (nové alebo existujúce podľa vzoru kódu);
-  * derive_walk_seq — poradie lokácií (walk_seq) prechodom modelu od začiatku trasy;
-  * check_model — kontroly modelu (nesúvislý graf, celok bez vstupu, lokácia bez celku, neznámy spôsob presunu,
-    lokácia, ku ktorej sa nedá doraziť).
+The model is entered in as much detail as the warehouse needs; route.py computes the route and distances from it.
+  * upsert_travel_mode — a travel mode (walking, cart, forklift, car …) and its speed;
+  * import_space_model — the model or its part in JSON (export_model returns the same shape) or in CSV
+    (space_csv: a table per part); scope = code of the area
+    whose inside the import replaces (refining one hall does not change the rest), "*" = the whole model of the warehouse;
+  * generate_layout — template of a block of aisles: the block area, aisle areas, nodes at the aisle ends, edges
+    and locations (new or existing by a code pattern);
+  * derive_walk_seq — order of locations (walk_seq) by walking the model from the start of the route;
+  * check_model — checks of the model (disconnected graph, area without an entry, location without an area, unknown
+    travel mode, location that cannot be reached).
 
-Každá zmena dá modelu novú verziu (route.bump), takže výpočet trasy si model načíta znova.
+Every change gives the model a new version (route.bump), so the route computation loads the model again.
 """
 import json
 import re
 from decimal import Decimal
 
 from . import pickrules, route
-from .core import S, D, DomainError, in_list, insert, one, setting, update
+from .core import S, D, DomainError, Msg, in_list, insert, one, setting, update
 
 COMMANDS = ("upsert_travel_mode", "import_space_model", "generate_layout", "derive_walk_seq")
 
 RULES = ("graph", "fixed", "sequence", "coords")
 NODE_KINDS = ("point", "door", "aisle_end", "aisle", "junction", "dock", "lift", "parking", "transfer")
 INNER_PARAMS = {"step_m": "num", "move_m": "num", "move_s": "num", "lift_s_per_m": "num",
-                "metric": ("grid", "straight")}      # pravouhlo (uličkami) alebo vzdušnou čiarou
+                "metric": ("grid", "straight")}      # rectangular (along aisles) or as the crow flies
 _SPACE_CODE = re.compile(r"^[A-Z0-9_-]{1,20}$")
 _MODE_CODE = re.compile(r"^[A-Za-z0-9_]{1,20}$")
 _SAMPLE = 20
 
 
-def _bad(msg, errors=None):
-    return DomainError("bad_space", msg, data={"errors": errors or [msg]})
+def _bad(msg, errors=None, **fields):
+    msg = Msg(msg, **fields)
+    return DomainError("bad_space", msg, data={"errors": errors or [str(msg)]})
 
 
 def _num(v, where, errors, *, positive=False):
@@ -43,22 +44,22 @@ def _num(v, where, errors, *, positive=False):
     except (ArithmeticError, ValueError, TypeError):
         x = None
     if x is None or not x.is_finite() or x < 0 or (positive and x == 0) or abs(x) >= Decimal("1e8"):
-        errors.append(f"{where}: neplatné číslo {v!r}")
+        errors.append(f"{where}: invalid number {v!r}")
         return None
     return x
 
 
 def _wh(c, wh):
-    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}, f"Sklad {wh}")
+    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}, Msg("Warehouse {id}", id=wh))
 
 
-# ------------------------------------------------------------------ spôsob presunu
+# ------------------------------------------------------------------ travel mode
 
 def upsert_travel_mode(c, ctx, *, code, name, speed_mps):
-    """Spôsob presunu (docs/behaviour.md 3.5): kód, názov a priemerná rýchlosť v m/s. Zoznam si určí prevádzka."""
+    """A travel mode (docs/behaviour.md 3.5): code, name and average speed in m/s. The operation decides the list."""
     code = str(code).strip()
     if not _MODE_CODE.match(code):
-        raise _bad(f"Kód spôsobu presunu {code!r}: 1–20 znakov A–Z, a–z, 0–9, _")
+        raise _bad("Travel mode code {code}: 1–20 characters A–Z, a–z, 0–9, _", code=repr(code))
     errors = []
     sp = _num(speed_mps, "speed_mps", errors, positive=True)
     if errors:
@@ -84,19 +85,19 @@ def _modes(v):
 
 def _check_params(p, where, errors):
     if not isinstance(p, dict):
-        errors.append(f"{where}: inner_params musí byť objekt")
+        errors.append(f"{where}: inner_params must be an object")
         return {}
     out = {}
     for k, v in p.items():
         kind = INNER_PARAMS.get(k)
         if kind is None:
-            errors.append(f"{where}: neznámy parameter vnútra {k}")
+            errors.append(f"{where}: unknown inner parameter {k}")
         elif kind == "num":
             x = _num(v, f"{where}.{k}", errors)
             if x is not None:
                 out[k] = float(x)
         elif v not in kind:
-            errors.append(f"{where}.{k}: povolené {', '.join(kind)}")
+            errors.append(f"{where}.{k}: allowed {', '.join(kind)}")
         else:
             out[k] = v
     return out
@@ -111,7 +112,7 @@ def _state(c, wh):
 
 
 def _subtree(c, wh, root_id):
-    """Id celkov pod root_id (bez neho)."""
+    """Ids of the areas under root_id (without it)."""
     kids = {}
     for r in c.all(f"SELECT id, parent_id FROM {S}.space WHERE warehouse_id = %(w)s", {"w": wh}):
         kids.setdefault(r.parent_id, []).append(r.id)
@@ -125,31 +126,31 @@ def _subtree(c, wh, root_id):
 
 
 def _validate(c, wh, model):
-    """Kontrola tvaru importu; vráti normalizované zoznamy alebo vyhodí bad_space so všetkými chybami naraz."""
+    """Check of the shape of an import; returns normalized lists or raises bad_space with all errors at once."""
     errors = []
     if not isinstance(model, dict):
-        raise _bad("Model musí byť objekt so zoznamami spaces, nodes, edges, locations")
+        raise _bad("The model must be an object with the lists spaces, nodes, edges, locations")
     unknown = set(model) - {"travel_modes", "spaces", "nodes", "edges", "locations"}
     if unknown:
-        errors.append(f"neznáme časti modelu: {', '.join(sorted(unknown))}")
-    shape = [f"{part} musí byť zoznam objektov"                                    # M12: zlý tvar = 422, nie 500
+        errors.append(f"unknown parts of the model: {', '.join(sorted(unknown))}")
+    shape = [f"{part} must be a list of objects"                                    # M12: a bad shape = 422, not 500
              for part in ("travel_modes", "spaces", "nodes", "edges", "locations")
              if model.get(part) is not None and (not isinstance(model[part], list)
                                                  or not all(isinstance(x, dict) for x in model[part]))]
-    if shape:                                    # ďalšie kontroly by na zlom tvare spadli
+    if shape:                                    # further checks would fail on a bad shape
         errors += shape
-        raise _bad(f"Model má {len(errors)} chýb", errors)
+        raise _bad("The model has {n} errors", errors, n=len(errors))
     known_modes = set(c.column(f"SELECT code FROM {S}.travel_mode"))
     tms = []
     for i, t in enumerate(model.get("travel_modes") or []):
         w = f"travel_modes[{i}]"
         code = str(t.get("code", "")).strip()
         if not _MODE_CODE.match(code):
-            errors.append(f"{w}: neplatný kód {code!r}")
+            errors.append(f"{w}: invalid code {code!r}")
             continue
         sp = _num(t.get("speed_mps"), f"{w}.speed_mps", errors, positive=True)
         if sp is None:
-            errors.append(f"{w}: chýba speed_mps")
+            errors.append(f"{w}: speed_mps is missing")
         tms.append((code, str(t.get("name") or code).strip(), sp))
         known_modes.add(code)
     spaces = []
@@ -158,17 +159,17 @@ def _validate(c, wh, model):
         w = f"spaces[{i}]"
         code = str(s.get("code", "")).strip()
         if not _SPACE_CODE.match(code):
-            errors.append(f"{w}: kód celku {code!r} musí mať 1–20 znakov A–Z, 0–9, _ a -")
+            errors.append(f"{w}: area code {code!r} must have 1–20 characters A–Z, 0–9, _ and -")
             continue
         if code in seen:
-            errors.append(f"{w}: celok {code} je v importe dvakrát")
+            errors.append(f"{w}: area {code} is in the import twice")
         seen.add(code)
         rule = s.get("inner_rule", "graph")
         if rule not in RULES:
-            errors.append(f"{w}: pravidlo vnútra {rule!r} (povolené {', '.join(RULES)})")
+            errors.append(f"{w}: inner rule {rule!r} (allowed {', '.join(RULES)})")
         level = str(s.get("level") or s.get("level_name") or "").strip()
         if not level or len(level) > 40:
-            errors.append(f"{w}: chýba úroveň celku (level, napr. budova, hala, ulička)")
+            errors.append(f"{w}: the level of the area is missing (level, e.g. building, hall, aisle)")
         spaces.append({"code": code, "name": str(s.get("name") or code).strip()[:200], "level_name": level,
                        "parent": (str(s["parent"]).strip() or None) if s.get("parent") is not None else None,
                        "inner_rule": rule, "inner_params": _check_params(s.get("inner_params") or {}, w, errors),
@@ -179,16 +180,16 @@ def _validate(c, wh, model):
         w = f"nodes[{i}]"
         code = str(n.get("code", "")).strip()
         if not code or len(code) > 40:
-            errors.append(f"{w}: kód uzla má 1–40 znakov")
+            errors.append(f"{w}: a node code has 1–40 characters")
             continue
         if code in seen:
-            errors.append(f"{w}: uzol {code} je v importe dvakrát")
+            errors.append(f"{w}: node {code} is in the import twice")
         seen.add(code)
         kind = n.get("kind", "point")
         if kind not in NODE_KINDS:
-            errors.append(f"{w}: druh uzla {kind!r} (povolené {', '.join(NODE_KINDS)})")
+            errors.append(f"{w}: node kind {kind!r} (allowed {', '.join(NODE_KINDS)})")
         if not n.get("space"):
-            errors.append(f"{w}: chýba celok (space)")
+            errors.append(f"{w}: the area (space) is missing")
         nodes.append({"code": code, "space": str(n.get("space") or "").strip(), "kind": kind,
                       "is_entry": bool(n.get("entry", n.get("is_entry", False))),
                       "transfer_s": _num(n.get("transfer_s"), f"{w}.transfer_s", errors),
@@ -199,21 +200,21 @@ def _validate(c, wh, model):
         w = f"edges[{i}]"
         a, b = str(e.get("from", "")).strip(), str(e.get("to", "")).strip()
         if not a or not b or a == b:
-            errors.append(f"{w}: hrana potrebuje dva rôzne uzly from a to")
+            errors.append(f"{w}: an edge needs two different nodes from and to")
             continue
         if (a, b) in seen:
-            errors.append(f"{w}: hrana {a} → {b} je v importe dvakrát")
+            errors.append(f"{w}: edge {a} → {b} is in the import twice")
         seen.add((a, b))
         m = _num(e.get("meters"), f"{w}.meters", errors)
         s = _num(e.get("seconds"), f"{w}.seconds", errors)
         if m is None and s is None:
-            errors.append(f"{w}: hrana potrebuje meters alebo seconds")
+            errors.append(f"{w}: an edge needs meters or seconds")
         modes = _modes(e.get("modes"))
         for x in modes or []:
             if x not in known_modes:
-                errors.append(f"{w}: spôsob presunu {x} neexistuje (upsert_travel_mode alebo travel_modes)")
+                errors.append(f"{w}: travel mode {x} does not exist (upsert_travel_mode or travel_modes)")
         if modes and len(",".join(modes)) > 200:
-            errors.append(f"{w}: zoznam spôsobov presunu je dlhý")
+            errors.append(f"{w}: the list of travel modes is long")
         edges.append({"from": a, "to": b, "meters": m, "seconds": s, "one_way": bool(e.get("one_way", False)),
                       "modes": ",".join(modes) if modes else None})
     locs = []
@@ -221,13 +222,13 @@ def _validate(c, wh, model):
         w = f"locations[{i}]"
         code = str(x.get("code", "")).strip()
         if not code:
-            errors.append(f"{w}: chýba kód lokácie")
+            errors.append(f"{w}: the location code is missing")
             continue
         locs.append({"code": code, "space": (str(x["space"]).strip() or None) if x.get("space") else None,
                      "node": (str(x["node"]).strip() or None) if x.get("node") else None,
                      **{k: _coord(x.get(k), f"{w}.{k}", errors) for k in ("x", "y", "z")}})
     if errors:
-        raise _bad(f"Model má {len(errors)} chýb", errors)
+        raise _bad("The model has {n} errors", errors, n=len(errors))
     return tms, spaces, nodes, edges, locs
 
 
@@ -239,7 +240,7 @@ def _coord(v, where, errors):
     except (ArithmeticError, ValueError, TypeError):
         x = None
     if x is None or not x.is_finite() or abs(x) >= Decimal("1e8"):
-        errors.append(f"{where}: neplatná súradnica {v!r}")
+        errors.append(f"{where}: invalid coordinate {v!r}")
         return None
     return x
 
@@ -254,8 +255,8 @@ def _delete_spaces(c, wh, ids):
                     f"EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.space_id = s.id) OR "
                     f"EXISTS (SELECT 1 FROM {S}.work_scope ws WHERE ws.space_id = s.id)) ORDER BY s.code", p)
     if used:
-        raise _bad(f"Celky {', '.join(used[:_SAMPLE])} nie sú v importe, ale používajú ich lokácie, jazdy alebo "
-                   "rozsah práce — uveď ich v importe alebo najprv presuň lokácie")
+        raise _bad("Areas {codes} are not in the import, but locations, runs or the scope of work use them — list "
+                   "them in the import or move the locations first", codes=", ".join(used[:_SAMPLE]))
     remaining = set(ids)
     while remaining:                                   # najprv listy stromu
         p = {}
@@ -263,7 +264,7 @@ def _delete_spaces(c, wh, ids):
         leaves = c.column(f"SELECT id FROM {S}.space s WHERE s.id IN ({lst}) AND NOT EXISTS "
                           f"(SELECT 1 FROM {S}.space ch WHERE ch.parent_id = s.id)", p)
         if not leaves:
-            raise _bad("Celky na zmazanie majú podriadené celky mimo importu")
+            raise _bad("Areas to delete have child areas outside the import")
         p = {}
         c.execute(f"DELETE FROM {S}.space WHERE id IN ({in_list('s', leaves, p)})", p)
         remaining -= set(leaves)
@@ -283,16 +284,16 @@ def route_chunks(ids, n=900):
 
 
 def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None):
-    """Import priestorového modelu (docs/behaviour.md 3.5) v tvare export_model: spaces (code, name, level, parent,
+    """Import of the space model (docs/behaviour.md 3.5) in the shape of export_model: spaces (code, name, level, parent,
     inner_rule, inner_params, stop_s), nodes (code, space, kind, entry, transfer_s, x, y, z), edges (from, to,
-    meters, seconds, one_way, modes), locations (code, space, node, x, y, z), voliteľne travel_modes.
-    Celky, uzly a hrany sa zakladajú alebo menia podľa kódu. scope = kód celku: všetko pod ním, čo import
-    neuvádza, sa zmaže (spresnenie vnútra jednej haly); „*“ = celý model skladu. Vráti počty a nálezy kontroly.
-    csv = ten istý model ako {časť: text CSV} (space_csv) namiesto model."""
+    meters, seconds, one_way, modes), locations (code, space, node, x, y, z), optionally travel_modes.
+    Areas, nodes and edges are created or changed by code. scope = code of an area: everything under it that the import
+    does not list is deleted (refining the inside of one hall); "*" = the whole model of the warehouse. Returns counts and
+    findings of the check. csv = the same model as {part: CSV text} (space_csv) instead of model."""
     wh = warehouse_id
     _wh(c, wh)
     if (model is None) == (csv is None):
-        raise _bad("Zadaj model (JSON) alebo csv (časti modelu v CSV), nie oboje")
+        raise _bad("Give model (JSON) or csv (parts of the model in CSV), not both")
     if csv is not None:
         from .space_csv import from_csv
         model = from_csv(csv)
@@ -306,8 +307,8 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
     cur_spaces, cur_nodes = _state(c, wh)
     if scope and scope != "*":
         if scope not in cur_spaces and scope not in {s["code"] for s in spaces}:
-            raise _bad(f"Celok {scope} (scope) neexistuje")
-    # celky: najprv založiť bez rodiča, potom nastaviť rodičov (poradie v importe nehrá rolu)
+            raise _bad("Area {scope} (scope) does not exist", scope=scope)
+    # areas: first create without a parent, then set the parents (the order in the import does not matter)
     ids = {k: v["id"] for k, v in cur_spaces.items()}
     for s in spaces:
         vals = dict(name=s["name"], level_name=s["level_name"], inner_rule=s["inner_rule"],
@@ -321,7 +322,7 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
     errors = []
     for s in spaces:
         if s["parent"] is not None and s["parent"] not in ids:
-            errors.append(f"celok {s['code']}: nadradený celok {s['parent']} neexistuje")
+            errors.append(f"area {s['code']}: parent area {s['parent']} does not exist")
         parents[s["code"]] = s["parent"]
     for code in sorted(parents):                         # cyklus v strome
         seen, x = set(), code
@@ -329,10 +330,10 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
             seen.add(x)
             x = parents.get(x)
         if x is not None:
-            errors.append(f"celok {code}: strom celkov má cyklus")
+            errors.append(f"area {code}: the tree of areas has a cycle")
             break
     if errors:
-        raise _bad(f"Model má {len(errors)} chýb", errors)
+        raise _bad("The model has {n} errors", errors, n=len(errors))
     for s in spaces:
         update(c, "space", ids[s["code"]], {"parent_id": ids[s["parent"]] if s["parent"] else None})
     if scope:
@@ -342,7 +343,7 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
     nids = {k: v["id"] for k, v in cur_nodes.items()}
     for n in nodes:
         if n["space"] not in ids:
-            errors.append(f"uzol {n['code']}: celok {n['space']} neexistuje")
+            errors.append(f"node {n['code']}: area {n['space']} does not exist")
             continue
         vals = dict(space_id=ids[n["space"]], kind=n["kind"], is_entry=n["is_entry"], transfer_s=n["transfer_s"],
                     x=n["x"], y=n["y"], z=n["z"])
@@ -353,10 +354,10 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
     for e in edges:
         for k in ("from", "to"):
             if e[k] not in nids:
-                errors.append(f"hrana {e['from']} → {e['to']}: uzol {e[k]} neexistuje")
+                errors.append(f"edge {e['from']} → {e['to']}: node {e[k]} does not exist")
     if errors:
-        raise _bad(f"Model má {len(errors)} chýb", errors)
-    # nahradenie vnútra celku scope: čo import pod ním neuvádza, zmizne
+        raise _bad("The model has {n} errors", errors, n=len(errors))
+    # replacing the inside of the scope area: what the import does not list under it disappears
     if scope:
         keep_nodes = {nids[n["code"]] for n in nodes}
         keep_spaces = {ids[s["code"]] for s in spaces}
@@ -387,7 +388,7 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
         else:
             update(c, "route_edge", eid, vals)
             changed += 1
-    # lokácie
+    # locations
     placed, missing = 0, []
     node_space = {}
     if locs:
@@ -400,20 +401,20 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
             missing.append(x["code"])
             continue
         if loc.kind == "tag":
-            errors.append(f"lokácia {x['code']}: nálepka má miesto svojej lokácie regálu")
+            errors.append(f"location {x['code']}: a tag has the place of its shelf location")
             continue
         node_id = nids.get(x["node"]) if x["node"] else None
         if x["node"] and node_id is None:
-            errors.append(f"lokácia {x['code']}: uzol {x['node']} neexistuje")
+            errors.append(f"location {x['code']}: node {x['node']} does not exist")
             continue
         sid = ids.get(x["space"]) if x["space"] else (node_space.get(node_id) if node_id else None)
         if x["space"] and sid is None:
-            errors.append(f"lokácia {x['code']}: celok {x['space']} neexistuje")
+            errors.append(f"location {x['code']}: area {x['space']} does not exist")
             continue
         update(c, "location", loc.id, dict(space_id=sid, node_id=node_id, x=x["x"], y=x["y"], z=x["z"]))
         placed += 1
     if errors:
-        raise _bad(f"Model má {len(errors)} chýb", errors)
+        raise _bad("The model has {n} errors", errors, n=len(errors))
     route.bump(c, wh)
     return {"warehouse_id": wh, "spaces": len(spaces), "nodes": len(nodes), "edges_added": added,
             "edges_changed": changed, "locations": placed, "locations_missing": missing[:_SAMPLE],
@@ -421,7 +422,7 @@ def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None
 
 
 def export_model(c, wh):
-    """Celý model skladu v tvare pre import_space_model (deterministické poradie)."""
+    """The whole model of the warehouse in the shape for import_space_model (deterministic order)."""
     sp = c.all(f"SELECT s.code, s.name, s.level_name, p.code AS parent, s.inner_rule, s.inner_params, s.stop_s "
                f"FROM {S}.space s LEFT JOIN {S}.space p ON p.id = s.parent_id WHERE s.warehouse_id = %(w)s "
                "ORDER BY s.code", {"w": wh})
@@ -459,7 +460,7 @@ def export_model(c, wh):
     }
 
 
-# ------------------------------------------------------------------ šablóna bloku uličiek
+# ------------------------------------------------------------------ template of a block of aisles
 
 _PATTERN = re.compile(r"\{(block|aisle|bay|level|side)(?::0?\d{0,2}d?)?\}")
 TEMPLATE = {"aisles": int, "bays": int, "levels": int, "bay_m": "num", "aisle_pitch_m": "num", "aisle_m": "num",
@@ -471,13 +472,13 @@ TEMPLATE = {"aisles": int, "bays": int, "levels": int, "bay_m": "num", "aisle_pi
 def _template(t):
     errors = []
     if not isinstance(t, dict):
-        raise _bad("Šablóna musí byť objekt")
+        raise _bad("The template must be an object")
     for k in t:
         if k not in TEMPLATE:
-            errors.append(f"neznámy parameter šablóny {k}")
+            errors.append(f"unknown template parameter {k}")
     out = {"aisles": 1, "bays": 1, "levels": 1, "bay_m": 1.0, "aisle_pitch_m": 3.0, "aisle_m": None,
-           "level_h_m": 1.0, "lift_s_per_m": 0.0, "both_sides": True, "traversal": "serpentine", "level": "blok",
-           "aisle_level": "ulička", "pattern": "{block}-{aisle:02d}{side}-{bay:02d}-{level}", "zone_code": None,
+           "level_h_m": 1.0, "lift_s_per_m": 0.0, "both_sides": True, "traversal": "serpentine", "level": "block",
+           "aisle_level": "aisle", "pattern": "{block}-{aisle:02d}{side}-{bay:02d}-{level}", "zone_code": None,
            "create_locations": False, "kind": "storage", "walk_start": None, "walk_step": 10, "x": 0.0, "y": 0.0}
     for k, v in t.items():
         kind = TEMPLATE.get(k)
@@ -485,7 +486,7 @@ def _template(t):
             continue
         if kind is int:
             if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 999:
-                errors.append(f"{k}: celé číslo 1–999")
+                errors.append(f"{k}: a whole number 1–999")
                 continue
         elif kind == "num":
             if v is None and k == "aisle_m":
@@ -493,28 +494,28 @@ def _template(t):
             try:
                 v = float(D(v))
             except (ArithmeticError, ValueError, TypeError):
-                errors.append(f"{k}: číslo")
+                errors.append(f"{k}: a number")
                 continue
             if v < 0 and k not in ("x", "y"):
-                errors.append(f"{k}: nezáporné číslo")
+                errors.append(f"{k}: a non-negative number")
                 continue
         elif kind is bool:
             v = bool(v)
         elif kind is str:
             v = str(v).strip()
         elif v not in kind:
-            errors.append(f"{k}: povolené {', '.join(kind)}")
+            errors.append(f"{k}: allowed {', '.join(kind)}")
             continue
         out[k] = v
     leftover = _PATTERN.sub("", out["pattern"])
     if "{" in leftover or "}" in leftover:
-        errors.append("pattern: povolené sú iba {block}, {aisle}, {bay}, {level}, {side} (napr. {bay:02d})")
+        errors.append("pattern: only {block}, {aisle}, {bay}, {level}, {side} are allowed (e.g. {bay:02d})")
     if out["create_locations"] and not out["zone_code"]:
         errors.append("create_locations potrebuje zone_code")
     if out["aisles"] * out["bays"] * out["levels"] * (2 if out["both_sides"] else 1) > 50000:
-        errors.append("šablóna by vytvorila viac ako 50 000 lokácií")
+        errors.append("the template would create more than 50,000 locations")
     if errors:
-        raise _bad(f"Šablóna má {len(errors)} chýb", errors)
+        raise _bad("The template has {n} errors", errors, n=len(errors))
     return out
 
 
@@ -527,16 +528,16 @@ def _fmt(pattern, **vals):
 
 
 def generate_layout(c, ctx, *, warehouse_id, code, name=None, parent_code=None, template=None):
-    """Blok uličiek zo šablóny (docs/behaviour.md 3.5): celok bloku (graf), celok každej uličky (súradnice), uzly na
-    koncoch uličiek (vstupy), hrany pozdĺž uličky a medzi uličkami (vpredu; pri traversal = serpentine aj vzadu)
-    a vstup bloku {code}-IN. Lokácie podľa vzoru kódu: existujúce sa umiestnia, s create_locations sa chýbajúce
-    založia v zóne zone_code. walk_start nastaví aj walk_seq (hadovito). Opakované volanie blok prepíše."""
+    """A block of aisles from a template (docs/behaviour.md 3.5): the block area (graph), an area for every aisle (coordinates),
+    nodes at the aisle ends (entries), edges along the aisle and between aisles (in front; with traversal = serpentine also at
+    the back) and the block entry {code}-IN. Locations by the code pattern: existing ones are placed, with create_locations
+    missing ones are created in zone zone_code. walk_start sets walk_seq too (serpentine). A repeated call rewrites the block."""
     wh = warehouse_id
     _wh(c, wh)
     t = _template(template or {})
     code = str(code).strip()
     if not _SPACE_CODE.match(code) or len(code) > 16:
-        raise _bad("Kód bloku má 1–16 znakov A–Z, 0–9, _ a -")
+        raise _bad("A block code has 1–16 characters A–Z, 0–9, _ and -")
     length = t["aisle_m"] if t["aisle_m"] is not None else t["bays"] * t["bay_m"]
     spaces = [{"code": code, "name": name or code, "level": t["level"], "parent": parent_code, "inner_rule": "graph"}]
     nodes = [{"code": f"{code}-IN", "space": code, "kind": "door", "entry": True, "x": t["x"], "y": t["y"]}]
@@ -569,19 +570,19 @@ def generate_layout(c, ctx, *, warehouse_id, code, name=None, parent_code=None, 
                                  "space": ac, "x": 0, "y": (b - 0.5) * t["bay_m"],
                                  "z": (lv - 1) * t["level_h_m"]})
     if len({x["code"] for x in locs}) != len(locs):
-        raise _bad("Vzor kódu dáva rovnaké kódy rôznym lokáciám — doplň {aisle}, {bay}, {level} alebo {side}")
+        raise _bad("The code pattern gives the same codes to different locations — add {aisle}, {bay}, {level} or {side}")
     created = 0
     if t["create_locations"]:
         codes, taken = [x["code"] for x in locs], []
-        for i in range(0, len(codes), 1000):          # najviac 2 100 parametrov v SQL Serveri
+        for i in range(0, len(codes), 1000):          # at most 2,100 parameters in SQL Server
             p = {}
             taken += c.column(f"SELECT code FROM {S}.tag_import WHERE code IN ({in_list('k', codes[i:i + 1000], p)})", p)
-        if taken:                                       # Z72: prevzatý štítok — sken by nebol jednoznačný
-            raise _bad(f"Kód lokácie je prevzatý štítok: {', '.join(sorted(taken)[:20])}")
+        if taken:                                       # Z72: an adopted label — a scan would not be unambiguous
+            raise _bad("A location code is an adopted label: {codes}", codes=", ".join(sorted(taken)[:20]))
         zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(z)s",
                         {"w": wh, "z": t["zone_code"]})
         if zone is None:
-            raise DomainError("not_found", f"Zóna {t['zone_code']} neexistuje")
+            raise DomainError("not_found", "Zone {code} does not exist", code=t["zone_code"])
         for x in locs:
             if not c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
                             {"w": wh, "c": x["code"]}):
@@ -598,7 +599,7 @@ def generate_layout(c, ctx, *, warehouse_id, code, name=None, parent_code=None, 
             "placed": res["locations"], "missing": res["locations_missing"], "findings": res["findings"]}
 
 
-# ------------------------------------------------------------------ poradie lokácií z modelu
+# ------------------------------------------------------------------ order of locations from the model
 
 def _loc_rows(c, wh):
     rows = c.all(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND kind <> 'tag' AND is_active = %(t)s "
@@ -616,17 +617,17 @@ def _to_node(m, loc, nid, modes):
 
 
 def derive_walk_seq(c, ctx, *, warehouse_id, start_code=None, step=10):
-    """Poradie lokácií walk_seq z modelu (docs/behaviour.md 3.5): prechod stromom celkov od začiatku trasy
-    (start_code, inak nastavenie route_start, inak prvá lokácia podľa doterajšieho poradia); na každej úrovni sa
-    ide k najbližšiemu ďalšiemu celku alebo lokácii. Lokácie bez celku ostanú, ako sú."""
+    """Order of locations walk_seq from the model (docs/behaviour.md 3.5): a walk through the tree of areas from the start of
+    the route (start_code, otherwise the setting route_start, otherwise the first location by the current order); on every
+    level it goes to the nearest next area or location. Locations without an area stay as they are."""
     wh = warehouse_id
     _wh(c, wh)
     m = route.model(c, wh)
     if m is None:
-        raise _bad("Sklad nemá priestorový model — walk_seq sa zadáva ručne")
+        raise _bad("The warehouse has no space model — walk_seq is entered manually")
     step = int(step)
     if step < 1:
-        raise _bad("step musí byť aspoň 1")
+        raise _bad("step must be at least 1")
     modes = route.modes_of(m, None)
     locs = _loc_rows(c, wh)
     by_space = {}
@@ -685,7 +686,7 @@ def derive_walk_seq(c, ctx, *, warehouse_id, start_code=None, step=10):
         sid = c.scalar(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
                        {"w": wh, "c": start})
         if sid is None:
-            raise DomainError("not_found", f"Lokácia {start} neexistuje")
+            raise DomainError("not_found", "Location {code} does not exist", code=start)
         cur = route.locations(c, [sid])[sid]
     order = []
     roots = [r for r in m.children.get(None, []) if count(r)]
@@ -707,8 +708,8 @@ def derive_walk_seq(c, ctx, *, warehouse_id, start_code=None, step=10):
 # ------------------------------------------------------------------ kontroly modelu
 
 def check_model(c, wh):
-    """Nálezy v modeli skladu (docs/behaviour.md 3.5): [{"check", "count", "sample"}]; prázdny zoznam = v poriadku."""
-    m = route.Model(c, wh)                       # vždy čerstvý (kontrola po zmene v tej istej transakcii)
+    """Findings in the warehouse model (docs/behaviour.md 3.5): [{"check", "count", "sample"}]; an empty list = fine."""
+    m = route.Model(c, wh)                       # always fresh (a check after a change in the same transaction)
     if not m.spaces:
         return []
     out = []
@@ -727,7 +728,7 @@ def check_model(c, wh):
     add("unknown_travel_mode", bad_modes)
     add("space_without_entry", [m.spaces[s]["code"] for s, ns in m.nodes_in.items()
                                 if m.spaces[s]["parent_id"] is not None and not m.entries.get(s)])
-    # súvislosť grafu (bez ohľadu na smer)
+    # connectivity of the graph (regardless of direction)
     undirected = {n: set() for n in m.nodes}
     for a, lst in m.adj.items():
         for b, *_ in lst:
@@ -748,12 +749,12 @@ def check_model(c, wh):
     if len(comps) > 1:
         comps.sort(key=lambda s: (-len(s), min(s)))
         add("disconnected_nodes", [m.nodes[x]["code"] for comp in comps[1:] for x in comp])
-    # lokácie, ku ktorým sa nedá doraziť (vnútro celku ich nevie umiestniť k uzlu)
+    # locations that cannot be reached (the inside of an area cannot place them at a node)
     modes = route.modes_of(m, None)
     locs = _loc_rows(c, wh)
     if m.nodes:
         add("unreachable_location", [x["code"] for x in locs.values() if not m.anchors(x, modes[0])])
-    # záporná cena (dáta zapísané mimo importu): najkratšie cesty by nemali zmysel; nula je v poriadku (spoločný bod)
+    # negative cost (data written outside the import): shortest paths would make no sense; zero is fine (a common point)
     neg = {f"{m.nodes[a]['code']}->{m.nodes[b]['code']}" for a, lst in m.adj.items()
            for b, em, es, _ in lst if (em or 0) < 0 or (es or 0) < 0}
     for sp in m.spaces.values():
@@ -763,7 +764,7 @@ def check_model(c, wh):
             neg.add(sp["code"])
     neg |= {f"{k} ({v})" for k, v in m.speeds.items() if v <= 0}
     add("negative_cost", neg)
-    # spôsob presunu (predvolený aj z platných pravidiel), ktorým sa k lokácii nedá dostať a vrátiť
+    # a travel mode (the default one and those from valid rules) by which a location cannot be reached and left
     if m.nodes and comps:
         docks = [n for n in m.nodes if m.nodes[n]["kind"] == "dock"] or [min(comps[0])]
         chosen = {modes} | {route.modes_of(m, r["params"]["travel_mode"]) for r in pickrules.active(c, wh)
@@ -780,8 +781,8 @@ def check_model(c, wh):
 
 
 def _reach(m, starts, modes, reverse):
-    """Uzly dosiahnuteľné zo starts (reverse: z ktorých sa do starts dá dostať) iba spôsobmi modes; začína a končí
-    sa prvým, ostatné len cez uzol s prestupom."""
+    """Nodes reachable from starts (reverse: from which starts can be reached) only by modes; it starts and ends
+    with the first, the others only through a node with a transfer."""
     edges = {n: [] for n in m.nodes}
     for a, lst in m.adj.items():
         for b, _, _, em in lst:

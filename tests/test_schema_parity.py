@@ -1,6 +1,6 @@
-"""Všetky tri schémy sa píšu ručne (design/schema.pg.sql, schema.mssql.sql, schema.mariadb.sql). Po inštalácii sa
-porovnajú katalógy: tabuľky, pohľady, stĺpce (typ, dĺžka, NULL), obmedzenia podľa mena a druhu, indexy, prechody
-stavov, nemennosť. Akýkoľvek rozdiel = zmena urobená len v jednom súbore."""
+"""All three schemas are written by hand (design/schema.pg.sql, schema.mssql.sql, schema.mariadb.sql). After install
+the catalogs are compared: tables, views, columns (type, length, NULL), constraints by name and kind, indexes, state
+transitions, immutability. Any difference = a change made in only one file."""
 import re
 
 import pytest
@@ -10,12 +10,12 @@ from stowmesh.ddl import FILES, install
 from tests.dbs import fresh_db
 
 SCHEMA = "stowmesh"
-# MariaDB: CHECK nesmie použiť stĺpec AUTO_INCREMENT — také obmedzenie stráži trigger <meno obmedzenia>_insert/_update
+# MariaDB: CHECK must not use an AUTO_INCREMENT column — trigger <constraint name>_insert/_update guards it instead
 MY_CHECK_TRIGGER = re.compile(r"^(\w+_ck\d+)_(insert|update)$")
 
 
 def _type(dialect, r):
-    """Typ stĺpca do spoločného tvaru (PG, SQL Server a MariaDB ho pomenúvajú inak)."""
+    """Column type into a common form (PG, SQL Server and MariaDB name it differently)."""
     t = r.data_type.lower()
     same = {"smallint": "int16", "integer": "int32", "int": "int32", "bigint": "int64", "date": "date",
             "boolean": "bool", "bit": "bool", "tinyint": "bool", "uuid": "uuid", "uniqueidentifier": "uuid",
@@ -38,32 +38,32 @@ def _type(dialect, r):
 
 def catalog(db):
     my = db.dialect == MY
-    # MariaDB: schéma = databáza (meno určí hosting)
+    # MariaDB: schema = database (the name is set by hosting)
     where = "table_schema = DATABASE()" if my else "table_schema = %(s)s"
     with db.connect() as c:
         p = None if my else {"s": SCHEMA}
-        # MariaDB ukazuje sekvencie (wave_no_seq, tag_code_seq) medzi tabuľkami
+        # MariaDB shows sequences (wave_no_seq, tag_code_seq) among tables
         all_tables = c.all(f"SELECT table_name, table_type FROM information_schema.tables WHERE {where}", p)
         sequences = {r.table_name for r in all_tables if r.table_type == "SEQUENCE"}
         tables = {(r.table_name, r.table_type) for r in all_tables if r.table_name not in sequences}
         views = {t for t, kind in tables if kind == "VIEW"}
         cols = {}
-        # MariaDB: generované neviditeľné stĺpce nahrádzajú čiastočné unikátne indexy PG — nie sú súčasť modelu
+        # MariaDB: generated invisible columns replace PG partial unique indexes — not part of the model
         gen = " AND is_generated = 'NEVER'" if my else ""
         for r in c.all("SELECT table_name, column_name, data_type, character_maximum_length, numeric_precision, "
                        f"numeric_scale, is_nullable FROM information_schema.columns WHERE {where}{gen}", p):
             if r.table_name in sequences:
                 continue
-            # pohľady: typ vypočítaného stĺpca si každá databáza odvodí inak — porovná sa len meno
+            # views: each database derives the type of a computed column differently — only the name is compared
             cols[(r.table_name, r.column_name)] = (
                 "view" if r.table_name in views else (_type(db.dialect, r), r.is_nullable))
-        # *_not_null: PG ukazuje NOT NULL ako CHECK; *_json: SQL Server nemá typ JSON, stráži ho CHECK ISJSON
+        # *_not_null: PG shows NOT NULL as CHECK; *_json: SQL Server has no JSON type, CHECK ISJSON guards it
         cons = {(r.table_name, r.constraint_name, r.constraint_type) for r in c.all(
             "SELECT table_name, constraint_name, constraint_type FROM information_schema.table_constraints "
             f"WHERE {where.replace('table_schema', 'constraint_schema')}", p)
             if not r.constraint_name.endswith(("_not_null", "_json"))}
         if my:
-            # primárny kľúč sa v MariaDB volá vždy PRIMARY; CREATE UNIQUE INDEX vyzerá ako obmedzenie UNIQUE
+            # the primary key in MariaDB is always called PRIMARY; CREATE UNIQUE INDEX looks like a UNIQUE constraint
             unique_idx = set(re.findall(r"^CREATE UNIQUE INDEX (\w+)", FILES[MY].read_text(encoding="utf-8"), re.M))
             cons = {(t, f"{t}_pkey" if k == "PRIMARY KEY" else n, k) for t, n, k in cons if n not in unique_idx}
             idx = c.all("SELECT DISTINCT table_name AS t, index_name AS i FROM information_schema.statistics "

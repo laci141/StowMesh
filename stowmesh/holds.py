@@ -1,16 +1,16 @@
-"""Blokovanie a uvoľnenie zásoby (docs/behaviour.md 3.11, Z68): reklamácia, kontrola kvality, poškodenie.
+"""Holding and releasing stock (docs/behaviour.md 3.11, Z68): a complaint, quality control, damage.
 
-Blokuje sa iba voľná časť riadku zásoby (rezervovaná nie — blokovaná zásoba sa nikdy nerezervuje); tovar ostáva na
-tej istej lokácii, mení sa iba kód blokovania (pohyb hold / release). Uvoľnený tovar na regáli sa hneď ponúkne
-nedovychystaným výdajkám.
+Only the free part of a stock row is held (not allocated — held stock is never allocated); the goods stay on
+the same location, only the hold code changes (movement hold / release). Released goods on a shelf are offered at once
+to orders not fully picked.
 
-Do ERP ide správa stock.hold_changed iba pri kódoch v nastavení hold_erp_codes (predvolene žiadny) a iba pre
-vlastníka so systémom ERP. Zásoba skladu sa blokovaním nemení, preto správa nemá stock_effect; čo z nej vznikne v ERP
-(napr. prevodka na reklamačný sklad), rozhoduje adaptér.
+The message stock.hold_changed goes to the ERP only for codes in the setting hold_erp_codes (by default none) and only for
+an owner with an ERP system. The warehouse stock does not change by a hold, so the message has no stock_effect; what becomes of it in the ERP
+(e.g. a transfer to a complaints warehouse) is decided by the adapter.
 """
 from decimal import Decimal
 
-from .core import (S, DomainError, add_stock, effective, emit, find_stock, lock_stock, move, normalize_code, one,
+from .core import (S, DomainError, Msg, add_stock, effective, emit, find_stock, lock_stock, move, normalize_code, one,
                    open_writeoff, quantity, require_role, setting, take_stock)
 from .issues import ISSUABLE, _owner_erp, _text
 
@@ -19,11 +19,11 @@ ROLES = ("supervisor", "office")
 
 
 def upsert_hold_code(c, ctx, *, code, name):
-    """Kód blokovania do číselníka (založí alebo premenuje)."""
+    """A hold code into the code list (creates or renames)."""
     require_role(c, ctx, *ROLES)
     code, name = normalize_code(code), str(name).strip()
     if not 1 <= len(code) <= 20 or not name:
-        raise DomainError("bad_hold", "Blokovanie potrebuje kód (1–20 znakov) a názov")
+        raise DomainError("bad_hold", "A hold needs a code (1–20 characters) and a name")
     if c.execute(f"UPDATE {S}.hold_code SET name = %(n)s WHERE code = %(c)s", {"c": code, "n": name[:200]}):
         return {"code": code, "created": False}
     c.execute(f"INSERT INTO {S}.hold_code (code, name) VALUES (%(c)s, %(n)s)", {"c": code, "n": name[:200]})
@@ -31,16 +31,16 @@ def upsert_hold_code(c, ctx, *, code, name):
 
 
 def hold_stock(c, ctx, *, stock_id, qty, hold, reason=None, erp_system_id=None):
-    """Zablokuje qty z riadku zásoby kódom hold (aj zmena kódu už blokovanej zásoby)."""
+    """Holds qty from a stock row with the code hold (also a change of the code of already held stock)."""
     require_role(c, ctx, *ROLES)
     hold = normalize_code(hold) if hold else ""
     if not hold or not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(h)s", {"h": hold}):
-        raise DomainError("bad_hold", f"Neznámy kód blokovania {hold!r}")
+        raise DomainError("bad_hold", "Unknown hold code {hold}", hold=repr(hold))
     return _change(c, ctx, stock_id, qty, hold, reason, erp_system_id)
 
 
 def release_stock(c, ctx, *, stock_id, qty, reason=None, erp_system_id=None):
-    """Uvoľní qty z blokovaného riadku zásoby."""
+    """Releases qty from a held stock row."""
     require_role(c, ctx, *ROLES)
     return _change(c, ctx, stock_id, qty, None, reason, erp_system_id)
 
@@ -48,15 +48,15 @@ def release_stock(c, ctx, *, stock_id, qty, reason=None, erp_system_id=None):
 def _change(c, ctx, stock_id, qty, to_hold, reason, erp_system_id):
     q = quantity(qty)
     reason = _text(reason, 20)
-    src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, f"Zásoba {stock_id}")
+    src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, Msg("Stock {id}", id=stock_id))
     if src0.location_id is None or src0.parcel_id is not None:
-        raise DomainError("bad_source", "Blokuje sa iba zásoba na lokácii")
+        raise DomainError("bad_source", "Only stock on a location is held")
     if src0.hold_code == to_hold:
-        raise DomainError("bad_hold", "Zásoba už je blokovaná týmto kódom" if to_hold else "Zásoba nie je blokovaná")
+        raise DomainError("bad_hold", "The stock is already held with this code" if to_hold else "The stock is not held")
     eff = effective(c, src0.location_id)
     if eff.effective_kind not in ISSUABLE:
-        raise DomainError("bad_location", f"Na lokácii {eff.code} ({eff.effective_kind}) sa neblokuje")
-    # M2 ako pri presune: voľnú zásobu zmenšuje čakajúci odpis manka z inventúry
+        raise DomainError("bad_location", "Nothing is held on location {code} ({kind})", code=eff.code, kind=eff.effective_kind)
+    # M2 as with a move: a pending shortage write-off from a count reduces the free stock
     wo = open_writeoff(c, src0.location_id, src0.item_id) if src0.hold_code is None else 0
     here = c.column(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s AND hold_code IS NULL",
                     {"l": src0.location_id, "i": src0.item_id}) if wo > 0 else []
@@ -67,7 +67,7 @@ def _change(c, ctx, stock_id, qty, to_hold, reason, erp_system_id):
     if wo > 0:
         free = min(free, max(sum(rows[i].qty - rows[i].allocated_qty for i in here) - wo, Decimal(0)))
     if q > free:
-        raise DomainError("insufficient_stock", f"Na riadku zásoby je voľných {max(free, 0)}, nie {q}",
+        raise DomainError("insufficient_stock", "The stock row has {have} free, not {q}", have=max(free, 0), q=q,
                           data={"available": max(free, 0), "writeoff": wo})
     to_id = add_stock(c, ctx, src.warehouse_id, src.item_id, src.lot_id, q, location_id=src.location_id,
                       hold=to_hold)
@@ -85,7 +85,7 @@ def _change(c, ctx, stock_id, qty, to_hold, reason, erp_system_id):
 
 
 def _notify(c, src, q, to_hold, reason, erp_system_id):
-    """stock.hold_changed, ak sa blokovanie týka kódu z hold_erp_codes a vlastník má ERP; vráti systém ERP alebo None."""
+    """stock.hold_changed if the hold concerns a code from hold_erp_codes and the owner has an ERP; returns the ERP system or None."""
     codes = {x for x in setting(c, src.warehouse_id, "hold_erp_codes").split(",") if x}
     if not codes & {src.hold_code, to_hold}:
         return None
@@ -95,9 +95,9 @@ def _notify(c, src, q, to_hold, reason, erp_system_id):
     code = c.scalar(f"SELECT MIN(erp_code) FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND item_id = %(i)s",
                     {"e": erp, "i": src.item_id})
     if code is None:
-        raise DomainError("not_found", f"Artikel {src.item_id} nemá kód v systéme ERP")
+        raise DomainError("not_found", "Item {id} has no code in the ERP system", id=src.item_id)
     wh_code = c.scalar(f"SELECT code FROM {S}.warehouse WHERE id = %(w)s", {"w": src.warehouse_id})
-    emit(c, erp, "stock.hold_changed", "stock", src.id,       # bez interného item_id a mena skladníka (K25)
+    emit(c, erp, "stock.hold_changed", "stock", src.id,       # without the internal item_id and the worker's name (K25)
          {"warehouse": wh_code, "from_hold": src.hold_code, "to_hold": to_hold, "reason": reason,
           "lines": [{"erp_item_code": code, "qty": q}]})
     return erp

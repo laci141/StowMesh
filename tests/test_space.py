@@ -1,6 +1,6 @@
-"""Priestorový model a trasa (docs/behaviour.md 3.5, etapa 2): import a export modelu, spresnenie jedného celku,
-cesta medzi budovami s prestupom, kontroly modelu, šablóna bloku uličiek, poradie lokácií z modelu a delenie
-jazdy po celkoch ľubovoľnej úrovne. Oba dialekty, rovnaký výsledok."""
+"""Spatial model and route (docs/behaviour.md 3.5, stage 2): model import and export, refining a single unit,
+a route between buildings with a transfer, model checks, aisle block template, location order from the model and
+splitting a cart run by units of any level. Both dialects, same result."""
 import heapq
 import json
 import random
@@ -59,7 +59,7 @@ SITE = {
 @pytest.fixture(scope="module")
 def sw(world):
     w = world
-    # walk_seq zámerne proti modelu: S2A „prvá“ — s modelom rozhoduje vzdialenosť
+    # walk_seq deliberately against the model: S2A "first" — with a model, distance decides
     w.L = _locs(w, "S-DOCK", "S1A", "S1B", "S2A", walk=[1, 30, 40, 10])
     return w
 
@@ -89,8 +89,8 @@ def test_bad_model_reports_all_errors(sw):
     cyc = {"spaces": [{"code": "P", "level": "a", "parent": "Q"}, {"code": "Q", "level": "a", "parent": "P"}]}
     with pytest.raises(DomainError) as e:
         w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, model=cyc)
-    assert "cyklus" in " ".join(e.value.data["errors"])
-    with w.db.connect() as c:                                    # nič sa nezapísalo
+    assert "cycle" in " ".join(e.value.data["errors"])
+    with w.db.connect() as c:                                    # nothing was written
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.space") == 0
 
 
@@ -102,10 +102,10 @@ def test_two_buildings_with_car_and_transfer(sw):
     with w.db.connect() as c:
         m = route.model(c, w.wh)
         locs = route.locations(c, list(L.values()))
-        # S1B → dvere 10 m, pešo na parkovisko 20 m, prestup 60 s, autom 1000 m (200 s), prestup, 20 m, 5 m
+        # S1B → door 10 m, on foot to the parking lot 20 m, transfer 60 s, by car 1000 m (200 s), transfer, 20 m, 5 m
         assert m.cost(locs[L["S1B"]], locs[L["S2A"]], ("walk", "car")) == (375.0, 1055.0)
-        assert m.cost(locs[L["S1B"]], locs[L["S2A"]], ("walk",)) is None          # pešo sa medzi budovami nedá
-        assert m.cost(locs[L["S1A"]], locs[L["S1B"]], ("walk",)) == (10.0, 10.0)   # vnútri budovy súradnice
+        assert m.cost(locs[L["S1B"]], locs[L["S2A"]], ("walk",)) is None          # no walking between buildings
+        assert m.cost(locs[L["S1A"]], locs[L["S1B"]], ("walk",)) == (10.0, 10.0)   # coordinates inside a building
         order, sec, meters = route.sequence(c, w.wh, [L["S2A"], L["S1B"], L["S1A"]], start=L["S-DOCK"],
                                             travel_mode="walk,car")
         stop = float(route.setting(c, w.wh, "pick_stop_s"))
@@ -122,7 +122,7 @@ def test_export_roundtrip_and_scope_refinement(sw):
     w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, model=before, scope="*")
     with w.db.connect() as c:
         assert space.export_model(c, w.wh) == before
-    # spresnenie budovy 1: vlastný graf s uzlom pred regálom; zvyšok modelu ostane
+    # refine building 1: own graph with a node in front of the rack; the rest of the model stays
     refine = {"spaces": [{"code": "B1", "name": "Budova 1", "level": "budova", "parent": "AREAL",
                           "inner_rule": "coords"}],
               "nodes": [{"code": "B1-DOOR", "space": "B1", "kind": "door", "entry": True, "x": 0, "y": 0},
@@ -137,7 +137,7 @@ def test_export_roundtrip_and_scope_refinement(sw):
                                                              ("PARK1", "PARK2"), ("PARK2", "B2-DOOR")}
     s1a = next(x for x in after["locations"] if x["code"] == "S1A")
     assert (s1a["space"], s1a["node"]) == ("B1", "B1-AISLE")
-    # zmazať celok, na ktorom stoja lokácie, sa nedá
+    # a unit that has locations on it cannot be deleted
     with pytest.raises(DomainError) as e:
         w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, scope="AREAL",
              model={"spaces": [{"code": "B1", "level": "budova", "parent": "AREAL", "inner_rule": "coords"}]})
@@ -148,7 +148,7 @@ def test_check_model_findings(sw):
     w = sw
     with w.db.connect() as c:
         found = {f["check"]: f for f in space.check_model(c, w.wh)}
-    assert set(found) == {"location_without_space"}                      # lokácie sveta bez modelu
+    assert set(found) == {"location_without_space"}                      # world locations without a model
     assert "A-01" in found["location_without_space"]["sample"]
     w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, model={
         "spaces": [{"code": "B3", "level": "budova", "parent": "AREAL", "inner_rule": "graph"}],
@@ -158,7 +158,7 @@ def test_check_model_findings(sw):
         found = {f["check"]: f for f in space.check_model(c, w.wh)}
     assert found["space_without_entry"]["sample"] == ["B3"]
     assert found["disconnected_nodes"]["sample"] == ["B3-X"]
-    assert found["unreachable_location"]["sample"] == ["A-01"]        # graf bez uzla lokácie
+    assert found["unreachable_location"]["sample"] == ["A-01"]        # graph without the location node
     w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, scope="AREAL", model={
         "spaces": [{"code": "B1", "level": "budova", "parent": "AREAL", "inner_rule": "coords"},
                    {"code": "B2", "level": "budova", "parent": "AREAL", "inner_rule": "coords"},
@@ -186,12 +186,12 @@ def test_generate_layout_and_walk_seq(sw):
     again = w.do("generate_layout", w.boss_ctx, warehouse_id=w.wh, code="BL", parent_code="B1", template={
         "aisles": 3, "bays": 4, "levels": 2, "both_sides": False, "bay_m": 1.5, "aisle_pitch_m": 3,
         "create_locations": True, "zone_code": "A", "pattern": "{block}{aisle}{bay:02d}{level}"})
-    assert again["created"] == 0                                         # opakovanie blok prepíše, nezdvojí
+    assert again["created"] == 0                                         # a repeat overwrites the block, no duplicates
     with pytest.raises(DomainError) as e:
         w.do("generate_layout", w.boss_ctx, warehouse_id=w.wh, code="BX",
              template={"aisles": 2, "pattern": "{block}{bay.__class__}"})
     assert e.value.code == "bad_space"
-    # spojenie bloku s dverami budovy
+    # connect the block to the building's door
     w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh,
          model={"edges": [{"from": "B1-DOOR", "to": "BL-IN", "meters": 5}]})
     w.do("derive_walk_seq", w.boss_ctx, warehouse_id=w.wh, start_code="S-DOCK")
@@ -200,9 +200,9 @@ def test_generate_layout_and_walk_seq(sw):
         assert space.check_model(c, w.wh) == [] or {f["check"] for f in space.check_model(c, w.wh)} == {
             "location_without_space"}
     seq = [(int(r.code[2]), int(r.code[3:5])) for r in rows]
-    bays = [b for i, (a, b) in enumerate(seq) if i % 2 == 0]             # dve poschodia na jednom mieste
+    bays = [b for i, (a, b) in enumerate(seq) if i % 2 == 0]             # two levels at one spot
     assert [a for a, _ in seq[::2]] == [1] * 4 + [2] * 4 + [3] * 4
-    assert bays == [1, 2, 3, 4, 4, 3, 2, 1, 1, 2, 3, 4]                  # hadovito
+    assert bays == [1, 2, 3, 4, 4, 3, 2, 1, 1, 2, 3, 4]                  # serpentine
 
 
 def test_split_run_by_building(sw):
@@ -234,8 +234,8 @@ def test_split_run_by_building(sw):
 
 
 def test_preview_meters_and_compare_with_active_rules(sw):
-    """G5: náhľad dá čas aj metre z rovnakého poradia zastávok ako stavba jazdy; so zadanými pravidlami
-    porovná s platnými (current, diff). Platné pravidlo delí po budovách (z predošlého testu)."""
+    """G5: the preview gives both time and metres from the same stop order as building the cart run; with given rules
+    it compares with the active ones (current, diff). The active rule splits by buildings (from the previous test)."""
     w = sw
     office = Ctx(user_id=w.clerk)
     doc = w.next_doc("PV")
@@ -251,7 +251,7 @@ def test_preview_meters_and_compare_with_active_rules(sw):
         new = waves.preview(c, w.wh, rules=[{"name": "Celá naraz"}])
     a, b = mine(cur), mine(new)
     assert (a["parts"], b["parts"]) == (2, 1)
-    # po budovách = jedna zastávka v každej, bez štartu a cieľa 0 m; naraz = cesta autom medzi budovami
+    # by buildings = one stop in each, no start and end 0 m; all at once = driving by car between buildings
     assert a["estimated_m"] == 0 and b["estimated_m"] > 1000 and cur["total_m"] is not None
     assert "current" not in cur
     assert new["current"] == {"orders": cur["orders"], "runs": len(cur["runs"]), "total_s": cur["total_s"],
@@ -269,8 +269,8 @@ def test_preview_meters_and_compare_with_active_rules(sw):
 
 
 def test_later_resequences_rest_of_run(sw):
-    # jazda v bloku BL (šablóna z test_generate_layout_and_walk_seq); po „Neskôr“ sa zvyšok prepočíta
-    # od miesta, kde skladník stojí, a odložená zastávka ide na koniec
+    # cart run in block BL (template from test_generate_layout_and_walk_seq); after "Later" the rest is recomputed
+    # from where the picker stands, and the postponed stop goes to the end
     w = sw
     codes = ["BL1011", "BL1041", "BL3011", "BL3041"]
     with w.db.begin() as c:
@@ -305,7 +305,7 @@ def test_later_resequences_rest_of_run(sw):
     w.do("pick_later", task_id=tid, location_id=loc[first[0]])
     after = stops()
     assert after[-1] == first[0] and sorted(after) == sorted(codes)
-    # od druhého konca bloku: zastávka na mieste, kde skladník stojí, je prvá; odložená ostane posledná
+    # from the other end of the block: the stop where the picker stands is first; the postponed one stays last
     far = "BL3041" if first[0] != "BL3041" else "BL1011"
     with w.db.begin() as c:
         waves.resequence_run(c, rid, loc[far])
@@ -314,7 +314,7 @@ def test_later_resequences_rest_of_run(sw):
 
 
 class _Tree:
-    """Strom celkov pre _solve_tree bez databázy: AREAL → B1, B2 → B1-A, B1-B."""
+    """Unit tree for _solve_tree without a database: AREAL → B1, B2 → B1-A, B1-B."""
     spaces = {1: {"parent_id": None}, 2: {"parent_id": 1}, 3: {"parent_id": 1}, 4: {"parent_id": 2},
               5: {"parent_id": 2}}
 
@@ -327,24 +327,24 @@ class _Tree:
 
 
 def test_route_over_exact_limit_keeps_spaces_together():
-    # 24 zastávok na priamke, budovy sa striedajú: samotná heuristika by chodila B1, B2, B1, …
-    # v B1 (12 zastávok, nad presný limit) sú ešte dve haly, tiež premiešané
+    # 24 stops on a line, buildings alternate: the heuristic alone would walk B1, B2, B1, …
+    # in B1 (12 stops, above the exact limit) there are two more halls, also shuffled
     n = 24
     space_of = {i: (3 if i % 2 else (4 if i % 4 == 0 else 5)) for i in range(n)}
     locs = {i: {"space_id": s} for i, s in space_of.items()}
     d = {a: {b: float(abs(a - b)) for b in range(n)} for a in range(n)}
     flat = route._heuristic(list(range(n)), d, None, None, float("inf"))
-    assert [space_of[i] == 3 for i in flat] != sorted(space_of[i] == 3 for i in flat)   # premiešané
+    assert [space_of[i] == 3 for i in flat] != sorted(space_of[i] == 3 for i in flat)   # shuffled
     order = route._solve_tree(_Tree(), locs, list(range(n)), d, None, None, route.time.monotonic() + 1)
     assert sorted(order) == list(range(n))
     building = [3 if space_of[i] == 3 else 2 for i in order]
-    assert building == sorted(building, key=building.index)                  # každá budova naraz
+    assert building == sorted(building, key=building.index)                  # each building at once
     halls = [space_of[i] for i in order if space_of[i] in (4, 5)]
-    assert halls == sorted(halls, key=halls.index)                            # aj haly v B1 naraz
+    assert halls == sorted(halls, key=halls.index)                            # halls in B1 at once too
 
 
 def _site_graph(seed, change=None):
-    """Areál 1 → 3 budovy → 3 haly × 5 uzlov; haly spája chodba budovy, budovy parkoviská (auto, prestup)."""
+    """Site 1 → 3 buildings → 3 halls × 5 nodes; a corridor links halls, parking links buildings (car, transfer)."""
     rnd = random.Random(seed)
     parent, node_space, transfer, edges = {1: None}, {}, {}, []
     nid = iter(range(1, 10_000))
@@ -426,22 +426,22 @@ def test_paths_precomputed_per_space_and_only_changed_space_recomputed():
 
     route_cells.computed.clear()
     check(_site_graph(7))
-    assert {10, 11, 12} <= set(route_cells.computed)                # budovy aj haly cez tabuľky
-    assert 1 not in route_cells.computed                             # najvyšší celok sa nikdy nezatvorí
+    assert {10, 11, 12} <= set(route_cells.computed)                # buildings and halls through tables
+    assert 1 not in route_cells.computed                             # the top-level unit is never closed
     route_cells.computed.clear()
-    check(_site_graph(7))                                            # nová verzia modelu, rovnaký obsah
+    check(_site_graph(7))                                            # new model version, same content
     assert not route_cells.computed
-    check(_site_graph(7, change=111))                                # zmena v hale 111 (budova 11)
+    check(_site_graph(7, change=111))                                # change in hall 111 (building 11)
     assert set(route_cells.computed) == {111, 11}
 
 
 def test_check_model_mode_cannot_reach_and_negative_cost(sw):
-    # pravidlo „iba pešo“: do B2 sa pešo nedá (medzi budovami auto); záporný čas zastávky zapísaný mimo importu
+    # rule "walk only": B2 cannot be reached on foot (car between buildings); negative stop time written outside import
     w = sw
     w.do("set_pick_rules", Ctx(user_id=w.clerk), warehouse_id=w.wh, reason="pešo",
          rules=[{"name": "Pešo", "travel_mode": "walk"}])
     with w.db.connect() as c:
-        assert "negative_cost" not in {f["check"] for f in space.check_model(c, w.wh)}   # nulové hrany šablóny OK
+        assert "negative_cost" not in {f["check"] for f in space.check_model(c, w.wh)}   # zero template edges OK
     sel = f"SELECT inner_params FROM {S}.space WHERE warehouse_id = %(w)s AND code = 'B2'"
     upd = f"UPDATE {S}.space SET inner_params = %(s)s WHERE warehouse_id = %(w)s AND code = 'B2'"
     with w.db.begin() as c:
@@ -457,11 +457,11 @@ def test_check_model_mode_cannot_reach_and_negative_cost(sw):
     assert found["negative_cost"]["sample"] == ["B2"]
     cannot = found["mode_cannot_reach"]["sample"]
     assert "S2A (walk)" in cannot and "S1A (walk)" not in cannot
-    assert not any(x.endswith("(walk,car)") for x in cannot)                  # predvolene pešo + auto: všade
+    assert not any(x.endswith("(walk,car)") for x in cannot)                  # default walk + car: everywhere
 
 
 def test_csv_export_import_roundtrip(sw):
-    # celý model (budovy, prestup, blok uličiek so šablónou) cez CSV tam a späť; oba oddeľovače
+    # the whole model (buildings, transfer, aisle block with template) via CSV there and back; both separators
     w = sw
     with w.db.connect() as c:
         before = space.export_model(c, w.wh)
@@ -472,7 +472,7 @@ def test_csv_export_import_roundtrip(sw):
         w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, csv=parts, scope="*")
         with w.db.connect() as c:
             assert space.export_model(c, w.wh) == before
-    # ručne písané CSV z tabuľkového editora: BOM, „;“, desatinná čiarka, áno/nie, prázdne riadky
+    # hand-written CSV from a spreadsheet editor: BOM, ";", decimal comma, Slovak yes/no, empty lines
     m = space_csv.from_csv({"nodes": "\ufeffcode;space;entry;x\nN1;B1;áno;1,5\n;;;\nN2;B1;;\n",
                             "spaces": "code;level;inner_rule;lift_s_per_m\nB9;hala;coords;0,4\n"})
     assert m["nodes"] == [{"code": "N1", "space": "B1", "entry": True, "x": "1.5"},
@@ -484,21 +484,21 @@ def test_csv_export_import_roundtrip(sw):
                             "nodes": "code,entry\nN1,mozno\nN2,0,7\n"})
     errs = " | ".join(e.value.data["errors"])
     assert e.value.code == "bad_space" and len(e.value.data["errors"]) == 4
-    assert "dlzka" in errs and "regaly" in errs and "mozno" in errs and "riadok 3" in errs
-    with pytest.raises(DomainError):                                           # model aj csv naraz
+    assert "dlzka" in errs and "regaly" in errs and "mozno" in errs and "row 3" in errs
+    with pytest.raises(DomainError):                                           # model and csv at once
         w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, model=before, csv=parts)
 
 
 @pytest.mark.parametrize("created", [("A", "B"), ("B", "A")], ids=["a_first", "b_first"])
 def test_allocation_by_distance_within_days(sw, created):
-    # docs/behaviour.md 3.5: artikel A je iba pri S-DOCK; B je v S2A (druhá budova, staršia dávka) a v S1A (vedľa
-    # S-DOCK, o deň novšia). FIFO berie S2A; vzdialenosť s tolerancou 0 dní tiež, s tolerancou 1 deň S1A.
-    # Výsledok nesmie závisieť od poradia založenia artiklov (id): zastávka A bez výberu platí aj pre B.
+    # docs/behaviour.md 3.5: item A is only at S-DOCK; B is in S2A (second building, older lot) and in S1A (next to
+    # S-DOCK, one day newer). FIFO takes S2A; distance with tolerance 0 days too, with tolerance 1 day S1A.
+    # The result must not depend on the order items were created (id): stop A without a choice holds for B too.
     w, L = sw, sw.L
     with w.db.begin() as c:
         owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
         items = {}
-        sku = {k: f"NEAR-{k}-{created[0]}" for k in created}     # vlastné SKU pre každé poradie (svet je spoločný)
+        sku = {k: f"NEAR-{k}-{created[0]}" for k in created}     # own SKU for each order (the world is shared)
         for k in created:
             items[sku[k]] = _insert(c, "item", dict(owner_id=owner, sku=sku[k], name=sku[k]))
             _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code=sku[k],
@@ -530,7 +530,7 @@ def test_allocation_by_distance_within_days(sw, created):
         assert where_b("fifo", 0) == L["S2A"]
         assert where_b("distance", 0) == L["S2A"]
         assert where_b("distance", 1) == L["S1A"]
-        # P1: dátum spotreby má prednosť pred metrami — vzdialenejšia S2A expiruje skôr, tolerancia dní nepomôže
+        # P1: expiry date takes precedence over metres — the farther S2A expires sooner, day tolerance does not help
         with w.db.begin() as c:
             today = c.scalar("SELECT CAST(SYSDATETIME() AS DATE)" if w.dialect == "mssql" else "SELECT CURRENT_DATE")
             for loc, days in (("S2A", 10), ("S1A", 20)):
@@ -544,8 +544,8 @@ def test_allocation_by_distance_within_days(sw, created):
 
 
 def test_distance_ignores_stops_being_released(sw):
-    # H5 (v12): rezervácia, ktorú nová verzia výdajky práve uvoľní (leaving), nie je zastávkou — výdajka drží A pri
-    # S-DOCK; s touto zastávkou by B išla do S1A (vedľa), bez nej FIFO do staršej S2A
+    # H5 (v12): an allocation the new order version is just releasing (leaving) is not a stop — the order holds A at
+    # S-DOCK; with that stop B would go to S1A (next door), without it FIFO to the older S2A
     from stowmesh.outbound import plan_candidates
     w, L = sw, sw.L
     with w.db.begin() as c:
@@ -583,8 +583,8 @@ def test_distance_ignores_stops_being_released(sw):
 
 
 def test_distance_replan_follows_order_stops(sw):
-    # J3 (v13): preplánovanie rezervácie („Nenašiel som“ na S1A) hľadá náhradu pri zastávkach výdajky (A pri S-DOCK)
-    # — S1B vedľa, nie najstaršiu S2A v druhej budove (predtým plan_candidates bez order_id = FIFO)
+    # J3 (v13): re-planning an allocation ("Not found" at S1A) seeks a replacement near the order stops (A at S-DOCK)
+    # — S1B next door, not the oldest S2A in the second building (previously plan_candidates without order_id = FIFO)
     from stowmesh.core import Replan, add_replan
     from stowmesh.domain import _allowed
     w, L = sw, sw.L

@@ -1,6 +1,6 @@
-"""Inštalácia schémy: spustí design/schema.pg.sql, schema.mssql.sql alebo schema.mariadb.sql tak, ako sú napísané.
+"""Schema installation: runs design/schema.pg.sql, schema.mssql.sql or schema.mariadb.sql as they are written.
 
-Všetky tri súbory sú zdroj pravdy a píšu sa ručne; že sa nerozišli, stráži tests/test_schema_parity.py.
+All three files are the source of truth and are written by hand; tests/test_schema_parity.py guards that they do not diverge.
 """
 import re
 from pathlib import Path
@@ -13,24 +13,24 @@ MARIADB_MIN = (10, 11)
 
 
 def require_mariadb(conn):
-    """Schéma pre MariaDB potrebuje typ UUID (od 10.7) a zostupné indexy (od 10.8); podporovaná je 10.11 LTS a novšia.
-    MySQL nie je MariaDB (iný REGEXP, chýba typ UUID ani INVISIBLE stĺpce v tomto tvare)."""
+    """The MariaDB schema needs the UUID type (from 10.7) and descending indexes (from 10.8); 10.11 LTS and newer is supported.
+    MySQL is not MariaDB (another REGEXP, no UUID type and no INVISIBLE columns in this form)."""
     v = conn.scalar("SELECT VERSION()")
     nums = tuple(int(x) for x in re.findall(r"\d+", v)[:2])
     if "mariadb" not in v.lower() or nums < MARIADB_MIN:
-        raise RuntimeError(f"potrebná MariaDB {'.'.join(map(str, MARIADB_MIN))} alebo novšia, server je {v}")
+        raise RuntimeError(f"MariaDB {'.'.join(map(str, MARIADB_MIN))} or newer is needed, the server is {v}")
 
 
 def require_rcsi(conn):
-    """SQL Server bez READ_COMMITTED_SNAPSHOT = čítanie blokuje zápis (častá príčina deadlockov);
-    bez ALLOW_SNAPSHOT_ISOLATION nejde db.begin(snapshot=True) — čítanie z jedného stavu databázy (R2)."""
+    """SQL Server without READ_COMMITTED_SNAPSHOT = reading blocks writing (a frequent cause of deadlocks);
+    without ALLOW_SNAPSHOT_ISOLATION db.begin(snapshot=True) does not work — reading from one state of the database (R2)."""
     r = conn.one("SELECT is_read_committed_snapshot_on AS rcsi, snapshot_isolation_state AS snap "
                  "FROM sys.databases WHERE name = DB_NAME()")
     if not r.rcsi:
-        raise RuntimeError("SQL Server databáza musí mať READ_COMMITTED_SNAPSHOT ON "
+        raise RuntimeError("The SQL Server database must have READ_COMMITTED_SNAPSHOT ON "
                            "(ALTER DATABASE … SET READ_COMMITTED_SNAPSHOT ON)")
     if r.snap != 1:
-        raise RuntimeError("SQL Server databáza musí mať ALLOW_SNAPSHOT_ISOLATION ON "
+        raise RuntimeError("The SQL Server database must have ALLOW_SNAPSHOT_ISOLATION ON "
                            "(ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON)")
 
 
@@ -39,11 +39,11 @@ ROLES_END = "INSERT INTO stowmesh.status_transition"
 
 
 def without_roles(text):
-    """PostgreSQL schéma bez rolí stowmesh_app/stowmesh_read a ich práv."""
+    """PostgreSQL schema without the roles stowmesh_app/stowmesh_read and their grants."""
     start, end = text.index(ROLES_START), text.index(ROLES_END)
     out = text[:start] + text[end:]
     if "stowmesh_app" in out or "stowmesh_read" in out:
-        raise RuntimeError("schema.pg.sql: roly sú aj mimo bloku práv")
+        raise RuntimeError("schema.pg.sql: roles are outside the block of grants too")
     return out
 
 
@@ -59,8 +59,8 @@ ROLE_CHECK_NOW = {
 
 
 def upgrade_roles(db):
-    """Existujúca databáza: roly používateľov podľa dnešnej schémy (napr. locations, Z80) — obmedzenie user_role
-    sa nahradí tým zo schémy, ak mu niektorá rola chýba. Opakovanie nič nemení. Vráti pridané roly."""
+    """An existing database: user roles by today's schema (e.g. locations, Z80) — the constraint user_role
+    is replaced by the one from the schema if it lacks a role. Repeating changes nothing. Returns the added roles."""
     m = ROLE_CHECK.search(FILES[db.dialect].read_text(encoding="utf-8"))
     check, want = m.group(1), re.findall(r"'([a-z_]+)'", m.group(2))
     with db.begin() as conn:
@@ -88,15 +88,15 @@ HAS_ROLE = "SELECT COUNT(*) FROM pg_roles WHERE rolname = %(r)s"
 
 
 def _statement(text, start):
-    """Príkaz zo súboru schémy začínajúci textom start (po ';' alebo GO)."""
+    """A statement from the schema file starting with the text start (after ';' or GO)."""
     i = text.index(start)
     end = re.search(r";\s*$|^GO\s*$", text[i:], re.M)
     return text[i:i + end.start()].rstrip().rstrip(";")
 
 
 def upgrade_web(db):
-    """Existujúca databáza: app_user.email a tabuľka sso_pass pre web (docs/web-sso.md). Opakovanie nič nemení.
-    Vráti zoznam zmien."""
+    """An existing database: app_user.email and the table sso_pass for the web (docs/web-sso.md). Repeating changes nothing.
+    Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -127,7 +127,7 @@ CHECK_NOW = {
 
 
 def _widen_check(c, dialect, text, table, name, column, need):
-    """Obmedzenie „column IN (…)“ sa nahradí tým zo schémy, ak v ňom chýba hodnota need. Vráti, či sa menilo."""
+    """A constraint "column IN (…)" is replaced by the one from the schema if it lacks the value need. Returns whether it changed."""
     if f"'{need}'" in (c.scalar(CHECK_NOW[dialect], {"t": table, "k": name}) or ""):
         return False
     check = re.search(rf"CONSTRAINT {name} (CHECK \({column} IN \([^)]*\)\))", text).group(1)
@@ -137,8 +137,8 @@ def _widen_check(c, dialect, text, table, name, column, need):
 
 
 def upgrade_count(db):
-    """Existujúca databáza: inventúra s kontrolou (Z81) — count_entry.check_qty/check_by/outcome/recount_location_id,
-    režimy check a not_found v count_entry_log, nastavenie count_check. Opakovanie nič nemení. Vráti zoznam zmien."""
+    """An existing database: count with a check (Z81) — count_entry.check_qty/check_by/outcome/recount_location_id,
+    modes check and not_found in count_entry_log, the setting count_check. Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     typ = "NVARCHAR(10)" if db.dialect == MS else "VARCHAR(10)"
     done = []
@@ -159,8 +159,8 @@ def upgrade_count(db):
 
 
 def upgrade_tag_return(db):
-    """Existujúca databáza: vrátenie vydanej nálepky (Z82) — tabuľky tag_issued a tag_return, druh pohybu
-    tag_return a jeho obmedzenie. Opakovanie nič nemení. Vráti zoznam zmien."""
+    """An existing database: returning an issued tag (Z82) — tables tag_issued and tag_return, the movement kind
+    tag_return and its constraint. Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -188,8 +188,8 @@ def upgrade_tag_return(db):
 
 
 def upgrade_prefs(db):
-    """Existujúca databáza: app_user.prefs — vlastné nastavenia aplikácie človeka (zvuky, V-Z4/Z5).
-    Opakovanie nič nemení. Vráti zoznam zmien."""
+    """An existing database: app_user.prefs — a person's own settings of the app (sounds, V-Z4/Z5).
+    Repeating changes nothing. Returns a list of changes."""
     done = []
     with db.begin() as c:
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "app_user", "c": "prefs"}):
@@ -201,20 +201,20 @@ def upgrade_prefs(db):
     return done
 
 
-TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: štítok zrušeného balíka znova
+TRANSITIONS_PICK17 = (("parcel", "cancelled", "open"),)     # V-B5: the label of a cancelled parcel again
 
 
 def upgrade_pick17(db):
-    """Existujúca databáza: vychystávanie na čítačke (docs/decisions.md, kap. 6) (štítok zrušeného balíka znova, V-B5; názvy artikla v iných
-    jazykoch a fotky, V-K6; kusy v balení a kritická položka, V-P1/V-P2; poznámka výdajky a riadka, P1.2/P1.4; ďalšie kódy, P3.3; dôvod manka, P4.2; ručná priorita, P9.1; časti výdajky, V-D1–V-D3; kontrola balíka, V-C1).
-    Opakovanie nič nemení. Vráti zoznam zmien."""
+    """An existing database: picking on the scanner (docs/decisions.md, ch. 6) (the label of a cancelled parcel again, V-B5; item names in other
+    languages and photos, V-K6; pieces in a pack and a critical item, V-P1/V-P2; note of an order and a line, P1.2/P1.4; further codes, P3.3; shortage reason, P4.2; manual priority, P9.1; order parts, V-D1–V-D3; parcel check, V-C1).
+    Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
         for table in ("item_text", "item_image", "item_code", "short_reason"):
             if not c.scalar(HAS_TABLE[db.dialect], {"t": table}):
                 c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
-                if table == "item_code":                                        # P3.3: hľadanie podľa kódu
+                if table == "item_code":                                        # P3.3: search by code
                     c.execute(_statement(text, "CREATE INDEX item_code_code "))
                 done.append(table)
                 if db.dialect == PG:
@@ -229,11 +229,11 @@ def upgrade_pick17(db):
             c.execute("ALTER TABLE stowmesh.item ADD critical " +
                       ("BIT NOT NULL DEFAULT 0" if db.dialect == MS else "BOOLEAN DEFAULT false NOT NULL"))
             done.append("item.pack_qty, item.critical")
-        for table, size in (("outbound_order", 4000), ("outbound_line", 1000)):        # P1.2, P1.4: poznámka z ERP
+        for table, size in (("outbound_order", 4000), ("outbound_line", 1000)):        # P1.2, P1.4: note from the ERP
             if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": "note"}):
                 c.execute(f"ALTER TABLE stowmesh.{table} ADD note {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}({size})")
                 done.append(f"{table}.note")
-        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbound_line", "c": "short_reason"}):  # P4.2: dôvod manka
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbound_line", "c": "short_reason"}):  # P4.2: shortage reason
             c.execute(f"ALTER TABLE stowmesh.outbound_line ADD short_reason {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}(20)")
             body = re.search(r"CONSTRAINT outbound_line_short_reason_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.outbound_line ADD CONSTRAINT outbound_line_short_reason_fkey {body}")
@@ -254,12 +254,12 @@ def upgrade_pick17(db):
                           f"{ck.group(1)}")
             c.execute("UPDATE stowmesh.outbound_order SET erp_priority = priority WHERE priority_set_by IS NULL")
             done.append("outbound_order.erp_priority")
-        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "zone", "c": "pick_area"}):     # V-D1: celok vychystávania
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "zone", "c": "pick_area"}):     # V-D1: picking area
             c.execute(f"ALTER TABLE stowmesh.zone ADD pick_area {'NVARCHAR' if db.dialect == MS else 'VARCHAR'}(40)")
             body = re.search(r"CONSTRAINT zone_ck2 ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.zone ADD CONSTRAINT zone_ck2 {body}")
             done.append("zone.pick_area")
-        if not c.scalar(HAS_TABLE[db.dialect], {"t": "order_part"}):                   # V-D2: časť výdajky
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "order_part"}):                   # V-D2: order part
             c.execute(_statement(text, "CREATE TABLE stowmesh.order_part "))
             c.execute(_statement(text, "CREATE INDEX order_part_order "))
             done.append("order_part")
@@ -268,14 +268,14 @@ def upgrade_pick17(db):
                     c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.order_part TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute("GRANT SELECT ON stowmesh.order_part TO stowmesh_read")
-        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "order_part_id"}):  # V-D3: balík časti
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "order_part_id"}):  # V-D3: parcel of a part
             c.execute("ALTER TABLE stowmesh.parcel ADD order_part_id BIGINT")
             body = re.search(r"CONSTRAINT parcel_order_part_id_fkey ([^\n]*?),?\n", text).group(1)
             c.execute(f"ALTER TABLE stowmesh.parcel ADD CONSTRAINT parcel_order_part_id_fkey {body}")
             done.append("parcel.order_part_id")
         if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "pick_help_places"):   # V-D5
             done.append("setting.pick_help_places")
-        if not c.scalar(HAS_TABLE[db.dialect], {"t": "parcel_check"}):                 # V-C1: kontrola balíka
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "parcel_check"}):                 # V-C1: parcel check
             c.execute(_statement(text, "CREATE TABLE stowmesh.parcel_check "))
             c.execute(_statement(text, "CREATE INDEX parcel_check_parcel "))
             c.execute(_statement(text, "CREATE INDEX parcel_check_open "))
@@ -298,7 +298,7 @@ def upgrade_pick17(db):
 
 
 def upgrade_new_goods(db):
-    """Existujúca databáza: front nového tovaru (Z86). Opakovanie nič nemení. Vráti zoznam zmien."""
+    """An existing database: the queue of new goods (Z86). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -318,16 +318,16 @@ def upgrade_new_goods(db):
 
 
 def install(db, roles=True):
-    """Vytvorí schému v prázdnej databáze (tabuľky, nemennosť, pohľady, práva, prechody stavov).
+    """Creates the schema in an empty database (tables, immutability, views, grants, state transitions).
 
-    roles=False (iba PostgreSQL): bez rolí stowmesh_app/stowmesh_read — pre hosting, kde vlastník databázy nesmie
-    zakladať roly (bez CREATEROLE). API potom beží pod vlastníkom; nemennosť pohybov a histórie strážia triggery.
-    MariaDB roly nezakladá nikdy (hosting to vlastníkovi databázy nedovolí) — správa sa vždy ako roles=False.
-    MariaDB vykoná každý CREATE/ALTER hneď (bez transakcie): pri chybe ostane databáza napoly — zmazať a znova."""
+    roles=False (PostgreSQL only): without the roles stowmesh_app/stowmesh_read — for hosting where the database owner must not
+    create roles (without CREATEROLE). The API then runs under the owner; immutability of movements and history is guarded by triggers.
+    MariaDB never creates roles (hosting does not allow it to the database owner) — it always behaves as roles=False.
+    MariaDB executes every CREATE/ALTER at once (without a transaction): on an error the database stays half done — drop it and start again."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     if not roles:
         if db.dialect == MS:
-            raise ValueError("roles=False je iba pre PostgreSQL (na SQL Serveri vlastník databázy roly zakladá)")
+            raise ValueError("roles=False is only for PostgreSQL (on SQL Server the database owner creates roles)")
         if db.dialect == PG:
             text = without_roles(text)
     with db.begin() as conn:

@@ -1,4 +1,4 @@
-"""HTTP API (stowmesh/api): prihlásenie, roly, príkazy cez HTTP, opakovanie kroku, preklad chýb, preťaženie."""
+"""HTTP API (stowmesh/api): login, roles, commands over HTTP, step retry, error translation, overload."""
 import json
 import threading
 import time
@@ -36,7 +36,7 @@ class Api:
     def post(self, path, token=None, **body):
         return self.client.post(path, json=body, headers={"Authorization": f"Bearer {token}"} if token else {})
 
-    def cmd(self, name, token, /, step_id=None, **args):        # príkaz môže mať vlastný argument name
+    def cmd(self, name, token, /, step_id=None, **args):        # a command may have its own argument named name
         return self.post(f"/v1/commands/{name}", token, step_id=str(step_id or uuid.uuid4()), **args)
 
     def login(self, device_token, login, pin):
@@ -53,11 +53,11 @@ def api(world):
 def test_role_map_covers_every_command():
     assert set(ROLES) == set(COMMANDS)
     assert all(set(r) <= ALL_ROLES and r for r in ROLES.values())
-    assert PARAMS                                          # model každého príkazu sa zložil pri importe
+    assert PARAMS                                          # each command's model was built at import
 
 
 def test_connect_link():
-    """Kód pripojenia čítačky — rovnaký tvar číta aplikácia (app/lib/connect_link.dart)."""
+    """Scanner connection code — the app reads the same format (app/lib/connect_link.dart)."""
     link = connect_link("http://10.0.0.5:8080", "a-b_c")
     assert link == "stowmesh://connect?server=http%3A%2F%2F10.0.0.5%3A8080&token=a-b_c"
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
@@ -68,7 +68,7 @@ def test_health_and_openapi(api):
     assert api.client.get("/v1/health").json() == {"status": "ok"}
     paths = TestClient(create_app(api.w.db, docs=True)).get("/openapi.json").json()["paths"]   # serve --docs
     assert "/v1/commands/pick" in paths and "/v1/auth/login" in paths
-    quiet = api.client                                                    # M22: predvolene bez popisu API
+    quiet = api.client                                                    # M22: no API docs by default
     assert [quiet.get(p).status_code for p in ("/docs", "/redoc", "/openapi.json")] == [404, 404, 404]
     assert quiet.get("/v1/health").json() == {"status": "ok"}
 
@@ -76,7 +76,7 @@ def test_health_and_openapi(api):
 def test_tokens_and_login(api):
     assert api.cmd("allocate", None, order_id=1).json()["error"] == "unauthorized"
     assert api.cmd("allocate", "nesmysel", order_id=1).status_code == 401
-    r = api.cmd("allocate", api.rf1, order_id=1)                       # token zariadenia nestačí
+    r = api.cmd("allocate", api.rf1, order_id=1)                       # a device token is not enough
     assert (r.status_code, r.json()["error"]) == (403, "login_required")
     assert api.post("/v1/auth/login", api.rf1, login="jano", pin="0000").json()["error"] == "bad_login"
     assert api.post("/v1/auth/login", api.rf1, login="nikto", pin="123456").status_code == 401
@@ -89,7 +89,7 @@ def test_tokens_and_login(api):
 
 
 def test_login_records_app_version(api, caplog):
-    """Prihlásenie zapíše verziu aplikácie (User-Agent) do event_log aj do logu; otvorenie aplikácie (/me) do logu."""
+    """Login writes the app version (User-Agent) to event_log and to the log; opening the app (/me) to the log."""
     caplog.set_level("INFO", logger="stowmesh.api")
     ua = {"Authorization": f"Bearer {api.rf1}", "User-Agent": "Stowmesh/0.1.0+9"}
     r = api.client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"}, headers=ua)
@@ -99,26 +99,26 @@ def test_login_records_app_version(api, caplog):
         row = c.one(f"SELECT user_id, device_id, payload FROM {S}.event_log "
                     "WHERE event_type = 'login' AND session_id = %(s)s", {"s": sid})
     assert row.device_id == api.w.device and json.loads(row.payload) == {"app": "Stowmesh/0.1.0+9"}
-    assert "prihlásenie: login='jano'" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
+    assert "login: login='jano'" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
     caplog.clear()
     api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {r.json()['token']}",
                                            "User-Agent": "Stowmesh/0.1.0+9"})
-    assert "aplikácia: zariadenie=" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
+    assert "app: device=" in caplog.text and "'Stowmesh/0.1.0+9'" in caplog.text
 
 
 def test_app_update(api, tmp_path, monkeypatch):
-    """Aktualizácia z aplikácie: ponuka iba s nastaveným adresárom a SHA-256, ktorý sedí; stiahnuť smie iba zariadenie."""
+    """Update from the app: offered only with a set directory and a matching SHA-256; only a device may download."""
     import hashlib
     auth = {"Authorization": f"Bearer {api.rf1}"}
     get = api.client.get
-    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # STOWMESH_APP_DIR nenastavené
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # STOWMESH_APP_DIR not set
     assert get("/v1/app/latest").status_code == 401
     monkeypatch.setenv("STOWMESH_APP_DIR", str(tmp_path))
     apk = b"PK\x03\x04 nova verzia"
     (tmp_path / "app.apk").write_bytes(apk)
-    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # app.json ešte nie je
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # app.json does not exist yet
     (tmp_path / "app.json").write_text(json.dumps({"version": "0.1.0+10", "sha256": "0" * 64}))
-    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # nesedí (nahráva sa)
+    assert get("/v1/app/latest", headers=auth).json() == {"version": None}        # does not match (upload in progress)
     assert get("/v1/app/apk", headers=auth).status_code == 404
     sha = hashlib.sha256(apk).hexdigest()
     (tmp_path / "app.json").write_text(json.dumps({"version": "0.1.0+10", "sha256": sha.upper()}))
@@ -141,7 +141,7 @@ def test_receipt_flow_over_http(api):
     jano = api.login(api.rf1, "jano", "123456")
     step = uuid.uuid4()
     r = api.cmd("receive", jano, step, inbound_line_id=line, qty=5, location_id=w.dock,
-                best_before="2027-03-15")                             # ako čítačka: dátum spotreby z obalu
+                best_before="2027-03-15")                             # like the scanner: expiry date from the package
     assert r.status_code == 200, r.text
     again = api.cmd("receive", jano, step, inbound_line_id=line, qty="5.000", location_id=w.dock,
                     best_before="2027-03-15")
@@ -149,7 +149,7 @@ def test_receipt_flow_over_http(api):
     row = api.client.get(f"/v1/stock?location_id={w.dock}&item_id={w.x}",
                          headers={"Authorization": f"Bearer {jano}"}).json()["rows"]
     assert [x["best_before"] for x in row if x["stock_id"] == r.json()["stock_id"]] == ["2027-03-15"]
-    assert w.stock(w.dock, w.x)[0] == 5                                  # opakovanie nič nezapísalo
+    assert w.stock(w.dock, w.x)[0] == 5                                  # the retry wrote nothing
     clash = api.cmd("receive", jano, step, inbound_line_id=line, qty=4, location_id=w.dock)
     assert (clash.status_code, clash.json()["error"]) == (409, "step_conflict")
 
@@ -161,7 +161,7 @@ def test_receipt_flow_over_http(api):
 
 
 def test_damaged_receipt_over_http(api):
-    """Z67: čítačka pošle stav tovaru; poškodený iba do karantény."""
+    """Z67: the scanner sends goods condition; damaged goes only to quarantine."""
     w = api.w
     with w.db.begin() as c:
         zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(id)s", {"id": w.a1})
@@ -194,16 +194,16 @@ def test_roles_and_domain_errors(api):
 
 def test_invalid_request(api):
     jano = api.login(api.rf1, "jano", "123456")
-    r = api.post("/v1/commands/putaway", jano, stock_id=1, qty=1)          # chýba step_id
+    r = api.post("/v1/commands/putaway", jano, stock_id=1, qty=1)          # step_id missing
     assert (r.status_code, r.json()["error"]) == (422, "invalid_request")
     assert "step_id" in [f["field"] for f in r.json()["fields"]]
-    r = api.cmd("putaway", jano, stock_id=1, qty=1, foo=1)                 # neznáme pole sa neignoruje
+    r = api.cmd("putaway", jano, stock_id=1, qty=1, foo=1)                 # an unknown field is not ignored
     assert "foo" in [f["field"] for f in r.json()["fields"]]
 
 
 def test_logout_and_relogin_revoke(api):
     first = api.login(api.rf2, "ucto", "567890")
-    second = api.login(api.rf2, "ucto", "567890")                           # nové prihlásenie ukončí predošlú reláciu
+    second = api.login(api.rf2, "ucto", "567890")                           # a new login ends the previous session
     me = lambda t: api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {t}"})  # noqa: E731
     assert me(first).status_code == 401 and me(second).status_code == 200
     assert api.post("/v1/auth/logout", second).status_code == 200
@@ -212,7 +212,7 @@ def test_logout_and_relogin_revoke(api):
 
 
 def test_badge_login(api):
-    """Osobná karta namiesto písania loginu na čítačke: PIN ostáva a limit chybných PIN zdieľa s loginom."""
+    """Personal badge instead of typing the login on the scanner: PIN stays and shares the bad-PIN limit with login."""
     db = api.w.db
     for code in ("RF-CARD", "RF-CARD2"):
         register_device(db, code, "scanner")
@@ -226,22 +226,22 @@ def test_badge_login(api):
     assert login(rf, card, "000000").json()["error"] == "bad_login"
     assert login(rf, "NEZNAMA", "567890").json()["error"] == "bad_login"
     for body in ({"pin": "567890"}, {"login": "ucto", "badge": card, "pin": "567890"}):
-        r = api.post("/v1/auth/login", rf, **body)                              # login alebo karta, práve jedno
+        r = api.post("/v1/auth/login", rf, **body)                              # login or badge, exactly one
         assert (r.status_code, r.json()["error"]) == (422, "invalid_request")
     with pytest.raises(ValueError):
-        set_badge(db, "jano", card)                                             # jedna karta = jeden človek
+        set_badge(db, "jano", card)                                             # one badge = one person
     with pytest.raises(ValueError):
         set_badge(db, "nikto")
-    assert set_badge(db, "ucto", " 004711 ") == "004711"                        # vlastný kód, napr. dochádzková karta
-    assert login(rf, card, "567890").status_code == 401                         # stará karta prestala platiť
+    assert set_badge(db, "ucto", " 004711 ") == "004711"                        # own code, e.g. an attendance card
+    assert login(rf, card, "567890").status_code == 401                         # the old badge stopped working
     assert login(rf, "004711", "567890").status_code == 200
 
-    for _ in range(5):                                                          # chyby cez kartu zamknú aj login
+    for _ in range(5):                                                          # failures via badge lock the login too
         assert login(rf2, "004711", "000000").status_code == 401
     r = api.post("/v1/auth/login", rf2, login="ucto", pin="567890")
     assert (r.status_code, r.json()["error"]) == (429, "pin_locked")
     set_pin(db, "ucto", "567890")
-    assert set_badge(db, "ucto", "") is None                                    # zrušená karta
+    assert set_badge(db, "ucto", "") is None                                    # badge removed
     assert login(rf2, "004711", "567890").status_code == 401
     assert api.post("/v1/auth/login", rf2, login="ucto", pin="567890").status_code == 200
 
@@ -253,30 +253,30 @@ def test_my_language(api):
                                            headers={"Authorization": f"Bearer {tok}"})
     assert put(jano, "de").json() == {"lang": "de"}
     assert api.client.get("/v1/auth/me", headers=h).json()["user"]["lang"] == "de"
-    again = api.login(api.rf2, "jano", "123456")                            # jazyk ide s človekom na iné zariadenie
+    again = api.login(api.rf2, "jano", "123456")                            # language follows the person elsewhere
     assert api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {again}"}).json()["user"]["lang"] == "de"
     for bad in ("DE", "deutsch", "d", "de-AT", "1a"):
         r = put(again, bad)
         assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), bad
-    assert put(again, None).json() == {"lang": None}                         # späť na jazyk zariadenia
-    assert put(api.rf1, "en").json()["error"] == "session_required"           # token zariadenia nemá človeka
-    with pytest.raises(DatabaseError), api.w.db.begin() as c:                 # ani mimo API iný tvar kódu
+    assert put(again, None).json() == {"lang": None}                         # back to the device language
+    assert put(api.rf1, "en").json()["error"] == "session_required"           # a device token has no person
+    with pytest.raises(DatabaseError), api.w.db.begin() as c:                 # no other code format outside API either
         c.execute(f"UPDATE {S}.app_user SET lang = 'DE' WHERE login = 'jano'")
 
 
 def test_my_sound_prefs(api):
-    """V-Z4/Z5: zvuky si človek vyberie v aplikácii, uložia sa na server a idú s ním na iné zariadenie."""
+    """V-Z4/Z5: a person picks sounds in the app, they are stored on the server and follow them to another device."""
     jano = api.login(api.rf1, "jano", "123456")
     put = lambda tok, body: api.client.put("/v1/auth/me/prefs", json=body,  # noqa: E731
                                            headers={"Authorization": f"Bearer {tok}"})
     me = lambda tok: api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()  # noqa: E731
-    assert me(jano)["prefs"] == {}                                           # nič nevybral: predvolené z aplikácie
+    assert me(jano)["prefs"] == {}                                           # nothing chosen: app defaults
     sound = {"error": "chyba_krava", "ok": None, "done": "hotovo_2", "attention": None, "vibrate": False}
     assert put(jano, {"sound": sound}).json() == {"prefs": {"sound": sound}}
     again = api.login(api.rf2, "jano", "123456")
     assert me(again)["prefs"] == {"sound": sound}
     assert "prefs" not in me(again)["user"]
-    for bad in ({"sound": {"ok": "ok_1"}},                                   # chybový zvuk sa vypnúť nedá
+    for bad in ({"sound": {"ok": "ok_1"}},                                   # the error sound cannot be turned off
                 {"sound": {"error": None}}, {"sound": {"error": "Chyba 1"}},
                 {"sound": {"error": "x", "volume": 3}}, {"theme": "dark"}):
         r = put(again, bad)
@@ -294,24 +294,24 @@ def test_pin_lockout(api):
 
     for _ in range(4):
         assert try_pin("0000").json()["error"] == "bad_login"
-    assert try_pin("432100").status_code == 200                              # úspech počítadlo vynuluje
+    assert try_pin("432100").status_code == 200                              # success resets the counter
     for _ in range(4):
         assert try_pin("0000").status_code == 401
-    assert try_pin("0000").json()["error"] == "bad_login"                  # piaty chybný za sebou
-    r = try_pin("432100")                                                    # aj správny PIN je teraz zablokovaný
+    assert try_pin("0000").json()["error"] == "bad_login"                  # fifth failure in a row
+    r = try_pin("432100")                                                    # even the correct PIN is now locked
     assert (r.status_code, r.json()["error"]) == (429, "pin_locked")
-    set_pin(api.w.db, "vedúci", "432100")                                    # vedúci/admin nastaví nový PIN
+    set_pin(api.w.db, "vedúci", "432100")                                    # manager/admin sets a new PIN
     assert try_pin("432100").status_code == 200
 
 
 def test_pin_lockout_parallel(api, monkeypatch):
-    """Súbežné pokusy: overí sa najviac PIN_MAX_FAILURES PIN-ov, ostatné dostanú 429 (pokus sa berie pred overením)."""
+    """Concurrent attempts: at most PIN_MAX_FAILURES PINs are checked, the rest get 429 (attempt taken before check)."""
     from stowmesh.api import auth
     with api.w.db.begin() as c:
         _insert(c, "app_user", dict(login="skladnik9", display_name="Skladník 9"))
     set_pin(api.w.db, "skladnik9", "432100")
-    auth.register_device(api.w.db, "RF-PAR")                         # vlastné zariadenie: chyby iných testov
-    rf = auth.issue_token(api.w.db, "RF-PAR")                       # sa na zariadení počítajú celé okno
+    auth.register_device(api.w.db, "RF-PAR")                         # own device: other tests' failures
+    rf = auth.issue_token(api.w.db, "RF-PAR")                       # count against the device for the whole window
     slow = auth.verify_pin
     monkeypatch.setattr(auth, "verify_pin", lambda pin, stored: (time.sleep(0.3), slow(pin, stored))[1])
     pins = ["0000"] * 11 + ["432100"]
@@ -333,7 +333,7 @@ def test_pin_lockout_parallel(api, monkeypatch):
     with api.w.db.connect() as c:
         locked = c.scalar(f"SELECT locked_until FROM {auth.S}.pin_throttle WHERE subject = %(s)s",
                           {"s": auth._login_subject(c, "skladnik9")})
-    assert (locked is None) == ((("432100", 200)) in codes), codes  # zámok zruší iba úspešné prihlásenie
+    assert (locked is None) == ((("432100", 200)) in codes), codes  # the lock is cleared only by a successful login
 
 
 def test_full_pool_is_503(api):
@@ -341,7 +341,7 @@ def test_full_pool_is_503(api):
     db.pool_size, db.pool_timeout = 1, 0.2
     try:
         client = TestClient(create_app(db))
-        with db.connect():                                                 # jediné spojenie je požičané
+        with db.connect():                                                 # the only connection is borrowed
             r = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {api.erp}"})
         assert (r.status_code, r.json()["error"], r.headers["retry-after"]) == (503, "overloaded", "1")
         assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {api.erp}"}).status_code == 200
