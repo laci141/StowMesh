@@ -1,4 +1,4 @@
-{# Spoločné kúsky prehľadov — triedy ako v Dochádzke (templates/dielna/report). #}
+{# Shared pieces of the overviews - classes as in Dochadzka (templates/dielna/report). #}
 
 {% macro header(title, summary=None, csv_url=None, crumb=None) %}
 <header class="mb-6 flex items-end justify-between gap-4 flex-wrap">
@@ -15,7 +15,7 @@
     </div>
     {% if csv_url %}
     <div class="flex gap-2">
-        <a href="{{ csv_url|replace('format=csv', 'format=xlsx') }}" class="btn btn-md btn-secondary">{{ icon('download', 'w-4 h-4') }}Stiahnuť Excel</a>
+        <a href="{{ csv_url|replace('format=csv', 'format=xlsx') }}" class="btn btn-md btn-secondary">{{ icon('download', 'w-4 h-4') }}{{ _("Download Excel") }}</a>
         <a href="{{ csv_url }}" class="btn btn-md btn-ghost">CSV</a>
     </div>
     {% endif %}
@@ -31,9 +31,9 @@
 
 {% macro warehouse_select(whs, current) %}
 {% if whs|length > 1 %}
-{% call field('Sklad') %}
+{% call field(_("Warehouse")) %}
 <select name="warehouse" class="input">
-    <option value="">Všetky sklady</option>
+    <option value="">{{ _("All warehouses") }}</option>
     {% for w in whs %}
     <option value="{{ w.id }}" {% if current == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>
     {% endfor %}
@@ -44,7 +44,7 @@
 
 {% macro filter_submit() %}
 <div class="flex items-end gap-2">
-    <button type="submit" class="btn btn-md btn-primary">{{ icon('search', 'w-4 h-4') }}Zobraziť</button>
+    <button type="submit" class="btn btn-md btn-primary">{{ icon('search', 'w-4 h-4') }}{{ _("Show") }}</button>
 </div>
 {% endmacro %}
 
@@ -78,7 +78,7 @@
 {% endmacro %}
 
 {% macro order_badge(status) %}
-<span class="badge {{ 'badge-success' if status in ('shipped', 'confirmed', 'picked', 'packed') else ('badge-primary' if status in ('released', 'picking') else '') }} {{ 'bg-rose-50 text-rose-700' if status in ('short', 'cancelled', 'cancel_pending') else '' }} {{ 'bg-slate-100 text-text' if status in ('new', 'allocated') else '' }}">{{ order_status.get(status, status) }}</span>
+<span class="badge {{ 'badge-success' if status in ('shipped', 'confirmed', 'picked', 'packed') else ('badge-primary' if status in ('released', 'picking') else '') }} {{ 'bg-rose-50 text-rose-700' if status in ('short', 'cancelled', 'cancel_pending') else '' }} {{ 'bg-slate-100 text-text' if status in ('new', 'allocated') else '' }}">{{ _(order_status.get(status, status)) }}</span>
 {% endmacro %}
 
 {% macro place(code, parent, id=None) %}
@@ -92,15 +92,15 @@
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
             <tr>
-                {{ th('Čas') }}{{ th('Druh') }}{% if show_item %}{{ th('Artikel') }}{% endif %}{{ th('Množstvo', True) }}
-                {{ th('Odkiaľ') }}{{ th('Kam') }}{{ th('Dôvod / projekt') }}{{ th('Kto') }}
+                {{ th(_("Time")) }}{{ th(_("Kind")) }}{% if show_item %}{{ th(_("Item")) }}{% endif %}{{ th(_("Quantity"), True) }}
+                {{ th(_("From")) }}{{ th(_("To")) }}{{ th(_("Reason / project")) }}{{ th(_("Who")) }}
             </tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in rows %}
             <tr class="hover:bg-surface align-top">
                 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.occurred_at|when(tz, True) }}</td>
-                <td class="px-3 py-2 whitespace-nowrap">{{ kinds.get(r.kind, r.kind) }}</td>
+                <td class="px-3 py-2 whitespace-nowrap">{{ _(kinds.get(r.kind, r.kind)) }}</td>
                 {% if show_item %}
                 <td class="px-3 py-2">{% if r.item_id %}<a href="/web/item/{{ r.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.sku }}</a>
                     <span class="text-text">{{ r.item_name }}</span>{% else %}<span class="text-text-faint">—</span>{% endif %}</td>
@@ -109,7 +109,7 @@
                 <td class="px-3 py-2 whitespace-nowrap">{{ place(r.from_code, r.from_parent, r.from_id) }}</td>
                 <td class="px-3 py-2 whitespace-nowrap">{{ place(r.to_code, r.to_parent, r.to_id) }}</td>
                 <td class="px-3 py-2 text-xs">{{ r.reason_code or '' }}{% if r.project %} <span class="badge badge-primary">{{ r.project }}</span>{% endif %}</td>
-                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.display_name or '—' }}{% if r.entry_method == 'manual' %} <span class="text-text-mute">(ručne)</span>{% endif %}</td>
+                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.display_name or '—' }}{% if r.entry_method == 'manual' %} <span class="text-text-mute">{{ _("(by hand)") }}</span>{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>

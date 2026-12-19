@@ -44,8 +44,7 @@ def _templates():
                 continue
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
             named = [node.args[NAMED_ROW[name]]] if name in NAMED_ROW and len(node.args) > NAMED_ROW[name] else []
-            if "web" not in path.parts:          # on the web what= is a text of its own (Slovak) page
-                named += [k.value for k in node.keywords if k.arg == "what"]
+            named += [k.value for k in node.keywords if k.arg == "what"]
             for arg in named:
                 if isinstance(arg, ast.JoinedStr) or (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
                                                       and not re.fullmatch("[a-z_]+", arg.value)):   # a parameter name
@@ -72,8 +71,22 @@ def _fields(template):
     return {f for _, f, _, _ in string.Formatter().parse(template) if f is not None}
 
 
+def _page_texts():
+    """{text: template} of every _("...") in the web templates."""
+    from jinja2 import nodes
+    from stowmesh.web import env
+    out = {}
+    for path in sorted((SRC / "web/templates").glob("*.html")):
+        tree = env.parse(path.read_text(encoding="utf-8"))
+        for call in tree.find_all(nodes.Call):
+            if isinstance(call.node, nodes.Name) and call.node.name == "_" and call.args \
+                    and isinstance(call.args[0], nodes.Const):
+                out.setdefault(call.args[0].value, path.name)
+    return out
+
+
 def _string_constants():
-    seen = set()
+    seen = set(_page_texts())
     for path in _sources():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -93,6 +106,16 @@ def test_every_template_has_a_slovak_translation():
 
 def test_templates_are_english():
     slovak = sorted(f"{where}: {t}" for where, _, t, f in _templates() if SLOVAK.search(t) or f is None)
+    assert not slovak, "\n".join(slovak)
+
+
+def test_web_pages_are_english_with_a_slovak_translation():
+    texts = _page_texts()
+    missing = sorted(f"{where}: {t}" for t, where in texts.items() if t not in sk.MESSAGES)
+    assert not missing, "\n".join(missing)
+    diacritics = re.compile("[áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ]")
+    slovak = [f"{p.name}:{i}" for p in (SRC / "web/templates").glob("*.html")
+              for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if diacritics.search(line)]
     assert not slovak, "\n".join(slovak)
 
 

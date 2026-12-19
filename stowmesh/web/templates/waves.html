@@ -1,15 +1,15 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Vlny · {{ app_name }}{% endblock %}
-{% block crumb %}Vlny{% endblock %}
+{% block title %}{{ _("Waves") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Waves") }}{% endblock %}
 {% block content %}
-{{ ui.header('Vlny', 'Vlna = výdajky, ktoré skladníci vychystávajú spolu. Novú vlnu zostavíte v zozname výdajok.') }}
+{{ ui.header(_("Waves"), _("A wave = orders the pickers pick together. You build a new wave in the list of orders.")) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     {{ ui.warehouse_select(whs, f.warehouse) }}
-    {% call ui.field('Stav') %}
+    {% call ui.field(_("State")) %}
     <select name="status" class="input">
-        <option value="">Všetky</option>
+        <option value="">{{ _("All") }}</option>
         {% for k, label in wave_status.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     {% endcall %}
@@ -17,12 +17,12 @@
 </form>
 
 {% if not rows %}
-    {{ ui.empty('Zatiaľ žiadne vlny.') }}
+    {{ ui.empty(_("No waves yet.")) }}
 {% else %}
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Vlna') }}{{ ui.th('Stav') }}{{ ui.th('Výdajky', True) }}{{ ui.th('Jazdy hotové', True) }}{{ ui.th('Založená') }}{{ ui.th('Uvoľnená') }}{{ ui.th('Hotová') }}</tr>
+            <tr>{{ ui.th(_("Wave")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Orders"), True) }}{{ ui.th(_("Runs done"), True) }}{{ ui.th(_("wave\x04Created")) }}{{ ui.th(_("wave\x04Released")) }}{{ ui.th(_("wave\x04Done")) }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for w in rows %}

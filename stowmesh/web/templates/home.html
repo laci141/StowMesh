@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
-{% block crumb %}Domov{% endblock %}
+{% block crumb %}{{ _("Home") }}{% endblock %}
 {% block content %}
-<h1 class="mb-6 text-xl font-semibold text-text">Dobrý deň, {{ me.name }}</h1>
+<h1 class="mb-6 text-xl font-semibold text-text">{{ _("Hello, {name}", name=me.name) }}</h1>
 <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-    {% for label, value in [('Artikle so zásobou', stats['items']), ('Lokácie', stats['locations']), ('Nálepky', stats['tags'])] %}
+    {% for label, value in [(_("Items with stock"), stats['items']), (_("Locations"), stats['locations']), (_("Tags"), stats['tags'])] %}
     <section class="rounded-lg border border-border bg-white p-4 shadow-sm">
         <div class="text-sm text-text-mute">{{ label }}</div>
         <div class="mt-1 text-2xl font-semibold tabular-nums text-text">{{ '{:,}'.format(value or 0).replace(',', ' ') }}</div>
@@ -12,14 +12,14 @@
 </div>
 <form method="get" action="/web/search" class="card mt-6 flex flex-wrap items-end gap-3">
     <label class="flex min-w-0 flex-1 flex-col gap-1">
-        <span class="eyebrow">Hľadať nálepku, lokáciu alebo artikel</span>
-        <input name="q" class="input" placeholder="napr. TG000123, A-01-02, lano">
+        <span class="eyebrow">{{ _("Search for a tag, location or item") }}</span>
+        <input name="q" class="input" placeholder="{{ _("e.g. TG000123, A-01-02, rope") }}">
     </label>
-    <button type="submit" class="btn btn-md btn-primary">{{ icon('search', 'w-4 h-4') }}Hľadať</button>
+    <button type="submit" class="btn btn-md btn-primary">{{ icon('search', 'w-4 h-4') }}{{ _("Search") }}</button>
 </form>
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
-    {% for href, label, ico in [('/web/stock', 'Stav skladu', 'bar-chart'), ('/web/to-order', 'Treba doobjednať', 'alert-triangle'),
-                                ('/web/movements', 'Pohyby', 'clock'), ('/web/issues', 'Výdaje', 'file-text')] %}
+    {% for href, label, ico in [('/web/stock', _("Stock"), 'bar-chart'), ('/web/to-order', _("To reorder"), 'alert-triangle'),
+                                ('/web/movements', _("Movements"), 'clock'), ('/web/issues', _("Issues"), 'file-text')] %}
     <a href="{{ href }}" class="card flex items-center gap-3 text-text hover:bg-surface">{{ icon(ico, 'w-5 h-5 text-primary') }}<span class="font-semibold">{{ label }}</span></a>
     {% endfor %}
 </div>

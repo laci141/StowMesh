@@ -5,9 +5,11 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
 
 from stowmesh.api.auth import set_pin
 from stowmesh.domain import _insert
+from stowmesh.i18n import tr
 from stowmesh.web.orders import parse_lines
 from tests.test_web import Web
 
@@ -62,7 +64,7 @@ def test_parse_lines():
     rows, errors = parse_lines("LANO-12 5\n\nSENZ;1,5\nKÓD S MEDZEROU\t2\nZLE\nX abc\nY -1\nZ 0.0001")
     assert [(c, q) for _, c, q in rows] == [("LANO-12", Decimal("5")), ("SENZ", Decimal("1.5")),
                                             ("KÓD S MEDZEROU", Decimal("2"))]
-    assert len(errors) == 4 and errors[0].startswith("Riadok 5: chýba množstvo")
+    assert len(errors) == 4 and tr(errors[0], "sk").startswith("Riadok 5: chýba množstvo")
 
 
 def test_manual_order_validation(wo):
@@ -72,6 +74,29 @@ def test_manual_order_validation(wo):
     assert r.status_code == 400
     r = wo.c.post("/web/orders-new", data={"lines": "LANO-12 1"})                    # bez CSRF
     assert r.status_code == 400 and "Formulár vypršal" in r.text
+    assert orders_of(wo, wo.local) == []
+
+
+def test_english_browser_gets_english_pages(wo):
+    """The office web in the language of the person: the user's language, else the browser's (Accept-Language)."""
+    c = TestClient(wo.web.app, follow_redirects=False, headers={"Accept-Language": "en-GB,en;q=0.9"})
+    r = wo.web.login(c, "web_kancel", "000000")
+    assert r.status_code == 401 and "Wrong name or PIN." in r.text and '<html lang="en"' in r.text
+    assert wo.web.login(c, "web_kancel", "246810").status_code == 303
+    r = c.get("/web/orders")
+    assert r.status_code == 200 and "No orders for this selection." in r.text and "Výdajky" not in r.text
+    r = c.get("/web/orders-new")
+    form = {"csrf": csrf(wo, c), "step": step_of(r.text), "lines": "LANO-12 5\nNEZNAMY 2"}
+    r = c.post("/web/orders-new", data=form)
+    assert r.status_code == 400 and "Line 2: unknown item code “NEZNAMY”" in r.text and "Create the order" in r.text
+    with wo.db.begin() as x:
+        x.execute(f"UPDATE {S}.app_user SET lang = 'sk' WHERE login = 'web_kancel'")
+    try:
+        r = c.get("/web/orders-new")
+        assert '<html lang="sk"' in r.text and "Založiť výdajku" in r.text
+    finally:
+        with wo.db.begin() as x:
+            x.execute(f"UPDATE {S}.app_user SET lang = NULL WHERE login = 'web_kancel'")
     assert orders_of(wo, wo.local) == []
 
 

@@ -17,6 +17,7 @@ from stowmesh.domain import _insert
 from stowmesh.web.sso import PassError, verify_pass
 
 SECRET = "x" * 40
+SK = {"Accept-Language": "sk"}            # the browser of a Slovak office (the pages are in its language)
 
 
 def b64(raw):
@@ -50,7 +51,7 @@ class Web:
                                      sso_button="Prihlásiť cez Intranet", sso_login_url="https://intranet.example/sklad")
 
     def client(self):
-        return TestClient(self.app, follow_redirects=False)
+        return TestClient(self.app, follow_redirects=False, headers=SK)
 
     def login(self, client, login, pin, next=None):
         client.get("/web/login")
@@ -103,7 +104,7 @@ def test_behind_proxy_prefix(web):
     """Pilot: nginx /stowmesh/ → API without a subpath; links, forms, redirects and cookies carry /stowmesh."""
     app = create_app(web.w.db, web_cookie_secure=False)
     app.state.web = replace(app.state.web, prefix="/stowmesh")
-    c = TestClient(app, follow_redirects=False)                    # browser behind a proxy: we send the cookie manually
+    c = TestClient(app, follow_redirects=False, headers=SK)                    # browser behind a proxy: we send the cookie manually
     r = c.get("/web/")
     assert r.headers["location"] == "/stowmesh/web/login?next=/web/"
     r = c.get("/web", headers={"host": "server.example"})          # redirect_slashes returns an absolute URL
@@ -178,7 +179,7 @@ def test_sso_refused(web, token, reason):
 def test_sso_off_without_secret(world):
     app = create_app(world.db, web_cookie_secure=False)
     app.state.web = replace(app.state.web, sso_secret=None, sso_issuer=None, sso_login_url=None)
-    c = TestClient(app, follow_redirects=False)
+    c = TestClient(app, follow_redirects=False, headers=SK)
     r = c.get("/web/sso", params={"token": make_pass()})
     assert r.status_code == 401 and "nie je na tomto serveri zapnuté" in r.text
     assert "Prihlásiť cez" not in c.get("/web/login").text

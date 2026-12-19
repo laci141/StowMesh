@@ -53,7 +53,7 @@ void main() {
       expect(find.byKey(const Key('login.button')), findsOneWidget);
       expect(await s.update(), ['abc170']);
       s.server.appOffer = null;
-      await tester.enterText(find.byKey(const Key('login.login')), 'peter');
+      await tester.enterText(find.byKey(const Key('login.login')), 'mara');
       for (var i = 0; i < 2; i++) {
         await s.keysPin('1234');
         expect(find.byKey(const Key('login.error')), findsOneWidget, reason: 'a wrong name said nothing');

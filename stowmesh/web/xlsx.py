@@ -49,7 +49,7 @@ def _cell(ref, v, style=""):
     if v is None or v == "":
         return ""
     if isinstance(v, bool):
-        v = "áno" if v else "nie"
+        v = "yes" if v else "no"          # export_response writes them in the language of the page first
     if isinstance(v, (int, float, Decimal)):
         num = format(v.normalize(), "f") if isinstance(v, Decimal) else repr(v)
         return f'<c r="{ref}"{style}><v>{num}</v></c>'
@@ -69,7 +69,7 @@ def workbook(sheet, header, rows):
            '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
            'state="frozen"/></sheetView></sheetViews>'
            f'<sheetData>{"".join(out)}</sheetData><autoFilter ref="A1:{last}1"/></worksheet>')
-    name = escape(_BAD.sub("", sheet))[:31] or "Hárok"
+    name = escape(_BAD.sub("", sheet))[:31] or "Sheet"
     wb = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
           '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'

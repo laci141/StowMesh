@@ -1,16 +1,16 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Dôvody manka · {{ app_name }}{% endblock %}
-{% block crumb %}Dôvody manka{% endblock %}
+{% block title %}{{ _("Shortage reasons") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Shortage reasons") }}{% endblock %}
 {% block content %}
-{{ ui.header('Dôvody manka', 'Čítačka ich ponúkne, keď skladník tovar nenašiel alebo ho je na mieste menej (poškodené, zlý tovar …). Dôvod je navyše a nepovinný — spôsob manka zapíše čítačka vždy. Vypnutý dôvod sa už neponúka; v starých výdajkách ostane.') }}
-{% if saved %}{{ ui.done('Uložené.') }}{% endif %}
+{{ ui.header(_("Shortage reasons"), _("The scanner offers them when a picker did not find the goods or there is less in the place (damaged, wrong goods …). A reason is extra and optional — the scanner always writes the kind of shortage. A switched-off reason is no longer offered; it stays in old orders.")) }}
+{% if saved %}{{ ui.done(_("Saved.")) }}{% endif %}
 {{ ui.errors(errors) }}
 
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Kód') }}{{ ui.th('Názov na čítačke') }}{{ ui.th('Ponúkať') }}{% if can_edit %}{{ ui.th('') }}{% endif %}</tr>
+            <tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name on the scanner")) }}{{ ui.th(_("Offer")) }}{% if can_edit %}{{ ui.th('') }}{% endif %}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in rows %}
@@ -21,19 +21,19 @@
                     <form method="post" class="flex flex-wrap items-center gap-3">
                         {{ ui.step_fields(csrf, step) }}
                         <input type="hidden" name="code" value="{{ r.code }}">
-                        <input name="name" value="{{ r.name }}" maxlength="200" class="input" aria-label="Názov {{ r.code }}">
-                        <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="is_active" value="1" {% if r.is_active %}checked{% endif %}> ponúkať</label>
-                        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+                        <input name="name" value="{{ r.name }}" maxlength="200" class="input" aria-label="{{ _("Name of {code}", code=r.code) }}">
+                        <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="is_active" value="1" {% if r.is_active %}checked{% endif %}> {{ _("offer") }}</label>
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
                     </form>
                 </td>
                 {% else %}
                 <td class="px-3 py-2 font-mono text-xs">{{ r.code }}</td>
                 <td class="px-3 py-2">{{ r.name }}</td>
-                <td class="px-3 py-2 text-xs">{{ 'áno' if r.is_active else 'nie' }}</td>
+                <td class="px-3 py-2 text-xs">{{ _("yes") if r.is_active else _("no") }}</td>
                 {% endif %}
             </tr>
             {% else %}
-            <tr><td colspan="4">{{ ui.empty('Číselník je prázdny — čítačka sa na dôvod nepýta.') }}</td></tr>
+            <tr><td colspan="4">{{ ui.empty(_("The list is empty — the scanner does not ask for a reason.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>
@@ -43,9 +43,9 @@
 <form method="post" class="card mt-4 flex flex-wrap items-end gap-3">
     {{ ui.step_fields(csrf, step) }}
     <input type="hidden" name="is_active" value="1">
-    {% call ui.field('Kód (A–Z, 0–9, do 20 znakov)') %}<input name="code" value="{{ form.code or '' }}" maxlength="20" class="input font-mono">{% endcall %}
-    {% call ui.field('Názov na čítačke') %}<input name="name" value="{{ form.name or '' }}" maxlength="200" class="input">{% endcall %}
-    <button type="submit" class="btn btn-md btn-primary">Pridať dôvod</button>
+    {% call ui.field(_("Code (A–Z, 0–9, up to 20 characters)")) %}<input name="code" value="{{ form.code or '' }}" maxlength="20" class="input font-mono">{% endcall %}
+    {% call ui.field(_("Name on the scanner")) %}<input name="name" value="{{ form.name or '' }}" maxlength="200" class="input">{% endcall %}
+    <button type="submit" class="btn btn-md btn-primary">{{ _("Add a reason") }}</button>
 </form>
 {% endif %}
 {% endblock %}

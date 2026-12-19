@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..core import S, insert
 from ..db import MS, MY, PG, DatabaseError, is_unique_violation
+from ..i18n import Msg
 from . import WEB_ROLES, logged_in, open_web_session, refuse, render, router, safe_next
 
 AUDIENCE = "stowmesh"
@@ -107,27 +108,28 @@ def _sso_login(request, token):
     """(session token, None) or (None, error text)."""
     cfg, db = request.app.state.web, request.app.state.db
     if not (cfg.sso_secret and cfg.sso_issuer):
-        return None, "Jednotné prihlásenie nie je na tomto serveri zapnuté. Prihláste sa menom a PIN."
+        return None, Msg("Single sign-on is not switched on on this server. Sign in with your name and PIN.")
     try:
         claims = verify_pass(token, cfg.sso_secret, cfg.sso_issuer)
     except PassError as e:
         refuse(request, None, e.args[0], {"via": "sso", "issuer": cfg.sso_issuer})
-        return None, "Prihlásenie sa nepodarilo (odkaz je neplatný alebo vypršal). Skúste to znova."
+        return None, Msg("Sign-in failed (the link is not valid or it expired). Try again.")
     email = claims["sub"].strip().lower()
     extra = {"via": "sso", "issuer": cfg.sso_issuer, "sub": email}
     if not _use_jti(db, claims["jti"], cfg.sso_issuer):
         refuse(request, None, "reused", extra)
-        return None, "Tento odkaz na prihlásenie už bol použitý. Skúste to znova."
+        return None, Msg("This sign-in link was already used. Try again.")
     with db.connect() as c:
         u = c.one(f"SELECT id, login FROM {S}.app_user WHERE email = %(e)s AND is_active = %(y)s",
                   {"e": email, "y": True})
         roles = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id})) if u else set()
     if u is None:
         refuse(request, None, "no_user", extra)
-        return None, f"Pre {email} nie je v sklade aktívny používateľ. Požiadajte správcu skladu o prístup."
+        return None, Msg("There is no active user for {email} in the warehouse. Ask the warehouse administrator "
+                         "for access.", email=email)
     if not roles & WEB_ROLES:
         refuse(request, u.id, "no_role", extra)
-        return None, "Do webu skladu má prístup iba kancelária a vedúci skladu."
+        return None, Msg("Only the office and the warehouse supervisor may use the warehouse web.")
     return open_web_session(request, u.id, u.login, "sso", extra={"issuer": cfg.sso_issuer}), None
 
 

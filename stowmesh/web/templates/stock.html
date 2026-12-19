@@ -4,43 +4,43 @@
 {% block crumb %}{{ title }}{% endblock %}
 {% block content %}
 {% if below_min %}
-{{ ui.header(title, 'Artikle s nastaveným minimom, ktorých voľná zásoba je pod ním. Doobjednať = minimum − voľné.', csv_url if total else None) }}
+{{ ui.header(title, _("Items with a minimum set whose free stock is below it. To order = minimum − free."), csv_url if total else None) }}
 {% else %}
-{{ ui.header(title, 'Zásoba po artikloch.', csv_url if total else None) }}
+{{ ui.header(title, _("Stock by item."), csv_url if total else None) }}
 {% endif %}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     {{ ui.warehouse_select(whs, f.warehouse) }}
-    {% call ui.field('Kategória') %}
+    {% call ui.field(_("Category")) %}
     <select name="category" class="input">
-        <option value="">Všetky kategórie</option>
+        <option value="">{{ _("All categories") }}</option>
         {% for c in cats %}<option value="{{ c }}" {% if f.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
     </select>
     {% endcall %}
     {% if not below_min %}
     <label class="flex h-10 items-center gap-2 text-sm text-text">
-        <input type="checkbox" name="zero" value="1" {% if f.zero %}checked{% endif %}> Aj artikle bez zásoby
+        <input type="checkbox" name="zero" value="1" {% if f.zero %}checked{% endif %}> {{ _("Also items without stock") }}
     </label>
     {% endif %}
     {{ ui.filter_submit() }}
 </form>
 
 {% if not total %}
-    {{ ui.empty('Žiadne artikle pod minimom.' if below_min else 'Žiadna zásoba pre tento výber.') }}
+    {{ ui.empty(_("No items below the minimum.") if below_min else _("No stock for this selection.")) }}
 {% else %}
     <p class="mb-3 text-sm text-text-mute">
-        {{ total|num }} {{ 'artikel' if total == 1 else ('artikle' if total < 5 else 'artiklov') }}
+        {{ total|num }} {{ _("count\x04item") if total == 1 else (_("few\x04items") if total < 5 else _("many\x04items")) }}
     </p>
-    {% if total > rows|length %}{{ ui.notice('Zobrazených je prvých ' ~ rows|length ~ ' z ' ~ total ~ ' artiklov. Celý zoznam stiahnete cez CSV.') }}{% endif %}
-    {% if cut %}{{ ui.notice('Výber je príliš veľký — CSV obsahuje iba prvých ' ~ total ~ ' artiklov. Zúžte výber skladom alebo kategóriou.') }}{% endif %}
+    {% if total > rows|length %}{{ ui.notice(_("Showing the first {n} of {total} items. Download the whole list as CSV.", n=rows|length, total=total)) }}{% endif %}
+    {% if cut %}{{ ui.notice(_("The selection is too large — the CSV has only the first {n} items. Narrow it by warehouse or category.", n=total)) }}{% endif %}
     <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
         <table class="min-w-full text-sm">
             <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
                 <tr>
-                    {{ ui.th('Kód') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}
-                    {{ ui.th('Na sklade', True) }}{{ ui.th('Voľné', True, 'Na sklade bez blokovaných, rezervovaných a nepotvrdených z ERP') }}
-                    {{ ui.th('Blokované', True) }}{{ ui.th('Minimum', True) }}
-                    {% if below_min %}{{ ui.th('Doobjednať', True) }}{% endif %}
+                    {{ ui.th(_("Code")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Category")) }}
+                    {{ ui.th(_("On stock"), True) }}{{ ui.th(_("Free"), True, _("On stock without held, allocated and unconfirmed from ERP")) }}
+                    {{ ui.th(_("Held"), True) }}{{ ui.th(_("Minimum"), True) }}
+                    {% if below_min %}{{ ui.th(_("To order"), True) }}{% endif %}
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">

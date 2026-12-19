@@ -1,56 +1,56 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Vlna {{ w.wave_no }} · {{ app_name }}{% endblock %}
-{% block crumb %}Vlna {{ w.wave_no }}{% endblock %}
+{% block title %}{{ _("Wave {no}", no=w.wave_no) }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Wave {no}", no=w.wave_no) }}{% endblock %}
 {% block content %}
 {% if live %}<meta http-equiv="refresh" content="30">{% endif %}
-{{ ui.header('Vlna ' ~ w.wave_no, wave_status.get(w.status, w.status) ~ (' — stránka sa obnovuje každých 30 s' if live else ''), None, ('/web/waves', 'Vlny')) }}
+{{ ui.header(_("Wave {no}", no=w.wave_no), wave_status.get(w.status, w.status) ~ (_(" — the page refreshes every 30 s") if live else ''), None, ('/web/waves', _("Waves"))) }}
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
 <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
-    <section class="card"><div class="eyebrow">Založil</div><div class="mt-1 text-base font-semibold text-text">{{ w.created_name or '—' }}</div>
+    <section class="card"><div class="eyebrow">{{ _("Created by") }}</div><div class="mt-1 text-base font-semibold text-text">{{ w.created_name or '—' }}</div>
         <div class="text-xs text-text-mute">{{ w.created_at|when(tz) }}</div></section>
-    <section class="card"><div class="eyebrow">Uvoľnil</div><div class="mt-1 text-base font-semibold text-text">{{ w.released_name or '—' }}</div>
+    <section class="card"><div class="eyebrow">{{ _("Released by") }}</div><div class="mt-1 text-base font-semibold text-text">{{ w.released_name or '—' }}</div>
         <div class="text-xs text-text-mute">{{ w.released_at|when(tz) if w.released_at else '' }}</div></section>
-    <section class="card"><div class="eyebrow">Jazdy hotové</div>
+    <section class="card"><div class="eyebrow">{{ _("Runs done") }}</div>
         <div class="mt-1 text-base font-semibold text-text">{{ runs|selectattr('status', 'equalto', 'done')|list|length }} / {{ runs|rejectattr('status', 'equalto', 'cancelled')|list|length }}</div></section>
-    <section class="card"><div class="eyebrow">Výdajky vychystané</div>
+    <section class="card"><div class="eyebrow">{{ _("Orders picked") }}</div>
         <div class="mt-1 text-base font-semibold text-text">{{ orders|selectattr('status', 'in', ['picked', 'packed', 'confirmed', 'shipped'])|list|length }} / {{ orders|length }}</div></section>
 </div>
-{% if w.cancel_reason %}{{ ui.notice('Zrušená: ' ~ w.cancel_reason) }}{% endif %}
+{% if w.cancel_reason %}{{ ui.notice(_("Cancelled: {r}", r=w.cancel_reason)) }}{% endif %}
 
 {% if can_release or can_unrelease or can_cancel %}
 <div class="mb-6 flex flex-wrap items-start gap-3">
     {% if can_release %}
     <form method="post" class="card">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="release">
-        <button type="submit" class="btn btn-md btn-primary">{{ icon('truck', 'w-4 h-4') }}Uvoľniť skladníkom</button></form>
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('truck', 'w-4 h-4') }}{{ _("Release to the pickers") }}</button></form>
     {% endif %}
     {% if can_unrelease %}
     <form method="post" class="card">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="unrelease">
-        <button type="submit" class="btn btn-md btn-secondary">Vrátiť (zatiaľ nikto nezačal)</button></form>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Take back (nobody has started yet)") }}</button></form>
     {% endif %}
     {% if can_cancel %}
     <form method="post" class="card flex flex-wrap items-end gap-3">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="cancel">
-        {% call ui.field('Dôvod zrušenia') %}<input name="reason" class="input" maxlength="500">{% endcall %}
-        <button type="submit" class="btn btn-md btn-ghost text-danger">Zrušiť vlnu</button></form>
+        {% call ui.field(_("Reason for cancelling")) %}<input name="reason" class="input" maxlength="500">{% endcall %}
+        <button type="submit" class="btn btn-md btn-ghost text-danger">{{ _("Cancel the wave") }}</button></form>
     {% endif %}
 </div>
 {% endif %}
 
-<h2 class="mb-2 text-lg font-semibold text-text">Jazdy</h2>
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Runs") }}</h2>
 {% if not runs %}
-    {{ ui.empty('Jazdy vzniknú po uvoľnení vlny.') }}
+    {{ ui.empty(_("Runs are created when the wave is released.")) }}
 {% else %}
 <div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Jazda') }}{{ ui.th('Stav') }}{{ ui.th('Skladník') }}{{ ui.th('Miesta hotové', True) }}{{ ui.th('Vozík') }}{{ ui.th('Začal') }}{{ ui.th('Naposledy') }}</tr>
+            <tr>{{ ui.th(_("Run")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Picker")) }}{{ ui.th(_("Places done"), True) }}{{ ui.th(_("Cart")) }}{{ ui.th(_("Started")) }}{{ ui.th(_("Last seen")) }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in runs %}
             <tr class="hover:bg-surface">
-                <td class="px-3 py-2 tabular-nums">{{ r.id }}{% if r.part_no %} <span class="text-xs text-text-mute">časť {{ r.part_no }}</span>{% endif %}</td>
+                <td class="px-3 py-2 tabular-nums">{{ r.id }}{% if r.part_no %} <span class="text-xs text-text-mute">{{ _("part {n}", n=r.part_no) }}</span>{% endif %}</td>
                 <td class="px-3 py-2">{{ run_status.get(r.status, r.status) }}</td>
                 <td class="px-3 py-2">{{ r.assigned_name or '—' }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ r.tasks_done }} / {{ r.tasks }}</td>
@@ -64,14 +64,14 @@
 </div>
 {% endif %}
 
-<h2 class="mb-2 text-lg font-semibold text-text">Výdajky</h2>
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Orders") }}</h2>
 {% if not orders %}
-    {{ ui.empty('Vo vlne nie sú výdajky.') }}
+    {{ ui.empty(_("The wave has no orders.")) }}
 {% else %}
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Číslo') }}{{ ui.th('Odberateľ') }}{{ ui.th('Vychystané', True) }}{{ ui.th('Chýba', True) }}{{ ui.th('Stav') }}</tr>
+            <tr>{{ ui.th(_("Number")) }}{{ ui.th(_("Customer")) }}{{ ui.th(_("col\x04Picked"), True) }}{{ ui.th(_("Missing"), True) }}{{ ui.th(_("State")) }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for o in orders %}

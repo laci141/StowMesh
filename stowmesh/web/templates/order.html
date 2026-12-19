@@ -1,25 +1,25 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
 {% block title %}{{ o.erp_doc_no }} · {{ app_name }}{% endblock %}
-{% block crumb %}Výdajka {{ o.erp_doc_no }}{% endblock %}
+{% block crumb %}{{ _("Order {no}", no=o.erp_doc_no) }}{% endblock %}
 {% block content %}
-{{ ui.header('Výdajka ' ~ o.erp_doc_no, ('Ručná výdajka' if o.local_doc else 'Výdajka z ERP ' ~ o.erp_code ~ ' — mení a ruší ju ERP'), None, ('/web/orders', 'Výdajky')) }}
+{{ ui.header(_("Order {no}", no=o.erp_doc_no), (_("Manual order") if o.local_doc else _("Order from ERP {erp} — ERP changes and cancels it", erp=o.erp_code)), None, ('/web/orders', _("Orders"))) }}
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
 <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-5">
-    <section class="card"><div class="eyebrow">Stav</div><div class="mt-1">{{ ui.order_badge(o.status) }}</div></section>
-    <section class="card" id="priority"><div class="eyebrow">Priorita</div><div class="mt-1 text-base font-semibold text-text">{{ priorities.get(o.priority, o.priority) }}</div>
-        <div class="text-xs text-text-mute">{% if o.priority_set_by %}ručná — zmenil {{ o.priority_set_name or o.priority_set_by }}, {{ o.priority_set_at|when(tz) }}{% else %}z dokladu{% endif %}</div></section>
-    <section class="card"><div class="eyebrow">Odberateľ</div><div class="mt-1 text-base font-semibold text-text">{{ o.customer_ref or '—' }}</div></section>
-    <section class="card"><div class="eyebrow">Termín</div><div class="mt-1 text-base font-semibold text-text">{{ o.due_at|when(tz) if o.due_at else '—' }}</div></section>
-    <section class="card"><div class="eyebrow">Vlna</div><div class="mt-1 text-base font-semibold text-text">{% if o.wave_id %}<a href="/web/waves/{{ o.wave_id }}" class="text-primary hover:underline">{{ o.wave_no }}</a>{% else %}—{% endif %}</div></section>
+    <section class="card"><div class="eyebrow">{{ _("State") }}</div><div class="mt-1">{{ ui.order_badge(o.status) }}</div></section>
+    <section class="card" id="priority"><div class="eyebrow">{{ _("Priority") }}</div><div class="mt-1 text-base font-semibold text-text">{{ priorities.get(o.priority, o.priority) }}</div>
+        <div class="text-xs text-text-mute">{% if o.priority_set_by %}{{ _("manual — changed by {who}, {at}", who=o.priority_set_name or o.priority_set_by, at=o.priority_set_at|when(tz)) }}{% else %}{{ _("from the document") }}{% endif %}</div></section>
+    <section class="card"><div class="eyebrow">{{ _("Customer") }}</div><div class="mt-1 text-base font-semibold text-text">{{ o.customer_ref or '—' }}</div></section>
+    <section class="card"><div class="eyebrow">{{ _("Due") }}</div><div class="mt-1 text-base font-semibold text-text">{{ o.due_at|when(tz) if o.due_at else '—' }}</div></section>
+    <section class="card"><div class="eyebrow">{{ _("Wave") }}</div><div class="mt-1 text-base font-semibold text-text">{% if o.wave_id %}<a href="/web/waves/{{ o.wave_id }}" class="text-primary hover:underline">{{ o.wave_no }}</a>{% else %}—{% endif %}</div></section>
 </div>
 
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('#') }}{{ ui.th('Artikel') }}{{ ui.th('Objednané', True) }}{{ ui.th('Rezervované', True) }}{{ ui.th('Vychystané', True) }}{{ ui.th('Chýba', True) }}{{ ui.th('Stav') }}</tr>
+            <tr>{{ ui.th('#') }}{{ ui.th(_("Item")) }}{{ ui.th(_("Ordered"), True) }}{{ ui.th(_("col\x04Allocated"), True) }}{{ ui.th(_("col\x04Picked"), True) }}{{ ui.th(_("Missing"), True) }}{{ ui.th(_("State")) }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for l in lines %}
@@ -28,8 +28,8 @@
                 <td class="px-3 py-2">{% if l.item_id %}<a href="/web/item/{{ l.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ l.sku }}</a> {{ l.item_name }}{% else %}<span class="font-mono text-xs">{{ l.erp_item_code }}</span>{% endif %}
                     {% if l.error_text %}<div class="text-xs text-danger">{{ l.error_text }}</div>{% endif %}
                     {% if l.note %}<div class="text-xs text-text-mute whitespace-pre-line">{{ l.note }}</div>{% endif %}
-                    {% if l.short_reason_name %}<div class="text-xs text-danger">Dôvod manka: {{ l.short_reason_name }}</div>{% endif %}
-                    {% for m in taken.get(l.line_id, []) %}<div class="text-xs text-text-mute">z {{ ui.place(m.from_code, None, m.from_id) }} {{ m.qty|num }} — {{ m.display_name or '—' }}, {{ m.occurred_at|when(tz) }}</div>{% endfor %}</td>
+                    {% if l.short_reason_name %}<div class="text-xs text-danger">{{ _("Shortage reason:") }} {{ l.short_reason_name }}</div>{% endif %}
+                    {% for m in taken.get(l.line_id, []) %}<div class="text-xs text-text-mute">{{ _("from") }} {{ ui.place(m.from_code, None, m.from_id) }} {{ m.qty|num }} — {{ m.display_name or '—' }}, {{ m.occurred_at|when(tz) }}</div>{% endfor %}</td>
                 <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{{ l.qty_ordered|num }} <span class="text-xs text-text-mute">{{ l.uom or '' }}</span></td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_allocated|num }}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ l.qty_picked|num }}</td>
@@ -44,36 +44,36 @@
 <div class="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
     <section id="parcels" class="card">
         {% if parts %}
-        <h2 class="mb-2 text-sm font-semibold text-text">Časti výdajky</h2>
-        {% for pt in parts %}<div id="part-{{ pt.area or '' }}" class="mb-1 text-sm">{{ 'Celok ' ~ pt.area if pt.area else 'Hlavný celok' }}: {{ pt.pickers|join(', ') or 'nikto' }} · miesta {{ pt.done }}/{{ pt.total }}</div>{% endfor %}
+        <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Parts of the order") }}</h2>
+        {% for pt in parts %}<div id="part-{{ pt.area or '' }}" class="mb-1 text-sm">{{ _("Area {area}", area=pt.area) if pt.area else _("Main area") }}: {{ pt.pickers|join(', ') or _("nobody") }} · {{ _("places {done}/{total}", done=pt.done, total=pt.total) }}</div>{% endfor %}
         <div class="mb-3"></div>
         {% endif %}
-        <h2 class="mb-2 text-sm font-semibold text-text">Balíky ({{ parcels|length }})</h2>
+        <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Parcels ({n})", n=parcels|length) }}</h2>
         {% for p in parcels %}
         <div id="parcel-{{ p.id }}" class="mb-2 rounded-md border border-border p-2 text-sm">
             <div class="flex justify-between gap-2"><span class="font-mono text-xs">{{ p.sscc }}</span><span class="badge {{ 'badge-primary' if p.status == 'open' else ('bg-rose-50 text-rose-700' if p.status == 'cancelled' else 'badge-success') }}">{{ parcel_status.get(p.status, p.status) }}</span></div>
-            {% if p.order_part_id %}<div class="text-xs text-text-mute">časť: {{ 'celok ' ~ p.part_area if p.part_area else 'hlavný celok' }} — {{ p.part_picker or '?' }}</div>{% endif %}
-            {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">prázdny</div>{% endfor %}
-            <div class="text-xs text-text-mute">otvorený {{ p.created_at|when(tz) }}{% if p.closed_at %} · uzavretý {{ p.closed_at|when(tz) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
+            {% if p.order_part_id %}<div class="text-xs text-text-mute">{{ _("part:") }} {{ _("area {area}", area=p.part_area) if p.part_area else _("main area") }} — {{ p.part_picker or '?' }}</div>{% endif %}
+            {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">{{ _("empty") }}</div>{% endfor %}
+            <div class="text-xs text-text-mute">{{ _("opened {at}", at=p.created_at|when(tz)) }}{% if p.closed_at %} · {{ _("closed {at}", at=p.closed_at|when(tz)) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
             {% set pc = checks.get(p.id, []) %}
             {% for k in pc %}
             <div id="check-{{ k.check_id }}" class="mt-2 border-t border-border pt-2 text-xs {{ 'text-danger' if k.status == 'diff' else '' }}">
                 <div class="font-semibold">{{ check_status.get(k.status, k.status) }} <span class="font-normal text-text-mute">({{ check_mode.get(k.mode, k.mode) }})</span></div>
-                {% if k.status == 'assigned' %}<div class="text-text-mute">zadal {{ k.created_name }} {{ k.created_at|when(tz) }} — {{ k.assigned_name or 'ktokoľvek zo skladu' }}{% if k.note %} · {{ k.note }}{% endif %}</div>{% endif %}
-                {% if k.checked_at %}<div class="text-text-mute">kontroloval {{ k.checked_name }}, {{ k.checked_at|when(tz) }}</div>{% endif %}
+                {% if k.status == 'assigned' %}<div class="text-text-mute">{{ _("assigned by {who} {at}", who=k.created_name, at=k.created_at|when(tz)) }} — {{ k.assigned_name or _("anyone from the warehouse") }}{% if k.note %} · {{ k.note }}{% endif %}</div>{% endif %}
+                {% if k.checked_at %}<div class="text-text-mute">{{ _("checked by {who}, {at}", who=k.checked_name, at=k.checked_at|when(tz)) }}</div>{% endif %}
                 {% if k.result %}
-                {% for d in k.result.missing %}<div>chýba {{ d.sku }} {{ d.name }}{% if k.mode == 'qty' %} — {{ d.expected|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
-                {% for d in k.result.extra %}<div>navyše {{ d.sku }} {{ d.name }}{% if d.counted %} — {{ d.counted|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
-                {% for d in k.result.qty %}<div>{{ d.sku }}: má byť {{ d.expected|num }}, napočítané {{ d.counted|num }} {{ d.uom or '' }}</div>{% endfor %}
-                {% for code in k.result.unknown %}<div>neznámy kód {{ code }}</div>{% endfor %}
+                {% for d in k.result.missing %}<div>{{ _("missing") }} {{ d.sku }} {{ d.name }}{% if k.mode == 'qty' %} — {{ d.expected|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
+                {% for d in k.result.extra %}<div>{{ _("extra") }} {{ d.sku }} {{ d.name }}{% if d.counted %} — {{ d.counted|num }} {{ d.uom or '' }}{% endif %}</div>{% endfor %}
+                {% for d in k.result.qty %}<div>{{ d.sku }}: {{ _("should be {expected}, counted {counted}", expected=d.expected|num, counted=d.counted|num) }} {{ d.uom or '' }}</div>{% endfor %}
+                {% for code in k.result.unknown %}<div>{{ _("unknown code") }} {{ code }}</div>{% endfor %}
                 {% endif %}
                 {% if k.resolve_note %}<div class="text-text-mute">{{ k.resolved_name }}, {{ k.resolved_at|when(tz) }}: {{ k.resolve_note }}</div>{% endif %}
                 {% if can_resolve and k.status in ('diff', 'assigned') %}
                 <form method="post" class="mt-1 flex gap-2">
                     {{ ui.step_fields(csrf, step) }}
                     <input type="hidden" name="action" value="check_resolve"><input type="hidden" name="check_id" value="{{ k.check_id }}">
-                    <input name="note" class="input" maxlength="500" required placeholder="{{ 'Ako sa rozdiel vyriešil' if k.status == 'diff' else 'Prečo kontrolu rušíte' }}">
-                    <button type="submit" class="btn btn-md btn-secondary">{{ 'Vyriešené' if k.status == 'diff' else 'Zrušiť' }}</button>
+                    <input name="note" class="input" maxlength="500" required placeholder="{{ _("How the difference was resolved") if k.status == 'diff' else _("Why you cancel the check") }}">
+                    <button type="submit" class="btn btn-md btn-secondary">{{ _("Resolved") if k.status == 'diff' else _("Cancel") }}</button>
                 </form>
                 {% endif %}
             </div>
@@ -83,17 +83,17 @@
                 {{ ui.step_fields(csrf, step) }}
                 <input type="hidden" name="action" value="check_assign"><input type="hidden" name="parcel_id" value="{{ p.id }}">
                 <select name="mode" class="input">{% for v, label in check_mode.items() %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select>
-                <select name="user_id" class="input"><option value="">ktokoľvek zo skladu</option>{% for u in checkers %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select>
-                <input name="note" class="input" maxlength="500" placeholder="Prečo (nepovinné)">
-                <button type="submit" class="btn btn-md btn-secondary">Dať na kontrolu</button>
+                <select name="user_id" class="input"><option value="">{{ _("anyone from the warehouse") }}</option>{% for u in checkers %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select>
+                <input name="note" class="input" maxlength="500" placeholder="{{ _("Why (optional)") }}">
+                <button type="submit" class="btn btn-md btn-secondary">{{ _("Send to a check") }}</button>
             </form>
             {% endif %}
         </div>
-        {% else %}<p class="text-xs text-text-mute">Výdajka zatiaľ nemá balík.</p>{% endfor %}
+        {% else %}<p class="text-xs text-text-mute">{{ _("The order has no parcel yet.") }}</p>{% endfor %}
     </section>
     <section id="timeline" class="card xl:col-span-2">
-        <h2 class="mb-2 text-sm font-semibold text-text">Časová os</h2>
-        {% if not events %}<p class="text-xs text-text-mute">Zatiaľ nič.</p>{% else %}
+        <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Timeline") }}</h2>
+        {% if not events %}<p class="text-xs text-text-mute">{{ _("Nothing yet.") }}</p>{% else %}
         <table class="min-w-full text-sm">
             <tbody class="divide-y divide-border">
                 {% for e in events %}
@@ -115,17 +115,17 @@
     <form method="post" class="card flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="action" value="priority">
-        {% call ui.field('Priorita') %}<select name="priority" class="input">
+        {% call ui.field(_("Priority")) %}<select name="priority" class="input">
             {% for v, label in priorities.items() %}<option value="{{ v }}"{% if v == o.priority %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>{% endcall %}
-        <button type="submit" class="btn btn-md btn-secondary">Zmeniť prioritu</button>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Change the priority") }}</button>
     </form>
     {% if o.priority_set_by %}
     <form method="post" class="card flex items-center gap-3" id="priority-clear">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="action" value="priority_clear">
-        <span class="text-xs text-text-mute">Platí znova priorita z dokladu a z jeho ďalších verzií z ERP.</span>
-        <button type="submit" class="btn btn-md btn-secondary">Zrušiť ručnú prioritu</button>
+        <span class="text-xs text-text-mute">{{ _("The priority from the document and its next versions from ERP applies again.") }}</span>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Remove the manual priority") }}</button>
     </form>
     {% endif %}
     {% endif %}
@@ -133,15 +133,15 @@
     <form method="post" class="card flex items-center gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="action" value="allocate">
-        <button type="submit" class="btn btn-md btn-secondary">Rezervovať tovar</button>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Allocate the goods") }}</button>
     </form>
     {% endif %}
     {% if can_cancel %}
     <form method="post" class="card flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="action" value="cancel">
-        {% call ui.field('Dôvod zrušenia') %}<input name="reason" class="input" maxlength="500" required>{% endcall %}
-        <button type="submit" class="btn btn-md btn-ghost text-danger">Zrušiť výdajku</button>
+        {% call ui.field(_("Reason of the cancellation")) %}<input name="reason" class="input" maxlength="500" required>{% endcall %}
+        <button type="submit" class="btn btn-md btn-ghost text-danger">{{ _("Cancel the order") }}</button>
     </form>
     {% endif %}
 </div>

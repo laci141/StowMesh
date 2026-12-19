@@ -18,6 +18,7 @@ from ..admin import KINDS as LOC_KINDS
 from ..admin import MAX_BULK
 from ..api.reads import LIMIT, TOP
 from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
+from ..i18n import Msg
 from ..items import code_key
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, say, to_login
@@ -27,18 +28,18 @@ from .reports import _int, _like, _text, item_view, warehouses
 LIST_MAX = 500
 LOC_MAX = 1000
 
-LOC_KIND = {"storage": "Skladová", "pick": "Vychystávacia", "receiving": "Príjem", "shipping": "Expedícia",
-            "quarantine": "Karanténa", "cart": "Vozík", "loan": "Výpožičky"}
-LABEL_KINDS = {"tags": "Nálepky — znova vytlačiť známe kódy", "new_tags": "Nálepky — nové čísla",
-               "items": "Artikle", "locations": "Lokácie"}
+LOC_KIND = {"storage": Msg("Storage"), "pick": Msg("Pick face"), "receiving": Msg("kind\x04Receipt"),
+            "shipping": Msg("Shipping"), "quarantine": Msg("Quarantine"), "cart": Msg("Cart"), "loan": Msg("Loans")}
+LABEL_KINDS = {"tags": Msg("Tags — print known codes again"), "new_tags": Msg("Tags — new numbers"),
+               "items": Msg("Items"), "locations": Msg("Locations")}
 SHEETS = {   # key: (text, sheet mm, columns, rows, margin mm)
     "a4_3x8": ("A4, 3 × 8 (70 × 37 mm)", A4, 3, 8, (0.0, 0.5)),
     "a4_2x7": ("A4, 2 × 7 (105 × 42 mm)", A4, 2, 7, (0.0, 1.5)),
     "a4_4x10": ("A4, 4 × 10 (52 × 29 mm)", A4, 4, 10, (1.0, 3.5)),
-    "roll_62x40": ("Rolka 62 × 40 mm", (62.0, 40.0), 1, 1, (1.0, 1.0)),
-    "roll_100x50": ("Rolka 100 × 50 mm", (100.0, 50.0), 1, 1, (2.0, 2.0)),
+    "roll_62x40": (Msg("Roll {size}", size="62 × 40 mm"), (62.0, 40.0), 1, 1, (1.0, 1.0)),
+    "roll_100x50": (Msg("Roll {size}", size="100 × 50 mm"), (100.0, 50.0), 1, 1, (2.0, 2.0)),
 }
-UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")
+UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")      # data: units of measure as stored
 
 
 def _codes_text(text, limit=MAX_LABELS):
@@ -129,7 +130,7 @@ def _item_form(request, me, item_id=None, status=200, errors=None, form=None):
                 form = _item_values(c, item_id)
                 if form is None:
                     return render(request, "notfound.html", 404, me=me,
-                                  what=f"Artikel {item_id} neexistuje alebo ho mení ERP (na webe je iba na čítanie).")
+                                  what=Msg("Item {id} does not exist or ERP changes it (read-only on the web).", id=item_id))
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
     return render(request, "item_form.html", status, me=me, item_id=item_id, form=form, systems=systems, cats=cats,
                   uoms=UOMS, errors=errors or [], step=form.get("step") or str(uuid.uuid4()),
@@ -146,7 +147,7 @@ def _number(v, what, errors):
             return d
     except InvalidOperation:
         pass
-    errors.append(f"{what}: „{v}“ nie je číslo")
+    errors.append(Msg("{what}: “{v}” is not a number", what=what, v=v))
     return None
 
 
@@ -157,15 +158,15 @@ def _save(request, me, form, item_id):
         if item_id is not None:
             old = _item_values(c, item_id)
             if old is None:
-                return None, ["Artikel mení ERP — na webe je iba na čítanie."]
+                return None, [Msg("ERP changes the item — it is read-only on the web.")]
             erp = int(old["erp"])
         else:
             erp = _int(form.get("erp")) or (next(iter(systems)) if len(systems) == 1 else None)
     if erp not in systems:
-        errors.append("Vyberte kmeň skladu bez ERP — artikle z ERP sa tu nezakladajú.")
-    min_qty = _number(form.get("min_qty"), "Minimum", errors)
-    weight = _number(form.get("weight_kg"), "Hmotnosť", errors)
-    volume = _number(form.get("volume_l"), "Objem", errors)
+        errors.append(Msg("Choose master data of a warehouse without ERP — items from ERP are not created here."))
+    min_qty = _number(form.get("min_qty"), Msg("Minimum"), errors)
+    weight = _number(form.get("weight_kg"), Msg("Weight"), errors)
+    volume = _number(form.get("volume_l"), Msg("Volume"), errors)
     if errors:
         return None, errors
     barcodes = [b.strip() for b in (form.get("barcodes") or "").replace(",", "\n").splitlines() if b.strip()]
@@ -178,7 +179,8 @@ def _save(request, me, form, item_id):
     if err:
         return None, [err]
     skipped = result.get("skipped_barcodes")
-    return result["item_id"], ([f"Čiarové kódy sa neuložili (zlý tvar alebo patria inému kódu): {', '.join(skipped)}"]
+    return result["item_id"], ([Msg("Barcodes not saved (bad form or they belong to another code): {codes}",
+                                    codes=", ".join(skipped))]
                                if skipped else [])
 
 
@@ -225,9 +227,9 @@ async def item_edit_submit(request: Request, item_id: int):
 def _handling(request, me, form, item_id):
     """V-P3: pieces in a pack and critical item — on every item, also from ERP (ERP often lacks them)."""
     errors = []
-    pack = _number(form.get("pack_qty"), "Kusov v balení", errors)
+    pack = _number(form.get("pack_qty"), Msg("Pieces in a pack"), errors)
     if pack is not None and pack <= 0:
-        errors.append("Kusov v balení: musí byť viac ako 0 (prázdne = tovar sa nebalí po viac kusoch)")
+        errors.append(Msg("Pieces in a pack: must be more than 0 (empty = the goods are not packed by more pieces)"))
     if not errors:
         _, err = do(request, me, "set_item_handling", form.get("step"), item_id=item_id, pack_qty=pack,
                     critical=form.get("critical") == "1")
@@ -287,7 +289,7 @@ def locations_page(request: Request):
         zones = c.all(f"SELECT code, name FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code", {"w": wh})
     return render(request, "locations.html", me=me, rows=rows, f=f, whs=whs, zones=zones, cut=len(rows) == LOC_MAX,
                   loc_kind=LOC_KIND, sheets=SHEETS, can_create=can(me, "create_locations"),
-                  done=request.query_params.get("done") == "created" and "Lokácie sú založené.")
+                  done=request.query_params.get("done") == "created" and Msg("The locations are created."))
 
 
 def _loc_form(request, me, status=200, errors=None, form=None, preview=None, created=None):
@@ -305,22 +307,22 @@ def _loc_args(form, whs):
     errors = []
     wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
     if not any(w.id == wh for w in whs):
-        errors.append("Vyberte sklad.")
+        errors.append(Msg("Choose the warehouse."))
     kw = dict(warehouse_id=wh, zone_code=(form.get("zone") or "").strip(), kind=form.get("kind") or "storage")
     if form.get("mode") == "codes":
         codes = _codes_text(form.get("codes"), MAX_BULK)
         if not codes:
-            errors.append("Zadajte kódy lokácií, jeden na riadok.")
+            errors.append(Msg("Enter the location codes, one per line."))
         kw["codes"] = codes
     else:
         racks = [x for x in (form.get("racks") or "").replace(",", " ").replace(";", " ").split() if x]
         if not racks:
-            errors.append("Zadajte označenia regálov (napr. A B C alebo 01 02 03).")
+            errors.append(Msg("Enter the rack names (e.g. A B C or 01 02 03)."))
         t = {"racks": racks[:101]}
-        for key, label in (("sections", "Sekcie"), ("shelves", "Police")):
+        for key, label in (("sections", Msg("Sections")), ("shelves", Msg("Shelves"))):
             v = _int((form.get(key) or "").strip())
             if v is None:
-                errors.append(f"{label}: zadajte celé číslo.")
+                errors.append(Msg("{label}: enter a whole number.", label=label))
             t[key] = v
         if (form.get("pattern") or "").strip():
             t["pattern"] = form["pattern"].strip()
@@ -419,7 +421,7 @@ def labels_page(request: Request):
 
 
 def _labels_pdf(request, me, form):
-    """(PDF, None) alebo (None, chyby)."""
+    """(PDF, None) or (None, errors)."""
     kind = form.get("kind")
     sheet = SHEETS.get(form.get("sheet")) or SHEETS["a4_3x8"]
     with request.app.state.db.connect() as c:
@@ -429,23 +431,23 @@ def _labels_pdf(request, me, form):
             if kind == "new_tags":
                 n = _int((form.get("count") or "").strip())
                 if n is None or not 1 <= n <= MAX_LABELS:
-                    return None, [f"Počet nových nálepiek je 1 až {MAX_LABELS}."]
+                    return None, [Msg("The number of new tags is 1 to {n}.", n=MAX_LABELS)]
                 if not any(w.id == wh for w in whs):
-                    return None, ["Vyberte sklad."]
+                    return None, [Msg("Choose the warehouse.")]
                 result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
                 if err:
                     return None, [err]
                 items = LB.tag_labels(c, result["codes"])
             elif kind == "locations":
                 if not any(w.id == wh for w in whs):
-                    return None, ["Vyberte sklad."]
+                    return None, [Msg("Choose the warehouse.")]
                 codes = _codes_text(form.get("codes"))
                 prefix = _text(form.get("prefix"), 20)
                 items = LB.location_labels(c, wh, codes or None, prefix)
             elif kind in ("tags", "items"):
                 codes = _codes_text(form.get("codes"))
                 if len(codes) > MAX_LABELS:
-                    return None, [f"Najviac {MAX_LABELS} štítkov naraz."]
+                    return None, [Msg("At most {n} labels at once.", n=MAX_LABELS)]
                 if kind == "tags":
                     items = LB.tag_labels(c, codes)
                 else:
@@ -456,11 +458,11 @@ def _labels_pdf(request, me, form):
                             f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)})", p)}
                         missing = [x for x in codes if x not in found]
                         if missing:
-                            return None, [f"Artikle s týmto SKU neexistujú: {', '.join(missing[:20])}"]
+                            return None, [Msg("No items with these SKUs: {codes}", codes=", ".join(missing[:20]))]
                         ids += [found[x] for x in codes]
                     items = LB.item_labels(c, ids)
             else:
-                return None, ["Vyberte, čo tlačiť."]
+                return None, [Msg("Choose what to print.")]
         except DomainError as e:
             return None, [say(e)]
     try:

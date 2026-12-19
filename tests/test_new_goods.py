@@ -11,6 +11,7 @@ from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.ddl import upgrade_new_goods
 from stowmesh.domain import DomainError, _insert
+from tests.test_web import SK
 
 S = "stowmesh"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
@@ -151,7 +152,7 @@ def test_api_queue_photos_similar(ng):
     w = ng
     for login in ("jano", "ucto"):
         set_pin(w.db, login, "123456")
-    client = TestClient(create_app(w.db))
+    client = TestClient(create_app(w.db), headers=SK)
     register_device(w.db, "PC-KANC", "pc")
 
     def login(name, device):                                     # one device = one session

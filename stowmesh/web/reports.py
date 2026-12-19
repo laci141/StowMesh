@@ -1,6 +1,6 @@
 """Overviews on the web (W4): stock with value, to reorder, movements, issues by project, category, reason or item,
-search for a tag, item or location, and export to CSV that Excel opens (semicolon, decimal comma, UTF-8 with
-BOM).
+search for a tag, item or location, and export to CSV that Excel opens (UTF-8 with BOM; semicolon and decimal comma,
+in English comma and decimal point) or to XLSX. Texts are in the language of the page (web/__init__.page_lang).
 
 The numbers come from the same functions as the API (/v1/reports, /v1/stock …), the web computes nothing its own way.
 Only the movement list of the whole warehouse has its own query (the API reads it only for an item or a location):
@@ -28,21 +28,22 @@ from ..api.commands import ROLES
 from ..api.errors import ApiError
 from ..api.reads import LIMIT, TOP
 from ..core import NO_ERP, S, barcode_candidates, in_list, raw_scan, scanned_code
-from . import current_user, env, render, router, to_login, xlsx
+from ..i18n import DECIMAL_POINT, Msg
+from . import current_user, env, local, num, page_lang, render, router, to_login, xlsx
 
-PAGE = 1000            # riadkov na obrazovke
-EXPORT_MAX = 50_000    # riadkov v CSV
+PAGE = 1000            # rows on the screen
+EXPORT_MAX = 50_000    # rows in a CSV
 MOVES_PAGE = 200
 FOUND_MAX = 50
 
 KINDS = {
-    "receipt": "Príjem", "unreceive": "Zrušený príjem", "putaway": "Zaskladnenie", "move": "Presun",
-    "tag": "Nálepka", "pick": "Vychystanie", "unpick": "Vrátenie z vychystania", "ship": "Expedícia",
-    "count": "Inventúra", "hold": "Blokovanie", "release": "Uvoľnenie", "return": "Vrátenie",
-    "opening": "Počiatočný stav", "issue": "Výdaj", "lend": "Výpožička", "lend_return": "Vrátenie výpožičky",
-    "tag_return": "Naskladnenie späť", "tag_move": "Presun",
+    "receipt": Msg("kind\x04Receipt"), "unreceive": Msg("Cancelled receipt"), "putaway": Msg("Putaway"),
+    "move": Msg("Move"), "tag": Msg("Tag"), "pick": Msg("kind\x04Picking"), "unpick": Msg("Return from picking"),
+    "ship": Msg("Shipping"), "count": Msg("Stock count"), "hold": Msg("Hold"), "release": Msg("Release"),
+    "return": Msg("kind\x04Return"), "opening": Msg("Opening stock"), "issue": Msg("Issue"), "lend": Msg("Loan"),
+    "lend_return": Msg("Return of a loan"), "tag_return": Msg("kind\x04Put back on stock"), "tag_move": Msg("Move"),
 }
-GROUP_LABELS = {"project": "Projekt", "category": "Kategória", "reason": "Dôvod", "item": "Artikel"}
+GROUP_LABELS = {"project": Msg("Project"), "category": Msg("Category"), "reason": Msg("Reason"), "item": Msg("Item")}
 
 
 # ------------------------------------------------------------------ helpers
@@ -59,15 +60,6 @@ def api(fn, request, **kw):
         else:
             kw[name] = p.default
     return fn(request=request, **kw)
-
-
-def num(v, places=None):
-    """A number the Slovak way: space between thousands, decimal comma; without places no trailing zeros."""
-    if v is None or v == "":
-        return "—"
-    d = Decimal(str(v))
-    s = f"{d.normalize():,f}" if places is None else f"{d:,.{places}f}"
-    return s.replace(",", "\u00a0").replace(".", ",")
 
 
 def when(v, tz, seconds=False):
@@ -113,14 +105,14 @@ def _dec(v):
     return None if v in (None, "") else Decimal(str(v))
 
 
-def _csvnum(v):
-    return "" if v in (None, "") else format(Decimal(str(v)).normalize(), "f").replace(".", ",")
+def _csvnum(v, point=False):
+    return "" if v in (None, "") else format(Decimal(str(v)).normalize(), "f").replace(".", "." if point else ",")
 
 
-def csv_response(name, header, rows):
+def csv_response(name, header, rows, point=False):
     buf = io.StringIO()
     buf.write("\ufeff")
-    w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    w = csv.writer(buf, delimiter="," if point else ";", lineterminator="\r\n")
     w.writerow(header)
     w.writerows(rows)
     return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
@@ -131,16 +123,21 @@ def csv_response(name, header, rows):
 EXPORTS = ("csv", "xlsx")
 
 
-def export_response(fmt, name, header, rows):
-    """P7: all rows by the filter to CSV (semicolon, decimal comma) or XLSX (numbers as numbers).
-    rows = raw values: None empty, Decimal/int/float a number, the rest text."""
+def export_response(request, fmt, name, header, rows):
+    """P7: all rows by the filter to CSV (semicolon, decimal comma; in English comma, decimal point) or XLSX (numbers
+    as numbers). rows = raw values: None empty, Decimal/int/float a number, a Msg in the language of the page, the
+    rest text."""
+    lang = page_lang(request)
+    name, header, rows = local(name, lang), local(header, lang), local(rows, lang)
+    point = lang in DECIMAL_POINT
     if fmt == "xlsx":
+        rows = [[local(Msg("yes") if v else Msg("no"), lang) if isinstance(v, bool) else v for v in r] for r in rows]
         return Response(xlsx.workbook(name, header, rows),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{name}-{date.today():%Y%m%d}.xlsx"',
                                  "Cache-Control": "no-store"})
-    return csv_response(name, header, [[_csvnum(v) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
-                                        else _cell(v) for v in r] for r in rows])
+    return csv_response(name, header, [[_csvnum(v, point) if isinstance(v, (int, float, Decimal))
+                                        and not isinstance(v, bool) else _cell(v) for v in r] for r in rows], point)
 
 
 def query_url(path, params, **over):
@@ -183,9 +180,9 @@ def _stock_page(request, below_min, path, template_title, export_name):
     with_zero = q.get("zero") == "1" and not below_min
     rows, cut = _stock_all(request, below_min=below_min, with_zero=with_zero, **f)
     if q.get("format") in EXPORTS:
-        head = ["Kód", "Názov", "Kategória", "MJ", "Na sklade", "Voľné", "Blokované", "Rezervované", "Minimum",
-                "Doobjednať"]
-        return export_response(q.get("format"), export_name, head, [
+        head = [Msg("Code"), Msg("Name"), Msg("Category"), Msg("UoM"), Msg("On stock"), Msg("Free"), Msg("Held"),
+                Msg("col\x04Allocated"), Msg("Minimum"), Msg("To reorder")]
+        return export_response(request, q.get("format"), export_name, head, [
             [r["sku"], r["name"], r["category"], r["uom"], _dec(r["on_hand"]), _dec(r["available"]), _dec(r["held"]),
              _dec(r["allocated"]), _dec(r["min_qty"]), _dec(r["to_order"])] for r in rows])
     with request.app.state.db.connect() as c:
@@ -200,12 +197,12 @@ def _stock_page(request, below_min, path, template_title, export_name):
 
 @router.get("/stock")
 def stock_page(request: Request):
-    return _stock_page(request, False, "/web/stock", "Stav skladu", "stav-skladu")
+    return _stock_page(request, False, "/web/stock", Msg("Stock"), Msg("stock"))
 
 
 @router.get("/to-order")
 def to_order_page(request: Request):
-    return _stock_page(request, True, "/web/to-order", "Treba doobjednať", "treba-doobjednat")
+    return _stock_page(request, True, "/web/to-order", Msg("To reorder"), Msg("to-reorder"))
 
 
 # ------------------------------------------------------------------ issues
@@ -224,9 +221,10 @@ def issues_page(request: Request):
     r = api(RP.issues, request, group_by=group, since=since, until=until, warehouse_id=wh, project=project)
     rows = sorted(r["rows"], key=lambda x: (x["key"] is None, x["key"] or ""))
     if q.get("format") in EXPORTS:
-        head = [GROUP_LABELS[group], "Názov", "Výdajov", "Pohybov"] + (["Množstvo"] if group == "item" else [])
-        return export_response(q.get("format"), f"vydaje-{group}", head, [
-            [x["key"] or "(bez)", x["name"], _dec(x["issues"]), _dec(x["movements"])]
+        head = [GROUP_LABELS[group], Msg("Name"), Msg("Issues count"), Msg("Movements count")] + (
+            [Msg("Quantity")] if group == "item" else [])
+        return export_response(request, q.get("format"), Msg("issues-{group}", group=group), head, [
+            [x["key"] or Msg("(none)"), x["name"], _dec(x["issues"]), _dec(x["movements"])]
             + ([_dec(x["qty"])] if group == "item" else []) for x in rows])
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
@@ -243,7 +241,7 @@ def issues_page(request: Request):
                 csv_url=query_url("/web/issues", params, format="csv"))
 
 
-# ------------------------------------------------------------------ pohyby
+# ------------------------------------------------------------------ movements
 
 TAG_MOVE = "tag_move"
 
@@ -396,11 +394,12 @@ def movements_page(request: Request):
         rows, more = moves(c, {**f, **page_at}, tz, EXPORT_MAX if export else MOVES_PAGE)
     params = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in f.items()}
     if export:
-        head = ["Čas", "Druh", "Kód", "Názov", "Množstvo", "MJ", "Odkiaľ", "Kam", "Dôvod", "Projekt", "Kto", "Zadanie"]
-        return export_response(q.get("format"), "pohyby", head, [
+        head = [Msg("Time"), Msg("Kind"), Msg("Code"), Msg("Name"), Msg("Quantity"), Msg("UoM"), Msg("From"),
+                Msg("To"), Msg("Reason"), Msg("Project"), Msg("Who"), Msg("Entry")]
+        return export_response(request, q.get("format"), Msg("movements"), head, [
             [when(r.occurred_at, tz, True), KINDS.get(r.kind, r.kind), r.sku, r.item_name, _dec(r.qty), r.uom,
              _where(r, "from"), _where(r, "to"), r.reason_code, r.project, r.display_name,
-             "ručne" if r.entry_method == "manual" else "sken"] for r in rows])
+             Msg("by hand") if r.entry_method == "manual" else Msg("scan")] for r in rows])
     return page(request, "movements.html", me, rows=rows, where=_where, tz=tz, whs=whs, f=params,
                 older_url=query_url("/web/movements", params, **more) if more else None,
                 csv_url=query_url("/web/movements", params, format="csv"))
@@ -454,7 +453,7 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
     try:
         summary = api(RD.item_stock, request, item_id=item_id)
     except ApiError:
-        return page(request, "notfound.html", me, status=404, what=f"Artikel {item_id} neexistuje.")
+        return page(request, "notfound.html", me, status=404, what=Msg("Item {id} does not exist.", id=item_id))
     with request.app.state.db.connect() as c:
         it = c.one(f"SELECT category, min_qty, pack_qty, critical FROM {S}.item "
                    "WHERE id = %(i)s", {"i": item_id})
@@ -473,8 +472,8 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
                 whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz,
                 editable=bool(own) and bool(request.state.who.roles & set(ROLES["save_item"])),
                 errors=errors or [], form=form, step=str(uuid.uuid4()),
-                done={"item_created": "Artikel je založený.", "item_saved": "Artikel je uložený.",
-                      "handling_saved": "Vychystávanie artikla je uložené."}.get(request.query_params.get("done")))
+                done={"item_created": Msg("The item is created."), "item_saved": Msg("The item is saved."),
+                      "handling_saved": Msg("Picking of the item is saved.")}.get(request.query_params.get("done")))
 
 
 @router.get("/location/{location_id}")
@@ -493,7 +492,7 @@ SELECT l.id, l.code, l.kind, l.warehouse_id, l.is_active, l.parent_id, p.code AS
   LEFT JOIN {S}.tag_import ti ON ti.code = l.code AND l.kind = 'tag'
  WHERE l.id = %(l)s""", {"l": location_id})
         if loc is None:
-            return page(request, "notfound.html", me, status=404, what=f"Lokácia {location_id} neexistuje.")
+            return page(request, "notfound.html", me, status=404, what=Msg("Location {id} does not exist.", id=location_id))
         tz = zone_of(warehouses(c), loc.warehouse_id)
         recent, more = moves(c, {"location_id": location_id}, tz, 50)
     return page(request, "location.html", me, loc=loc, is_tag=loc.kind == "tag",

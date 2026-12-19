@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from stowmesh.domain import _insert
 from stowmesh.web import reports as WR
-from tests.test_web import Web
+from tests.test_web import SK, Web
 
 S = "stowmesh"
 
@@ -59,7 +59,7 @@ def table(resp):
 
 
 def test_pages_need_login(rw):
-    c = TestClient(rw.c.app, follow_redirects=False)
+    c = TestClient(rw.c.app, follow_redirects=False, headers=SK)
     for path in ("/web/stock", "/web/to-order", "/web/issues", "/web/movements", "/web/search?q=x",
                  f"/web/item/{rw.lano}", f"/web/location/{rw.a1}"):
         r = c.get(path)
@@ -129,8 +129,14 @@ def test_search_and_details(rw):
 
 
 def test_number_format():
-    assert WR.num("1200.000") == "1\u00a0200" and WR.num("1.500") == "1,5" and WR.num("100") == "100"
-    assert WR.num("1925", 2) == "1\u00a0925,00" and WR.num(None) == "—"
+    from stowmesh.web import _LANG
+    assert WR.num("1200.000") == "1,200" and WR.num("1.500") == "1.5" and WR.num("1925", 2) == "1,925.00"
+    token = _LANG.set("sk")                         # the page is rendered in Slovak
+    try:
+        assert WR.num("1200.000") == "1\u00a0200" and WR.num("1.500") == "1,5" and WR.num("100") == "100"
+        assert WR.num("1925", 2) == "1\u00a0925,00" and WR.num(None) == "—"
+    finally:
+        _LANG.reset(token)
     assert WR._csvnum("1200.000") == "1200" and WR._cell("-1") == "'-1" and WR._cell("Lano") == "Lano"
 
 

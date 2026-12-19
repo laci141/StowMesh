@@ -1,19 +1,19 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Naskladnené späť · {{ app_name }}{% endblock %}
-{% block crumb %}Naskladnené späť{% endblock %}
+{% block title %}{{ _("Put back on stock") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Put back on stock") }}{% endblock %}
 {% block content %}
-{{ ui.header('Naskladnené späť', 'Tovar s nálepkou, ktorá bola vydaná, sa našiel na polici a skladník ho naskladnil späť. Naskladnenie späť sa dá zrušiť, kým je na nálepke celé naskladnené množstvo.') }}
+{{ ui.header(_("Put back on stock"), _("Goods with a tag that was issued were found on a shelf and a storekeeper put them back on stock. Putting back can be cancelled while the whole quantity put back is still on the tag.")) }}
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
 {% if not rows %}
-    {{ ui.empty('Zatiaľ sa nič nenaskladnilo späť.') }}
+    {{ ui.empty(_("Nothing has been put back yet.")) }}
 {% else %}
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Naskladnené') }}{{ ui.th('Nálepka') }}{{ ui.th('Artikel') }}{{ ui.th('Množstvo', True) }}{{ ui.th('Miesto') }}{{ ui.th('Kto') }}{{ ui.th('Pôvodný výdaj') }}{{ ui.th('') }}</tr>
+            <tr>{{ ui.th(_("Put back")) }}{{ ui.th(_("Tag")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Quantity"), True) }}{{ ui.th(_("Place")) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Original issue")) }}{{ ui.th('') }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in rows %}
@@ -27,11 +27,11 @@
                 <td class="px-3 py-2 text-xs">{{ r.issued_on or '' }}{% if r.issued_to %} · {{ r.issued_to }}{% endif %}{% if r.issued_qty %} · {{ r.issued_qty|num }} {{ r.uom }}{% endif %}{% if r.source %} <span class="text-text-mute">({{ r.source }})</span>{% endif %}</td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
                     {% if r.cancelled_at %}
-                        <span class="text-xs">Zrušené {{ r.cancelled_at|when(tz) }} · {{ r.cancelled_name }}</span>
+                        <span class="text-xs">{{ _("Cancelled {t}", t=r.cancelled_at|when(tz)) }} · {{ r.cancelled_name }}</span>
                     {% elif can_cancel and (r.on_tag or 0) >= r.qty %}
-                        <form method="post" onsubmit="return confirm('Zrušiť naskladnenie späť pre nálepku {{ r.tag_code }}? Tovar zmizne zo skladu a nálepka bude znova vydaná.')">
+                        <form method="post" onsubmit="return confirm('{{ _("Cancel the put-back for tag {tag}? The goods disappear from the warehouse and the tag is issued again.", tag=r.tag_code) }}')">
                             {{ ui.step_fields(csrf, steps[r.id]) }}<input type="hidden" name="tag_return_id" value="{{ r.id }}">
-                            <button class="btn btn-secondary text-xs">Zrušiť naskladnenie späť</button>
+                            <button class="btn btn-secondary text-xs">{{ _("Cancel the put-back") }}</button>
                         </form>
                     {% endif %}
                 </td>

@@ -1,44 +1,44 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Lokácie · {{ app_name }}{% endblock %}
-{% block crumb %}Lokácie{% endblock %}
+{% block title %}{{ _("Locations") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Locations") }}{% endblock %}
 {% block content %}
 <header class="mb-6 flex items-end justify-between gap-4 flex-wrap">
     <div>
-        <h1 class="text-2xl font-semibold text-text">Lokácie</h1>
-        <p class="text-sm text-text-mute mt-1">Police a miesta skladu. Vyberte lokácie a vytlačte im QR štítky.</p>
+        <h1 class="text-2xl font-semibold text-text">{{ _("Locations") }}</h1>
+        <p class="text-sm text-text-mute mt-1">{{ _("Shelves and places of the warehouse. Choose locations and print QR labels for them.") }}</p>
     </div>
     {% if can_create %}
-    <a href="/web/locations-new" class="btn btn-md btn-primary">{{ icon('map-pin', 'w-4 h-4') }}Nové lokácie</a>
+    <a href="/web/locations-new" class="btn btn-md btn-primary">{{ icon('map-pin', 'w-4 h-4') }}{{ _("New locations") }}</a>
     {% endif %}
 </header>
 {{ ui.done(done) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     {% if whs|length > 1 %}
-    {% call ui.field('Sklad') %}
+    {% call ui.field(_("Warehouse")) %}
     <select name="warehouse" class="input">
         {% for w in whs %}<option value="{{ w.id }}" {% if f.warehouse == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
     </select>
     {% endcall %}
     {% endif %}
     {% if zones %}
-    {% call ui.field('Zóna') %}
+    {% call ui.field(_("Zone")) %}
     <select name="zone" class="input">
-        <option value="">Všetky</option>
+        <option value="">{{ _("All") }}</option>
         {% for z in zones %}<option value="{{ z.code }}" {% if f.zone == z.code %}selected{% endif %}>{{ z.code }}{% if z.name and z.name != z.code %} — {{ z.name }}{% endif %}</option>{% endfor %}
     </select>
     {% endcall %}
     {% endif %}
-    {% call ui.field('Kód začína') %}<input name="q" value="{{ f.q or '' }}" class="input font-mono">{% endcall %}
-    <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="all" value="1" {% if f.all %}checked{% endif %}> aj vyradené</label>
+    {% call ui.field(_("The code starts with")) %}<input name="q" value="{{ f.q or '' }}" class="input font-mono">{% endcall %}
+    <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="all" value="1" {% if f.all %}checked{% endif %}> {{ _("also retired") }}</label>
     {{ ui.filter_submit() }}
 </form>
 
 {% if not rows %}
-    {{ ui.empty('Žiadne lokácie pre tento výber.') }}
+    {{ ui.empty(_("No locations for this selection.")) }}
 {% else %}
-{% if cut %}{{ ui.notice('Zobrazených je prvých ' ~ rows|length ~ ' lokácií — zúžte výber.') }}{% endif %}
+{% if cut %}{{ ui.notice(_("Showing the first {n} locations — narrow the selection.", n=rows|length)) }}{% endif %}
 <form method="post" action="/web/labels" target="_blank">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="locations">
@@ -47,32 +47,32 @@
         <table class="min-w-full text-sm">
             <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
                 <tr>
-                    <th class="px-3 py-2"><input type="checkbox" aria-label="Vybrať všetky"
+                    <th class="px-3 py-2"><input type="checkbox" aria-label="{{ _("Select all") }}"
                         onclick="for (const b of this.form.querySelectorAll('input[name=codes]')) b.checked = this.checked"></th>
-                    {{ ui.th('Kód') }}{{ ui.th('Zóna') }}{{ ui.th('Druh') }}{{ ui.th('Riadky zásoby', True) }}{{ ui.th('Stav') }}
+                    {{ ui.th(_("Code")) }}{{ ui.th(_("Zone")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Stock rows"), True) }}{{ ui.th(_("State")) }}
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">
                 {% for l in rows %}
                 <tr class="hover:bg-surface">
-                    <td class="px-3 py-2"><input type="checkbox" name="codes" value="{{ l.code }}" aria-label="Vybrať {{ l.code }}"></td>
+                    <td class="px-3 py-2"><input type="checkbox" name="codes" value="{{ l.code }}" aria-label="{{ _("Select") }} {{ l.code }}"></td>
                     <td class="px-3 py-2">{{ ui.place(l.code, None, l.id) }}</td>
                     <td class="px-3 py-2 text-xs">{{ l.zone_code or '—' }}</td>
                     <td class="px-3 py-2 text-xs">{{ loc_kind.get(l.kind, l.kind) }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ l.stock_rows or '—' }}</td>
-                    <td class="px-3 py-2 text-xs">{{ 'aktívna' if l.is_active else 'vyradená' }}</td>
+                    <td class="px-3 py-2 text-xs">{{ _("location\x04active") if l.is_active else _("location\x04retired") }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
     <div class="card mt-4 flex flex-wrap items-center gap-3">
-        <span class="text-sm text-text-mute">Vybrané lokácie:</span>
-        <select name="sheet" class="input" style="width:auto" aria-label="Hárok štítkov">
+        <span class="text-sm text-text-mute">{{ _("Selected locations:") }}</span>
+        <select name="sheet" class="input" style="width:auto" aria-label="{{ _("Label sheet") }}">
             {% for k, s in sheets.items() %}<option value="{{ k }}">{{ s[0] }}</option>{% endfor %}
         </select>
-        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1"> rámik (skúšobná tlač)</label>
-        <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}Tlačiť štítky</button>
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1"> {{ _("frame (test print)") }}</label>
+        <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}{{ _("Print labels") }}</button>
     </div>
 </form>
 {% endif %}

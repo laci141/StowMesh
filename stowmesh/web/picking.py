@@ -20,6 +20,7 @@ from .. import parts
 from ..api.work import _customers
 from ..core import S, in_list, setting
 from ..db import Row
+from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import ACTIVE, EXPIRED, PRIORITIES, can, do, posted
 from .reports import _date, _int, query_url, warehouses, zone_of
@@ -30,11 +31,11 @@ PICKS_MAX = 50_000                    # picks per day for the pickers and the ch
 HOURS = (1, 2, 4, 8, 24, 48)          # "in progress longer than" — choice on the page
 INBOX_DAYS = 7                        # documents from ERP not processed, over the last N days
 STAGES = (                            # (key, column title, order states)
-    ("waiting", "Čaká", ("new", "allocated", "short", "released")),
-    ("picking", "Vychystáva sa", ("picking",)),
-    ("picked", "Vychystaná", ("picked",)),
-    ("packed", "Zabalená", ("packed",)),
-    ("done", "Hotová (deň)", ("confirmed", "shipped")),
+    ("waiting", Msg("Waiting"), ("new", "allocated", "short", "released")),
+    ("picking", Msg("Being picked"), ("picking",)),
+    ("picked", Msg("Picked"), ("picked",)),
+    ("packed", Msg("Packed"), ("packed",)),
+    ("done", Msg("Done (day)"), ("confirmed", "shipped")),
 )
 HIGH = max(PRIORITIES)                # from this priority an order is "PRIORITY" (as on the scanner, V-L4)
 

@@ -28,45 +28,49 @@ from ..api.reads import LIMIT, TOP
 from ..api.work import _customers
 from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
 from ..db import Row
+from ..i18n import Msg, tr
 from ..domain import run
 from ..orders import PRIORITY_OPEN
 from ..parcel_checks import checks_of
 from ..parts import summary as part_summary
-from . import csrf_ok, current_user, env, read_form, render, router, say, to_login
-from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, num, query_url,
+from . import csrf_ok, current_user, env, page_lang, read_form, render, router, say, to_login
+from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, query_url,
                       warehouses, when, zone_of)
 
 LIST_MAX = 2000           # P6.4: a big day (today 1 200 lines at once) without paging
 LINES_MAX = 200
 
 ORDER_STATUS = {
-    "new": "Nová", "allocated": "Rezervovaná", "short": "Chýba tovar", "released": "Uvoľnená",
-    "picking": "Vychystáva sa", "picked": "Vychystaná", "packed": "Zabalená", "confirmed": "Potvrdená",
-    "shipped": "Odoslaná", "cancel_pending": "Ruší sa", "cancelled": "Zrušená",
+    "new": Msg("New"), "allocated": Msg("Allocated"), "short": Msg("Goods missing"), "released": Msg("Released"),
+    "picking": Msg("Being picked"), "picked": Msg("Picked"), "packed": Msg("Packed"), "confirmed": Msg("Confirmed"),
+    "shipped": Msg("Shipped"), "cancel_pending": Msg("Being cancelled"), "cancelled": Msg("Cancelled"),
 }
-LINE_STATUS = {"open": "Otvorený", "allocated": "Rezervovaný", "short": "Chýba tovar", "picked": "Vychystaný",
-               "error": "Chyba", "cancelled": "Zrušený"}
-WAVE_STATUS = {"open": "Otvorená", "released": "Uvoľnená", "picking": "Vychystáva sa", "done": "Hotová",
-               "cancelled": "Zrušená"}
-RUN_STATUS = {"open": "Čaká", "assigned": "Pridelená", "in_progress": "Prebieha", "done": "Hotová",
-              "cancelled": "Zrušená"}
+LINE_STATUS = {"open": Msg("line\x04Open"), "allocated": Msg("line\x04Allocated"), "short": Msg("Goods missing"),
+               "picked": Msg("line\x04Picked"), "error": Msg("Error"), "cancelled": Msg("line\x04Cancelled")}
+WAVE_STATUS = {"open": Msg("Open"), "released": Msg("Released"), "picking": Msg("Being picked"), "done": Msg("Done"),
+               "cancelled": Msg("Cancelled")}
+RUN_STATUS = {"open": Msg("Waiting"), "assigned": Msg("Assigned"), "in_progress": Msg("In progress"),
+              "done": Msg("Done"), "cancelled": Msg("Cancelled")}
 ACTIVE = ("new", "allocated", "short", "released", "picking", "picked", "packed", "cancel_pending")
-VIEWS = {"active": "Rozpracované", "pool": "Na vlnu (rezervované bez vlny)", "new": "Na rezervovanie",
-         "done": "Odoslané a zrušené", "all": "Všetky"}
-PRIORITIES = {20: "Nízka", 50: "Bežná", 80: "Vysoká"}
+VIEWS = {"active": Msg("Work in progress"), "pool": Msg("For a wave (allocated without a wave)"),
+         "new": Msg("To allocate"), "done": Msg("Shipped and cancelled"), "all": Msg("All")}
+PRIORITIES = {20: Msg("Low"), 50: Msg("Normal"), 80: Msg("High")}
 DONE = {   # message after a successful step (?done=…) — fixed texts, not text from the address
-    "created": "Výdajka je založená.", "allocated": "Rezervované.", "cancelled": "Výdajka je zrušená.",
-    "wave": "Vlna je zostavená.", "released": "Vlna je uvoľnená — skladníci ju vidia v čítačke.",
-    "unreleased": "Vlna je vrátená, výdajky sú znova rezervované.", "wave_cancelled": "Vlna je zrušená.",
-    "priority": "Priorita je zmenená — čítačky ju vidia hneď; ďalšia verzia z ERP ju neprepíše.",
-    "priority_clear": "Ručná priorita je zrušená — platí priorita z ERP.",
-    "check": "Kontrola balíka je zadaná — skladník ju vidí v čítačke.",
-    "check_resolved": "Kontrola balíka je uzavretá.",
+    "created": Msg("The order is created."), "allocated": Msg("Allocated."),
+    "cancelled": Msg("The order is cancelled."), "wave": Msg("The wave is built."),
+    "released": Msg("The wave is released — pickers see it on the scanner."),
+    "unreleased": Msg("The wave is taken back, its orders are allocated again."),
+    "wave_cancelled": Msg("The wave is cancelled."),
+    "priority": Msg("The priority is changed — scanners see it at once; the next version from ERP does not overwrite it."),
+    "priority_clear": Msg("The manual priority is removed — the priority from ERP applies."),
+    "check": Msg("The parcel check is assigned — the picker sees it on the scanner."),
+    "check_resolved": Msg("The parcel check is closed."),
 }
-CHECK_STATUS = {"assigned": "Čaká na kontrolu", "ok": "Skontrolovaný bez rozdielu", "diff": "Rozdiel pri kontrole",
-                "resolved": "Rozdiel vyriešený", "cancelled": "Kontrola zrušená"}
-CHECK_MODE = {"items": "len artikle", "qty": "s počtom kusov"}
-EXPIRED = "Formulár vypršal, skúste to znova."
+CHECK_STATUS = {"assigned": Msg("Waiting for the check"), "ok": Msg("Checked without a difference"),
+                "diff": Msg("Difference at the check"), "resolved": Msg("Difference resolved"),
+                "cancelled": Msg("Check cancelled")}
+CHECK_MODE = {"items": Msg("items only"), "qty": Msg("with the number of pieces")}
+EXPIRED = Msg("The form expired, try again.")
 
 env.globals.update(order_status=ORDER_STATUS, line_status=LINE_STATUS, wave_status=WAVE_STATUS,
                    run_status=RUN_STATUS, check_mode=CHECK_MODE)
@@ -81,11 +85,11 @@ def can(me, command):
 def do(request, me, command, step, **kw):
     """A domain command on behalf of the signed-in person: (result, None) or (None, error text)."""
     if not can(me, command):
-        return None, "Na tento krok nemáte oprávnenie."
+        return None, Msg("You are not allowed to do this step.")
     try:
         step_id = uuid.UUID(step)
     except (TypeError, ValueError):
-        return None, "Formulár je neplatný, načítajte stránku znova."
+        return None, Msg("The form is not valid, load the page again.")
     try:
         return run(request.app.state.db, me.who.ctx(step_id), command, **kw), None
     except DomainError as e:
@@ -159,13 +163,14 @@ def _pickers(c):
                  f"(SELECT r.user_id FROM {S}.user_role r WHERE r.role = 'picker') ORDER BY u.display_name")
 
 
-ORDERS_HEAD = ["Číslo", "Zdroj", "Odberateľ", "Prišlo", "Termín", "Priorita", "Stav", "Skladník", "Riadky",
-               "Objednané", "Vychystané", "Chýba", "Vlna"]
+ORDERS_HEAD = [Msg("Number"), Msg("Source"), Msg("Customer"), Msg("Arrived"), Msg("Due"), Msg("Priority"),
+               Msg("State"), Msg("Picker"), Msg("Lines"), Msg("Ordered"), Msg("col\x04Picked"), Msg("Missing"),
+               Msg("Wave")]
 
 
-def _orders_export(fmt, rows, tz):
-    return export_response(fmt, "vydajky", ORDERS_HEAD, [
-        [o.erp_doc_no, "ručná" if o.local_doc else o.erp_code, o.customer, when(o.created_at, tz),
+def _orders_export(request, fmt, rows, tz):
+    return export_response(request, fmt, Msg("orders"), ORDERS_HEAD, [
+        [o.erp_doc_no, Msg("manual") if o.local_doc else o.erp_code, o.customer, when(o.created_at, tz),
          when(o.due_at, tz) if o.due_at else None, PRIORITIES.get(o.priority, o.priority),
          ORDER_STATUS.get(o.status, o.status), o.picker, int(o.line_count), _dec(o.qty_ordered), _dec(o.qty_picked),
          _dec(o.qty_short), o.wave_no] for o in rows])
@@ -186,7 +191,7 @@ def orders_page(request: Request):
         tz = zone_of(whs, f["warehouse"])
         rows = _orders(c, view, {**f, "tz": tz}, EXPORT_MAX if export else None)
         if export:
-            return _orders_export(q.get("format"), rows, tz)
+            return _orders_export(request, q.get("format"), rows, tz)
         systems = c.all(f"SELECT e.id, e.code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc "
                         f"FROM {S}.erp_system e ORDER BY e.id")
         pickers = _pickers(c)
@@ -207,7 +212,7 @@ async def orders_allocate(request: Request):
         return to_login(request)
     nxt = _back_url(form)
     if not csrf_ok(request, form):
-        return render(request, "message.html", 400, me=me, title="Rezervovanie", errors=[EXPIRED], back=nxt)
+        return render(request, "message.html", 400, me=me, title=Msg("Allocating"), errors=[EXPIRED], back=nxt)
     ids = [i for i in (_int(x) for x in form.get("order_id", [])) if i is not None][:LIST_MAX]
     errors = []
     for oid in ids:
@@ -215,7 +220,7 @@ async def orders_allocate(request: Request):
         if err:
             errors.append(err)
     if errors:
-        return render(request, "message.html", 409, me=me, title="Rezervovanie", errors=errors, back=nxt)
+        return render(request, "message.html", 409, me=me, title=Msg("Allocating"), errors=errors, back=nxt)
     return back(nxt, "allocated")
 
 
@@ -239,8 +244,10 @@ SELECT l.id AS line_id, l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS 
     return head, lines
 
 
-PARCEL_STATUS = {"open": "otvorený", "closed": "uzavretý", "shipped": "odoslaný", "cancelled": "zrušený"}
-SIGNALS = {"not_found": "Nenašiel som", "pick_short": "Menej na mieste", "later_repeated": "Opakovane Neskôr"}
+PARCEL_STATUS = {"open": Msg("parcel\x04open"), "closed": Msg("parcel\x04closed"), "shipped": Msg("parcel\x04shipped"),
+                 "cancelled": Msg("parcel\x04cancelled")}
+SIGNALS = {"not_found": Msg("Not found"), "pick_short": Msg("Less on the place"),
+           "later_repeated": Msg("Later again and again")}
 TIMELINE_MAX = 1000
 
 
@@ -298,32 +305,45 @@ SELECT s.id, s.occurred_at, s.kind, s.location_id, loc.code AS location_code, i.
                    for x in parcels]
 
     def box(pid):
-        return f"balík …{sscc[pid][-4:]}" if pid in sscc else "balík"
+        return Msg("parcel …{end}", end=sscc[pid][-4:]) if pid in sscc else Msg("parcel")
 
     events = []
     for h in history:
         if h.entity == "outbound_order":
-            what = (f"Výdajka: {ORDER_STATUS.get(h.from_status, h.from_status)} → " if h.from_status else
-                    "Výdajka založená: ") + ORDER_STATUS.get(h.to_status, h.to_status)
+            to = ORDER_STATUS.get(h.to_status, h.to_status)
+            what = (Msg("Order: {frm} → {to}", frm=ORDER_STATUS.get(h.from_status, h.from_status), to=to)
+                    if h.from_status else Msg("Order created: {to}", to=to))
         elif h.entity == "outbound_line":
-            what = (f"Riadok {line_no.get(h.entity_id, '?')}: "
-                    f"{LINE_STATUS.get(h.from_status, h.from_status) + ' → ' if h.from_status else ''}"
-                    f"{LINE_STATUS.get(h.to_status, h.to_status)}")
+            n, to = line_no.get(h.entity_id, "?"), LINE_STATUS.get(h.to_status, h.to_status)
+            what = (Msg("Line {n}: {frm} → {to}", n=n, frm=LINE_STATUS.get(h.from_status, h.from_status), to=to)
+                    if h.from_status else Msg("Line {n}: {to}", n=n, to=to))
         else:
-            what = f"{box(h.entity_id).capitalize()}: {PARCEL_STATUS.get(h.to_status, h.to_status)}"
+            to = PARCEL_STATUS.get(h.to_status, h.to_status)
+            what = (Msg("Parcel …{end}: {to}", end=sscc[h.entity_id][-4:], to=to) if h.entity_id in sscc
+                    else Msg("Parcel: {to}", to=to))
         events.append(Row(at=h.changed_at, who=h.display_name, what=what, note=h.reason, bad=h.to_status == "short"))
     for m in moves:
         if m.kind == "pick":
-            what = f"Vychystané {m.sku} {num(m.qty)} {m.uom or ''} z {m.from_code or m.from_id or '—'}" + \
-                   (f" do {box(m.to_parcel_id)}" if m.to_parcel_id else (f" na {m.to_code}" if m.to_code else ""))
+            took = dict(sku=m.sku, qty=Decimal(str(m.qty)), uom=m.uom or "", frm=m.from_code or m.from_id or "—")
+            what = (Msg("Picked {sku} {qty} {uom} from {frm} into {parcel}", parcel=box(m.to_parcel_id), **took)
+                    if m.to_parcel_id else Msg("Picked {sku} {qty} {uom} from {frm} to {to}", to=m.to_code, **took)
+                    if m.to_code else Msg("Picked {sku} {qty} {uom} from {frm}", **took))
         else:
-            what = f"Vrátené {m.sku} {num(m.qty)} {m.uom or ''}" + \
-                   (f" z {box(m.from_parcel_id)}" if m.from_parcel_id else "") + (f" na {m.to_code}" if m.to_code else "")
+            back_ = dict(sku=m.sku, qty=Decimal(str(m.qty)), uom=m.uom or "")
+            what = Msg("Returned {sku} {qty} {uom}", **back_)
+            if m.from_parcel_id and m.to_code:
+                what = Msg("Returned {sku} {qty} {uom} from {parcel} to {to}", parcel=box(m.from_parcel_id),
+                           to=m.to_code, **back_)
+            elif m.from_parcel_id:
+                what = Msg("Returned {sku} {qty} {uom} from {parcel}", parcel=box(m.from_parcel_id), **back_)
+            elif m.to_code:
+                what = Msg("Returned {sku} {qty} {uom} to {to}", to=m.to_code, **back_)
         events.append(Row(at=m.occurred_at, who=m.display_name, what=what,
-                          note="zadané ručne" if m.entry_method == "manual" else None, bad=False))
+                          note=Msg("entered by hand") if m.entry_method == "manual" else None, bad=False))
     for s in signals:
-        events.append(Row(at=s.occurred_at, who=s.display_name, what=f"{SIGNALS[s.kind]}: {s.sku} na {s.location_code}",
-                          note=s.note, bad=True))
+        events.append(Row(at=s.occurred_at, who=s.display_name, bad=True, note=s.note,
+                          what=Msg("{signal}: {sku} at {place}", signal=SIGNALS[s.kind], sku=s.sku,
+                                   place=s.location_code)))
     events.sort(key=lambda e: _utc(e.at))
     return taken, out_parcels, events[-TIMELINE_MAX:]
 
@@ -336,7 +356,7 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
     with request.app.state.db.connect() as c:
         head, lines = _order(c, order_id)
         if head is None:
-            return render(request, "notfound.html", 404, me=me, what=f"Výdajka {order_id} neexistuje.")
+            return render(request, "notfound.html", 404, me=me, what=Msg("Order {id} does not exist.", id=order_id))
         tz = zone_of(warehouses(c), head.warehouse_id)
         taken, parcels, events = _trail(c, order_id, lines)
         order_parts = part_summary(c, [order_id]).get(order_id, [])        # V-D6
@@ -379,31 +399,31 @@ async def order_action(request: Request, order_id: int):
             with request.app.state.db.connect() as c:
                 head, _ = _order(c, order_id)
             if head is None or not head.local_doc:                # an order from ERP is cancelled by ERP
-                return (None, "Výdajku z ERP ruší ERP."), None
+                return (None, Msg("An order from ERP is cancelled by ERP.")), None
             reason = (form.get("reason") or "").strip()[:500]
             if not reason:
-                return (None, "Napíšte dôvod zrušenia."), None
+                return (None, Msg("Write the reason of the cancellation.")), None
             return do(request, me, "cancel_order", step, order_id=order_id, reason=reason), "cancelled"
         if action == "priority":
             priority = _int(form.get("priority"))
             if priority not in PRIORITIES:
-                return (None, "Vyberte prioritu."), None
+                return (None, Msg("Choose the priority.")), None
             return do(request, me, "set_order_priority", step, order_id=order_id, priority=priority), "priority"
         if action == "priority_clear":
             return do(request, me, "set_order_priority", step, order_id=order_id), "priority_clear"
         if action == "check_assign":                                   # V-C1: parcel check
             mode = form.get("mode") if form.get("mode") in ("items", "qty") else None
             if mode is None:
-                return (None, "Vyberte režim kontroly."), None
+                return (None, Msg("Choose the kind of the check.")), None
             return do(request, me, "assign_parcel_check", step, parcel_id=_int(form.get("parcel_id")), mode=mode,
                       user_id=_int(form.get("user_id")), note=(form.get("note") or "").strip()[:500] or None), "check"
         if action == "check_resolve":
             note = (form.get("note") or "").strip()[:500]
             if not note:
-                return (None, "Napíšte, ako sa rozdiel vyriešil."), None
+                return (None, Msg("Write how the difference was resolved.")), None
             return do(request, me, "resolve_parcel_check", step, check_id=_int(form.get("check_id")),
                       note=note), "check_resolved"
-        return (None, "Neznámy krok."), None
+        return (None, Msg("Unknown step.")), None
     (result, err), done = await run_in_threadpool(act)
     if err:
         return await run_in_threadpool(_order_page, request, me, order_id, 409, err, step)
@@ -424,20 +444,20 @@ def parse_lines(text):
             continue
         parts = [x for x in _SPLIT.split(raw) if x]
         if len(parts) < 2:
-            errors.append(f"Riadok {n}: chýba množstvo („{raw[:60]}“)")
+            errors.append(Msg("Line {n}: the quantity is missing (“{text}”)", n=n, text=raw[:60]))
             continue
         code, qty = " ".join(parts[:-1]), parts[-1].replace(",", ".")
         try:
             q = Decimal(qty)
         except InvalidOperation:
-            errors.append(f"Riadok {n}: „{parts[-1]}“ nie je množstvo")
+            errors.append(Msg("Line {n}: “{text}” is not a quantity", n=n, text=parts[-1]))
             continue
         if not q.is_finite() or q <= 0 or q != q.quantize(Decimal("0.001")):
-            errors.append(f"Riadok {n}: množstvo musí byť kladné, najviac 3 desatinné miesta")
+            errors.append(Msg("Line {n}: the quantity must be positive, with at most 3 decimals", n=n))
             continue
         out.append((n, code, q))
     if len(out) > LINES_MAX:
-        errors.append(f"Výdajka má najviac {LINES_MAX} riadkov")
+        errors.append(Msg("An order has at most {n} lines", n=LINES_MAX))
     return out, errors
 
 
@@ -454,8 +474,8 @@ def resolve_codes(c, erp_system_id, lines):
 SELECT DISTINCT r.erp_code FROM {S}.item_barcode b JOIN {S}.erp_item_ref r ON r.item_id = b.item_id
  WHERE r.erp_system_id = %(e)s AND b.barcode IN ({in_list('bc', barcode_candidates(code), p)})""", p)
         if len(found) != 1:
-            errors.append(f"Riadok {n}: " + (f"neznámy kód artikla „{code}“" if not found
-                                              else f"kód „{code}“ patrí viacerým artiklom"))
+            errors.append(Msg("Line {n}: unknown item code “{code}”", n=n, code=code) if not found
+                          else Msg("Line {n}: code “{code}” belongs to more items", n=n, code=code))
         else:
             out.append((found[0], qty))
     return out, errors
@@ -509,13 +529,13 @@ def _create(request, me, form):
         wh = _int(form.get("warehouse")) or (next(iter(whs)) if len(whs) == 1 else None)
         errors = []
         if erp not in systems:
-            errors.append("Vyberte sklad bez ERP (ručné výdajky sa v sklade s ERP nezakladajú).")
+            errors.append(Msg("Choose a warehouse without ERP (manual orders are not created in a warehouse with ERP)."))
         if wh not in whs:
-            errors.append("Vyberte sklad.")
+            errors.append(Msg("Choose the warehouse."))
         lines, bad = parse_lines(form.get("lines"))
         errors += bad
         if not lines and not bad:
-            errors.append("Zadajte aspoň jeden riadok: kód artikla a množstvo.")
+            errors.append(Msg("Enter at least one line: item code and quantity."))
         if errors:
             return None, errors
         resolved, bad = resolve_codes(c, erp, lines)
@@ -529,7 +549,7 @@ def _create(request, me, form):
             d = date.fromisoformat(form["due"])
             due = datetime(d.year, d.month, d.day, 12, tzinfo=tz)
         except ValueError:
-            return None, ["Termín nie je platný dátum."]
+            return None, [Msg("The due date is not a valid date.")]
     kw = dict(warehouse_id=wh, erp_system_id=erp, priority=priority if priority in PRIORITIES else 50,
               lines=[(str(i), code, qty) for i, (code, qty) in enumerate(resolved, 1)],
               customer_ref=_text(form.get("customer"), 100), due_at=due)
@@ -538,7 +558,7 @@ def _create(request, me, form):
         with db.connect() as c:
             no = _next_doc_no(c, erp, datetime.now(tz).date())
         result, err = do(request, me, "create_outbound_order", form.get("step"), erp_doc_id=no, erp_doc_no=no, **kw)
-        if err is None or "už existuje" not in err:
+        if err is None or getattr(err, "template", None) != "Document {doc} already exists (version {v})":
             break
     if err:
         return None, [err]
@@ -561,7 +581,7 @@ async def order_new_submit(request: Request):
     return back(f"/web/orders/{oid}", "created")
 
 
-# ------------------------------------------------------------------ vlny
+# ------------------------------------------------------------------ waves
 
 @router.post("/waves")
 async def wave_create(request: Request):
@@ -571,23 +591,23 @@ async def wave_create(request: Request):
         return to_login(request)
     nxt = _back_url(form)
     if not csrf_ok(request, form):
-        return render(request, "message.html", 400, me=me, title="Vlna", errors=[EXPIRED], back=nxt)
+        return render(request, "message.html", 400, me=me, title=Msg("Wave"), errors=[EXPIRED], back=nxt)
     ids = sorted({i for i in (_int(x) for x in form.get("order_id", [])) if i is not None})[:1000]
 
     def make():
         if not ids:
-            return None, "Vyberte aspoň jednu výdajku."
+            return None, Msg("Choose at least one order.")
         with request.app.state.db.connect() as c:
             p = {}
             whs = c.column(f"SELECT DISTINCT warehouse_id FROM {S}.outbound_order WHERE id IN ({in_list('o', ids, p)})",
                            p)
         if len(whs) != 1:
-            return None, "Vlna je vždy z jedného skladu — vyberte výdajky toho istého skladu."
+            return None, Msg("A wave is always from one warehouse — choose orders of the same warehouse.")
         return do(request, me, "create_wave", form.get("step"), warehouse_id=whs[0], order_ids=ids,
                   release=form.get("release") == "1")
     result, err = await run_in_threadpool(make)
     if err:
-        return render(request, "message.html", 409, me=me, title="Vlna", errors=[err], back=nxt)
+        return render(request, "message.html", 409, me=me, title=Msg("Wave"), errors=[err], back=nxt)
     return back(f"/web/waves/{result['wave_id']}", "released" if result["status"] == "released" else "wave")
 
 
@@ -614,7 +634,7 @@ SELECT w.id, w.wave_no, w.warehouse_id, w.status, w.release_mode, w.cancel_reaso
   LEFT JOIN {S}.app_user cu ON cu.id = w.created_by LEFT JOIN {S}.app_user ru ON ru.id = w.released_by
  WHERE w.id = %(w)s""", {"w": wave_id})
         if w is None:
-            return render(request, "notfound.html", 404, me=me, what=f"Vlna {wave_id} neexistuje.")
+            return render(request, "notfound.html", 404, me=me, what=Msg("Wave {id} does not exist.", id=wave_id))
         orders = c.all(f"""
 SELECT {OUTBOUND}, e.code AS erp_code
   {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id
@@ -661,9 +681,9 @@ async def wave_action(request: Request, wave_id: int):
         if action == "unrelease":
             return do(request, me, "unrelease_wave", step, wave_id=wave_id), "unreleased"
         if action == "cancel":
-            reason = (form.get("reason") or "").strip()[:500] or "zrušené na webe"
+            reason = (form.get("reason") or "").strip()[:500] or tr(Msg("cancelled on the web"), page_lang(request))
             return do(request, me, "cancel_wave", step, wave_id=wave_id, reason=reason), "wave_cancelled"
-        return (None, "Neznámy krok."), None
+        return (None, Msg("Unknown step.")), None
     (result, err), done = await run_in_threadpool(act)
     if err:
         return await run_in_threadpool(_wave_page, request, me, wave_id, 409, err, step)

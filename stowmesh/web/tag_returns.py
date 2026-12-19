@@ -6,12 +6,13 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
 from ..core import S
+from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
 from .reports import warehouses, zone_of
 
 LIST_MAX = 500
-DONE = {"cancelled": "Naskladnenie späť je zrušené, nálepka je znova vydaná."}
+DONE = {"cancelled": Msg("Putting back on stock is cancelled, the tag is issued again.")}
 
 
 def _page(request, me, status=200, error=None):
@@ -56,7 +57,7 @@ async def tag_return_cancel(request: Request):
     try:
         rid = int(form.get("tag_return_id") or "")
     except ValueError:
-        return await run_in_threadpool(_page, request, me, 400, "Formulár je neplatný, načítajte stránku znova.")
+        return await run_in_threadpool(_page, request, me, 400, Msg("The form is not valid, load the page again."))
     result, err = await run_in_threadpool(do, request, me, "cancel_tag_return", form.get("step"), tag_return_id=rid)
     if err:
         return await run_in_threadpool(_page, request, me, 409, err)

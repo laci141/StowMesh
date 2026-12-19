@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="sk" class="h-full bg-surface">
+<html lang="{{ lang }}" class="h-full bg-surface">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -13,7 +13,7 @@
     <div class="flex h-full items-center gap-4 px-4 sm:px-5">
         {% if me %}
         <button type="button" class="lg:hidden -ml-2 inline-flex h-10 w-10 items-center justify-center rounded text-white/80 hover:bg-white/10 hover:text-white"
-                aria-label="Otvoriť menu" aria-controls="app-sidebar" aria-expanded="false"
+                aria-label="{{ _("Open the menu") }}" aria-controls="app-sidebar" aria-expanded="false"
                 onclick="this.setAttribute('aria-expanded', document.documentElement.classList.toggle('nav-open') ? 'true' : 'false')">
             {{ icon('menu', 'w-5 h-5') }}
         </button>
@@ -23,7 +23,7 @@
             <span class="text-base font-semibold">{{ app_name }}</span>
         </a>
         <div class="hidden min-w-0 items-center gap-1 text-caption text-white/60 md:flex">
-            <span class="truncate font-semibold text-white">{% block crumb %}Sklad{% endblock %}</span>
+            <span class="truncate font-semibold text-white">{% block crumb %}{{ _("Warehouse") }}{% endblock %}</span>
         </div>
         <div class="flex-1"></div>
         {% if me %}
@@ -37,7 +37,7 @@
             <form method="post" action="/web/logout" class="contents">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <button type="submit" class="inline-flex h-10 w-10 items-center justify-center rounded text-white/75 hover:bg-white/10 hover:text-white"
-                        aria-label="Odhlásiť" title="Odhlásiť">{{ icon('log-out', 'w-5 h-5') }}</button>
+                        aria-label="{{ _("Sign out") }}" title="{{ _("Sign out") }}">{{ icon('log-out', 'w-5 h-5') }}</button>
             </form>
         {% endif %}
     </div>

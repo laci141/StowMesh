@@ -1,22 +1,22 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Výdaje · {{ app_name }}{% endblock %}
-{% block crumb %}Výdaje{% endblock %}
+{% block title %}{{ _("Issues") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Issues") }}{% endblock %}
 {% block content %}
-{{ ui.header('Výdaje', 'Výdaje bez dokladu za obdobie. Množstvo je pri zoskupení podľa artikla.', csv_url if rows else None) }}
+{{ ui.header(_("Issues"), _("Issues without a document for the period. The quantity is shown when grouped by item."), csv_url if rows else None) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
-    {% call ui.field('Podľa') %}
+    {% call ui.field(_("By")) %}
     <select name="group" class="input">
         {% for k, label in groups.items() %}<option value="{{ k }}" {% if group == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     {% endcall %}
-    {% call ui.field('Od') %}<input type="date" name="since" value="{{ f.since }}" class="input">{% endcall %}
-    {% call ui.field('Do') %}<input type="date" name="until" value="{{ f.until }}" class="input">{% endcall %}
+    {% call ui.field(_("Since")) %}<input type="date" name="since" value="{{ f.since }}" class="input">{% endcall %}
+    {% call ui.field(_("Until")) %}<input type="date" name="until" value="{{ f.until }}" class="input">{% endcall %}
     {{ ui.warehouse_select(whs, f.warehouse) }}
-    {% call ui.field('Projekt') %}
+    {% call ui.field(_("Project")) %}
     <select name="project" class="input">
-        <option value="">Všetky projekty</option>
+        <option value="">{{ _("All projects") }}</option>
         {% for p in projects %}<option value="{{ p.code }}" {% if f.project == p.code %}selected{% endif %}>{{ p.code }} — {{ p.name }}</option>{% endfor %}
     </select>
     {% endcall %}
@@ -24,21 +24,21 @@
 </form>
 
 {% if not rows %}
-    {{ ui.empty('Za toto obdobie nie sú žiadne výdaje.') }}
+    {{ ui.empty(_("There are no issues for this period.")) }}
 {% else %}
     <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
         <table class="min-w-full text-sm">
             <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
                 <tr>
-                    {{ ui.th(groups[group]) }}{{ ui.th('Názov') }}{{ ui.th('Výdajov', True) }}{{ ui.th('Pohybov', True) }}
-                    {% if group == 'item' %}{{ ui.th('Množstvo', True) }}{% endif %}
+                    {{ ui.th(groups[group]) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Issues count"), True) }}{{ ui.th(_("Movements count"), True) }}
+                    {% if group == 'item' %}{{ ui.th(_("Quantity"), True) }}{% endif %}
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">
                 {% for r in rows %}
                 <tr class="hover:bg-surface align-top">
                     <td class="px-3 py-2 whitespace-nowrap font-mono text-xs">
-                        {% if r.href %}<a href="{{ r.href }}" class="text-primary hover:underline">{{ r.key }}</a>{% else %}{{ r.key or '(bez)' }}{% endif %}
+                        {% if r.href %}<a href="{{ r.href }}" class="text-primary hover:underline">{{ r.key }}</a>{% else %}{{ r.key or _("(none)") }}{% endif %}
                     </td>
                     <td class="px-3 py-2 text-text">{{ r.name or '' }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ r.issues|num }}</td>

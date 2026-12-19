@@ -1,35 +1,35 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Pohyby · {{ app_name }}{% endblock %}
-{% block crumb %}Pohyby{% endblock %}
+{% block title %}{{ _("Movements") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Movements") }}{% endblock %}
 {% block content %}
-{{ ui.header('Pohyby', 'Kto, kedy, čo a kam presunul — najnovšie prvé.', csv_url if rows else None) }}
+{{ ui.header(_("Movements"), _("Who moved what, when and where — newest first."), csv_url if rows else None) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     {{ ui.warehouse_select(whs, f.warehouse) }}
-    {% call ui.field('Druh') %}
+    {% call ui.field(_("Kind")) %}
     <select name="kind" class="input">
-        <option value="">Všetky</option>
+        <option value="">{{ _("All") }}</option>
         {% for k, label in kinds.items() if k != 'tag_move' %}<option value="{{ k }}" {% if f.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     {% endcall %}
-    {% call ui.field('Artikel (kód)') %}<input name="item" value="{{ f.item or '' }}" class="input">{% endcall %}
-    {% call ui.field('Lokácia / nálepka') %}<input name="location" value="{{ f.location or '' }}" class="input">{% endcall %}
-    {% call ui.field('Kto (login)') %}<input name="user" value="{{ f.user or '' }}" class="input">{% endcall %}
-    {% call ui.field('Projekt') %}<input name="project" value="{{ f.project or '' }}" class="input">{% endcall %}
-    {% call ui.field('Od') %}<input type="date" name="since" value="{{ f.since or '' }}" class="input">{% endcall %}
-    {% call ui.field('Do') %}<input type="date" name="until" value="{{ f.until or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Item (code)")) %}<input name="item" value="{{ f.item or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Location / tag")) %}<input name="location" value="{{ f.location or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Who (login)")) %}<input name="user" value="{{ f.user or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Project")) %}<input name="project" value="{{ f.project or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Since")) %}<input type="date" name="since" value="{{ f.since or '' }}" class="input">{% endcall %}
+    {% call ui.field(_("Until")) %}<input type="date" name="until" value="{{ f.until or '' }}" class="input">{% endcall %}
     {% if f.reason %}<input type="hidden" name="reason" value="{{ f.reason }}">{% endif %}
     {{ ui.filter_submit() }}
 </form>
 
 {% if not rows %}
-    {{ ui.empty('Žiadne pohyby pre tento výber.') }}
+    {{ ui.empty(_("No movements for this selection.")) }}
 {% else %}
     {{ ui.moves_table(rows, where, tz) }}
     {% if older_url %}
     <div class="mt-4 flex justify-end">
-        <a href="{{ older_url }}" class="btn btn-md btn-secondary">Staršie {{ icon('chevron-right', 'w-4 h-4') }}</a>
+        <a href="{{ older_url }}" class="btn btn-md btn-secondary">{{ _("Older") }} {{ icon('chevron-right', 'w-4 h-4') }}</a>
     </div>
     {% endif %}
 {% endif %}

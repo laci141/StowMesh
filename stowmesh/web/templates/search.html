@@ -1,32 +1,32 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Hľadať · {{ app_name }}{% endblock %}
-{% block crumb %}Hľadať{% endblock %}
+{% block title %}{{ _("Search") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Search") }}{% endblock %}
 {% block content %}
-{{ ui.header('Hľadať', 'Nálepka, lokácia, kód alebo čiarový kód artikla, alebo časť názvu.') }}
+{{ ui.header(_("Search"), _("A tag, location, item code or barcode, or part of a name.")) }}
 
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
     <label class="flex min-w-0 flex-1 flex-col gap-1">
-        <span class="eyebrow">Hľadaný text</span>
-        <input name="q" value="{{ q }}" class="input" autofocus placeholder="napr. TG000123, A-01-02, 8590000000001, lano">
+        <span class="eyebrow">{{ _("Search text") }}</span>
+        <input name="q" value="{{ q }}" class="input" autofocus placeholder="{{ _("e.g. TG000123, A-01-02, 8590000000001, rope") }}">
     </label>
     {{ ui.filter_submit() }}
 </form>
 
 {% if q %}
     {% if not places and not items %}
-        {{ ui.empty('Nič sa nenašlo pre „' ~ q ~ '“.') }}
+        {{ ui.empty(_("Nothing found for “{q}”.", q=q)) }}
     {% endif %}
     {% if places %}
-    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">Lokácie a nálepky</h2>
+    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">{{ _("Locations and tags") }}</h2>
     <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
         <table class="min-w-full text-sm">
-            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kód') }}{{ ui.th('Druh') }}{{ ui.th('Kde') }}{{ ui.th('Artikel') }}</tr></thead>
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Where")) }}{{ ui.th(_("Item")) }}</tr></thead>
             <tbody class="divide-y divide-border">
                 {% for p in places %}
                 <tr class="hover:bg-surface">
                     <td class="px-3 py-2"><a href="/web/location/{{ p.id }}" class="font-mono text-xs text-primary hover:underline">{{ p.code }}</a></td>
-                    <td class="px-3 py-2">{{ 'Nálepka' if p.kind == 'tag' else 'Lokácia' }}</td>
+                    <td class="px-3 py-2">{{ _("Tag") if p.kind == 'tag' else _("Location") }}</td>
                     <td class="px-3 py-2 font-mono text-xs">{{ p.parent_code or '—' }}</td>
                     <td class="px-3 py-2">{% if p.sku %}<span class="font-mono text-xs">{{ p.sku }}</span> {{ p.item_name }}{% else %}—{% endif %}</td>
                 </tr>
@@ -36,16 +36,16 @@
     </div>
     {% endif %}
     {% if items %}
-    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">Artikle</h2>
-    {% if cut %}{{ ui.notice('Zobrazených je prvých ' ~ items|length ~ ' artiklov — spresnite hľadaný text.') }}{% endif %}
+    <h2 class="mb-2 mt-6 text-lg font-semibold text-text">{{ _("Items") }}</h2>
+    {% if cut %}{{ ui.notice(_("Showing the first {n} items — make the search text more exact.", n=items|length)) }}{% endif %}
     <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
         <table class="min-w-full text-sm">
-            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th('Kód') }}{{ ui.th('Názov') }}{{ ui.th('Kategória') }}{{ ui.th('MJ') }}</tr></thead>
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Category")) }}{{ ui.th(_("UoM")) }}</tr></thead>
             <tbody class="divide-y divide-border">
                 {% for i in items %}
                 <tr class="hover:bg-surface">
                     <td class="px-3 py-2"><a href="/web/item/{{ i.id }}" class="font-mono text-xs text-primary hover:underline">{{ i.sku }}</a></td>
-                    <td class="px-3 py-2">{{ i.name }}{% if not i.is_active %} <span class="badge">vyradený</span>{% endif %}</td>
+                    <td class="px-3 py-2">{{ i.name }}{% if not i.is_active %} <span class="badge">{{ _("retired") }}</span>{% endif %}</td>
                     <td class="px-3 py-2 text-xs text-text-mute">{{ i.category or '—' }}</td>
                     <td class="px-3 py-2 text-xs text-text-mute">{{ i.uom }}</td>
                 </tr>

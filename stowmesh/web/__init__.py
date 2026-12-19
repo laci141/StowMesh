@@ -11,7 +11,9 @@ import json
 import logging
 import os
 import secrets
+from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
@@ -22,8 +24,9 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.concurrency import run_in_threadpool
 
 from ..core import S, insert
-from ..i18n import tr
+from ..i18n import DECIMAL_POINT, DEFAULT_LANG, Msg, tr
 from ..api import auth as A
+from ..api.errors import request_lang
 from .icons import icon
 from .prefix import WebPrefix, clean_prefix
 
@@ -33,28 +36,73 @@ HERE = Path(__file__).parent
 WEB_ROLES = frozenset({"office", "supervisor", "admin"})
 SESSION_COOKIE, CSRF_COOKIE = "sm_web", "sm_csrf"
 MAX_FORM = 64 * 1024
-WEB_LANG = "sk"     # the templates are in Slovak; messages of the domain are shown in the same language
 
 
 def say(text):
-    """A message of the domain (Msg, DomainError, ApiError, ValueError(Msg)) in the language of the web."""
+    """A message of the domain (Msg, DomainError, ApiError, ValueError(Msg)) as a Msg: render() writes it in the
+    language of the page."""
     if isinstance(text, Exception):
         text = getattr(text, "msg", None) or (text.args[0] if text.args else str(text))
-    return tr(text, WEB_LANG)
+    return text
+
+
+def page_lang(request):
+    """Language of a page: the signed-in person's (current_user), Accept-Language, STOWMESH_LANG, English."""
+    return request_lang(request)
+
+
+def num(v, places=None):
+    """A number for people in the language of the page: 1 234,5 (space between thousands, decimal comma), in English
+    1,234.5; without places no trailing zeros."""
+    if v is None or v == "":
+        return "—"
+    d = Decimal(str(v))
+    s = f"{d.normalize():,f}" if places is None else f"{d:,.{places}f}"
+    return s if _LANG.get() in DECIMAL_POINT else s.replace(",", "\u00a0").replace(".", ",")
+
+
+def _numbers(msg):
+    """The Msg with its Decimal fields written by num (the page's language is set)."""
+    return Msg(msg.template, **{k: _numbers(v) if isinstance(v, Msg) else num(v) if isinstance(v, Decimal) else v
+                                for k, v in msg.params.items()})
+
+
+def local(value, lang):
+    """Msg values (also inside lists, tuples, dicts and result rows) written in lang; everything else as it is.
+    Decimal fields of a Msg are written by num, so the page's language must be set (render)."""
+    if isinstance(value, Msg):
+        return tr(_numbers(value), lang)
+    if type(value) in (list, tuple):
+        return type(value)(local(v, lang) for v in value)
+    if isinstance(value, dict):
+        return type(value)({k: local(v, lang) for k, v in value.items()})
+    return value
+
+
+_LANG = ContextVar("web_lang", default=DEFAULT_LANG)     # language of the page being rendered (render)
+
+
+def _text(text, **params):
+    """_() in the templates: _("Order {no}", no=o.no) or _(a Msg) in the language of the page being rendered."""
+    return tr(_numbers(text if isinstance(text, Msg) and not params else Msg(text, **params)), _LANG.get())
+
 
 env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]),
                   trim_blocks=True, lstrip_blocks=True)
-env.globals.update(icon=icon, app_name="Stowmesh")
+env.globals.update(icon=icon, app_name="Stowmesh", _=_text)
 
-NAV = [   # (sekcia, [(cesta, text, ikona)])
-    ("Prehľad", [("/web/", "Domov", "home"), ("/web/search", "Hľadať", "search")]),
-    ("Sklad", [("/web/stock", "Stav skladu", "bar-chart"), ("/web/to-order", "Treba doobjednať", "alert-triangle"),
-               ("/web/movements", "Pohyby", "clock"), ("/web/issues", "Výdaje", "file-text"),
-               ("/web/tag-returns", "Naskladnené späť", "rotate-ccw"), ("/web/new-goods", "Nový tovar", "folder")]),
-    ("Vychystávanie", [("/web/picking", "Tabuľa", "bar-chart"), ("/web/orders", "Výdajky", "inbox"),
-                       ("/web/waves", "Vlny", "truck"), ("/web/pick-areas", "Celky", "map-pin")]),
-    ("Kmeň", [("/web/items", "Artikle", "package"), ("/web/locations", "Lokácie", "map-pin"),
-              ("/web/labels", "Štítky", "tag"), ("/web/short-reasons", "Dôvody manka", "alert-triangle")]),
+NAV = [   # (section, [(path, text, icon)])
+    (Msg("Overview"), [("/web/", Msg("Home"), "home"), ("/web/search", Msg("Search"), "search")]),
+    (Msg("Warehouse"), [("/web/stock", Msg("Stock"), "bar-chart"),
+                        ("/web/to-order", Msg("To reorder"), "alert-triangle"),
+                        ("/web/movements", Msg("Movements"), "clock"), ("/web/issues", Msg("Issues"), "file-text"),
+                        ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
+                        ("/web/new-goods", Msg("New goods"), "folder")]),
+    (Msg("Picking"), [("/web/picking", Msg("Board"), "bar-chart"), ("/web/orders", Msg("Orders"), "inbox"),
+                      ("/web/waves", Msg("Waves"), "truck"), ("/web/pick-areas", Msg("Areas"), "map-pin")]),
+    (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
+                          ("/web/labels", Msg("Labels"), "tag"),
+                          ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle")]),
 ]
 
 
@@ -65,7 +113,7 @@ class WebConfig:
     sso_issuer: str | None = None
     sso_button: str | None = None
     sso_login_url: str | None = None
-    prefix: str = ""        # podcesta reverznej proxy (STOWMESH_WEB_PREFIX, prefix.py)
+    prefix: str = ""        # path prefix of a reverse proxy (STOWMESH_WEB_PREFIX, prefix.py)
 
 
 def config_from_env(cookie_secure=None):
@@ -120,9 +168,16 @@ def csrf_ok(request, form):
 
 def render(request, template, status=200, **ctx):
     csrf = request.cookies.get(CSRF_COOKIE) or secrets.token_urlsafe(24)
-    path = request.url.path
-    nav = [(label, [dict(href=h, label=t, icon=i, active=(path == h)) for h, t, i in items]) for label, items in NAV]
-    html = env.get_template(template).render(request=request, csrf=csrf, nav=nav, **ctx)
+    path, lang = request.url.path, page_lang(request)
+    token = _LANG.set(lang)
+    try:
+        nav = [(tr(label, lang), [dict(href=h, label=tr(t, lang), icon=i, active=(path == h)) for h, t, i in items])
+               for label, items in NAV]
+        texts = {k: local(v, lang) for k, v in env.globals.items() if isinstance(v, dict)}     # e.g. order_status
+        html = env.get_template(template).render(request=request, csrf=csrf, nav=nav, lang=lang,
+                                                 **{**texts, **local(ctx, lang)})
+    finally:
+        _LANG.reset(token)
     resp = HTMLResponse(html, status_code=status)
     if CSRF_COOKIE not in request.cookies:
         resp.set_cookie(CSRF_COOKIE, csrf, httponly=True, samesite="strict", path="/web",
@@ -141,7 +196,7 @@ def current_user(request):
     who = A.authenticate(st.db, token, st.idle_minutes, st.session_hours)
     if who is None or who.session_id is None or not (who.roles & WEB_ROLES):
         return None
-    request.state.who, request.state.token_prefix = who, token[:8]
+    request.state.who, request.state.token_prefix, request.state.lang = who, token[:8], who.lang
     with st.db.connect() as c:
         u = c.one(f"SELECT login, display_name FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})
     return WebUser(who, u.login, u.display_name)
@@ -162,7 +217,7 @@ def open_web_session(request, user_id, login_name, via, source=None, extra=None)
         payload = {"via": via, "ip": client_ip(request), "app": A._app_agent(request)} | (extra or {})
         insert(c, "event_log", dict(event_type="web_login", user_id=user_id, device_id=dev, session_id=sid,
                                     payload=json.dumps(payload, ensure_ascii=False)), returning=False)
-    log.info("web prihlásenie (%s): login=%r ip=%s", via, login_name, payload["ip"])
+    log.info("web login (%s): login=%r ip=%s", via, login_name, payload["ip"])
     return token
 
 
@@ -171,7 +226,7 @@ def refuse(request, user_id, reason, extra=None):
     with request.app.state.db.begin() as c:
         insert(c, "event_log", dict(event_type="web_login_refused", user_id=user_id,
                                     payload=json.dumps(payload, ensure_ascii=False)), returning=False)
-    log.warning("web prihlásenie zamietnuté: %s", payload)
+    log.warning("web login refused: %s", payload)
 
 
 def logged_in(request, token, nxt):
@@ -184,26 +239,26 @@ def logged_in(request, token, nxt):
 # ------------------------------------------------------------------ PIN sign-in
 
 def _pin_login(request, login_name, pin):
-    """(token, None) alebo (None, text chyby)."""
+    """(token, None) or (None, error text)."""
     db = request.app.state.db
     source = f"ip:{client_ip(request)}"
     locked = A._take_attempt(db, login_name, None, source=source)
     if locked is not None:
-        log.warning("web prihlásenie zablokované (%s): login=%r %s", locked, login_name, source)
-        return None, f"Priveľa chybných PIN — skúste o {A.PIN_LOCK_MINUTES} minút."
+        log.warning("web login locked (%s): login=%r %s", locked, login_name, source)
+        return None, Msg("Too many wrong PINs — try again in {n} minutes.", n=A.PIN_LOCK_MINUTES)
     with db.connect() as c:
         u = c.one(f"SELECT id, login, pin_hash, is_active FROM {S}.app_user WHERE login = %(l)s", {"l": login_name})
     ok = A.verify_pin(pin, u.pin_hash if u is not None else None)
     if u is None or not u.is_active or not ok:
-        log.warning("web prihlásenie zamietnuté: login=%r %s", login_name, source)
-        return None, "Nesprávne meno alebo PIN."
+        log.warning("web login refused: login=%r %s", login_name, source)
+        return None, Msg("Wrong name or PIN.")
     with db.connect() as c:
         roles = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
     if not roles & WEB_ROLES:
         with db.begin() as c:                        # the PIN was right: it does not count against the guessing limit
             A.forgive_attempt(c, u.login, source)
         refuse(request, u.id, "no_role", {"via": "pin"})
-        return None, "Do webu skladu má prístup iba kancelária a vedúci skladu."
+        return None, Msg("Only the office and the warehouse supervisor may use the warehouse web.")
     return open_web_session(request, u.id, u.login, "pin", source=source), None
 
 
@@ -223,11 +278,11 @@ async def login_submit(request: Request):
     nxt = safe_next(form.get("next"), request.app.state.web.prefix)
     if not csrf_ok(request, form):
         return render(request, "login.html", 400, next=nxt, sso=request.app.state.web,
-                      error="Formulár vypršal, skúste to znova.")
+                      error=Msg("The form expired, try again."))
     login_name, pin = form.get("login", "").strip(), form.get("pin", "")
     if not (1 <= len(login_name) <= 64 and 1 <= len(pin) <= 32):
         return render(request, "login.html", 400, next=nxt, sso=request.app.state.web, login=login_name,
-                      error="Zadajte meno aj PIN.")
+                      error=Msg("Enter the name and the PIN."))
     token, error = await run_in_threadpool(_pin_login, request, login_name, pin)
     if error:
         return render(request, "login.html", 401, next=nxt, sso=request.app.state.web, login=login_name, error=error)

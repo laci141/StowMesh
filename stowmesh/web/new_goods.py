@@ -12,15 +12,16 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api import new_goods as NG
 from ..core import S
+from ..i18n import Msg
 from ..new_goods import known_item
 from . import csrf_ok, current_user, render, router, to_login
 from .master import UOMS, own_systems
 from .orders import EXPIRED, back, can, do, posted
 from .reports import _int, _text, api, warehouses, zone_of
 
-STATUS = {"waiting": "Čaká", "done": "Spracované", "rejected": "Zamietnuté"}
-DONE = {"resolved": "Spracované — artikel má kód a fotky, s miestom je tovar prijatý.",
-        "rejected": "Riadok je zamietnutý."}
+STATUS = {"waiting": Msg("Waiting"), "done": Msg("Processed"), "rejected": Msg("Rejected")}
+DONE = {"resolved": Msg("Processed — the item has a code and photos, with a place the goods are received."),
+        "rejected": Msg("The line is rejected.")}
 
 
 def _page(request, me, status=200, error=None, form=None):
@@ -65,17 +66,18 @@ def new_goods_photo(request: Request, new_goods_id: int, seq: int):
 def _act(request, me, form):
     gid, action, step = _int(form.get("new_goods_id")), form.get("action"), form.get("step")
     if gid is None:
-        return (None, "Formulár je neplatný, načítajte stránku znova."), None
+        return (None, Msg("The form is not valid, load the page again.")), None
     if action == "assign":
         item_id = _int(form.get("item_id"))
         if item_id is None:
             code = (form.get("code") or "").strip()
             if not code:
-                return (None, "Zadajte SKU alebo čiarový kód existujúceho artikla."), None
+                return (None, Msg("Enter the SKU or a barcode of an existing item.")), None
             with request.app.state.db.connect() as c:
                 hit = known_item(c, code)
             if hit is None:
-                return (None, f"Artikel „{code[:60]}“ nepoznám — skúste Hľadať podobné alebo založte nový."), None
+                return (None, Msg("I do not know the item “{code}” — try Search similar or create a new one.",
+                                  code=code[:60])), None
             item_id = hit.id
         return do(request, me, "resolve_new_goods", step, new_goods_id=gid, item_id=item_id,
                   note=_text(form.get("note"), 500)), "resolved"
@@ -87,7 +89,7 @@ def _act(request, me, form):
     if action == "reject":
         return do(request, me, "reject_new_goods", step, new_goods_id=gid,
                   note=(form.get("note") or "").strip()[:500]), "rejected"
-    return (None, "Neznámy krok."), None
+    return (None, Msg("Unknown step.")), None
 
 
 @router.post("/new-goods")

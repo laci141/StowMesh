@@ -176,4 +176,4 @@ with another `Content-Type` than JSON (`application/json`, `application/*+json` 
 so surrounding whitespace of any kind and letter case do not matter) is not checked; the endpoint refuses it as
 `invalid_request`.
 
-Messages and OpenAPI summaries are currently in Slovak; the codes are stable and language-neutral.
+Messages are written in the language chosen above; the codes are stable and language-neutral.

@@ -1,15 +1,15 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Celky vychystávania · {{ app_name }}{% endblock %}
-{% block crumb %}Celky vychystávania{% endblock %}
+{% block title %}{{ _("Picking areas") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Picking areas") }}{% endblock %}
 {% block content %}
-{{ ui.header('Celky vychystávania', 'Zóny v inej budove alebo vzdialenej časti skladu patria do celku (napr. „B“). Výdajka s miestami vo viacerých celkoch sa vychystáva po častiach súbežne — každú časť robí iný skladník so svojím balíkom a výdajka je hotová až po všetkých. Zóny bez celku tvoria hlavný celok; sklad bez celkov vychystáva ako doteraz.') }}
-{% if saved %}{{ ui.done('Uložené.') }}{% endif %}
+{{ ui.header(_("Picking areas"), _("Zones in another building or a distant part of the warehouse belong to an area (e.g. “B”). An order with places in several areas is picked in parts at the same time — each part by another picker with their own parcel, and the order is done only after all of them. Zones without an area form the main area; a warehouse without areas picks as before.")) }}
+{% if saved %}{{ ui.done(_("Saved.")) }}{% endif %}
 {{ ui.errors(errors) }}
 
 {% if whs|length > 1 %}
 <form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
-    {% call ui.field('Sklad') %}
+    {% call ui.field(_("Warehouse")) %}
     <select name="warehouse" class="input">
         {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
     </select>
@@ -21,7 +21,7 @@
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th('Zóna') }}{{ ui.th('Názov') }}{{ ui.th('Celok') }}</tr>
+            <tr>{{ ui.th(_("Zone")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Area")) }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for z in zones %}
@@ -34,61 +34,61 @@
                         {{ ui.step_fields(csrf, step) }}
                         <input type="hidden" name="warehouse" value="{{ wh }}">
                         <input type="hidden" name="zone" value="{{ z.code }}">
-                        <input name="pick_area" value="{{ z.pick_area or '' }}" maxlength="40" placeholder="hlavný celok" class="input" aria-label="Celok zóny {{ z.code }}">
-                        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+                        <input name="pick_area" value="{{ z.pick_area or '' }}" maxlength="40" placeholder="{{ _("main area") }}" class="input" aria-label="{{ _("Area of zone {z}", z=z.code) }}">
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
                     </form>
-                    {% else %}{{ z.pick_area or 'hlavný celok' }}{% endif %}
+                    {% else %}{{ z.pick_area or _("main area") }}{% endif %}
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="3">{{ ui.empty('Sklad nemá zóny.') }}</td></tr>
+            <tr><td colspan="3">{{ ui.empty(_("The warehouse has no zones.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
 
 <section id="help" class="card mt-4">
-    <h2 class="mb-2 text-sm font-semibold text-text">Pomoc pri veľkej výdajke</h2>
-    <p class="mb-3 text-xs text-text-mute">Rozrobenú výdajku s aspoň toľkými otvorenými miestami uvidí v čítačke aj iný skladník ako „Pomôcť“. Pomocník ide od konca trasy so svojím balíkom. 0 = vypnuté.</p>
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Help with a large order") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("An order in progress with at least this many open places is shown on the scanner of another picker too, as “Help”. The helper goes from the end of the route with their own parcel. 0 = off.") }}</p>
     {% if can_setting %}
     <form method="post" class="flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
         <input type="hidden" name="what" value="help">
-        {% call ui.field('Otvorených miest aspoň') %}<input name="pick_help_places" value="{{ help_places }}" inputmode="numeric" class="input w-28">{% endcall %}
-        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+        {% call ui.field(_("Open places at least")) %}<input name="pick_help_places" value="{{ help_places }}" inputmode="numeric" class="input w-28">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
     </form>
     {% else %}<p class="text-sm">{{ help_places }}</p>{% endif %}
 </section>
 
 <section id="low-qty" class="card mt-4">
-    <h2 class="mb-2 text-sm font-semibold text-text">Otázka na zostatok</h2>
-    <p class="mb-3 text-xs text-text-mute">Keď po vychystaní ostane na mieste podľa systému najviac toľko kusov, čítačka sa opýta „Zostalo X ks?“. Keď miesto ostane prázdne, opýta sa vždy. 0 = pýtať sa iba pri prázdnom mieste.</p>
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Question about what is left") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("When at most this many pieces are left in the place after a pick by the system, the scanner asks “X pcs left?”. When the place is left empty, it always asks. 0 = ask only for an empty place.") }}</p>
     {% if can_setting %}
     <form method="post" class="flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
         <input type="hidden" name="what" value="low_qty">
-        {% call ui.field('Pýtať sa pri zostatku do (ks)') %}<input name="low_qty_confirm" value="{{ low_qty_confirm }}" inputmode="numeric" class="input w-28">{% endcall %}
-        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+        {% call ui.field(_("Ask when at most this is left (pcs)")) %}<input name="low_qty_confirm" value="{{ low_qty_confirm }}" inputmode="numeric" class="input w-28">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
     </form>
     {% else %}<p class="text-sm">{{ low_qty_confirm }}</p>{% endif %}
 </section>
 
 <section id="parcel-check" class="card mt-4">
-    <h2 class="mb-2 text-sm font-semibold text-text">Kontrola balíka</h2>
-    <p class="mb-3 text-xs text-text-mute">Keď kontrola balíka nájde rozdiel, zásoba ani ERP sa nemenia — kancelária dostane upozornenie na detaile výdajky. Ak je blokovanie zapnuté, balík s rozdielom sa nezabalí ani neodošle, kým rozdiel niekto nevyrieši alebo kým ďalšia kontrola neprejde bez rozdielu.</p>
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Parcel check") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("When a parcel check finds a difference, neither the stock nor ERP change — the office gets a notice on the order detail. If blocking is on, a parcel with a difference is not packed or shipped until someone resolves the difference or another check passes without one.") }}</p>
     {% if can_setting %}
     <form method="post" class="flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
         <input type="hidden" name="what" value="parcel_check">
-        {% call ui.field('Balík s rozdielom') %}<select name="parcel_check_block" class="input">
-            <option value="0"{% if parcel_check_block != '1' %} selected{% endif %}>iba upozorniť kanceláriu</option>
-            <option value="1"{% if parcel_check_block == '1' %} selected{% endif %}>blokovať zabalenie a odoslanie</option>
+        {% call ui.field(_("A parcel with a difference")) %}<select name="parcel_check_block" class="input">
+            <option value="0"{% if parcel_check_block != '1' %} selected{% endif %}>{{ _("only notify the office") }}</option>
+            <option value="1"{% if parcel_check_block == '1' %} selected{% endif %}>{{ _("block packing and shipping") }}</option>
         </select>{% endcall %}
-        <button type="submit" class="btn btn-md btn-secondary">Uložiť</button>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
     </form>
-    {% else %}<p class="text-sm">{{ 'blokovať zabalenie a odoslanie' if parcel_check_block == '1' else 'iba upozorniť kanceláriu' }}</p>{% endif %}
+    {% else %}<p class="text-sm">{{ _("block packing and shipping") if parcel_check_block == '1' else _("only notify the office") }}</p>{% endif %}
 </section>
 {% endblock %}

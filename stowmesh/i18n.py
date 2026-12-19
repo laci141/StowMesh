@@ -76,8 +76,11 @@ def accept_language(header):
     return [t for _, _, t in sorted(out)]
 
 
+CONTEXT = "\x04"     # "line\x04Cancelled": the same English text with another translation (gettext's msgctxt)
+
+
 def _render(template, params, lang):
-    text = catalog(lang).get(template, template) if lang != DEFAULT_LANG else template
+    text = (catalog(lang).get(template, template) if lang != DEFAULT_LANG else template).rpartition(CONTEXT)[2]
     if params:
         text = text.format(**{k: tr(v, lang) if isinstance(v, Msg) else v for k, v in params.items()})
     return human_numbers(text, lang)

@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {% import '_ui.html' as ui %}
-{% block title %}Nový tovar · {{ app_name }}{% endblock %}
-{% block crumb %}Nový tovar{% endblock %}
+{% block title %}{{ _("New goods") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("New goods") }}{% endblock %}
 {% block content %}
-{{ ui.header('Nový tovar', 'Tovar, ktorý sklad ešte nepozná — skladník ho odfotil a naskenoval v aplikácii. Priraďte existujúci artikel alebo založte nový: kód výrobcu a fotky prejdú k artiklu a tovar s miestom sa hneď prijme na to miesto. Bez miesta ho skladník naskladní neskôr v Príjme bez dokladu.') }}
+{{ ui.header(_("New goods"), _("Goods the warehouse does not know yet — the picker photographed and scanned them in the app. Assign an existing item or create a new one: the maker's code and the photos go to the item and goods with a place are received to that place at once. Without a place the picker stocks them later in Receipt without a document.")) }}
 {{ ui.done(done) }}
 {% if error and not error_for %}{{ ui.errors([error]) }}{% endif %}
 
@@ -14,7 +14,7 @@
 </div>
 
 {% if not rows %}
-    {{ ui.empty('Vo fronte nič nečaká.' if view == 'waiting' else 'Nič tu nie je.') }}
+    {{ ui.empty(_("Nothing is waiting in the queue.") if view == 'waiting' else _("Nothing here.")) }}
 {% else %}
 <div class="flex flex-col gap-4">
 {% for r in rows %}
@@ -25,25 +25,25 @@
         <div class="flex flex-wrap gap-2">
             {% for p in r.photos %}
             <a href="/web/new-goods/{{ gid }}/photos/{{ p.seq }}" target="_blank" rel="noopener">
-                <img src="/web/new-goods/{{ gid }}/photos/{{ p.seq }}" alt="Fotka {{ p.seq }}" loading="lazy"
+                <img src="/web/new-goods/{{ gid }}/photos/{{ p.seq }}" alt="{{ _("Photo") }} {{ p.seq }}" loading="lazy"
                      class="rounded border border-border object-cover bg-surface" style="width:8rem;height:8rem">
             </a>
             {% else %}
-            <div style="width:8rem;height:8rem" class="flex items-center justify-center rounded border border-dashed border-border text-xs text-text-mute text-center p-2">bez fotky{% if r.barcode %} — rovnaký kód je vo fronte s fotkou{% endif %}</div>
+            <div style="width:8rem;height:8rem" class="flex items-center justify-center rounded border border-dashed border-border text-xs text-text-mute text-center p-2">{{ _("no photo") }}{% if r.barcode %}{{ _(" — the same code is in the queue with a photo") }}{% endif %}</div>
             {% endfor %}
         </div>
         <div class="flex-1 min-w-64 text-sm flex flex-col gap-1">
-            <div class="text-base font-semibold">Riadok {{ gid }} · {{ r.qty|num }} ks</div>
-            {% if r.barcode %}<div>Kód výrobcu <span class="font-mono">{{ r.barcode }}</span>{% if r.same_barcode_waiting %} <span class="badge badge-primary">ten istý kód čaká ešte {{ r.same_barcode_waiting }}×, spracuje sa s ním</span>{% endif %}</div>{% endif %}
-            {% if r.tag_code %}<div>Náš štítok <span class="font-mono">{{ r.tag_code }}</span></div>{% endif %}
-            <div>Miesto {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — pri spracovaní sa prijme{% else %}<span class="text-text-mute">nezadané — po spracovaní naskladniť v Príjme bez dokladu</span>{% endif %}</div>
-            {% if r.note %}<div class="text-text-mute">Poznámka: {{ r.note }}</div>{% endif %}
+            <div class="text-base font-semibold">{{ _("Line {n} · {qty} pcs", n=gid, qty=r.qty|num) }}</div>
+            {% if r.barcode %}<div>{{ _("Maker's code") }} <span class="font-mono">{{ r.barcode }}</span>{% if r.same_barcode_waiting %} <span class="badge badge-primary">{{ _("the same code waits {n}× more, it is processed with it", n=r.same_barcode_waiting) }}</span>{% endif %}</div>{% endif %}
+            {% if r.tag_code %}<div>{{ _("Our label") }} <span class="font-mono">{{ r.tag_code }}</span></div>{% endif %}
+            <div>{{ _("Place") }} {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — {{ _("it is received when processed") }}{% else %}<span class="text-text-mute">{{ _("not given — after processing stock it in Receipt without a document") }}</span>{% endif %}</div>
+            {% if r.note %}<div class="text-text-mute">{{ _("Note:") }} {{ r.note }}</div>{% endif %}
             <div class="text-xs text-text-mute">{{ r.created_at|when(tz) }} · {{ r.created_by_name }}</div>
             {% if r.status != 'waiting' %}
             <div class="mt-1">
                 <span class="badge {{ 'badge-success' if r.status == 'done' else 'bg-rose-50 text-rose-700' }}">{{ views[r.status] }}</span>
                 {% if r.item_id %}<a href="/web/item/{{ r.item_id }}" class="font-mono text-primary hover:underline">{{ r.sku }}</a> {{ r.item_name }}{% endif %}
-                {% if r.receipt_no %} · príjem {{ r.receipt_no }}{% endif %}
+                {% if r.receipt_no %} · {{ _("receipt") }} {{ r.receipt_no }}{% endif %}
                 <span class="text-xs text-text-mute">· {{ r.resolved_at|when(tz) }} · {{ r.resolved_by_name }}{% if r.resolve_note %} · {{ r.resolve_note }}{% endif %}</span>
             </div>
             {% endif %}
@@ -55,52 +55,52 @@
     {% if can_resolve %}
     <div class="grid gap-3 lg:grid-cols-2">
         <div class="rounded border border-border p-3 flex flex-col gap-2">
-            <div class="eyebrow">Existujúci artikel</div>
+            <div class="eyebrow">{{ _("Existing item") }}</div>
             <form method="post" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
                 {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="assign">
-                {% call ui.field('SKU alebo čiarový kód') %}<input name="code" value="{{ form.code if mine and form.action == 'assign' else '' }}" maxlength="64" class="input font-mono">{% endcall %}
-                <button class="btn btn-md btn-primary">Priradiť</button>
+                {% call ui.field(_("SKU or barcode")) %}<input name="code" value="{{ form.code if mine and form.action == 'assign' else '' }}" maxlength="64" class="input font-mono">{% endcall %}
+                <button class="btn btn-md btn-primary">{{ _("Assign") }}</button>
             </form>
             <form method="get" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
                 <input type="hidden" name="for" value="{{ gid }}">
-                {% call ui.field('Hľadať podobné (text z fotky, názov, objednávacie číslo)') %}<input name="q" value="{{ find_q if find_for == gid else '' }}" maxlength="200" class="input">{% endcall %}
-                <button class="btn btn-md btn-secondary">{{ icon('search', 'w-4 h-4') }}Hľadať</button>
+                {% call ui.field(_("Search similar (text from the photo, name, order number)")) %}<input name="q" value="{{ find_q if find_for == gid else '' }}" maxlength="200" class="input">{% endcall %}
+                <button class="btn btn-md btn-secondary">{{ icon('search', 'w-4 h-4') }}{{ _("Search") }}</button>
             </form>
             {% if find_for == gid %}
                 {% if similar %}
                 <ul class="divide-y divide-border text-sm">
                     {% for s in similar %}
                     <li class="flex items-center gap-2 py-1">
-                        <span class="font-mono">{{ s.sku }}</span><span class="flex-1">{{ s.name }}{% if not s.is_active %} <span class="text-text-mute">(vyradený)</span>{% endif %}</span>
+                        <span class="font-mono">{{ s.sku }}</span><span class="flex-1">{{ s.name }}{% if not s.is_active %} <span class="text-text-mute">{{ _("(retired)") }}</span>{% endif %}</span>
                         {% if s.is_active %}
                         <form method="post" action="/web/new-goods">
                             {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="assign"><input type="hidden" name="item_id" value="{{ s.item_id }}">
-                            <button class="btn btn-secondary text-xs">Priradiť</button>
+                            <button class="btn btn-secondary text-xs">{{ _("Assign") }}</button>
                         </form>
                         {% endif %}
                     </li>
                     {% endfor %}
                 </ul>
-                {% else %}<div class="text-sm text-text-mute">Nič podobné som nenašiel.</div>{% endif %}
+                {% else %}<div class="text-sm text-text-mute">{{ _("I found nothing similar.") }}</div>{% endif %}
             {% endif %}
         </div>
         <form method="post" action="/web/new-goods#g{{ gid }}" class="rounded border border-border p-3 flex flex-col gap-2">
             {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="create">
-            <div class="eyebrow">Nový artikel</div>
+            <div class="eyebrow">{{ _("New item") }}</div>
             {% set f = form if mine and form.action == 'create' else {} %}
             <div class="flex flex-wrap items-end gap-2">
                 {% if systems|length > 1 %}
-                {% call ui.field('Kmeň') %}<select name="erp" class="input">{% for s in systems %}<option value="{{ s.id }}" {% if f.erp == s.id|string %}selected{% endif %}>{{ s.code }}</option>{% endfor %}</select>{% endcall %}
+                {% call ui.field(_("Master data")) %}<select name="erp" class="input">{% for s in systems %}<option value="{{ s.id }}" {% if f.erp == s.id|string %}selected{% endif %}>{{ s.code }}</option>{% endfor %}</select>{% endcall %}
                 {% endif %}
                 {% call ui.field('SKU') %}<input name="sku" value="{{ f.sku or '' }}" maxlength="40" required class="input font-mono">{% endcall %}
-                {% call ui.field('Názov') %}<input name="name" value="{{ f.name or '' }}" maxlength="200" required class="input">{% endcall %}
-                {% call ui.field('Jednotka') %}<input name="uom" value="{{ f.uom or 'ks' }}" maxlength="10" list="uoms" class="input w-24">{% endcall %}
-                {% call ui.field('Kategória') %}<input name="category" value="{{ f.category or '' }}" maxlength="40" list="cats" class="input">{% endcall %}
+                {% call ui.field(_("Name")) %}<input name="name" value="{{ f.name or '' }}" maxlength="200" required class="input">{% endcall %}
+                {% call ui.field(_("Unit")) %}<input name="uom" value="{{ f.uom or 'ks' }}" maxlength="10" list="uoms" class="input w-24">{% endcall %}
+                {% call ui.field(_("Category")) %}<input name="category" value="{{ f.category or '' }}" maxlength="40" list="cats" class="input">{% endcall %}
             </div>
             <div class="flex flex-wrap items-center gap-3">
-                <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="tag_tracked" value="1" {% if f.tag_tracked == '1' %}checked{% endif %}> sleduje sa po kusoch (nálepky)</label>
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="tag_tracked" value="1" {% if f.tag_tracked == '1' %}checked{% endif %}> {{ _("tracked by pieces (tags)") }}</label>
                 <div class="flex-1"></div>
-                <button class="btn btn-md btn-primary" {% if not systems %}disabled title="Žiadny kmeň skladu bez ERP"{% endif %}>Založiť a spracovať</button>
+                <button class="btn btn-md btn-primary" {% if not systems %}disabled title="{{ _("No master data of a warehouse without ERP") }}"{% endif %}>{{ _("Create and process") }}</button>
             </div>
         </form>
     </div>
@@ -108,8 +108,8 @@
     {% if can_reject %}
     <form method="post" action="/web/new-goods#g{{ gid }}" class="flex flex-wrap items-end gap-2">
         {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="reject">
-        {% call ui.field('Zamietnuť — dôvod') %}<input name="note" maxlength="500" required class="input w-80" placeholder="omyl, duplicita, tovar vrátený…">{% endcall %}
-        <button class="btn btn-md btn-secondary">Zamietnuť</button>
+        {% call ui.field(_("Reject — reason")) %}<input name="note" maxlength="500" required class="input w-80" placeholder="{{ _("mistake, duplicate, goods returned…") }}">{% endcall %}
+        <button class="btn btn-md btn-secondary">{{ _("Reject") }}</button>
     </form>
     {% endif %}
     {% endif %}
