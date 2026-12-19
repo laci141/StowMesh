@@ -94,19 +94,23 @@ def catalog(db):
 
 @pytest.fixture(scope="module")
 def catalogs():
+    """Catalog of a dialect, made on first use — a run with only some servers (sql-server-2017 CI) needs only those."""
     out = {}
-    for d in (PG, MS, MY):
-        db = fresh_db(d, db="sm_parity")
-        install(db)
-        out[d] = catalog(db)
-        db.close()
-    return out
+
+    def get(d):
+        if d not in out:
+            db = fresh_db(d, db="sm_parity")
+            install(db)
+            out[d] = catalog(db)
+            db.close()
+        return out[d]
+    return get
 
 
 @pytest.mark.parametrize("other", [MS, MY])
 @pytest.mark.parametrize("part", ["tables", "columns", "constraints", "indexes", "immutable", "transitions"])
 def test_same_schema(catalogs, part, other):
-    pg, ot = catalogs[PG][part], catalogs[other][part]
+    pg, ot = catalogs(PG)[part], catalogs(other)[part]
     if isinstance(pg, dict):
         diff = {k: (pg.get(k), ot.get(k)) for k in pg.keys() | ot.keys() if pg.get(k) != ot.get(k)}
     else:
