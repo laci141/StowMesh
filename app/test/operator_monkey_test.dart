@@ -55,17 +55,38 @@ const _qtyOf = {7: 2, 8: 1}, _placeOf = {7: 101, 8: 102}, _itemOf = {7: 40, 8: 4
 const _tagItem = {'TG0000000026': 40, 'TG0000000034': 41};
 
 FakeServer _warehouse() => FakeServer()
-  ..itemPlaces = {40: {101}, 41: {102}}
+  ..itemPlaces = {
+    40: {101},
+    41: {102},
+  }
   ..pickRows = [
     {
-      'task_id': 7, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 40, 'sku': 'BRZ-100',
-      'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02',
-      'location_code': 'A-01-02', 'qty_to_pick': '2.000', 'later_at': null,
+      'task_id': 7,
+      'order_id': 3,
+      'erp_doc_no': 'VY-001',
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'location_id': 101,
+      'place_code': 'A-01-02',
+      'location_code': 'A-01-02',
+      'qty_to_pick': '2.000',
+      'later_at': null,
     },
     {
-      'task_id': 8, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 41, 'sku': 'FIL-200',
-      'item_name': 'Olejový filter', 'uom': 'ks', 'location_id': 102, 'place_code': 'B-05-01',
-      'location_code': 'B-05-01', 'qty_to_pick': '1.000', 'later_at': null,
+      'task_id': 8,
+      'order_id': 3,
+      'erp_doc_no': 'VY-001',
+      'item_id': 41,
+      'sku': 'FIL-200',
+      'item_name': 'Olejový filter',
+      'uom': 'ks',
+      'location_id': 102,
+      'place_code': 'B-05-01',
+      'location_code': 'B-05-01',
+      'qty_to_pick': '1.000',
+      'later_at': null,
     },
   ];
 
@@ -122,9 +143,19 @@ class _Run {
   String get state {
     if (!onOrder) return 'list';
     final p = prompt;
-    final stage = p.startsWith('Naskenuj miesto ') ? 'place' : p == 'Naskenuj artikel' ? 'item'
-        : p == 'Skontroluj počet a potvrď' ? 'qty' : p == 'Naskenuj štítok balíka' ? 'parcel'
-        : p.startsWith('Pokračuj do balíka ') ? 'parcel again' : p.isEmpty ? 'done' : p;
+    final stage = p.startsWith('Naskenuj miesto ')
+        ? 'place'
+        : p == 'Naskenuj artikel'
+        ? 'item'
+        : p == 'Skontroluj počet a potvrď'
+        ? 'qty'
+        : p == 'Naskenuj štítok balíka'
+        ? 'parcel'
+        : p.startsWith('Pokračuj do balíka ')
+        ? 'parcel again'
+        : p.isEmpty
+        ? 'done'
+        : p;
     return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry'].join('+');
   }
 
@@ -183,13 +214,16 @@ class _Run {
     final before = server.commands.length;
     await scan(rnd.nextBool() ? 'A-01-02' : _barcode[sku] ?? '8580000000001');
     if (!has('ask.yes')) violation = 'a scan closed the question';
-    if (server.commands.length != before) violation = 'a scan while asked sent ${server.commands.skip(before).toList()}';
+    if (server.commands.length != before) {
+      violation = 'a scan while asked sent ${server.commands.skip(before).toList()}';
+    }
   }
 
   /// Back on the list: the picker opens the document again.
   Future<void> reopen() async {
-    final row = find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
-        RegExp(r'^pick\.order\.\d+$').hasMatch((w.key! as ValueKey<String>).value));
+    final row = find.byWidgetPredicate(
+      (w) => w.key is ValueKey<String> && RegExp(r'^pick\.order\.\d+$').hasMatch((w.key! as ValueKey<String>).value),
+    );
     if (row.evaluate().isEmpty) return;
     log.add('open the document again');
     await tester.tap(row.first, warnIfMissed: false);
@@ -225,7 +259,8 @@ class _Run {
     await settle();
     // a replan (202) sends the same step again after process_replan: still one step
     final steps = {
-      for (final c in server.commands.skip(before)) if (c['command'] != 'process_replan') c['step_id']: c['command'],
+      for (final c in server.commands.skip(before))
+        if (c['command'] != 'process_replan') c['step_id']: c['command'],
     };
     final sent = [for (final c in server.commands.skip(before)) c['command'] as String];
     if (steps.length > 1) violation = 'one Enter sent ${steps.length} steps: $sent';
@@ -245,8 +280,10 @@ class _Run {
   }
 
   /// Picks sent since [before] (a step sent again — Retry, replan — is one pick).
-  int _picksSince(int before) =>
-      {for (final c in server.commands.skip(before)) if (c['command'] == 'pick') c['step_id']}.length;
+  int _picksSince(int before) => {
+    for (final c in server.commands.skip(before))
+      if (c['command'] == 'pick') c['step_id'],
+  }.length;
 
   /// The impatient picker (pilot 12.12.2026, slow Wi-Fi): presses something, and while the answer is on the way
   /// taps the button again (also twice quickly or with a sliding finger), scans the same code again or presses
@@ -266,8 +303,11 @@ class _Run {
           await tester.tap(confirm, warnIfMissed: false);
         case 1 when confirm.evaluate().isNotEmpty:
           log.add('  slid tap pick.confirm');
-          await tester.timedDragFrom(tester.getCenter(confirm), Offset(0, 6.0 + rnd.nextInt(10)),
-              const Duration(milliseconds: 120));
+          await tester.timedDragFrom(
+            tester.getCenter(confirm),
+            Offset(0, 6.0 + rnd.nextInt(10)),
+            const Duration(milliseconds: 120),
+          );
         case 2 when confirm.evaluate().isNotEmpty:
           log.add('  double tap pick.confirm');
           await tester.tap(confirm, warnIfMissed: false);
@@ -360,56 +400,97 @@ class _Run {
       if (p.startsWith('Pokračuj do balíka ') && openLabel != null) (6, () => scan(openLabel!)),
       if (askedPlace != null) (3, () => scan(place)),
       if (p == 'Naskenuj artikel') (3, () => scan(_barcode[sku] ?? '8580000000001')),
-      for (final k in ['pick.confirm', 'pick.later', 'pick.short', 'pick.finish_later', 'pick.close_parcel_now',
-                       'pick.close_parcel', 'work.retry', 'ask.yes', 'ask.no'])
+      for (final k in [
+        'pick.confirm',
+        'pick.later',
+        'pick.short',
+        'pick.finish_later',
+        'pick.close_parcel_now',
+        'pick.close_parcel',
+        'work.retry',
+        'ask.yes',
+        'ask.no',
+      ])
         if (enabled(k)) (3, () => tap(k)),
       if (has('pick.finish_later')) (2, () => tapNear('pick.finish_later', 15)),
       if (has('ask.yes')) (2, scanWhileAsked),
       (1, () => scan(place)),
-      (1, () => scan('A-01-03')),                                   // the shelf next to it
-      (1, () => scan(place == 'A-01-02' ? 'B-05-01' : 'A-01-02')),   // the place of the other row
-      (1, () => scan('ZZ-99-99')),                                   // unknown code
-      (1, () => scan(' ]C0${place.toLowerCase()}\r')),               // symbology prefix, lower case, CR
+      (1, () => scan('A-01-03')), // the shelf next to it
+      (1, () => scan(place == 'A-01-02' ? 'B-05-01' : 'A-01-02')), // the place of the other row
+      (1, () => scan('ZZ-99-99')), // unknown code
+      (1, () => scan(' ]C0${place.toLowerCase()}\r')), // symbology prefix, lower case, CR
       (1, () => scan(_barcode[sku] ?? '8580000000001')),
       (1, () => scan('8580000000099')),
-      (1, () => scan('8580000000555')),                              // an item not in the system
-      (1, () => scan('TG0000000026')),                               // tag of the brake pads
-      (1, () => scan('TG0000000034')),                               // tag of the filters on the ramp
+      (1, () => scan('8580000000555')), // an item not in the system
+      (1, () => scan('TG0000000026')), // tag of the brake pads
+      (1, () => scan('TG0000000034')), // tag of the filters on the ramp
       (1, () => scan(nextSscc())),
       (1, () => scan('12345')),
-      (1, () => key([LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit5,
-                     LogicalKeyboardKey.digit9][rnd.nextInt(4)])),
+      (
+        1,
+        () => key(
+          [
+            LogicalKeyboardKey.digit0,
+            LogicalKeyboardKey.digit1,
+            LogicalKeyboardKey.digit5,
+            LogicalKeyboardKey.digit9,
+          ][rnd.nextInt(4)],
+        ),
+      ),
       (1, () => enter(hold: false)),
       (1, () => enter(hold: true)),
-      (1, () => enter(hold: rnd.nextBool(),
-          focus: ['pick.later', 'pick.short', 'pick.finish_later', 'pick.close_parcel_now'][rnd.nextInt(4)])),
+      (
+        1,
+        () => enter(
+          hold: rnd.nextBool(),
+          focus: ['pick.later', 'pick.short', 'pick.finish_later', 'pick.close_parcel_now'][rnd.nextInt(4)],
+        ),
+      ),
       (1, () => key(LogicalKeyboardKey.escape)),
       (1, () => key(LogicalKeyboardKey.backspace)),
       (1, back),
-      (1, () async {
-        log.add('network drop');
-        server.loseNextAnswer = true;
-      }),
-      (1, () async {
-        log.add('lost reload');
-        server.loseNextGet = '/v1/work/pick';
-      }),
-      (1, () async {
-        log.add('next answer is a 500 page');
-        server.failNext = (500, '<html><body>Internal Server Error</body></html>');
-      }),
-      (1, () async {
-        server.latency = Duration(milliseconds: const [0, 0, 800, 2000, 4000][rnd.nextInt(5)]);
-        log.add('wifi latency ${server.latency.inMilliseconds} ms');
-      }),
-      (1, () async {
-        log.add('the server asks how much is left');
-        server.askAfterPick = {'question': 'remaining', 'qty': '3', 'location_id': 101, 'item_id': 40};
-      }),
-      (1, () async {
-        log.add('the next pick waits for a replan');
-        server.replanFirstPick = true;
-      }),
+      (
+        1,
+        () async {
+          log.add('network drop');
+          server.loseNextAnswer = true;
+        },
+      ),
+      (
+        1,
+        () async {
+          log.add('lost reload');
+          server.loseNextGet = '/v1/work/pick';
+        },
+      ),
+      (
+        1,
+        () async {
+          log.add('next answer is a 500 page');
+          server.failNext = (500, '<html><body>Internal Server Error</body></html>');
+        },
+      ),
+      (
+        1,
+        () async {
+          server.latency = Duration(milliseconds: const [0, 0, 800, 2000, 4000][rnd.nextInt(5)]);
+          log.add('wifi latency ${server.latency.inMilliseconds} ms');
+        },
+      ),
+      (
+        1,
+        () async {
+          log.add('the server asks how much is left');
+          server.askAfterPick = {'question': 'remaining', 'qty': '3', 'location_id': 101, 'item_id': 40};
+        },
+      ),
+      (
+        1,
+        () async {
+          log.add('the next pick waits for a replan');
+          server.replanFirstPick = true;
+        },
+      ),
       (2, impatient),
       (2, overlap),
     ];
@@ -497,7 +578,7 @@ class _Run {
         await scan(askedPlace!);
       } else if (p == 'Naskenuj artikel' || p == 'Skontroluj počet a potvrď') {
         if (p == 'Naskenuj artikel' || rnd.nextBool()) {
-          await scan(_barcode[sku]!);                           // again: the proposal replaces typed digits
+          await scan(_barcode[sku]!); // again: the proposal replaces typed digits
         }
         if (prompt == 'Skontroluj počet a potvrď') await tap('pick.confirm');
       } else {
@@ -516,27 +597,42 @@ class _Run {
     }.values;
     // what was started is finished: no parcel of the order stays open (test #70 R2)
     expect(openParcelLeft, isFalse, reason: 'a parcel of the order stayed open\n$report');
-    final shorted = {for (final c in accepted) if (c['command'] == 'pick_short') c['task_id']};
+    final shorted = {
+      for (final c in accepted)
+        if (c['command'] == 'pick_short') c['task_id'],
+    };
     expect(shorted.length <= shortAsked, isTrue, reason: '"not found" written without its question\n$report');
     for (final t in _qtyOf.keys) {
       final q = server.pickedQty[t] ?? 0;
-      expect(shorted.contains(t) ? q <= _qtyOf[t]! : q == _qtyOf[t], isTrue,
-          reason: 'task $t picked $q of ${_qtyOf[t]}${shorted.contains(t) ? ' (not found)' : ''}\n$report');
+      expect(
+        shorted.contains(t) ? q <= _qtyOf[t]! : q == _qtyOf[t],
+        isTrue,
+        reason: 'task $t picked $q of ${_qtyOf[t]}${shorted.contains(t) ? ' (not found)' : ''}\n$report',
+      );
     }
     var asked = 0;
     for (final c in accepted.where((c) => c['command'] == 'pick')) {
       final task = c['task_id'] as int;
       final tag = c['tag_code'] as String?;
-      expect(tag == null ? c['location_id'] == _placeOf[task] : _tagItem[tag] == _itemOf[task], isTrue,
-          reason: 'pick of task $task from ${c['location_id'] ?? tag}\n$report');
-      expect(server.parcels.values.any((p) => p['parcel_id'] == c['parcel_id'] && p['outbound_order_id'] == 3), isTrue,
-          reason: 'pick of task $task into parcel ${c['parcel_id']}\n$report');
+      expect(
+        tag == null ? c['location_id'] == _placeOf[task] : _tagItem[tag] == _itemOf[task],
+        isTrue,
+        reason: 'pick of task $task from ${c['location_id'] ?? tag}\n$report',
+      );
+      expect(
+        server.parcels.values.any((p) => p['parcel_id'] == c['parcel_id'] && p['outbound_order_id'] == 3),
+        isTrue,
+        reason: 'pick of task $task into parcel ${c['parcel_id']}\n$report',
+      );
       if (server.stepResults[c['step_id']]?['ask'] != null) asked++;
     }
     final answered = accepted.where((c) => c['command'] == 'answer_check').length;
     // leaving the document while the answer to a question is lost drops that answer (a check, not stock)
-    expect(leftOrder ? answered <= asked : answered == asked, isTrue,
-        reason: '$asked questions after a pick, $answered answers written\n$report');
+    expect(
+      leftOrder ? answered <= asked : answered == asked,
+      isTrue,
+      reason: '$asked questions after a pick, $answered answers written\n$report',
+    );
   }
 
   String get report => 'seed $seed\n  ${log.join('\n  ')}';
@@ -690,13 +786,23 @@ void _flowMatrix(bool zebra) {
         if (!run.onOrder && run.openParcelLeft) {
           // test #70 R2: left with the parcel open — not when all is picked (the screen says close the parcel), and
           // otherwise the order stays on the list to come back to it
-          expect(server.pickRows, isNotEmpty, reason: 'the order is picked and left with its parcel open\n${run.report}');
-          expect(find.byKey(const Key('pick.order.3')), findsOneWidget,
-              reason: 'left with an open parcel and the order is not on the list\n${run.report}');
+          expect(
+            server.pickRows,
+            isNotEmpty,
+            reason: 'the order is picked and left with its parcel open\n${run.report}',
+          );
+          expect(
+            find.byKey(const Key('pick.order.3')),
+            findsOneWidget,
+            reason: 'left with an open parcel and the order is not on the list\n${run.report}',
+          );
         }
         if (server.refused > refusedBefore && run.onOrder && !action.contains('500') && !action.contains('lost')) {
-          expect(find.byKey(const Key('work.error')), findsOneWidget,
-              reason: 'the server refused (${server.lastRefusal}) without a red message\n${run.report}');
+          expect(
+            find.byKey(const Key('work.error')),
+            findsOneWidget,
+            reason: 'the server refused (${server.lastRefusal}) without a red message\n${run.report}',
+          );
         }
         server
           ..loseNextAnswer = false
@@ -710,8 +816,11 @@ void _flowMatrix(bool zebra) {
           for (final c in server.commands)
             if (c['command'] == 'open_parcel' && server.acceptedSteps.contains(c['step_id'])) c['step_id'],
         }.length;
-        expect(opened, action == 'Close now → yes' ? lessThanOrEqualTo(2) : 1,
-            reason: '$opened parcels opened for one order\n${run.report}');
+        expect(
+          opened,
+          action == 'Close now → yes' ? lessThanOrEqualTo(2) : 1,
+          reason: '$opened parcels opened for one order\n${run.report}',
+        );
         await tester.pump(const Duration(seconds: 20));
       });
     }
@@ -729,12 +838,18 @@ void main() {
   tearDownAll(() {
     String share(String b) => '$b ${(100 * (_moves[b] ?? 0) / max(_movesTotal, 1)).toStringAsFixed(1)} %';
     // ignore: avoid_print
-    print('SIMULATOR STATES ($_movesTotal moves${zebra ? ', Zebra' : ''}): ${_buckets.map(share).join(' | ')}'
-        ' | other: ${[for (final e in _moves.entries) if (!_buckets.contains(e.key)) '${e.key} ${e.value}'].join(', ')}');
+    print(
+      'SIMULATOR STATES ($_movesTotal moves${zebra ? ', Zebra' : ''}): ${_buckets.map(share).join(' | ')}'
+      ' | other: ${[for (final e in _moves.entries)
+        if (!_buckets.contains(e.key)) '${e.key} ${e.value}'].join(', ')}',
+    );
     if (count < 100) return; // a few seeds say little about the shares
     for (final b in _buckets) {
-      expect((_moves[b] ?? 0) / _movesTotal, greaterThanOrEqualTo(_minShare),
-          reason: 'the careless picker spent too few moves in the state "$b": ${share(b)}');
+      expect(
+        (_moves[b] ?? 0) / _movesTotal,
+        greaterThanOrEqualTo(_minShare),
+        reason: 'the careless picker spent too few moves in the state "$b": ${share(b)}',
+      );
     }
   });
 
@@ -757,8 +872,11 @@ void main() {
         expect(run.violation, isNull, reason: run.report);
         if (server.refused > refusedBefore && run.onOrder) {
           // a refusal says so in red (review v16 T8); after several actions a later one may have replaced it
-          expect(find.byKey(Key(run.compound ? 'work.message' : 'work.error')), findsOneWidget,
-              reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
+          expect(
+            find.byKey(Key(run.compound ? 'work.message' : 'work.error')),
+            findsOneWidget,
+            reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}',
+          );
         }
       }
       server

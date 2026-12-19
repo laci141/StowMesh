@@ -58,7 +58,17 @@ class FakeServer {
   int refused = 0; // commands the server refused (4xx)
   final pickedQty = <int, num>{}; // task id -> quantity picked
   int placesDone = 0; // pick rows picked whole or "not found" (the server's places.done)
-  List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'tag_return', 'open_parcel', 'close_parcel', 'reopen_parcel'];
+  List<String> userCommands = [
+    'pick',
+    'pick_later',
+    'pick_short',
+    'putaway',
+    'tag_move',
+    'tag_return',
+    'open_parcel',
+    'close_parcel',
+    'reopen_parcel',
+  ];
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
   Map<String, String> lastPickQuery = {};
@@ -79,16 +89,21 @@ class FakeServer {
   List<Map<String, Object?>> mergeOrders = [];
 
   List<Map<String, Object?>> _mergeRows() => [
-        for (final o in mergeOrders)
-          {...o, 'ready': (o['parts'] as List).every((p) => (p as Map)['ready'] == true)},
-      ];
+    for (final o in mergeOrders) {...o, 'ready': (o['parts'] as List).every((p) => (p as Map)['ready'] == true)},
+  ];
 
   http.Response _merge(Map<String, dynamic> b) {
     final o = mergeOrders.firstWhere((x) => x['order_id'] == b['order_id']);
-    final missing = [for (final p in o['parts'] as List) if ((p as Map)['ready'] != true) p['run_id']];
+    final missing = [
+      for (final p in o['parts'] as List)
+        if ((p as Map)['ready'] != true) p['run_id'],
+    ];
     if (missing.isNotEmpty) {
-      return _json(409, {'error': 'parts_missing', 'message': 'Niektorá časť výdajky ešte nie je na mieste spojenia',
-                         'data': {'runs': missing}});
+      return _json(409, {
+        'error': 'parts_missing',
+        'message': 'Niektorá časť výdajky ešte nie je na mieste spojenia',
+        'data': {'runs': missing},
+      });
     }
     mergeOrders.remove(o);
     onCart.removeWhere((x) => x['order_id'] == b['order_id']);
@@ -98,55 +113,115 @@ class FakeServer {
   Map<String, Object?> _batchJson() {
     final collect = <String, Map<String, Object?>>{};
     for (final r in pickRows) {
-      final g = collect.putIfAbsent('${r['location_id']}/${r['item_id']}', () => {
-            'location_id': r['location_id'], 'place_code': r['place_code'], 'item_id': r['item_id'], 'sku': r['sku'],
-            'item_name': r['item_name'], 'uom': r['uom'], 'qty': '0'});
+      final g = collect.putIfAbsent(
+        '${r['location_id']}/${r['item_id']}',
+        () => {
+          'location_id': r['location_id'],
+          'place_code': r['place_code'],
+          'item_id': r['item_id'],
+          'sku': r['sku'],
+          'item_name': r['item_name'],
+          'uom': r['uom'],
+          'qty': '0',
+        },
+      );
       g['qty'] = '${num.parse('${g['qty']}') + num.parse('${r['qty_to_pick']}')}';
     }
     return {
-      'run_id': 12, 'wave_id': 4, 'method': 'batch', 'status': _runLive ? 'in_progress' : 'done', 'assigned_to': 5,
-      'cart_code': cartCode, 'merge_location_id': mergeRun ? 107 : null, 'merge_code': mergeRun ? 'EXPED' : null,
-      'cart_dropped_at': cartDropped ? '2026-12-05T10:00:00+00:00' : null, 'planned_m': '20',
-      'slots': [], 'stops': [], 'collect': collect.values.toList(),
-      'cart': [for (final r in onCart) {...r, 'qty': r['qty_to_pick']}],
+      'run_id': 12,
+      'wave_id': 4,
+      'method': 'batch',
+      'status': _runLive ? 'in_progress' : 'done',
+      'assigned_to': 5,
+      'cart_code': cartCode,
+      'merge_location_id': mergeRun ? 107 : null,
+      'merge_code': mergeRun ? 'EXPED' : null,
+      'cart_dropped_at': cartDropped ? '2026-12-05T10:00:00+00:00' : null,
+      'planned_m': '20',
+      'slots': [],
+      'stops': [],
+      'collect': collect.values.toList(),
+      'cart': [
+        for (final r in onCart) {...r, 'qty': r['qty_to_pick']},
+      ],
     };
   }
 
   List<Map<String, Object?>> _sortTargets(int itemId) => [
-        for (final r in onCart)
-          if (r['item_id'] == itemId)
-            {'order_id': r['order_id'], 'slot_no': r['slot_no'], 'qty': r['qty_to_pick'],
-             'parcels': [for (final p in parcels.values) if (p['outbound_order_id'] == r['order_id']) p['parcel_id']]},
-      ];
+    for (final r in onCart)
+      if (r['item_id'] == itemId)
+        {
+          'order_id': r['order_id'],
+          'slot_no': r['slot_no'],
+          'qty': r['qty_to_pick'],
+          'parcels': [
+            for (final p in parcels.values)
+              if (p['outbound_order_id'] == r['order_id']) p['parcel_id'],
+          ],
+        },
+  ];
 
-  Map<String, Object?> _runJson() => batchRun ? _batchJson() : {
-        'run_id': 12, 'wave_id': 4, 'method': 'cluster', 'status': 'assigned', 'assigned_to': 5, 'zone_code': null,
-        'space_code': null, 'cart_code': null, 'planned_m': '42.5', 'tasks_total': 2, 'tasks_done': 2 - pickRows.length,
-        'slots': [
-          {'slot_no': 1, 'order_id': 3, 'erp_doc_no': 'VY-001', 'order_status': 'picking', 'customer_ref': 'K1',
-           'parcels': [for (final p in parcels.values) if (p['outbound_order_id'] == 3) {'parcel_id': p['parcel_id'], 'sscc': p['sscc']}]},
-        ],
-        'stops': [for (final (i, r) in pickRows.indexed) {...r, 'stop_seq': i + 1, 'slot_no': 1}],
-      };
+  Map<String, Object?> _runJson() => batchRun
+      ? _batchJson()
+      : {
+          'run_id': 12,
+          'wave_id': 4,
+          'method': 'cluster',
+          'status': 'assigned',
+          'assigned_to': 5,
+          'zone_code': null,
+          'space_code': null,
+          'cart_code': null,
+          'planned_m': '42.5',
+          'tasks_total': 2,
+          'tasks_done': 2 - pickRows.length,
+          'slots': [
+            {
+              'slot_no': 1,
+              'order_id': 3,
+              'erp_doc_no': 'VY-001',
+              'order_status': 'picking',
+              'customer_ref': 'K1',
+              'parcels': [
+                for (final p in parcels.values)
+                  if (p['outbound_order_id'] == 3) {'parcel_id': p['parcel_id'], 'sscc': p['sscc']},
+              ],
+            },
+          ],
+          'stops': [
+            for (final (i, r) in pickRows.indexed) {...r, 'stop_seq': i + 1, 'slot_no': 1},
+          ],
+        };
 
   /// GET /v1/items/{id} (V-K6): the brake pads have an English name, two EANs and two photos.
   final itemDetails = <int, Map<String, Object?>>{
     40: {
       'item_id': 40, 'sku': 'BRZ-100', 'name': 'Brzdové platničky', 'uom': 'ks', 'is_active': true,
       'barcodes': ['8580000000001', '4006633000017'], 'erp_codes': ['BRZ-100'], 'names': {'en': 'Brake pads'},
-      'codes': [{'kind': 'oe', 'code': '1K0698151'}, {'kind': 'tecdoc', 'code': 'TD4711'}], // P3.3
+      'codes': [
+        {'kind': 'oe', 'code': '1K0698151'},
+        {'kind': 'tecdoc', 'code': 'TD4711'},
+      ], // P3.3
       'images': [
         {'seq': 1, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'a' * 64},
         {'seq': 2, 'content_type': 'image/png', 'size_bytes': 68, 'sha256': 'b' * 64},
       ],
     },
     41: {
-      'item_id': 41, 'sku': 'FIL-200', 'name': 'Olejový filter', 'uom': 'ks', 'is_active': true,
-      'barcodes': <String>[], 'erp_codes': ['FIL-200'], 'names': <String, String>{}, 'images': <Object>[],
+      'item_id': 41,
+      'sku': 'FIL-200',
+      'name': 'Olejový filter',
+      'uom': 'ks',
+      'is_active': true,
+      'barcodes': <String>[],
+      'erp_codes': ['FIL-200'],
+      'names': <String, String>{},
+      'images': <Object>[],
     },
   };
   static final onePixelPng = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  );
 
   /// Lines of the orders as first offered (task id -> row); with [pickedQty] and [shortTasks] they make the order
   /// detail GET /v1/outbound-orders/{id} (V-O1…V-O3).
@@ -157,26 +232,44 @@ class FakeServer {
   var shortReasonReads = 0;
 
   Map<String, Object?> _orderJson(int id) {
-    final lines = [for (final x in orderLines.values) if (x['order_id'] == id) x];
+    final lines = [
+      for (final x in orderLines.values)
+        if (x['order_id'] == id) x,
+    ];
     return {
-      'order_id': id, 'erp_doc_no': lines.firstOrNull?['erp_doc_no'], 'status': 'picking', 'note': orderNotes[id],
+      'order_id': id,
+      'erp_doc_no': lines.firstOrNull?['erp_doc_no'],
+      'status': 'picking',
+      'note': orderNotes[id],
       'lines': [
         for (final x in lines)
           () {
             final ordered = num.parse('${x['qty_to_pick']}');
             final picked = pickedQty[x['task_id']] ?? 0;
             return {
-              'line_id': x['task_id'], 'line_no': x['task_id'], 'item_id': x['item_id'], 'sku': x['sku'],
-              'item_name': x['item_name'], 'uom': x['uom'], 'status': 'allocated', 'qty_ordered': '$ordered',
-              'qty_picked': '$picked', 'qty_short': shortTasks.contains(x['task_id']) ? '${ordered - picked}' : '0',
+              'line_id': x['task_id'],
+              'line_no': x['task_id'],
+              'item_id': x['item_id'],
+              'sku': x['sku'],
+              'item_name': x['item_name'],
+              'uom': x['uom'],
+              'status': 'allocated',
+              'qty_ordered': '$ordered',
+              'qty_picked': '$picked',
+              'qty_short': shortTasks.contains(x['task_id']) ? '${ordered - picked}' : '0',
             };
           }(),
       ],
       'allocations': [
         for (final x in pickRows)
           if (x['order_id'] == id)
-            {'line_id': x['task_id'], 'location_code': x['location_code'], 'qty': x['qty_to_pick'],
-             'picked_qty': '0', 'short_qty': '0'},
+            {
+              'line_id': x['task_id'],
+              'location_code': x['location_code'],
+              'qty': x['qty_to_pick'],
+              'picked_qty': '0',
+              'short_qty': '0',
+            },
       ],
       'parcels': [
         for (final p in parcels.values)
@@ -188,9 +281,18 @@ class FakeServer {
 
   List<Map<String, Object?>> pickRows = [
     {
-      'task_id': 7, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 40, 'sku': 'BRZ-100',
-      'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02',
-      'location_code': 'A-01-02', 'qty_to_pick': '2.000', 'later_at': null,
+      'task_id': 7,
+      'order_id': 3,
+      'erp_doc_no': 'VY-001',
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'location_id': 101,
+      'place_code': 'A-01-02',
+      'location_code': 'A-01-02',
+      'qty_to_pick': '2.000',
+      'later_at': null,
     },
   ];
 
@@ -198,41 +300,96 @@ class FakeServer {
     'A-01-02': {'location_id': 101, 'kind': 'storage'},
     'B-05-01': {'location_id': 102, 'kind': 'storage'},
     'RAMPA': {'location_id': 103, 'kind': 'receiving'},
-    'TG0000000026': {'location_id': 104, 'kind': 'tag', 'tag_item_id': 40,    // tag of BRZ-100 at A-01-02
-                     'tag_sku': 'BRZ-100', 'tag_item_name': 'Brzdové platničky', 'tag_uom': 'ks'},
-    'TG0000000034': {'location_id': 105, 'kind': 'tag', 'tag_item_id': 41,    // tag with filters on the ramp
-                     'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks'},
+    'TG0000000026': {
+      'location_id': 104, 'kind': 'tag', 'tag_item_id': 40, // tag of BRZ-100 at A-01-02
+      'tag_sku': 'BRZ-100', 'tag_item_name': 'Brzdové platničky', 'tag_uom': 'ks',
+    },
+    'TG0000000034': {
+      'location_id': 105, 'kind': 'tag', 'tag_item_id': 41, // tag with filters on the ramp
+      'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks',
+    },
     'KARANTENA': {'location_id': 106, 'kind': 'quarantine'},
     'EXPED': {'location_id': 107, 'kind': 'staging'},
-    'A-01-03': {'location_id': 108, 'kind': 'storage'},   // the shelf next to A-01-02, nothing of the order there
+    'A-01-03': {'location_id': 108, 'kind': 'storage'}, // the shelf next to A-01-02, nothing of the order there
     'NEZARADENE': {'location_id': 109, 'kind': 'storage'},
     // codes taken over from another system (Z72): tags, but not of the TG… form
-    '1127D1LD': {'location_id': 110, 'kind': 'tag', 'tag_item_id': 40, 'parent_id': 109, 'parent_code': 'NEZARADENE',
-                 'tag_sku': 'BRZ-100', 'tag_item_name': 'Brzdové platničky', 'tag_uom': 'ks'},
-    '1127D1LE': {'location_id': 111, 'kind': 'tag', 'tag_item_id': 41, 'parent_id': 109, 'parent_code': 'NEZARADENE',
-                 'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks'},
+    '1127D1LD': {
+      'location_id': 110,
+      'kind': 'tag',
+      'tag_item_id': 40,
+      'parent_id': 109,
+      'parent_code': 'NEZARADENE',
+      'tag_sku': 'BRZ-100',
+      'tag_item_name': 'Brzdové platničky',
+      'tag_uom': 'ks',
+    },
+    '1127D1LE': {
+      'location_id': 111,
+      'kind': 'tag',
+      'tag_item_id': 41,
+      'parent_id': 109,
+      'parent_code': 'NEZARADENE',
+      'tag_sku': 'FIL-200',
+      'tag_item_name': 'Olejový filter',
+      'tag_uom': 'ks',
+    },
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
   final Map<String, Map<String, Object?>> issuedTags = {
-    '1C22C8AK': {'code': '1C22C8AK', 'item_id': 42, 'sku': 'UHOLNIK-90', 'name': 'Úholník 90', 'uom': 'ks',
-                 'qty': '10.000', 'issued_on': '2022-01-20', 'issued_to': 'Bezemek P. – súkromná spotreba'},
-    '1B18FP0N': {'code': '1B18FP0N', 'item_id': 43, 'sku': 'UHOLNIK-70', 'name': 'Úholník 70', 'uom': 'ks',
-                 'qty': '25.000', 'issued_on': '2022-01-20', 'issued_to': null},
+    '1C22C8AK': {
+      'code': '1C22C8AK',
+      'item_id': 42,
+      'sku': 'UHOLNIK-90',
+      'name': 'Úholník 90',
+      'uom': 'ks',
+      'qty': '10.000',
+      'issued_on': '2022-01-20',
+      'issued_to': 'Bezemek P. – súkromná spotreba',
+    },
+    '1B18FP0N': {
+      'code': '1B18FP0N',
+      'item_id': 43,
+      'sku': 'UHOLNIK-70',
+      'name': 'Úholník 70',
+      'uom': 'ks',
+      'qty': '25.000',
+      'issued_on': '2022-01-20',
+      'issued_to': null,
+    },
   };
   final Map<String, Map<String, Object?>> returnedTags = {}; // code -> {sku, name, uom, parent_id}
 
   /// Customer returns: DV-5 announced by the ERP (2 brake pads); new ones get numbers VR70, VR71, …
   List<Map<String, Object?>> returnOrders = [
-    {'order_id': 5, 'erp_doc_no': 'DV-5', 'origin': 'erp', 'orig_doc_no': null, 'kind': 'customer_return',
-     'status': 'expected', 'line_count': 1, 'qty_expected': '2.000', 'qty_received': '0.000'},
+    {
+      'order_id': 5,
+      'erp_doc_no': 'DV-5',
+      'origin': 'erp',
+      'orig_doc_no': null,
+      'kind': 'customer_return',
+      'status': 'expected',
+      'line_count': 1,
+      'qty_expected': '2.000',
+      'qty_received': '0.000',
+    },
   ];
   Map<int, List<Map<String, Object?>>> returnLines = {
     5: [
-      {'line_id': 81, 'line_no': 1, 'item_id': 40, 'sku': 'BRZ-100', 'item_name': 'Brzdové platničky', 'uom': 'ks',
-       'qty_expected': '2.000', 'qty_received': '0.000', 'status': 'open', 'return_reason': null,
-       'return_condition': null},
+      {
+        'line_id': 81,
+        'line_no': 1,
+        'item_id': 40,
+        'sku': 'BRZ-100',
+        'item_name': 'Brzdové platničky',
+        'uom': 'ks',
+        'qty_expected': '2.000',
+        'qty_received': '0.000',
+        'status': 'open',
+        'return_reason': null,
+        'return_condition': null,
+      },
     ],
   };
   List<Map<String, Object?>> returnReasons = [
@@ -242,13 +399,27 @@ class FakeServer {
 
   Map<String, Object?> _receiveReturn(Map<String, dynamic> b) {
     final lines = returnLines[b['order_id']]!;
-    var l = lines.where((x) => x['item_id'] == b['item_id'] && x['return_reason'] == b['reason'] &&
-        x['return_condition'] == b['condition']).firstOrNull;
+    var l = lines
+        .where(
+          (x) =>
+              x['item_id'] == b['item_id'] &&
+              x['return_reason'] == b['reason'] &&
+              x['return_condition'] == b['condition'],
+        )
+        .firstOrNull;
     l ??= lines.where((x) => x['item_id'] == b['item_id'] && x['return_reason'] == null).firstOrNull;
     if (l == null) {
-      l = {'line_id': 90 + lines.length, 'line_no': lines.length + 1, 'item_id': b['item_id'],
-           'sku': b['item_id'] == 40 ? 'BRZ-100' : 'FIL-200', 'item_name': '', 'uom': 'ks', 'qty_expected': '0.000',
-           'qty_received': '0.000', 'status': 'open'};
+      l = {
+        'line_id': 90 + lines.length,
+        'line_no': lines.length + 1,
+        'item_id': b['item_id'],
+        'sku': b['item_id'] == 40 ? 'BRZ-100' : 'FIL-200',
+        'item_name': '',
+        'uom': 'ks',
+        'qty_expected': '0.000',
+        'qty_received': '0.000',
+        'status': 'open',
+      };
       lines.add(l);
     }
     l['return_reason'] = b['reason'];
@@ -257,9 +428,14 @@ class FakeServer {
     final stockId = 900 + receipts.length;
     receipts[stockId] = (l['line_id'] as int, num.parse('${b['qty']}'));
     returnOrders.firstWhere((o) => o['order_id'] == b['order_id'])['status'] = 'receiving';
-    return {'stock_id': stockId, 'line_id': l['line_id'], 'qty_received': l['qty_received'],
-            'hold': b['condition'] == 'damaged' ? 'DAMAGED' : null};
+    return {
+      'stock_id': stockId,
+      'line_id': l['line_id'],
+      'qty_received': l['qty_received'],
+      'hold': b['condition'] == 'damaged' ? 'DAMAGED' : null,
+    };
   }
+
   static const items = {'8580000000001': 40, 'BRZ-100': 40, '8580000000099': 41};
 
   /// P3.3: other codes (normalized) -> (kind, items); one OE code of two makers.
@@ -270,19 +446,47 @@ class FakeServer {
 
   /// GET /v1/movements (P3.2), newest first: brake pads received on the ramp, 3 put away to B-05-01.
   List<Map<String, Object?>> movements = [
-    {'movement_id': 2, 'occurred_at': '2026-12-17T09:15:00Z', 'kind': 'putaway', 'item_id': 40, 'sku': 'BRZ-100',
-     'item_name': 'Brzdové platničky', 'uom': 'ks', 'qty': '3.000', 'from_location_id': 103,
-     'from_place_code': 'RAMPA', 'to_location_id': 102, 'to_place_code': 'B-05-01', 'login': null,
-     'display_name': null},
-    {'movement_id': 1, 'occurred_at': '2026-12-17T08:00:00Z', 'kind': 'receipt', 'item_id': 40, 'sku': 'BRZ-100',
-     'item_name': 'Brzdové platničky', 'uom': 'ks', 'qty': '13.000', 'from_location_id': null,
-     'from_place_code': null, 'to_location_id': 103, 'to_place_code': 'RAMPA', 'login': null, 'display_name': null},
+    {
+      'movement_id': 2,
+      'occurred_at': '2026-12-17T09:15:00Z',
+      'kind': 'putaway',
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'qty': '3.000',
+      'from_location_id': 103,
+      'from_place_code': 'RAMPA',
+      'to_location_id': 102,
+      'to_place_code': 'B-05-01',
+      'login': null,
+      'display_name': null,
+    },
+    {
+      'movement_id': 1,
+      'occurred_at': '2026-12-17T08:00:00Z',
+      'kind': 'receipt',
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'qty': '13.000',
+      'from_location_id': null,
+      'from_place_code': null,
+      'to_location_id': 103,
+      'to_place_code': 'RAMPA',
+      'login': null,
+      'display_name': null,
+    },
   ];
 
   static Map<String, Object?> _itemRow(int id, String kind) => {
-        'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200',
-        'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks', 'matched_kind': kind,
-      };
+    'item_id': id,
+    'sku': id == 40 ? 'BRZ-100' : 'FIL-200',
+    'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter',
+    'uom': 'ks',
+    'matched_kind': kind,
+  };
 
   List<Map<String, Object?>> zones = [
     {'zone_id': 1, 'warehouse_id': 1, 'code': 'A', 'name': 'A', 'locations': 12, 'last_code': 'A-01-02'},
@@ -291,11 +495,31 @@ class FakeServer {
 
   /// People and their roles (admin, Z80): GET /v1/users, save_user, POST /v1/users/{login}/pin.
   List<Map<String, Object?>> users = [
-    {'user_id': 5, 'login': 'jano', 'display_name': 'Ján', 'is_active': true, 'has_pin': true, 'roles': ['admin']},
-    {'user_id': 7, 'login': 'dielna', 'display_name': 'Dielňa', 'is_active': true, 'has_pin': true,
-     'roles': ['locations', 'receiver']},
-    {'user_id': 8, 'login': 'erp', 'display_name': 'ERP', 'is_active': true, 'has_pin': false,
-     'roles': ['integration'], 'service': true},
+    {
+      'user_id': 5,
+      'login': 'jano',
+      'display_name': 'Ján',
+      'is_active': true,
+      'has_pin': true,
+      'roles': ['admin'],
+    },
+    {
+      'user_id': 7,
+      'login': 'dielna',
+      'display_name': 'Dielňa',
+      'is_active': true,
+      'has_pin': true,
+      'roles': ['locations', 'receiver'],
+    },
+    {
+      'user_id': 8,
+      'login': 'erp',
+      'display_name': 'ERP',
+      'is_active': true,
+      'has_pin': false,
+      'roles': ['integration'],
+      'service': true,
+    },
   ];
   final pins = <String, String>{}; // login → PIN set by POST /v1/users/{login}/pin
 
@@ -312,9 +536,21 @@ class FakeServer {
     {'borrower_id': 3, 'ident': 'OS-42', 'name': 'Ján Kováč', 'is_active': true, 'open_loans': 1},
   ];
   List<Map<String, Object?>> loans = [
-    {'loan_id': 80, 'loan_no': 'VP80', 'status': 'open', 'borrower_id': 3, 'ident': 'OS-42',
-     'borrower_name': 'Ján Kováč', 'item_id': 41, 'sku': 'FIL-200', 'uom': 'ks', 'qty': '2.000',
-     'outstanding_qty': '2.000', 'due_on': '2026-12-01', 'overdue': true},
+    {
+      'loan_id': 80,
+      'loan_no': 'VP80',
+      'status': 'open',
+      'borrower_id': 3,
+      'ident': 'OS-42',
+      'borrower_name': 'Ján Kováč',
+      'item_id': 41,
+      'sku': 'FIL-200',
+      'uom': 'ks',
+      'qty': '2.000',
+      'outstanding_qty': '2.000',
+      'due_on': '2026-12-01',
+      'overdue': true,
+    },
   ];
 
   Map<String, Object?> _lend(Map<String, dynamic> b) {
@@ -324,12 +560,23 @@ class FakeServer {
       borrowers.add(who);
     }
     final id = 81 + loans.length - 1;
-    loans.add({'loan_id': id, 'loan_no': 'VP$id', 'status': 'open', 'borrower_id': who['borrower_id'],
-               'ident': who['ident'], 'borrower_name': who['name'], 'item_id': b['item_id'],
-               'sku': b['item_id'] == 40 ? 'BRZ-100' : 'FIL-200', 'uom': 'ks', 'qty': b['qty'],
-               'outstanding_qty': b['qty'], 'due_on': b['due_on'], 'overdue': false,
-               'from_location_id': b['location_id'],
-               'from_location_code': locations.entries.firstWhere((e) => e.value['location_id'] == b['location_id']).key});
+    loans.add({
+      'loan_id': id,
+      'loan_no': 'VP$id',
+      'status': 'open',
+      'borrower_id': who['borrower_id'],
+      'ident': who['ident'],
+      'borrower_name': who['name'],
+      'item_id': b['item_id'],
+      'sku': b['item_id'] == 40 ? 'BRZ-100' : 'FIL-200',
+      'uom': 'ks',
+      'qty': b['qty'],
+      'outstanding_qty': b['qty'],
+      'due_on': b['due_on'],
+      'overdue': false,
+      'from_location_id': b['location_id'],
+      'from_location_code': locations.entries.firstWhere((e) => e.value['location_id'] == b['location_id']).key,
+    });
     return {'loan_id': id, 'loan_no': 'VP$id', 'borrower_id': who['borrower_id'], 'ident': who['ident']};
   }
 
@@ -338,35 +585,77 @@ class FakeServer {
     final rest = num.parse('${l['outstanding_qty']}') - num.parse('${b['qty']}');
     l['outstanding_qty'] = '$rest';
     if (rest <= 0) loans.remove(l);
-    return {'loan_id': l['loan_id'], 'status': rest <= 0 ? 'closed' : 'open',
-            if (b.containsKey('condition')) 'hold': b['condition'] == 'damaged' ? 'DAMAGED' : null};
+    return {
+      'loan_id': l['loan_id'],
+      'status': rest <= 0 ? 'closed' : 'open',
+      if (b.containsKey('condition')) 'hold': b['condition'] == 'damaged' ? 'DAMAGED' : null,
+    };
   }
 
-  static Map<String, Object?> stockRow(int stockId, int itemId, String locCode, String placeCode, String qty,
-          {String allocated = '0.000', List<Map<String, Object?>>? suggested}) =>
-      {
-        'stock_id': stockId, 'item_id': itemId, 'sku': itemId == 40 ? 'BRZ-100' : 'FIL-200',
-        'item_name': itemId == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks',
-        'location_id': locations[locCode]!['location_id'], 'location_code': locCode,
-        'location_kind': locations[locCode]!['kind'], 'place_code': placeCode, 'qty': qty,
-        'allocated_qty': allocated, 'hold_code': null, 'erp_pending': false, 'suggested': ?suggested,
-      };
+  static Map<String, Object?> stockRow(
+    int stockId,
+    int itemId,
+    String locCode,
+    String placeCode,
+    String qty, {
+    String allocated = '0.000',
+    List<Map<String, Object?>>? suggested,
+  }) => {
+    'stock_id': stockId,
+    'item_id': itemId,
+    'sku': itemId == 40 ? 'BRZ-100' : 'FIL-200',
+    'item_name': itemId == 40 ? 'Brzdové platničky' : 'Olejový filter',
+    'uom': 'ks',
+    'location_id': locations[locCode]!['location_id'],
+    'location_code': locCode,
+    'location_kind': locations[locCode]!['kind'],
+    'place_code': placeCode,
+    'qty': qty,
+    'allocated_qty': allocated,
+    'hold_code': null,
+    'erp_pending': false,
+    'suggested': ?suggested,
+  };
 
   /// Stock in the warehouse: on the ramp 10 brake pads, a tag with 4 filters; at B-05-01 3 brake pads (1 reserved).
   late List<Map<String, Object?>> stock = [
-    stockRow(201, 40, 'RAMPA', 'RAMPA', '10.000', suggested: [{'location_id': 101, 'location_code': 'A-01-02', 'qty': '6.000'}]),
+    stockRow(
+      201,
+      40,
+      'RAMPA',
+      'RAMPA',
+      '10.000',
+      suggested: [
+        {'location_id': 101, 'location_code': 'A-01-02', 'qty': '6.000'},
+      ],
+    ),
     stockRow(202, 41, 'TG0000000034', 'RAMPA', '4.000'),
     stockRow(203, 40, 'B-05-01', 'B-05-01', '3.000', allocated: '1.000'),
   ];
 
   /// Counting: round 301 at A-01-02 (brake pads loose and in tag TG0000000026), round 302 at B-05-01.
   List<Map<String, Object?>> countRows = [
-    {'count_location_id': 301, 'count_id': 9, 'location_id': 101, 'location_code': 'A-01-02', 'scope': 'full',
-     'status': 'pending', 'sku': null},
-    {'count_location_id': 302, 'count_id': 9, 'location_id': 102, 'location_code': 'B-05-01', 'scope': 'full',
-     'status': 'pending', 'sku': null},
+    {
+      'count_location_id': 301,
+      'count_id': 9,
+      'location_id': 101,
+      'location_code': 'A-01-02',
+      'scope': 'full',
+      'status': 'pending',
+      'sku': null,
+    },
+    {
+      'count_location_id': 302,
+      'count_id': 9,
+      'location_id': 102,
+      'location_code': 'B-05-01',
+      'scope': 'full',
+      'status': 'pending',
+      'sku': null,
+    },
   ];
   bool countStarted = false;
+
   /// counting.py Z81 (setting count_check): undecided items and totals that differ from [countExpected] stop
   /// "finish"; a check count (mode check) decides. Off by default, as the older tests count without it.
   bool countCheck = false;
@@ -374,24 +663,78 @@ class FakeServer {
   final countChecks = <String, num>{};
   bool moveBetweenEntries = false; // the next "add" finds the item moved since the first entry
   List<Map<String, Object?>> entries = [
-    {'item_id': 40, 'sku': 'BRZ-100', 'item_name': 'Brzdové platničky', 'uom': 'ks', 'tag_code': null,
-     'entered': false, 'qty_counted': null, 'needs_recount': false},
-    {'item_id': 40, 'sku': 'BRZ-100', 'item_name': 'Brzdové platničky', 'uom': 'ks', 'tag_code': 'TG0000000026',
-     'entered': false, 'qty_counted': null, 'needs_recount': false},
+    {
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'tag_code': null,
+      'entered': false,
+      'qty_counted': null,
+      'needs_recount': false,
+    },
+    {
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'tag_code': 'TG0000000026',
+      'entered': false,
+      'qty_counted': null,
+      'needs_recount': false,
+    },
   ];
 
   /// Receiving: receipt PR-7 with brake pads (10), filters (5) and a line with an unknown item.
   List<Map<String, Object?>> inboundOrders = [
-    {'order_id': 7, 'erp_doc_no': 'PR-7', 'supplier_ref': 'Dodávateľ s.r.o.', 'status': 'expected', 'line_count': 3,
-     'qty_expected': '15.000', 'qty_received': '0.000'},
+    {
+      'order_id': 7,
+      'erp_doc_no': 'PR-7',
+      'supplier_ref': 'Dodávateľ s.r.o.',
+      'status': 'expected',
+      'line_count': 3,
+      'qty_expected': '15.000',
+      'qty_received': '0.000',
+    },
   ];
   List<Map<String, Object?>> inboundLines = [
-    {'line_id': 61, 'line_no': 1, 'item_id': 40, 'sku': 'BRZ-100', 'item_name': 'Brzdové platničky', 'uom': 'ks',
-     'qty_expected': '10.000', 'qty_received': '0.000', 'status': 'open', 'error_text': null},
-    {'line_id': 62, 'line_no': 2, 'item_id': 41, 'sku': 'FIL-200', 'item_name': 'Olejový filter', 'uom': 'ks',
-     'qty_expected': '5.000', 'qty_received': '0.000', 'status': 'open', 'error_text': null},
-    {'line_id': 63, 'line_no': 3, 'item_id': null, 'sku': null, 'erp_item_code': 'XYZ-1', 'item_name': null,
-     'uom': null, 'qty_expected': '1.000', 'qty_received': '0.000', 'status': 'error', 'error_text': 'Neznámy artikel'},
+    {
+      'line_id': 61,
+      'line_no': 1,
+      'item_id': 40,
+      'sku': 'BRZ-100',
+      'item_name': 'Brzdové platničky',
+      'uom': 'ks',
+      'qty_expected': '10.000',
+      'qty_received': '0.000',
+      'status': 'open',
+      'error_text': null,
+    },
+    {
+      'line_id': 62,
+      'line_no': 2,
+      'item_id': 41,
+      'sku': 'FIL-200',
+      'item_name': 'Olejový filter',
+      'uom': 'ks',
+      'qty_expected': '5.000',
+      'qty_received': '0.000',
+      'status': 'open',
+      'error_text': null,
+    },
+    {
+      'line_id': 63,
+      'line_no': 3,
+      'item_id': null,
+      'sku': null,
+      'erp_item_code': 'XYZ-1',
+      'item_name': null,
+      'uom': null,
+      'qty_expected': '1.000',
+      'qty_received': '0.000',
+      'status': 'error',
+      'error_text': 'Neznámy artikel',
+    },
   ];
   final receipts = <int, (int, num)>{}; // stock id -> (line id, qty)
   final tagPlaces = <String, int>{}; // tag code -> location id it was received on
@@ -408,16 +751,21 @@ class FakeServer {
 
   http.Response _closeReceipt(Map<String, dynamic> b) {
     final order = inboundOrders.where((o) => o['order_id'] == b['order_id']).firstOrNull;
-    if (order == null || order['status'] != 'receiving') {   // receipt.py: only a receipt being received is closed
+    if (order == null || order['status'] != 'receiving') {
+      // receipt.py: only a receipt being received is closed
       return _refuse('bad_state', 'Príjemka ${order?['erp_doc_no'] ?? 'PR-7'} je ${order?['status'] ?? 'closed'}');
     }
     final diff = [
       for (final l in inboundLines)
         if (l['status'] != 'error' && num.parse('${l['qty_received']}') != num.parse('${l['qty_expected']}'))
-          {'line_no': l['line_no'], 'expected': l['qty_expected'], 'received': l['qty_received']}
+          {'line_no': l['line_no'], 'expected': l['qty_expected'], 'received': l['qty_received']},
     ];
     if (diff.isNotEmpty && b['confirm_discrepancies'] != true) {
-      return _json(409, {'error': 'discrepancies', 'message': 'Príjemka má rozdiely', 'data': {'lines': diff}});
+      return _json(409, {
+        'error': 'discrepancies',
+        'message': 'Príjemka má rozdiely',
+        'data': {'lines': diff},
+      });
     }
     inboundOrders.remove(order);
     closedInbound.add({...order, 'status': 'closed'});
@@ -435,7 +783,9 @@ class FakeServer {
       if (loc == null || loc['kind'] != 'tag') {
         return _refuse('unknown_tag', 'Nálepka $tag nie je v systéme — tovar spočítaj bez nálepky');
       }
-      if (itemId != null && itemId != loc['tag_item_id']) return _refuse('wrong_item', 'Nálepka $tag patrí inému artiklu');
+      if (itemId != null && itemId != loc['tag_item_id']) {
+        return _refuse('wrong_item', 'Nálepka $tag patrí inému artiklu');
+      }
       itemId = loc['tag_item_id'] as int;
     } else if (itemId == null) {
       return _refuse('item_required', 'Chýba artikel');
@@ -443,8 +793,16 @@ class FakeServer {
     countStarted = true;
     var e = entries.where((x) => x['tag_code'] == tag && (tag != null || x['item_id'] == itemId)).firstOrNull;
     if (e == null) {
-      e = {'item_id': itemId, 'sku': itemId == 40 ? 'BRZ-100' : 'FIL-200', 'item_name': '', 'uom': 'ks',
-           'tag_code': tag, 'entered': false, 'qty_counted': null, 'needs_recount': false};
+      e = {
+        'item_id': itemId,
+        'sku': itemId == 40 ? 'BRZ-100' : 'FIL-200',
+        'item_name': '',
+        'uom': 'ks',
+        'tag_code': tag,
+        'entered': false,
+        'qty_counted': null,
+        'needs_recount': false,
+      };
       entries.add(e);
     }
     final key = tag ?? '$itemId';
@@ -465,7 +823,10 @@ class FakeServer {
     if (mode == 'not_found') {
       if (num.parse('${b['qty']}') != 0) return _refuse('bad_qty', 'Nenašiel som = počet 0');
       if (entered) return _refuse('bad_state', 'Artikel už je spočítaný — oprav počet');
-      e..['qty_counted'] = '0'..['entered'] = true..['needs_recount'] = false;
+      e
+        ..['qty_counted'] = '0'
+        ..['entered'] = true
+        ..['needs_recount'] = false;
       countChecks[key] = 0;
       return {'entry_id': 1, 'count_location_id': 301, 'qty_counted': '0', 'needs_recount': false};
     }
@@ -482,7 +843,12 @@ class FakeServer {
     e['entered'] = true;
     e['needs_recount'] = first ? false : (moveBetweenEntries || e['needs_recount'] == true);
     moveBetweenEntries = false;
-    return {'entry_id': 1, 'count_location_id': 301, 'qty_counted': e['qty_counted'], 'needs_recount': e['needs_recount']};
+    return {
+      'entry_id': 1,
+      'count_location_id': 301,
+      'qty_counted': e['qty_counted'],
+      'needs_recount': e['needs_recount'],
+    };
   }
 
   int recountRounds = 0; // rounds made for places finished not fully counted
@@ -492,11 +858,18 @@ class FakeServer {
   void _recountRound(Map<String, Object?> round) {
     recountRounds++;
     countChecks.clear();
-    countRows.add({...round, 'count_location_id': 400 + recountRounds, 'count_id': 20 + recountRounds,
-                   'status': 'pending'});
+    countRows.add({
+      ...round,
+      'count_location_id': 400 + recountRounds,
+      'count_id': 20 + recountRounds,
+      'status': 'pending',
+    });
     countStarted = false;
     for (final e in entries) {
-      e..['entered'] = false..['qty_counted'] = null..['needs_recount'] = false;
+      e
+        ..['entered'] = false
+        ..['qty_counted'] = null
+        ..['needs_recount'] = false;
     }
   }
 
@@ -515,13 +888,17 @@ class FakeServer {
     if (closeOpen == null) return null;
     final still = [
       for (final p in parcels.values)
-        if (p['outbound_order_id'] == orderId && p['status'] == 'open' && p['parcel_id'] != keep &&
+        if (p['outbound_order_id'] == orderId &&
+            p['status'] == 'open' &&
+            p['parcel_id'] != keep &&
             (area == null || (p['pick_area'] ?? '') == area))
-          p
+          p,
     ];
     if (still.isNotEmpty && !closeOpen) {
-      return _refuse('parcel_still_open', 'Balík ${still.first['sscc']} je ešte otvorený',
-          {'parcel_id': still.first['parcel_id'], 'sscc': still.first['sscc']});
+      return _refuse('parcel_still_open', 'Balík ${still.first['sscc']} je ešte otvorený', {
+        'parcel_id': still.first['parcel_id'],
+        'sscc': still.first['sscc'],
+      });
     }
     for (final p in still) {
       p['status'] = ((p['units'] as num?) ?? 0) == 0 ? 'cancelled' : 'closed';
@@ -585,14 +962,14 @@ class FakeServer {
       locations.entries.firstWhere((e) => e.value['location_id'] == locationId).key;
 
   List<Map<String, Object?>> _stockAt(Map<String, String> q) => [
-        for (final s in stock)
-          if ((num.parse('${s['qty']}') > 0) &&
-              (q['tag_code'] == null || s['location_code'] == q['tag_code']) &&
-              (q['item_id'] == null || '${s['item_id']}' == q['item_id']) &&
-              (!strictFilters || q['location_id'] == null || '${s['location_id']}' == q['location_id']) &&
-              (q['location_code'] == null || s['place_code'] == q['location_code']))
-            s
-      ];
+    for (final s in stock)
+      if ((num.parse('${s['qty']}') > 0) &&
+          (q['tag_code'] == null || s['location_code'] == q['tag_code']) &&
+          (q['item_id'] == null || '${s['item_id']}' == q['item_id']) &&
+          (!strictFilters || q['location_id'] == null || '${s['location_id']}' == q['location_id']) &&
+          (q['location_code'] == null || s['place_code'] == q['location_code']))
+        s,
+  ];
 
   http.Response _json(int status, Object body) =>
       http.Response.bytes(utf8.encode(jsonEncode(body)), status, headers: {'content-type': 'application/json'});
@@ -648,9 +1025,7 @@ class FakeServer {
       return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
     }
     if (path == '/v1/inbound-orders') {
-      lastInboundQuery = {
-        for (final e in r.url.queryParametersAll.entries) e.key: e.value.join(','),
-      };
+      lastInboundQuery = {for (final e in r.url.queryParametersAll.entries) e.key: e.value.join(',')};
       final returns = lastInboundQuery['kind'] == 'customer_return';
       return _json(200, {'rows': returns ? returnOrders : inboundOrders, 'next_after_id': null});
     }
@@ -668,8 +1043,17 @@ class FakeServer {
     if (path == '/v1/users') {
       return _json(200, {
         'rows': users,
-        'roles_assignable': ['picker', 'receiver', 'counter', 'packer', 'supervisor', 'office', 'lender', 'locations',
-                             'admin'],
+        'roles_assignable': [
+          'picker',
+          'receiver',
+          'counter',
+          'packer',
+          'supervisor',
+          'office',
+          'lender',
+          'locations',
+          'admin',
+        ],
         'me': userId,
       });
     }
@@ -682,7 +1066,12 @@ class FakeServer {
     }
     if (path == '/v1/borrowers') {
       final ident = r.url.queryParameters['ident']?.toUpperCase();
-      return _json(200, {'rows': [for (final b in borrowers) if (ident == null || b['ident'] == ident) b]});
+      return _json(200, {
+        'rows': [
+          for (final b in borrowers)
+            if (ident == null || b['ident'] == ident) b,
+        ],
+      });
     }
     if (path == '/v1/loans') return _json(200, {'rows': loans, 'next_after_id': null});
     for (final x in pickRows) {
@@ -705,7 +1094,10 @@ class FakeServer {
         return isDevice
             ? _json(200, {'device_id': 1, 'user_id': null, 'roles': [], 'commands': []})
             : _json(200, {
-                'device_id': 1, 'user_id': userId, 'session_id': 9, 'roles': ['picker'],
+                'device_id': 1,
+                'user_id': userId,
+                'session_id': 9,
+                'roles': ['picker'],
                 'commands': userCommands,
                 'user': userId == 5
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
@@ -735,7 +1127,10 @@ class FakeServer {
         session = 'sess-${calls.length}';
         userId = b['login'] == 'fero' ? 6 : 5;
         return _json(200, {
-          'token': session, 'session_id': 9, 'roles': ['picker'], 'user': {'id': userId},
+          'token': session,
+          'session_id': 9,
+          'roles': ['picker'],
+          'user': {'id': userId},
           if (idleMinutes != null) 'idle_minutes': idleMinutes,
         });
       case '/v1/auth/logout':
@@ -750,7 +1145,8 @@ class FakeServer {
           for (final x in pickRows)
             if (!strictFilters || ofOrder == null || '${x['order_id']}' == ofOrder)
               // a part of the order (V-D2): only the rows of its area, when the rows say their area
-              if (!strictFilters || ofArea == null || !x.containsKey('pick_area') || (x['pick_area'] ?? '') == ofArea) x
+              if (!strictFilters || ofArea == null || !x.containsKey('pick_area') || (x['pick_area'] ?? '') == ofArea)
+                x,
         ];
         return _json(200, {
           'rows': rows,
@@ -762,7 +1158,8 @@ class FakeServer {
             // like the server: the newest open parcel of the document goes on after a return to it
             'parcel': [
               for (final p in parcels.values)
-                if ('${p['outbound_order_id']}' == r.url.queryParameters['order_id'] && p['status'] == 'open' &&
+                if ('${p['outbound_order_id']}' == r.url.queryParameters['order_id'] &&
+                    p['status'] == 'open' &&
                     (p['order_part_id'] == null || // V-D3: only the parcel of my part
                         (p['part_picker_id'] == userId &&
                             (p['pick_area'] ?? '') == (r.url.queryParameters['pick_area'] ?? ''))))
@@ -775,11 +1172,14 @@ class FakeServer {
         final orders = <Object?, Map<String, Object?>>{};
         for (final x in pickRows) {
           docNos[x['order_id']] = x['erp_doc_no'];
-          final o = orders.putIfAbsent(x['order_id'], () => {
-                'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
-                'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
-                'urgent': ((x['priority'] as int?) ?? 50) > 50, // like the server (V-L4)
-              });
+          final o = orders.putIfAbsent(
+            x['order_id'],
+            () => {
+              'order_id': x['order_id'], 'erp_doc_no': x['erp_doc_no'], 'first_place': x['place_code'],
+              'places': 0, 'later': 0, 'mine': false, 'units': <Map<String, Object?>>[],
+              'urgent': ((x['priority'] as int?) ?? 50) > 50, // like the server (V-L4)
+            },
+          );
           o['places'] = (o['places'] as int) + 1;
           if (x['later_at'] != null) o['later'] = (o['later'] as int) + 1;
           // like the server (V-L3): a document with my open parcel is mine, started, with the parcel
@@ -805,11 +1205,20 @@ class FakeServer {
           final id = p['outbound_order_id'];
           if (p['status'] != 'open' || p['order_part_id'] != null || orders.containsKey(id)) continue;
           done[id] = {
-            'order_id': id, 'erp_doc_no': docNos[id] ?? '$id', 'first_place': null, 'places': 0, 'later': 0,
-            'mine': true, 'units': <Object>[], 'open_parcel': p['sscc'], 'done': true,
+            'order_id': id,
+            'erp_doc_no': docNos[id] ?? '$id',
+            'first_place': null,
+            'places': 0,
+            'later': 0,
+            'mine': true,
+            'units': <Object>[],
+            'open_parcel': p['sscc'],
+            'done': true,
           };
         }
-        return _json(200, {'rows': [...done.values, ...orders.values]});
+        return _json(200, {
+          'rows': [...done.values, ...orders.values],
+        });
       case '/v1/work/run':
         return _json(200, {'run': runTaken && _runLive && !cartDropped ? _runJson() : null});
       case '/v1/work/merge':
@@ -821,7 +1230,9 @@ class FakeServer {
         return _json(200, {'targets': _sortTargets(int.parse(r.url.queryParameters['item_id']!))});
       case '/v1/runs':
         return _json(200, {
-          'rows': [if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'}],
+          'rows': [
+            if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'},
+          ],
         });
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;
@@ -830,21 +1241,40 @@ class FakeServer {
         final fixed = asked.replaceAll('O', '0');
         final code = !known(asked) && r.url.queryParameters['typed'] == 'true' && known(fixed) ? fixed : asked;
         final back = returnedTags[code];
-        final loc = locations[code] ??
-            (back == null ? null : {'location_id': 900, 'kind': 'tag', 'tag_item_id': 42, 'tag_sku': back['sku'],
-                                    'tag_item_name': back['name'], 'tag_uom': back['uom'], 'parent_id': back['parent_id']});
+        final loc =
+            locations[code] ??
+            (back == null
+                ? null
+                : {
+                    'location_id': 900,
+                    'kind': 'tag',
+                    'tag_item_id': 42,
+                    'tag_sku': back['sku'],
+                    'tag_item_name': back['name'],
+                    'tag_uom': back['uom'],
+                    'parent_id': back['parent_id'],
+                  });
         final moved = tagParents[code];
         return _json(200, {
           'rows': [
             if (loc != null)
-              {...loc, 'code': code, if (moved != null) ...{'parent_id': moved, 'parent_code': _codeOf(moved)}},
+              {
+                ...loc,
+                'code': code,
+                if (moved != null) ...{'parent_id': moved, 'parent_code': _codeOf(moved)},
+              },
           ],
           'code': code,
           'corrected_from': code == asked ? null : asked,
           'issued': back == null ? issuedTags[code] : null,
         });
       case '/v1/work/putaway':
-        return _json(200, {'rows': [for (final s in _stockAt({})) if (s['place_code'] == 'RAMPA') s]});
+        return _json(200, {
+          'rows': [
+            for (final s in _stockAt({}))
+              if (s['place_code'] == 'RAMPA') s,
+          ],
+        });
       case '/v1/stock':
         return _json(200, {'rows': _stockAt(r.url.queryParameters), 'next_after_id': null});
       case '/v1/items':
@@ -852,16 +1282,30 @@ class FakeServer {
         return _json(200, {
           'rows': [
             if (id != null)
-              {'item_id': id, 'sku': id == 40 ? 'BRZ-100' : 'FIL-200', 'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks',
-               'tag_tracked': id == 41}  // filters are kept on tags: received piece by piece
-          ]
+              {
+                'item_id': id,
+                'sku': id == 40 ? 'BRZ-100' : 'FIL-200',
+                'name': id == 40 ? 'Brzdové platničky' : 'Olejový filter',
+                'uom': 'ks',
+                'tag_tracked': id == 41,
+              }, // filters are kept on tags: received piece by piece
+          ],
         });
       case '/v1/items/search':
         final code = r.url.queryParameters['code']!;
         final id = items[code];
-        if (id != null) return _json(200, {'rows': [_itemRow(id, code == 'BRZ-100' ? 'sku' : 'barcode')]});
+        if (id != null) {
+          return _json(200, {
+            'rows': [_itemRow(id, code == 'BRZ-100' ? 'sku' : 'barcode')],
+          });
+        }
         final other = otherCodes[code.toUpperCase().replaceAll(RegExp(r'[\s\-./]'), '')];
-        return _json(200, {'rows': [if (other != null) for (final i in other.$2) _itemRow(i, other.$1)]});
+        return _json(200, {
+          'rows': [
+            if (other != null)
+              for (final i in other.$2) _itemRow(i, other.$1),
+          ],
+        });
       case '/v1/short-reasons':
         shortReasonReads++;
         return _json(200, {'rows': shortReasons});
@@ -875,8 +1319,9 @@ class FakeServer {
             for (final m in movements)
               if ((q['item_id'] == null || '${m['item_id']}' == q['item_id']) &&
                   (q['location_id'] == null ||
-                      '${m['from_location_id']}' == q['location_id'] || '${m['to_location_id']}' == q['location_id']))
-                m
+                      '${m['from_location_id']}' == q['location_id'] ||
+                      '${m['to_location_id']}' == q['location_id']))
+                m,
           ].take(int.parse(q['limit'] ?? '100')).toList(),
         });
       case '/v1/work/count':
@@ -888,7 +1333,12 @@ class FakeServer {
         return _json(200, {'rows': history, 'more': false});
       case '/v1/new-goods': // Z86: rows of the queue with this barcode
         final bc = r.url.queryParameters['barcode'];
-        return _json(200, {'rows': [for (final g in newGoods) if (bc == null || g['barcode'] == bc) g]});
+        return _json(200, {
+          'rows': [
+            for (final g in newGoods)
+              if (bc == null || g['barcode'] == bc) g,
+          ],
+        });
     }
     return _json(404, {'error': 'not_found', 'message': path});
   }
@@ -924,25 +1374,34 @@ class FakeServer {
         result = {'run_id': b['run_id'], 'status': 'in_progress', 'cart_code': cartCode};
       case 'collect_stop':
         final rows = [
-          for (final x in pickRows) if (x['item_id'] == b['item_id'] && x['location_id'] == b['location_id']) x
+          for (final x in pickRows)
+            if (x['item_id'] == b['item_id'] && x['location_id'] == b['location_id']) x,
         ];
         pickRows.removeWhere(rows.contains);
         onCart.addAll(rows);
         result = {'run_id': b['run_id'], 'item_id': b['item_id'], 'qty': b['qty']};
       case 'sort_item':
         final p = parcels.values.firstWhere((x) => x['parcel_id'] == b['parcel_id']);
-        final row = onCart.where((x) => x['item_id'] == b['item_id'] && x['order_id'] == p['outbound_order_id']).firstOrNull;
+        final row = onCart
+            .where((x) => x['item_id'] == b['item_id'] && x['order_id'] == p['outbound_order_id'])
+            .firstOrNull;
         if (row == null) {
-          return _json(409, {'error': 'wrong_parcel', 'message': 'Tento artikel do tohto balíka nepatrí',
-                             'data': {'targets': _sortTargets(b['item_id'] as int)}});
+          return _json(409, {
+            'error': 'wrong_parcel',
+            'message': 'Tento artikel do tohto balíka nepatrí',
+            'data': {'targets': _sortTargets(b['item_id'] as int)},
+          });
         }
         onCart.remove(row);
         p['units'] = ((p['units'] as num?) ?? 0) + num.parse('${b['qty']}');
         result = {'run_id': b['run_id'], 'order_id': row['order_id'], 'slot_no': row['slot_no'], 'qty': b['qty']};
       case 'drop_cart':
         if (b['location_id'] != 107) {
-          return _json(409, {'error': 'wrong_location', 'message': 'Vozík patrí na iné miesto',
-                             'data': {'location_id': 107}});
+          return _json(409, {
+            'error': 'wrong_location',
+            'message': 'Vozík patrí na iné miesto',
+            'data': {'location_id': 107},
+          });
         }
         cartDropped = true;
         for (final o in mergeOrders) {
@@ -1017,26 +1476,37 @@ class FakeServer {
         }
         final parcelId = b['parcel_id'];
         if (parcelId != null &&
-            !parcels.values.any((p) => p['parcel_id'] == parcelId && p['status'] == 'open' &&
-                p['outbound_order_id'] == task['order_id'])) {
+            !parcels.values.any(
+              (p) => p['parcel_id'] == parcelId && p['status'] == 'open' && p['outbound_order_id'] == task['order_id'],
+            )) {
           refused++;
           return _json(409, {'error': 'bad_parcel', 'message': 'Balík nie je otvorený balík tejto výdajky'});
         }
         final at = b['location_id'];
         if (itemPlaces != null && at != null && !(itemPlaces![task['item_id']]?.contains(at) ?? false)) {
           refused++;
-          return _json(409, {'error': 'insufficient_stock',
-                             'message': 'Na naskenovanom mieste systém tento artikel neeviduje'});
+          return _json(409, {
+            'error': 'insufficient_stock',
+            'message': 'Na naskenovanom mieste systém tento artikel neeviduje',
+          });
         }
         if (replanFirstPick) {
           replanFirstPick = false;
-          return _json(202, {'status': 'pending_replan', 'code': 'reserved_by_other', 'replan_ids': [77]});
+          return _json(202, {
+            'status': 'pending_replan',
+            'code': 'reserved_by_other',
+            'replan_ids': [77],
+          });
         }
         if (expireFirstPick) {
           expireFirstPick = false;
           pickRows[0] = {...pickRows[0], 'location_id': 102, 'place_code': 'B-05-01', 'location_code': 'B-05-01'};
-          return _json(202, {'status': 'pending_replan', 'code': 'expired', 'replan_ids': [78],
-                             'message': 'Dávka na tomto mieste je po dátume spotreby'});
+          return _json(202, {
+            'status': 'pending_replan',
+            'code': 'expired',
+            'replan_ids': [78],
+            'message': 'Dávka na tomto mieste je po dátume spotreby',
+          });
         }
         final rest = num.parse('${task['qty_to_pick']}');
         final q = num.parse('${b['qty']}');
@@ -1052,14 +1522,20 @@ class FakeServer {
           final content = (p['content'] as List<Map<String, Object?>>?) ?? (p['content'] = <Map<String, Object?>>[]);
           final c = content.where((s) => s['item_id'] == task['item_id']).firstOrNull;
           if (c == null) {
-            content.add({'stock_id': 900 + content.length, 'item_id': task['item_id'], 'sku': task['sku'],
-                         'item_name': task['item_name'], 'uom': task['uom'], 'qty': '$q'});
+            content.add({
+              'stock_id': 900 + content.length,
+              'item_id': task['item_id'],
+              'sku': task['sku'],
+              'item_name': task['item_name'],
+              'uom': task['uom'],
+              'qty': '$q',
+            });
           } else {
             c['qty'] = '${num.parse('${c['qty']}') + q}';
           }
         }
         if (itemPlaces != null && q < rest) {
-          task['qty_to_pick'] = '${rest - q}';                   // a part: the rest stays to pick
+          task['qty_to_pick'] = '${rest - q}'; // a part: the rest stays to pick
         } else {
           pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
           placesDone++;
@@ -1103,17 +1579,26 @@ class FakeServer {
         final tag = b['tag_code'] as String?;
         // like the server (Z67): damaged only into quarantine - where the goods end up, an existing tag can lie elsewhere
         final where = tagPlaces[tag] ?? b['location_id'];
-        if (cond == 'damaged' && where != 106) return _refuse('quarantine_required', 'Poškodený tovar patrí do karantény');
+        if (cond == 'damaged' && where != 106) {
+          return _refuse('quarantine_required', 'Poškodený tovar patrí do karantény');
+        }
         if (tag != null) tagPlaces.putIfAbsent(tag, () => b['location_id'] as int);
-        if (tag != null && locations[tag] == null) receivedTags[tag] = _line(b['inbound_line_id'] as int)['item_id'] as int;
+        if (tag != null && locations[tag] == null) {
+          receivedTags[tag] = _line(b['inbound_line_id'] as int)['item_id'] as int;
+        }
         inboundOrders.firstWhere((o) => o['order_id'] == 7)['status'] = 'receiving';
         final q = num.parse('${b['qty']}');
         final stockId = 900 + receipts.length;
         receipts[stockId] = (b['inbound_line_id'] as int, q);
         _addReceived(b['inbound_line_id'] as int, q);
         final l = _line(b['inbound_line_id'] as int);
-        result = {'stock_id': stockId, 'qty_received': l['qty_received'], 'line_status': l['status'], 'condition': cond,
-                  'hold': cond == 'damaged' ? 'DAMAGED' : null};
+        result = {
+          'stock_id': stockId,
+          'qty_received': l['qty_received'],
+          'line_status': l['status'],
+          'condition': cond,
+          'hold': cond == 'damaged' ? 'DAMAGED' : null,
+        };
       case 'correct_receipt':
         final no = _undoRefusal(b);
         if (no != null) return no;
@@ -1123,9 +1608,17 @@ class FakeServer {
         result = {'qty_received': _line(lineId)['qty_received']};
       case 'create_return':
         final id = 70 + returnOrders.length - 1;
-        returnOrders.add({'order_id': id, 'erp_doc_no': 'VR$id', 'origin': 'wms', 'orig_doc_no': b['orig_doc_no'],
-                          'kind': 'customer_return', 'status': 'expected', 'line_count': 0, 'qty_expected': '0',
-                          'qty_received': '0'});
+        returnOrders.add({
+          'order_id': id,
+          'erp_doc_no': 'VR$id',
+          'origin': 'wms',
+          'orig_doc_no': b['orig_doc_no'],
+          'kind': 'customer_return',
+          'status': 'expected',
+          'line_count': 0,
+          'qty_expected': '0',
+          'qty_received': '0',
+        });
         returnLines[id] = [];
         result = {'order_id': id, 'erp_doc_no': 'VR$id', 'orig_doc_no': b['orig_doc_no']};
       case 'receive_return':
@@ -1134,30 +1627,43 @@ class FakeServer {
         }
         result = _receiveReturn(b);
       case 'issue_stock' when (b['issue_lines'] as List).any((l) => l['location_id'] == 101 && l['item_id'] == 40):
-        return _json(409, {'error': 'tag_required', 'message': 'Artikel je tu na nálepke — naskenuj nálepku (TG0000000026)'});
+        return _json(409, {
+          'error': 'tag_required',
+          'message': 'Artikel je tu na nálepke — naskenuj nálepku (TG0000000026)',
+        });
       case 'capture_new_goods': // Z86, what new_goods.py refuses
         final photos = (b['photos'] as List? ?? const []);
         final waiting = newGoods.any((g) => b['barcode'] != null && g['barcode'] == b['barcode']);
-        if (photos.isEmpty && !waiting) return _refuse('photo_required', 'Odfoť tovar — bez fotky ho kancelária nespozná');
+        if (photos.isEmpty && !waiting) {
+          return _refuse('photo_required', 'Odfoť tovar — bez fotky ho kancelária nespozná');
+        }
         if (items.containsKey(b['barcode'])) return _refuse('known_item', 'Kód ${b['barcode']} už sklad pozná');
         final id = 70 + newGoods.length;
         newGoods.add({'new_goods_id': id, 'barcode': b['barcode'], 'tag_code': b['tag_code'], 'status': 'waiting'});
         result = {'new_goods_id': id, 'status': 'waiting', 'photos': photos.length};
       case 'receive_free':
         final lines = (b['receipt_lines'] as List).cast<Map<String, dynamic>>();
-        for (final l in lines) {                               // what free_receipt.py refuses
+        for (final l in lines) {
+          // what free_receipt.py refuses
           final q = num.parse('${l['qty']}');
           if (q <= 0) return _refuse('bad_qty', 'Počet musí byť väčší ako 0');
-          if (l['item_id'] == 41 && q != q.roundToDouble()) return _refuse('bad_qty', 'Po kusoch sa prijíma celý počet kusov, nie $q');
-          if (l['item_id'] == 41 && l['tag_code'] != null) return _refuse('bad_payload', 'Riadok po kusoch dostane nové nálepky — bez tag_code');
+          if (l['item_id'] == 41 && q != q.roundToDouble()) {
+            return _refuse('bad_qty', 'Po kusoch sa prijíma celý počet kusov, nie $q');
+          }
+          if (l['item_id'] == 41 && l['tag_code'] != null) {
+            return _refuse('bad_payload', 'Riadok po kusoch dostane nové nálepky — bez tag_code');
+          }
           final holds = locations[l['tag_code']]?['tag_item_id'];
-          if (holds != null && holds != l['item_id']) return _refuse('wrong_item', 'Nálepka ${l['tag_code']} patrí inému artiklu');
+          if (holds != null && holds != l['item_id']) {
+            return _refuse('wrong_item', 'Nálepka ${l['tag_code']} patrí inému artiklu');
+          }
         }
         final count = lines.where((l) => l['item_id'] == 41).fold<num>(0, (s, l) => s + num.parse('${l['qty']}'));
         if (count > 1000) return _refuse('bad_qty', 'Po kusoch naraz najviac 1000 kusov, nie $count'); // MAX_PIECES
         final pieces = [
           for (final l in lines)
-            if (l['item_id'] == 41) for (var i = 0; i < num.parse('${l['qty']}').toInt(); i++) 'TG00000005${'$i'.padLeft(2, '0')}'
+            if (l['item_id'] == 41)
+              for (var i = 0; i < num.parse('${l['qty']}').toInt(); i++) 'TG00000005${'$i'.padLeft(2, '0')}',
         ];
         result = {'order_id': 60, 'erp_doc_no': 'PR60', 'erp_system_id': 2, 'lines': lines, 'tags': pieces};
       case 'issue_stock':
@@ -1191,32 +1697,50 @@ class FakeServer {
         }
         final open = entries.where((e) => e['entered'] != true || e['needs_recount'] == true).toList();
         final todo = open.length;
-        Map<String, Object?> item(Map<String, Object?> e) =>
-            {'item_id': e['item_id'], 'sku': e['sku'], 'tag_code': e['tag_code']};
+        Map<String, Object?> item(Map<String, Object?> e) => {
+          'item_id': e['item_id'],
+          'sku': e['sku'],
+          'tag_code': e['tag_code'],
+        };
         String key(Map<String, Object?> e) => '${e['tag_code'] ?? e['item_id']}';
         var uncertain = <Map<String, Object?>>[];
         if (countCheck) {
           if (open.isNotEmpty && b['partial'] != true) {
-            return _refuse('count_open', 'Nespočítané artikle: ${open.length}', {'items': [for (final e in open) item(e)]});
+            return _refuse('count_open', 'Nespočítané artikle: ${open.length}', {
+              'items': [for (final e in open) item(e)],
+            });
           }
           final counted = entries.where((e) => !open.contains(e)).toList();
           num exp(Map<String, Object?> e) => countExpected[key(e)] ?? 0;
           final differ = counted.where((e) => num.parse('${e['qty_counted']}') != exp(e)).toList();
           final unchecked = differ.where((e) => !countChecks.containsKey(key(e))).toList();
           if (unchecked.isNotEmpty) {
-            return _refuse('count_check', 'Počet nesedí so stavom: ${[for (final e in unchecked) item(e)['sku']].join(', ')} — spočítaj ešte raz', {'items': [for (final e in unchecked) item(e)]});
+            return _refuse(
+              'count_check',
+              'Počet nesedí so stavom: ${[for (final e in unchecked) item(e)['sku']].join(', ')} — spočítaj ešte raz',
+              {
+                'items': [for (final e in unchecked) item(e)],
+              },
+            );
           }
           uncertain = [
             for (final e in differ)
-              if (countChecks[key(e)] != num.parse('${e['qty_counted']}') && countChecks[key(e)] != exp(e)) item(e)
+              if (countChecks[key(e)] != num.parse('${e['qty_counted']}') && countChecks[key(e)] != exp(e)) item(e),
           ];
         }
-        final round = countRows.firstWhere((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id']);
+        final round = countRows.firstWhere(
+          (r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id'],
+        );
         countRows.remove(round);
         final skipped = countCheck && b['partial'] == true ? todo : 0;
         if (todo > 0 && skipped == 0) _recountRound(round);
-        result = {'count_id': b['count_id'], 'status': todo > 0 || uncertain.isNotEmpty ? 'incomplete' : 'done',
-                  'changes': [], 'uncertain': uncertain, 'skipped': skipped};
+        result = {
+          'count_id': b['count_id'],
+          'status': todo > 0 || uncertain.isNotEmpty ? 'incomplete' : 'done',
+          'changes': [],
+          'uncertain': uncertain,
+          'skipped': skipped,
+        };
       case 'tag_move':
         final to = b['to_location_id'] as int;
         final was = tagParents[b['tag_code']] ?? locations[b['tag_code']]?['parent_id'];
@@ -1243,8 +1767,12 @@ class FakeServer {
           return _refuse('duplicate', 'Lokácia $code už existuje');
         }
         createdLocations.add(code);
-        result = {'location_id': 500 + createdLocations.length, 'code': code, 'zone_code': b['zone_code'],
-                  'zone_created': !zones.any((z) => z['code'] == b['zone_code'])};
+        result = {
+          'location_id': 500 + createdLocations.length,
+          'code': code,
+          'zone_code': b['zone_code'],
+          'zone_created': !zones.any((z) => z['code'] == b['zone_code']),
+        };
       case 'create_locations':
         final t = b['template'] as Map<String, dynamic>?;
         final codes = t == null
@@ -1253,11 +1781,11 @@ class FakeServer {
                 for (final r in (t['racks'] as List))
                   for (var s = 1; s <= (t['sections'] as int == 0 ? 1 : t['sections'] as int); s++)
                     for (var p = 1; p <= (t['shelves'] as int); p++)
-                      t['sections'] == 0 ? '$r-$p' : '$r-${'$s'.padLeft(2, '0')}-$p'
+                      t['sections'] == 0 ? '$r-$p' : '$r-${'$s'.padLeft(2, '0')}-$p',
               ];
         final conflicts = [
           for (final c in codes)
-            if (locations.containsKey(c) || createdLocations.contains(c)) {'code': c, 'error': 'duplicate'}
+            if (locations.containsKey(c) || createdLocations.contains(c)) {'code': c, 'error': 'duplicate'},
         ];
         if (b['preview'] == true) {
           result = {'codes': codes, 'conflicts': conflicts, 'created': 0, 'zone_code': b['zone_code']};
@@ -1276,8 +1804,13 @@ class FakeServer {
         final row = u ?? {'user_id': 100 + users.length, 'login': b['login'], 'has_pin': false};
         row.addAll({'display_name': b['name'], 'roles': roles, 'is_active': b['is_active'] ?? true});
         if (u == null) users.add(row);
-        result = {'user_id': row['user_id'], 'login': b['login'], 'created': u == null, 'roles': roles,
-                  'is_active': row['is_active']};
+        result = {
+          'user_id': row['user_id'],
+          'login': b['login'],
+          'created': u == null,
+          'roles': roles,
+          'is_active': row['is_active'],
+        };
       default:
         result = {'ok': true};
     }
@@ -1301,23 +1834,40 @@ class FakeServer {
     final qtyMode = b['mode'] == 'qty';
     final counted = <int, num>{
       for (final c in (b['counts'] as List).cast<Map<String, dynamic>>())
-        c['item_id'] as int: qtyMode ? num.parse('${c['qty']}') : 1
+        c['item_id'] as int: qtyMode ? num.parse('${c['qty']}') : 1,
     };
-    Map<String, dynamic> head(int i) =>
-        {'item_id': i, 'sku': i == 40 ? 'BRZ-100' : 'FIL-200', 'name': i == 40 ? 'Brzdové platničky' : 'Olejový filter', 'uom': 'ks'};
-    final missing = [for (final i in expected.keys) if (!counted.containsKey(i)) {...head(i), 'expected': '${expected[i]}'}];
-    final extra = [for (final i in counted.keys) if (!expected.containsKey(i)) {...head(i), 'counted': qtyMode ? '${counted[i]}' : null}];
+    Map<String, dynamic> head(int i) => {
+      'item_id': i,
+      'sku': i == 40 ? 'BRZ-100' : 'FIL-200',
+      'name': i == 40 ? 'Brzdové platničky' : 'Olejový filter',
+      'uom': 'ks',
+    };
+    final missing = [
+      for (final i in expected.keys)
+        if (!counted.containsKey(i)) {...head(i), 'expected': '${expected[i]}'},
+    ];
+    final extra = [
+      for (final i in counted.keys)
+        if (!expected.containsKey(i)) {...head(i), 'counted': qtyMode ? '${counted[i]}' : null},
+    ];
     final qty = [
       for (final i in expected.keys)
         if (qtyMode && counted.containsKey(i) && counted[i] != expected[i])
-          {...head(i), 'expected': '${expected[i]}', 'counted': '${counted[i]}'}
+          {...head(i), 'expected': '${expected[i]}', 'counted': '${counted[i]}'},
     ];
     final unknown = (b['codes'] as List? ?? const []).cast<String>();
     final diff = missing.isNotEmpty || extra.isNotEmpty || qty.isNotEmpty || unknown.isNotEmpty;
     parcelChecks.removeWhere((k) => k['check_id'] == b['check_id']);
     return {
-      'check_id': b['check_id'] ?? 90, 'parcel_id': b['parcel_id'], 'mode': b['mode'], 'status': diff ? 'diff' : 'ok',
-      'blocked': diff && parcelCheckBlock, 'missing': missing, 'extra': extra, 'qty': qty, 'unknown': unknown,
+      'check_id': b['check_id'] ?? 90,
+      'parcel_id': b['parcel_id'],
+      'mode': b['mode'],
+      'status': diff ? 'diff' : 'ok',
+      'blocked': diff && parcelCheckBlock,
+      'missing': missing,
+      'extra': extra,
+      'qty': qty,
+      'unknown': unknown,
       'ok_items': expected.keys.where(counted.containsKey).length - qty.length,
     };
   }

@@ -68,22 +68,31 @@ class StateTable {
   /// The table (MONKEY_STATS=1), and the check of the shares.
   void report(SimEnv env) {
     if (env.stats) {
-      final names = [...required, for (final k in moves.keys) if (!required.contains(k)) k];
+      final names = [
+        ...required,
+        for (final k in moves.keys)
+          if (!required.contains(k)) k,
+      ];
       final w = names.fold(5, (m, n) => max(m, n.length));
       // ignore: avoid_print
-      print([
-        '$name: $total moves of the careless operator, $runs runs${env.zebra ? ', Zebra' : ', phone'}',
-        '${'state'.padRight(w)}  moves    share',
-        for (final n in names)
-          '${n.padRight(w)}  ${'${moves[n] ?? 0}'.padLeft(5)}  ${share(n).padLeft(7)}${required.contains(n) ? '' : '  (not required)'}',
-        for (final MapEntry(:key, :value) in (known.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
-          'known finding $key met in ${value.length} runs (first seed ${value.first})',
-      ].join('\n'));
+      print(
+        [
+          '$name: $total moves of the careless operator, $runs runs${env.zebra ? ', Zebra' : ', phone'}',
+          '${'state'.padRight(w)}  moves    share',
+          for (final n in names)
+            '${n.padRight(w)}  ${'${moves[n] ?? 0}'.padLeft(5)}  ${share(n).padLeft(7)}${required.contains(n) ? '' : '  (not required)'}',
+          for (final MapEntry(:key, :value) in (known.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
+            'known finding $key met in ${value.length} runs (first seed ${value.first})',
+        ].join('\n'),
+      );
     }
     if (runs < 100) return; // a few runs say little about the shares
     for (final b in required) {
-      expect((moves[b] ?? 0) / max(total, 1), greaterThanOrEqualTo(minShare),
-          reason: '$name: the careless operator spent too few moves in the state "$b": ${share(b)}');
+      expect(
+        (moves[b] ?? 0) / max(total, 1),
+        greaterThanOrEqualTo(minShare),
+        reason: '$name: the careless operator spent too few moves in the state "$b": ${share(b)}',
+      );
     }
   }
 }
@@ -168,9 +177,16 @@ class Operator {
   Future<void> type(String digits) async {
     log.add('type $digits');
     const keys = [
-      LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3,
-      LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7,
-      LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit9,
+      LogicalKeyboardKey.digit0,
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
+      LogicalKeyboardKey.digit9,
     ];
     for (final ch in digits.split('')) {
       await tester.sendKeyEvent(keys[int.parse(ch)]);
@@ -222,27 +238,42 @@ class Operator {
   /// Moves of the Wi-Fi and of the server: a lost answer (the step is written), a lost reload, a step lost on the
   /// way (never written), a 500 page, a slow answer.
   List<(int, Future<void> Function())> networkMoves(String reloadPath) => [
-        (1, () async {
-          log.add('network drop: the next answer is lost');
-          server.loseNextAnswer = true;
-        }),
-        (1, () async {
-          log.add('the next reload ($reloadPath) is lost');
-          server.loseNextGet = reloadPath;
-        }),
-        (1, () async {
-          log.add('the next step is lost on the way');
-          server.loseNextRequest = true;
-        }),
-        (1, () async {
-          log.add('the next answer is a 500 page');
-          server.failNext = (500, '<html><body>Internal Server Error</body></html>');
-        }),
-        (1, () async {
-          server.latency = Duration(milliseconds: const [0, 0, 800, 2000, 4000][rnd.nextInt(5)]);
-          log.add('wifi latency ${server.latency.inMilliseconds} ms');
-        }),
-      ];
+    (
+      1,
+      () async {
+        log.add('network drop: the next answer is lost');
+        server.loseNextAnswer = true;
+      },
+    ),
+    (
+      1,
+      () async {
+        log.add('the next reload ($reloadPath) is lost');
+        server.loseNextGet = reloadPath;
+      },
+    ),
+    (
+      1,
+      () async {
+        log.add('the next step is lost on the way');
+        server.loseNextRequest = true;
+      },
+    ),
+    (
+      1,
+      () async {
+        log.add('the next answer is a 500 page');
+        server.failNext = (500, '<html><body>Internal Server Error</body></html>');
+      },
+    ),
+    (
+      1,
+      () async {
+        server.latency = Duration(milliseconds: const [0, 0, 800, 2000, 4000][rnd.nextInt(5)]);
+        log.add('wifi latency ${server.latency.inMilliseconds} ms');
+      },
+    ),
+  ];
 
   /// The Wi-Fi is fine again for the careful operator.
   void calmNetwork() => server
@@ -263,9 +294,9 @@ class Operator {
 
   /// Step ids of [command] the server wrote since the command at index [since] (a step sent again is one step).
   Set<String> written(String command, int since) => {
-        for (final c in server.commands.skip(since))
-          if (c['command'] == command && server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String,
-      };
+    for (final c in server.commands.skip(since))
+      if (c['command'] == command && server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String,
+  };
 
   /// The impatient operator (pilot 12.12.2026, slow Wi-Fi): confirms, and while the answer is on the way taps the
   /// button again, presses Enter or scans [code] again. At most one step of [command] may be written, and a wait
@@ -322,8 +353,11 @@ class Operator {
   /// The fast operator: does the next thing before the answer to the first one came. The Wi-Fi is fast, slow, or
   /// slower than the app waits (16 s > 15 s: the answer is lost, the step written later). One step of [command] at
   /// most.
-  Future<void> overlap(List<(String, Future<void> Function())> first, List<(String, Future<void> Function())> second,
-      String command) async {
+  Future<void> overlap(
+    List<(String, Future<void> Function())> first,
+    List<(String, Future<void> Function())> second,
+    String command,
+  ) async {
     compound = true;
     final before = server.commands.length;
     final latency = server.latency;
@@ -345,40 +379,40 @@ class Operator {
   /// Actions every flow has (systematic flows, [flowMatrix]): the system Back, ESC of the Zebra, and the Wi-Fi
   /// failing on the next step the careful operator does (each of these is a one-shot fault of the fake server).
   static Map<String, Future<bool> Function(Operator)> commonFlowActions(String reloadPath) => {
-        'system Back': (o) async {
-          await o.back();
-          return true;
-        },
-        'ESC': (o) async {
-          await o.key(LogicalKeyboardKey.escape);
-          return true;
-        },
-        'Enter': (o) async {
-          await o.enter();
-          return true;
-        },
-        'next answer lost': (o) async {
-          o.log.add('network drop: the next answer is lost');
-          o.server.loseNextAnswer = true;
-          return true;
-        },
-        'next step lost on the way': (o) async {
-          o.log.add('the next step is lost on the way');
-          o.server.loseNextRequest = true;
-          return true;
-        },
-        'next answer a 500 page': (o) async {
-          o.log.add('the next answer is a 500 page');
-          o.server.failNext = (500, '<html><body>Internal Server Error</body></html>');
-          return true;
-        },
-        'Back, reload lost': (o) async {
-          await o.back();
-          o.log.add('the next reload ($reloadPath) is lost');
-          o.server.loseNextGet = reloadPath;
-          return true;
-        },
-      };
+    'system Back': (o) async {
+      await o.back();
+      return true;
+    },
+    'ESC': (o) async {
+      await o.key(LogicalKeyboardKey.escape);
+      return true;
+    },
+    'Enter': (o) async {
+      await o.enter();
+      return true;
+    },
+    'next answer lost': (o) async {
+      o.log.add('network drop: the next answer is lost');
+      o.server.loseNextAnswer = true;
+      return true;
+    },
+    'next step lost on the way': (o) async {
+      o.log.add('the next step is lost on the way');
+      o.server.loseNextRequest = true;
+      return true;
+    },
+    'next answer a 500 page': (o) async {
+      o.log.add('the next answer is a 500 page');
+      o.server.failNext = (500, '<html><body>Internal Server Error</body></html>');
+      return true;
+    },
+    'Back, reload lost': (o) async {
+      await o.back();
+      o.log.add('the next reload ($reloadPath) is lost');
+      o.server.loseNextGet = reloadPath;
+      return true;
+    },
+  };
 }
 
 /// Systematic flows (18.12.2026 after test #70: the random simulator found the lost order in 2 runs of 300,
