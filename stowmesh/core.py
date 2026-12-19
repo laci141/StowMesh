@@ -46,6 +46,9 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "count_check": "1",             # Z81: count with checks — decide missing items, recount mismatches blind
     "parcel_check_block": "0",      # V-C1: a parcel with a check difference is not packed or shipped until resolved
     "short_release": "now",         # Z87: an order lacking goods is released shortened: now / wait / N hours
+    "sscc_prefix": "0000000",       # Z88: extension digit + GS1 company prefix of parcel codes printed by the system
+    "release_labels": "0",          # Z88: parcel labels printed at release: 0 = no, N per order, auto = estimate
+    "label_printer": "",            # Z88: printer (code) of parcel labels printed at release
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)

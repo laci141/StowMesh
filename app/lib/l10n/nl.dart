@@ -331,6 +331,7 @@ const Map<String, String> nl = {
   'err.project_required': 'Deze uitgifte vereist een project',
   'err.bad_sscc': 'Dit is geen geldig colli-etiket',
   'err.duplicate_sscc': 'Dit colli-etiket is al gebruikt',
+  'err.label_other_order': 'Het etiket hoort bij een andere order — neem het etiket van deze order',
   'err.empty_parcel': 'Het collo is leeg',
   'err.parcel_open': 'Het collo is nog open',
   'err.parcel_not_empty': 'Het collo is niet leeg',

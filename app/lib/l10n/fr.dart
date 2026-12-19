@@ -331,6 +331,7 @@ const Map<String, String> fr = {
   'err.project_required': 'Cette sortie nécessite un projet',
   'err.bad_sscc': 'Ce n’est pas une étiquette de colis valide',
   'err.duplicate_sscc': 'Cette étiquette de colis est déjà utilisée',
+  'err.label_other_order': 'L’étiquette appartient à une autre commande — prends l’étiquette de cette commande',
   'err.empty_parcel': 'Le colis est vide',
   'err.parcel_open': 'Le colis est encore ouvert',
   'err.parcel_not_empty': 'Le colis n’est pas vide',

@@ -331,6 +331,7 @@ const Map<String, String> it = {
   'err.project_required': 'Questa uscita richiede un progetto',
   'err.bad_sscc': 'Non è un’etichetta collo valida',
   'err.duplicate_sscc': 'Questa etichetta collo è già usata',
+  'err.label_other_order': 'L’etichetta appartiene a un altro ordine — prendi l’etichetta di questo ordine',
   'err.empty_parcel': 'Il collo è vuoto',
   'err.parcel_open': 'Il collo è ancora aperto',
   'err.parcel_not_empty': 'Il collo non è vuoto',

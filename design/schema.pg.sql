@@ -9,6 +9,9 @@ CREATE SEQUENCE stowmesh.wave_no_seq START WITH 1;
 -- Z31: tag codes only from one number sequence (two printers never get the same code)
 CREATE SEQUENCE stowmesh.tag_code_seq START WITH 1;
 
+-- Z88: serial references of parcel codes (SSCC) printed by the system
+CREATE SEQUENCE stowmesh.sscc_seq START WITH 1;
+
 CREATE TABLE stowmesh.warehouse (
     id SMALLINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     code VARCHAR(10) NOT NULL,
@@ -32,7 +35,8 @@ CREATE TABLE stowmesh.setting (
                                           'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
                                           'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
                                           'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
-                                          'pick_help_places', 'parcel_check_block', 'short_release')),
+                                          'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
+                                          'release_labels', 'label_printer')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
@@ -1025,6 +1029,71 @@ CREATE TABLE stowmesh.new_goods_photo (
     CONSTRAINT new_goods_photo_ck3 CHECK (size_bytes BETWEEN 1 AND 5000000),
     CONSTRAINT new_goods_photo_new_goods_id_fkey FOREIGN KEY(new_goods_id) REFERENCES stowmesh.new_goods (id)
 );
+
+-- Z88: label printers of a warehouse (ZPL over TCP, address host:port, port 9100 by default)
+CREATE TABLE stowmesh.printer (
+    id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    warehouse_id SMALLINT NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    address VARCHAR(200) NOT NULL,
+    dpi SMALLINT DEFAULT '203' NOT NULL CONSTRAINT printer_dpi_check CHECK (dpi IN (203, 300, 600)),
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    CONSTRAINT printer_pkey PRIMARY KEY (id),
+    CONSTRAINT printer_warehouse_id_code_key UNIQUE (warehouse_id, code),
+    CONSTRAINT printer_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
+);
+
+-- Z88: a warehouse's own label template (JSON of blocks, stowmesh/label_layout.py) replaces the built-in one of the kind
+CREATE TABLE stowmesh.label_template (
+    warehouse_id SMALLINT NOT NULL,
+    kind VARCHAR(20) NOT NULL CONSTRAINT label_template_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag')),
+    body TEXT NOT NULL,
+    updated_by INTEGER NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    CONSTRAINT label_template_pkey PRIMARY KEY (warehouse_id, kind),
+    CONSTRAINT label_template_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT label_template_updated_by_fkey FOREIGN KEY(updated_by) REFERENCES stowmesh.app_user (id)
+);
+
+-- Z88: print job — ZPL made in the step's transaction, sent to the printer after the commit (a failed one again)
+CREATE TABLE stowmesh.print_job (
+    id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    warehouse_id SMALLINT NOT NULL,
+    printer_id INTEGER,
+    kind VARCHAR(20) NOT NULL CONSTRAINT print_job_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag')),
+    outbound_order_id BIGINT,
+    label_count INTEGER NOT NULL CONSTRAINT print_job_label_count_check CHECK (label_count BETWEEN 1 AND 1000),
+    body TEXT NOT NULL,
+    status VARCHAR(10) DEFAULT 'queued' NOT NULL CONSTRAINT print_job_status_check CHECK (status IN ('queued', 'sending', 'sent', 'failed')),
+    tries SMALLINT DEFAULT '0' NOT NULL,
+    error VARCHAR(500),
+    created_by INTEGER NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    sent_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT print_job_pkey PRIMARY KEY (id),
+    CONSTRAINT print_job_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT print_job_printer_id_fkey FOREIGN KEY(printer_id) REFERENCES stowmesh.printer (id),
+    CONSTRAINT print_job_outbound_order_id_warehouse_id_fkey FOREIGN KEY(outbound_order_id, warehouse_id) REFERENCES stowmesh.outbound_order (id, warehouse_id),
+    CONSTRAINT print_job_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id)
+);
+
+CREATE INDEX print_job_status ON stowmesh.print_job (status, id);
+
+CREATE INDEX print_job_order ON stowmesh.print_job (outbound_order_id);
+
+-- Z88: a parcel code (SSCC) printed by the system from sscc_seq — the label of an order opens a parcel only of that order
+CREATE TABLE stowmesh.parcel_label (
+    sscc CHAR(18) NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    outbound_order_id BIGINT,
+    print_job_id BIGINT NOT NULL,
+    CONSTRAINT parcel_label_pkey PRIMARY KEY (sscc),
+    CONSTRAINT parcel_label_print_job_id_fkey FOREIGN KEY(print_job_id) REFERENCES stowmesh.print_job (id),
+    CONSTRAINT parcel_label_outbound_order_id_warehouse_id_fkey FOREIGN KEY(outbound_order_id, warehouse_id) REFERENCES stowmesh.outbound_order (id, warehouse_id)
+);
+
+CREATE INDEX parcel_label_order ON stowmesh.parcel_label (outbound_order_id);
 
 -- Z35: lot = receipt line × receipt part; it is allocated only after ERP confirms (erp_confirmed_at).
 -- A lot without a part (opening stock Z26, counting surplus) needs no confirmation.

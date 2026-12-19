@@ -331,6 +331,7 @@ const Map<String, String> pt = {
   'err.project_required': 'Esta saída requer um projeto',
   'err.bad_sscc': 'Não é uma etiqueta de volume válida',
   'err.duplicate_sscc': 'Esta etiqueta de volume já está em uso',
+  'err.label_other_order': 'A etiqueta pertence a outra encomenda — usa a etiqueta desta encomenda',
   'err.empty_parcel': 'O volume está vazio',
   'err.parcel_open': 'O volume ainda está aberto',
   'err.parcel_not_empty': 'O volume não está vazio',

@@ -331,6 +331,7 @@ const Map<String, String> pl = {
   'err.project_required': 'To wydanie wymaga projektu',
   'err.bad_sscc': 'To nie jest prawidłowa etykieta paczki',
   'err.duplicate_sscc': 'Ta etykieta paczki jest już użyta',
+  'err.label_other_order': 'Etykieta należy do innego zamówienia — weź etykietę tego zamówienia',
   'err.empty_parcel': 'Paczka jest pusta',
   'err.parcel_open': 'Paczka jest jeszcze otwarta',
   'err.parcel_not_empty': 'Paczka nie jest pusta',

@@ -331,6 +331,7 @@ const Map<String, String> uk = {
   'err.project_required': 'Ця видача потребує проєкту',
   'err.bad_sscc': 'Це недійсна етикетка пакунка',
   'err.duplicate_sscc': 'Ця етикетка пакунка вже використана',
+  'err.label_other_order': 'Етикетка належить іншому замовленню — візьми етикетку цього замовлення',
   'err.empty_parcel': 'Пакунок порожній',
   'err.parcel_open': 'Пакунок ще відкритий',
   'err.parcel_not_empty': 'Пакунок не порожній',

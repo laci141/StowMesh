@@ -110,6 +110,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(waves.router)
     app.include_router(history.router)
     app.include_router(labels.router)
+    app.include_router(labels.jobs)
     app.include_router(reports.router)
     app.include_router(erp.router)
     app.include_router(ui_log.router)

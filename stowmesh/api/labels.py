@@ -6,15 +6,18 @@ rows = 1 — every label is one page and the printer cuts it after the page. Eve
 """
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import labels
+from .. import labels, printing
+from ..core import S
 from ..labels_pdf import A4, MAX_LABELS, render
 from .auth import staff
 from .errors import ApiError
+from .reads import LIMIT, TOP, row_out
 
 router = APIRouter(prefix="/v1/labels", tags=["printing"], dependencies=[Depends(staff)])
+jobs = APIRouter(prefix="/v1/print-jobs", tags=["printing"], dependencies=[Depends(staff)])
 
 MM = Annotated[float, Field(ge=0, le=100)]
 
@@ -35,6 +38,51 @@ class LabelRequest(Layout):
     item_ids: list[int] | None = Field(None, max_length=MAX_LABELS)
     warehouse_id: int | None = None
     prefix: str | None = Field(None, max_length=20)
+
+
+def _pdf(pdf, name):
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})
+
+
+class PreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    warehouse_id: int
+    kind: Literal["parcel", "item", "location", "tag"]
+    template: dict
+
+
+@router.get("/preview", summary="PDF preview of the warehouse's label template with sample data (Z88)",
+            response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+def preview(request: Request, warehouse_id: int, kind: Literal["parcel", "item", "location", "tag"]):
+    with request.app.state.db.connect() as c:
+        return _pdf(printing.preview_pdf(c, warehouse_id, kind), f"stowmesh-{kind}-preview.pdf")
+
+
+@router.post("/preview", summary="PDF preview of a template from an editor with sample data (Z88)",
+             response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+def preview_template(body: PreviewRequest, request: Request):
+    with request.app.state.db.connect() as c:
+        return _pdf(printing.preview_pdf(c, body.warehouse_id, body.kind, templ=body.template),
+                    f"stowmesh-{body.kind}-preview.pdf")
+
+
+@jobs.get("", summary="The last print jobs of a warehouse (Z88)")
+def print_jobs(request: Request, warehouse_id: int, limit: int = Query(50, ge=1, le=500)):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT {TOP[c.dialect]} j.id, j.kind, j.outbound_order_id, o.erp_doc_no, j.label_count, j.status, j.tries, j.error,
+       p.code AS printer, j.created_at, j.sent_at
+  FROM {S}.print_job j LEFT JOIN {S}.printer p ON p.id = j.printer_id
+  LEFT JOIN {S}.outbound_order o ON o.id = j.outbound_order_id
+ WHERE j.warehouse_id = %(w)s ORDER BY j.id DESC {LIMIT[c.dialect]}""", {"w": warehouse_id, "limit": limit})
+    return {"jobs": [row_out(r) for r in rows]}
+
+
+@jobs.get("/{job_id}/pdf", summary="PDF of the parcel labels of a print job (Z88)",
+          response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+def print_job_pdf(request: Request, job_id: int):
+    with request.app.state.db.connect() as c:
+        return _pdf(printing.job_preview_pdf(c, job_id), f"stowmesh-job-{job_id}.pdf")
 
 
 @router.post("", summary="A PDF with labels: tags (tags), items (items) or locations (locations)",

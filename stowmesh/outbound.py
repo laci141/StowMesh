@@ -11,6 +11,7 @@ from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Msg, R
                    open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update, j)
 from .counting import _new_count_location, ensure_recount
+from .printing import label_order
 from .signals import suspicion_at
 from .tasks import line_task, picked, settle, task_allocation, task_state
 
@@ -375,7 +376,7 @@ def release(c, ctx, *, order_id):
     res = release_orders(c, ctx, order.warehouse_id, [order.id])
     status = c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": order.id})
     return {"order_id": order.id, "status": status, "wave_id": res["wave_id"], "runs": res["runs"],
-            "shortened": res["shortened"].get(order.id, [])}
+            "shortened": res["shortened"].get(order.id, []), "labels": res["labels"].get(order.id, [])}
 
 
 def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None, close_open=None,
@@ -402,6 +403,11 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
     order = lock(c, "outbound_order", order_id, Msg("Order"))
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", "A parcel is created for an order in picking (it is {status})", status=order.status)
+    owner = label_order(c, sscc)                    # Z88: a label printed for another order (its address is on it)
+    if owner is not None and owner != order.id:
+        doc = c.scalar(f"SELECT erp_doc_no FROM {S}.outbound_order WHERE id = %(o)s", {"o": owner})
+        raise DomainError("label_other_order", "Label {sscc} belongs to order {doc}", sscc=sscc, doc=doc,
+                          data={"order_id": owner, "erp_doc_no": doc})
     part = parts.parcel_part(c, ctx, order, pick_area)
     _one_open(c, ctx, order, close_open, part=part)
     if old is not None:

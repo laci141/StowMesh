@@ -331,6 +331,7 @@ const Map<String, String> hu = {
   'err.project_required': 'Ehhez a kiadáshoz projekt kell',
   'err.bad_sscc': 'Ez nem érvényes csomagcímke',
   'err.duplicate_sscc': 'Ez a csomagcímke már használatban van',
+  'err.label_other_order': 'A címke egy másik rendeléshez tartozik — ennek a rendelésnek a címkéjét vedd',
   'err.empty_parcel': 'A csomag üres',
   'err.parcel_open': 'A csomag még nyitva van',
   'err.parcel_not_empty': 'A csomag nem üres',

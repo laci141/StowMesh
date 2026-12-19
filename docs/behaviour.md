@@ -360,6 +360,9 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `loan_days` | 0 | default loan period in days (0 = no due date) |
 | `count_check` | 1 | counting with a check: decide items not entered, count differing totals once more (Z81) |
 | `short_release` | now | an order lacking goods: `now` = released shortened, the rest undelivered; `N` = the automatic pool waits N hours (1–720); `wait` = waits for goods (Z87) |
+| `release_labels` | 0 | parcel labels printed at release: `0` = none, `N` = N per order (1–20), `auto` = estimated from the volume and weight of the goods and the largest parcel type (Z88) |
+| `label_printer` | (none) | printer code for parcel labels printed at release; without it the only active printer of the warehouse (Z88) |
+| `sscc_prefix` | 0000000 | extension digit + GS1 company prefix of parcel codes (SSCC) printed by the system; the rest of 17 digits is a serial number (Z88) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |
 | `pick_release` | manual | manual, or continuous ("next work" builds a run) |

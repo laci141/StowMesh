@@ -18,7 +18,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from . import (admin, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, receipt, returns, runs,
+from . import (admin, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, receipt, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
 from .core import S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
@@ -31,7 +31,7 @@ log = logging.getLogger("stowmesh.domain")
 
 COMMANDS = {}
 for _mod in (items, orders, receipt, free_receipt, returns, issues, holds, loans, stockops, tagreturn, outbound, carts, dispatch,
-             shipments, parcel_checks, new_goods, counting, differences, signals, waves, space, admin):
+             shipments, parcel_checks, new_goods, counting, differences, signals, waves, space, admin, printing):
     for _name in _mod.COMMANDS:
         COMMANDS[_name] = getattr(_mod, _name)
 
@@ -84,6 +84,7 @@ def _attempt(db, ctx, command, fn, fp, kw, follow):
         c.allowed = _allowed(db, c)
         c.new_replans = follow["replans"] = []
         c.refills = follow["refills"] = {}
+        c.print_jobs = follow["prints"] = []
         runs.reset(c)
         step = ctx.client_step_id
         if step is not None:
@@ -157,10 +158,16 @@ def _follow_up(db, ctx, follow, result):
     logged):
       * M1 — replan requests created in the step (other allocations on "Not found", a moved tag, a count shortage)
         are processed at once; the failed ones stay open and the scheduler takes them (wave_tick);
+      * Z88 — print jobs made in the step go to the printers (a failed one stays failed for a reprint);
       * M7 — re-allocation of short orders after a step that added usable stock; the result goes to "refilled"
         (the stored result of the step for repeats does not have it — re-allocation is not repeated; U1: what fails
         is re-allocated by the scheduler)."""
     side = Ctx(user_id=ctx.user_id)
+    if follow["prints"] and not getattr(db, "defer_prints", False):     # Z88: labels after the commit
+        try:
+            printing.send_jobs(db, follow["prints"])
+        except Exception:  # noqa: BLE001 — a printer must not bring down a committed step
+            log.exception("sending print jobs %s failed — the scheduler sends them again", follow["prints"])
     if not getattr(db, "defer_replans", False):
         for rid in follow["replans"]:
             try:
@@ -263,7 +270,7 @@ def run(db, ctx, command, **kw):
         return j(fn(db, ctx, **kw))
     fp = fingerprint(command, kw) if ctx.client_step_id is not None else None
     unique_retried = False
-    follow = {"replans": [], "refills": {}}
+    follow = {"replans": [], "refills": {}, "prints": []}
     for attempt in range(MAX_TRIES):
         try:
             result = _attempt(db, ctx, command, fn, fp, kw, follow)

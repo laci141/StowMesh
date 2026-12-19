@@ -331,6 +331,7 @@ const Map<String, String> ro = {
   'err.project_required': 'Această ieșire necesită un proiect',
   'err.bad_sscc': 'Nu este o etichetă de colet validă',
   'err.duplicate_sscc': 'Această etichetă de colet este deja folosită',
+  'err.label_other_order': 'Eticheta aparține altei comenzi — ia eticheta acestei comenzi',
   'err.empty_parcel': 'Coletul este gol',
   'err.parcel_open': 'Coletul este încă deschis',
   'err.parcel_not_empty': 'Coletul nu este gol',

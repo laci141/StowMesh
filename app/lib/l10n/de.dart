@@ -331,6 +331,7 @@ const Map<String, String> de = {
   'err.project_required': 'Diese Ausgabe braucht ein Projekt',
   'err.bad_sscc': 'Das ist kein gültiges Packstück-Etikett',
   'err.duplicate_sscc': 'Dieses Packstück-Etikett ist bereits verwendet',
+  'err.label_other_order': 'Das Etikett gehört zu einem anderen Auftrag — das Etikett dieses Auftrags nehmen',
   'err.empty_parcel': 'Das Packstück ist leer',
   'err.parcel_open': 'Das Packstück ist noch offen',
   'err.parcel_not_empty': 'Das Packstück ist nicht leer',

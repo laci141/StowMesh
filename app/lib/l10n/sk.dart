@@ -331,6 +331,7 @@ const Map<String, String> sk = {
   'err.project_required': 'Tento výdaj vyžaduje projekt',
   'err.bad_sscc': 'Toto nie je platný štítok balíka',
   'err.duplicate_sscc': 'Tento štítok balíka je už použitý',
+  'err.label_other_order': 'Štítok patrí inej výdajke — vezmi štítok tejto výdajky',
   'err.empty_parcel': 'Balík je prázdny',
   'err.parcel_open': 'Balík je ešte otvorený',
   'err.parcel_not_empty': 'Balík nie je prázdny',

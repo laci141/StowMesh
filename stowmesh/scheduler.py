@@ -43,6 +43,11 @@ def tick_all(db, ctx):
                 log.warning("sklad %s: %s %s: %s", wh, e["step"], e["id"], e["message"])
         except Exception:
             log.exception("scheduler: warehouse %s", wh)
+    try:                                                    # Z88: print jobs that failed (printer off) again
+        from .printing import retry_failed
+        retry_failed(db)
+    except Exception:
+        log.exception("scheduler: print jobs")
     return out
 
 

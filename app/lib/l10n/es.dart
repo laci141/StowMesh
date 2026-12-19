@@ -331,6 +331,7 @@ const Map<String, String> es = {
   'err.project_required': 'Esta salida requiere un proyecto',
   'err.bad_sscc': 'No es una etiqueta de bulto válida',
   'err.duplicate_sscc': 'Esta etiqueta de bulto ya se usa',
+  'err.label_other_order': 'La etiqueta pertenece a otro pedido: toma la etiqueta de este pedido',
   'err.empty_parcel': 'El bulto está vacío',
   'err.parcel_open': 'El bulto sigue abierto',
   'err.parcel_not_empty': 'El bulto no está vacío',

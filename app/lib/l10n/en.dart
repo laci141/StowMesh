@@ -332,6 +332,7 @@ const Map<String, String> en = {
   'err.project_required': 'This issue needs a project',
   'err.bad_sscc': 'This is not a valid parcel label',
   'err.duplicate_sscc': 'This parcel label is already used',
+  'err.label_other_order': 'The label belongs to another order — take this order\'s label',
   'err.empty_parcel': 'The parcel is empty',
   'err.parcel_open': 'The parcel is still open',
   'err.parcel_not_empty': 'The parcel is not empty',

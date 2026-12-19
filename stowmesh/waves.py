@@ -64,6 +64,13 @@ def _short_release(v):
     return _int_range(1, 720)(v)
 
 
+def _sscc_prefix(v):
+    """Z88: extension digit + GS1 company prefix; the rest of 17 digits is the serial number (at least 5 digits)."""
+    if not (v.isascii() and v.isdigit() and 1 <= len(v) <= 12):
+        raise ValueError
+    return v
+
+
 def _group_key(v):
     fields = [x.strip() for x in v.split(",") if x.strip()]
     if not fields or any(f not in pickrules.GROUP_FIELDS and not (f.startswith("attrs.") and len(f) > 6)
@@ -81,6 +88,9 @@ SETTINGS = {
     "loan_days": _int_range(0, 3650), "count_check": _choice("0", "1"),
     "pick_help_places": _int_range(0, 100000), "parcel_check_block": _choice("0", "1"),
     "short_release": _short_release,
+    "sscc_prefix": _sscc_prefix,
+    "release_labels": lambda v: v if v == "auto" else _int_range(0, 20)(v),
+    "label_printer": lambda v: normalize_code(v) if v else "",
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
@@ -112,6 +122,9 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
             raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
+    if name == "label_printer" and v and not c.scalar(
+            f"SELECT COUNT(*) FROM {S}.printer WHERE warehouse_id = %(w)s AND code = %(v)s", {"w": warehouse_id, "v": v}):
+        raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "hold_erp_codes":
         for code in filter(None, v.split(",")):
             if not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(v)s", {"v": code}):
@@ -702,9 +715,11 @@ def _release(c, ctx, wave_id, orders):
         if o.id in done:
             _order_done(c, ctx, o.id)
     set_status(c, ctx, "wave", w.id, "open", "released", extra={"released_at": DBNOW, "released_by": ctx.user_id})
+    from .printing import on_release
+    labels = on_release(c, ctx, [o for o in ok if o.id not in done])            # Z88: parcel labels at release
     return {"wave_id": w.id, "wave_no": w.wave_no, "status": "released", "orders": [o.id for o in ok],
             "skipped": sorted(o.id for o in orders.values() if o.status not in states), "runs": created,
-            "shortened": shortened}
+            "shortened": shortened, "labels": labels}
 
 
 def _shorten(c, ctx, orders):

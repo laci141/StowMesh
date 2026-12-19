@@ -334,6 +334,45 @@ def upgrade_short_release(db):
     return done
 
 
+HAS_SEQUENCE = {
+    PG: "SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = 'stowmesh' AND sequence_name = %(t)s",
+    MS: "SELECT COUNT(*) FROM sys.sequences WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s)",
+    MY: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %(t)s",
+}
+LABEL_TABLES = (("printer", ()), ("label_template", ()), ("print_job", ("print_job_status", "print_job_order")),
+                ("parcel_label", ("parcel_label_order",)))
+
+
+def upgrade_labels(db):
+    """An existing database: printing labels from the server (Z88) — tables printer, label_template, print_job,
+    parcel_label, the sequence sscc_seq and the settings sscc_prefix, release_labels, label_printer.
+    Repeating changes nothing. Returns a list of changes."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        if not c.scalar(HAS_SEQUENCE[db.dialect], {"t": "sscc_seq"}):
+            c.execute(_statement(text, "CREATE SEQUENCE stowmesh.sscc_seq"))
+            done.append("sscc_seq")
+        for table, indexes in LABEL_TABLES:
+            if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                continue
+            c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+            for name in indexes:
+                c.execute(_statement(text, f"CREATE INDEX {name} "))
+            done.append(table)
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        if db.dialect == PG and "sscc_seq" in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+            c.execute("GRANT USAGE ON SEQUENCE stowmesh.sscc_seq TO stowmesh_app")
+        for name in ("sscc_prefix", "release_labels", "label_printer"):
+            if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
+                done.append(f"setting.{name}")
+    return done
+
+
 def install(db, roles=True):
     """Creates the schema in an empty database (tables, immutability, views, grants, state transitions).
 
