@@ -4,7 +4,8 @@ page. The same layout goes to both, so the PDF preview shows what the printer pr
 
 Template:
   {"kind": "parcel", "name": "…", "size_mm": [100, 150], "decimal": ",", "defs": {"address": [blocks]},
-   "blocks": [blocks]}
+   "blocks": [blocks], "match": {"order.carrier": "DPD"}}
+kind = the data the label prints; "match" (optional) is used by printing.py to choose among variants of one kind.
 Block (positions in mm from the top left corner of the label, or of the group it is in):
   text   {"type": "text", "at": [x, y], "text": "To: {ship_to.name}", "height": 4, "width": 60, "lines": 2,
           "align": "left|center|right", "bold": false, "invert": false}
@@ -195,7 +196,7 @@ def check(template):
             raise TemplateError(Msg("The template is not valid JSON: {err}", err=str(e))) from None
     if not isinstance(template, dict):
         raise TemplateError(Msg("The template must be a JSON object"))
-    extra = set(template) - {"kind", "name", "size_mm", "decimal", "defs", "blocks", "note"}
+    extra = set(template) - {"kind", "name", "size_mm", "decimal", "defs", "blocks", "note", "match"}
     if extra:
         raise TemplateError(Msg("Unknown keys of the template: {keys}", keys=", ".join(sorted(extra))))
     if template.get("decimal", ".") not in (".", ","):

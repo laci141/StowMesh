@@ -1,6 +1,6 @@
 """Z88: printing labels from the server. A label is a template of blocks (label_layout) filled with data of a parcel,
-item, location or tag; the warehouse may replace a built-in template (stowmesh/label_templates/*.json) with its own
-(label_template). A print job is made in the step's transaction as ZPL (print_job, status queued) and sent to the
+item, location or tag; the warehouse has its own templates under a code (label_template): code = kind replaces the
+built-in one (stowmesh/label_templates/*.json), other codes are variants chosen by "match" or by template_code. A print job is made in the step's transaction as ZPL (print_job, status queued) and sent to the
 printer (printer.address, raw TCP, port 9100 by default) only after the commit — a printer that is off does not roll
 back the step; a failed job stays failed with the error and is sent again by reprint_job or by the scheduler.
 
@@ -56,11 +56,54 @@ def builtin_template(kind):
     return json.loads((TEMPLATES / f"{kind}.json").read_text(encoding="utf-8"))
 
 
-def template(c, wh, kind):
-    """The warehouse's own template of the kind, otherwise the built-in one. Returns (template, own)."""
-    body = c.scalar(f"SELECT body FROM {S}.label_template WHERE warehouse_id = %(w)s AND kind = %(k)s",
-                    {"w": wh, "k": kind})
-    return (json.loads(body), True) if body else (builtin_template(kind), False)
+_CODE = re.compile(r"^[a-z0-9_\-]{1,30}$")
+
+
+def own_templates(c, wh, kind=None):
+    """The warehouse's templates {code: template}, optionally of one kind."""
+    p = {"w": wh, "k": kind}
+    rows = c.all(f"SELECT code, body FROM {S}.label_template WHERE warehouse_id = %(w)s"
+                 + (" AND kind = %(k)s" if kind else "") + " ORDER BY code", p)
+    return {r.code: json.loads(r.body) for r in rows}
+
+
+def _matches(match, data):
+    """All conditions of "match" hold: the field equals the value (or one of a list), letter case aside."""
+    for path, want in match.items():
+        v = label_layout.lookup(data, path)
+        have = "" if v is None else str(v).strip().casefold()
+        if have not in {str(x).strip().casefold() for x in (want if isinstance(want, list) else [want])}:
+            return False
+    return True
+
+
+def pick(own, kind, data=None, code=None):
+    """The template for a label: (code, template). code given = that one (the built-in one when code = kind); otherwise
+    the warehouse's template of the kind whose "match" holds for the data with the most conditions, then the warehouse's
+    template with code = kind, then the built-in one."""
+    if code:
+        if code in own and own[code]["kind"] == kind:
+            return code, own[code]
+        if code == kind:
+            return code, builtin_template(kind)
+        raise DomainError("not_found", "Label template {code} of kind {kind} is not in this warehouse", code=code,
+                          kind=kind)
+    if data is not None:
+        hits = [(-len(t["match"]), k) for k, t in own.items()
+                if t["kind"] == kind and t.get("match") and _matches(t["match"], data)]
+        if hits:
+            k = min(hits)[1]
+            return k, own[k]
+    if kind in own and own[kind]["kind"] == kind:
+        return kind, own[kind]
+    return kind, builtin_template(kind)
+
+
+def template(c, wh, kind, data=None, code=None):
+    """The template a label of the kind is printed with (see pick). Returns (template, own)."""
+    own = own_templates(c, wh, kind)
+    k, t = pick(own, kind, data, code)
+    return t, k in own
 
 
 FREE_FIELDS = ("ship_to.", "order.attrs.")      # address and attributes as they come from the ERP
@@ -98,7 +141,13 @@ def checked(body, kind):
         t = label_layout.check(body)
         if t["kind"] != kind:
             raise label_layout.TemplateError(Msg("The template is of kind {kind}", kind=t["kind"]))
-        unknown = sorted(f for f in _fields(t, set()) if not _known(f))
+        match = t.get("match")
+        if match is not None:
+            if not isinstance(match, dict) or not match or not all(
+                    isinstance(v, (str, int)) or (isinstance(v, list) and v and all(isinstance(x, (str, int)) for x in v))
+                    for v in match.values()):
+                raise label_layout.TemplateError(Msg("match is an object of field: value or [values]"))
+        unknown = sorted(f for f in _fields(t, set()) | set(match or ()) if not _known(f))
         if unknown:
             raise label_layout.TemplateError(Msg("Unknown fields: {fields}", fields=", ".join(unknown[:10])))
         label_layout.layout(t, SAMPLE)
@@ -107,22 +156,35 @@ def checked(body, kind):
     return t
 
 
-def set_label_template(c, ctx, *, warehouse_id, kind, body=None):
-    """The warehouse's own template of a kind (JSON text or object); empty body = back to the built-in one."""
+def set_label_template(c, ctx, *, warehouse_id, kind=None, code=None, body=None):
+    """A template of the warehouse (JSON text or object) under a code: code = kind (the default) replaces the built-in
+    template of the kind, another code is a further variant (chosen by "match" or by template_code when printing).
+    Empty body = the template is removed (code = kind: back to the built-in one)."""
     require_role(c, ctx, "office", "supervisor", "admin")
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
+    empty = body is None or (isinstance(body, str) and not body.strip())
+    if kind is None and not empty:                  # the kind from the template itself
+        try:
+            kind = (body if isinstance(body, dict) else json.loads(body)).get("kind")
+        except (ValueError, AttributeError):
+            checked(body, None)                     # says what is wrong with the JSON
+    code = str(code or kind or "").strip().lower()
+    if not _CODE.match(code):
+        raise DomainError("bad_payload", "Template code: 1–30 small letters, digits, - or _")
+    p = {"w": warehouse_id, "c": code}
+    if empty:
+        c.execute(f"DELETE FROM {S}.label_template WHERE warehouse_id = %(w)s AND code = %(c)s", p)
+        return {"warehouse_id": warehouse_id, "code": code, "own": False}
     builtin_template(kind)
-    p = {"w": warehouse_id, "k": kind}
-    if body is None or (isinstance(body, str) and not body.strip()):
-        c.execute(f"DELETE FROM {S}.label_template WHERE warehouse_id = %(w)s AND kind = %(k)s", p)
-        return {"warehouse_id": warehouse_id, "kind": kind, "own": False}
+    if code in label_layout.KINDS and code != kind:
+        raise DomainError("bad_payload", "Template code {code} is the built-in template of kind {code}", code=code)
     t = checked(body, kind)
-    p.update(b=json.dumps(t, ensure_ascii=False, indent=1), u=ctx.user_id)
-    if not c.execute(f"UPDATE {S}.label_template SET body = %(b)s, updated_by = %(u)s, updated_at = "
-                     f"{_now(c)} WHERE warehouse_id = %(w)s AND kind = %(k)s", p):
-        insert(c, "label_template", dict(warehouse_id=warehouse_id, kind=kind, body=p["b"], updated_by=ctx.user_id),
-               returning=False)
-    return {"warehouse_id": warehouse_id, "kind": kind, "own": True, "name": t.get("name")}
+    p.update(b=json.dumps(t, ensure_ascii=False, indent=1), u=ctx.user_id, k=kind)
+    if not c.execute(f"UPDATE {S}.label_template SET kind = %(k)s, body = %(b)s, updated_by = %(u)s, updated_at = "
+                     f"{_now(c)} WHERE warehouse_id = %(w)s AND code = %(c)s", p):
+        insert(c, "label_template", dict(warehouse_id=warehouse_id, code=code, kind=kind, body=p["b"],
+                                         updated_by=ctx.user_id), returning=False)
+    return {"warehouse_id": warehouse_id, "code": code, "kind": kind, "own": True, "name": t.get("name")}
 
 
 def _now(c):
@@ -253,18 +315,22 @@ def estimate_parcels(c, order_id):
     return max(1, min(MAX_PARCEL_LABELS, n))
 
 
-def _zpl(templ, rows, dpi):
-    return "".join(label_zpl.label(label_layout.layout(templ, d, dpi)) for d in rows)
-
-
-def _job(c, ctx, wh, printer, kind, rows, order_id=None, templ=None):
-    """A print job of the rows (data of single labels) in the step's transaction; it is sent after the commit."""
-    templ = templ or template(c, wh, kind)[0]
+def _job(c, ctx, wh, printer, kind, rows, order_id=None, code=None):
+    """A print job of the rows (data of single labels) in the step's transaction; it is sent after the commit. Each label
+    gets its template by pick (code = one template for all); template_code of the job = the template of its labels."""
+    own = own_templates(c, wh, kind)
+    dpi = printer.dpi if printer else 203
+    used, parts_ = set(), []
     try:
-        body = _zpl(templ, rows, printer.dpi if printer else 203)
+        for d in rows:
+            k, templ = pick(own, kind, d, code)
+            used.add(k)
+            parts_.append(label_zpl.label(label_layout.layout(templ, d, dpi)))
     except label_layout.TemplateError as e:
         raise DomainError("bad_template", e.args[0] if e.args and isinstance(e.args[0], Msg) else str(e)) from None
+    body = "".join(parts_)
     jid = insert(c, "print_job", dict(warehouse_id=wh, printer_id=printer.id if printer else None, kind=kind,
+                                      template_code=used.pop() if len(used) == 1 else None,
                                       outbound_order_id=order_id, label_count=len(rows), body=body,
                                       status="queued" if printer else "failed", created_by=ctx.user_id,
                                       error=None if printer else "No printer is set (setting label_printer)"))
@@ -275,13 +341,13 @@ def _job(c, ctx, wh, printer, kind, rows, order_id=None, templ=None):
     return jid
 
 
-def parcel_labels(c, ctx, order, count, printer):
+def parcel_labels(c, ctx, order, count, printer, code=None):
     """count new parcel labels of the order: new codes, data, one print job. Returns (job id, codes)."""
     data = order_data(c, order)
     codes = [next_sscc(c, order.warehouse_id) for _ in range(count)]
     rows = [{**data, "parcel": {"sscc": s, "gs1": f"(00){s}", "no": i + 1, "count": count}}
             for i, s in enumerate(codes)]
-    jid = _job(c, ctx, order.warehouse_id, printer, "parcel", rows, order_id=order.id)
+    jid = _job(c, ctx, order.warehouse_id, printer, "parcel", rows, order_id=order.id, code=code)
     for s in codes:
         insert(c, "parcel_label", dict(sscc=s, warehouse_id=order.warehouse_id, outbound_order_id=order.id,
                                        print_job_id=jid), returning=False)
@@ -308,8 +374,9 @@ def on_release(c, ctx, orders):
     return out
 
 
-def print_parcel_labels(c, ctx, *, order_id, count=1, printer_code=None):
-    """More parcel labels of an order from the office or the packing table (new codes)."""
+def print_parcel_labels(c, ctx, *, order_id, count=1, printer_code=None, template_code=None):
+    """More parcel labels of an order from the office or the packing table (new codes); template_code = a template of
+    the warehouse instead of the one chosen by "match"."""
     order = lock(c, "outbound_order", order_id, Msg("Order"))
     n = int(count)
     if not 1 <= n <= MAX_PARCEL_LABELS:
@@ -319,7 +386,7 @@ def print_parcel_labels(c, ctx, *, order_id, count=1, printer_code=None):
     printer = _printer(c, order.warehouse_id, printer_code)
     if printer is None:
         raise DomainError("no_printer", "Choose a printer (the warehouse has none or more of them)")
-    jid, codes = parcel_labels(c, ctx, order, n, printer)
+    jid, codes = parcel_labels(c, ctx, order, n, printer, template_code)
     return {"job_id": jid, "codes": codes}
 
 
@@ -364,13 +431,13 @@ SELECT l.code, i.sku, i.name,
     raise DomainError("bad_payload", "Label kind is item, location or tag (parcel labels: print_parcel_labels)")
 
 
-def print_labels(c, ctx, *, warehouse_id, kind, codes=None, item_ids=None, printer_code=None):
+def print_labels(c, ctx, *, warehouse_id, kind, codes=None, item_ids=None, printer_code=None, template_code=None):
     """Item, location or tag labels on a printer of the warehouse (the same choice as the PDF labels)."""
     printer = _printer(c, warehouse_id, printer_code)
     if printer is None:
         raise DomainError("no_printer", "Choose a printer (the warehouse has none or more of them)")
     rows = label_rows(c, warehouse_id, kind, codes, item_ids)
-    return {"job_id": _job(c, ctx, warehouse_id, printer, kind, rows), "labels": len(rows)}
+    return {"job_id": _job(c, ctx, warehouse_id, printer, kind, rows, code=template_code), "labels": len(rows)}
 
 
 def reprint_job(c, ctx, *, job_id, printer_code=None):
@@ -395,10 +462,16 @@ def reprint_job(c, ctx, *, job_id, printer_code=None):
 
 # ------------------------------------------------------------------ preview and sending
 
-def preview_pdf(c, wh, kind, templ=None, rows=None):
-    """PDF preview of labels: the given template (from the editor) or the warehouse's, real rows or sample data."""
-    templ = checked(templ, kind) if templ is not None else template(c, wh, kind)[0]
-    return render_layouts([label_layout.layout(templ, d) for d in (rows or [SAMPLE])])
+def preview_pdf(c, wh, kind, templ=None, rows=None, code=None):
+    """PDF preview of labels: the given template (from the editor), the warehouse's template of the code, or the one
+    chosen for each row; real rows or sample data."""
+    if templ is not None:
+        templ = checked(templ, kind)
+        return render_layouts([label_layout.layout(templ, d) for d in (rows or [SAMPLE])])
+    own = own_templates(c, wh, kind)
+    if not rows:
+        return render_layouts([label_layout.layout(pick(own, kind, None, code)[1], SAMPLE)])
+    return render_layouts([label_layout.layout(pick(own, kind, d, code)[1], d) for d in rows])
 
 
 def job_preview_pdf(c, job_id):
@@ -411,7 +484,10 @@ def job_preview_pdf(c, job_id):
     data = order_data(c, order)
     rows = [{**data, "parcel": {"sscc": s, "gs1": f"(00){s}", "no": i + 1, "count": len(codes)}}
             for i, s in enumerate(codes)]
-    return preview_pdf(c, job.warehouse_id, "parcel", rows=rows)
+    code = job.template_code
+    if code and code != "parcel" and code not in own_templates(c, job.warehouse_id, "parcel"):
+        code = None                                   # the template was removed since: the one chosen now
+    return preview_pdf(c, job.warehouse_id, "parcel", rows=rows, code=code)
 
 
 def _tcp(address, data):

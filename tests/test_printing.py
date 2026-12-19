@@ -36,12 +36,12 @@ def zebra(world):
     world.set("release_labels", "0")
 
 
-def _order(w, qty=1):
+def _order(w, qty=1, carrier="DPD", city="Žilina"):
     w.received_stock("X100", qty, to=w.a1)
     oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("OP"),
                erp_doc_no="OP26/04127", lines=[("1", "X100", qty)], customer_ref="C-7",
-               ship_to={"name": "Autoservis Kováč", "street": "Hlavná 12", "zip": "010 01", "city": "Žilina"},
-               carrier_code="DPD")["order_id"]
+               ship_to={"name": "Autoservis Kováč", "street": "Hlavná 12", "zip": "010 01", "city": city},
+               carrier_code=carrier)["order_id"]
     assert w.do("allocate", order_id=oid)["status"] == "allocated"
     return oid
 
@@ -138,6 +138,59 @@ def test_own_template_replaces_the_builtin_one(world, zebra):
     assert not w.do("set_label_template", w.clerk_ctx, warehouse_id=w.wh, kind="location", body="")["own"]
     w.do("print_labels", w.clerk_ctx, warehouse_id=w.wh, kind="item", item_ids=[w.x])
     assert "X-100" in zebra.sent[-1][1]
+
+
+def test_variants_of_one_kind_by_match_and_by_code(world, zebra):
+    """More templates of one kind side by side, made only of JSON: each label gets its own by "match" (the most
+    conditions win), otherwise the warehouse's template of the kind or the built-in one; template_code chooses one
+    (e.g. a pallet label); the job keeps the template it was printed with."""
+    w = world
+    w.set("release_labels", "1")
+    base = printing.builtin_template("parcel")
+
+    def variant(name, mark, match=None):
+        t = {**base, "name": name, "blocks": base["blocks"] + [{"type": "text", "at": [4, 4], "height": 3,
+                                                                 "text": mark + " {order.doc_no}"}]}
+        return json.dumps({**t, "match": match} if match else t)
+
+    def release(**kw):
+        oid = _order(w, **kw)
+        w.do("release", w.clerk_ctx, order_id=oid)
+        with w.db.connect() as c:
+            job = c.one(f"SELECT * FROM {S}.print_job WHERE outbound_order_id = %(o)s", {"o": oid})
+        return oid, job, zebra.sent[-1][1]
+
+    for code, body in (("allegro-dpd", variant("Allegro DPD", "DPDLBL", {"order.carrier": "dpd"})),
+                       ("dpd-zilina", variant("DPD Žilina", "ZILINALBL", {"order.carrier": "DPD",
+                                                                           "ship_to.city": ["Žilina", "Martin"]})),
+                       ("paleta", variant("Paleta", "PALETALBL"))):
+        assert w.do("set_label_template", w.clerk_ctx, warehouse_id=w.wh, code=code, body=body)["kind"] == "parcel"
+    with w.db.connect() as c:
+        assert sorted(printing.own_templates(c, w.wh, "parcel")) == ["allegro-dpd", "dpd-zilina", "paleta"]
+
+    _, job, zpl = release()                                        # DPD to Žilina: two conditions beat one
+    assert job.template_code == "dpd-zilina" and "ZILINALBL" in zpl and "DPDLBL" not in zpl
+    _, job, zpl = release(city="Bratislava")
+    assert job.template_code == "allegro-dpd" and "DPDLBL" in zpl
+    oid, job, zpl = release(carrier="ROZVOZ")                      # no match: the built-in one (paleta only by code)
+    assert job.template_code == "parcel" and not any(m in zpl for m in ("DPDLBL", "ZILINALBL", "PALETALBL"))
+    res = w.do("print_parcel_labels", w.clerk_ctx, order_id=oid, count=2, template_code="paleta")
+    assert _job(w, res["job_id"]).template_code == "paleta" and zebra.sent[-1][1].count("PALETALBL") == 2
+    with w.db.connect() as c:
+        assert parse(printing.job_preview_pdf(c, res["job_id"]))
+    with pytest.raises(DomainError) as e:
+        w.do("print_parcel_labels", w.clerk_ctx, order_id=oid, template_code="nope")
+    assert e.value.code == "not_found"
+
+    for code, body, err in (("parcel", printing.builtin_template("item"), "bad_payload"),   # code of another kind
+                            ("Zlý kód", variant("x", "X"), "bad_payload"),
+                            ("x", variant("x", "X", {"order.carier": "DPD"}), "bad_template"),
+                            ("x", variant("x", "X", {"order.carrier": {"a": 1}}), "bad_template")):
+        with pytest.raises(DomainError) as e:
+            w.do("set_label_template", w.clerk_ctx, warehouse_id=w.wh, code=code, body=body)
+        assert e.value.code == err, code
+    for code in ("allegro-dpd", "dpd-zilina", "paleta"):
+        assert not w.do("set_label_template", w.clerk_ctx, warehouse_id=w.wh, code=code, body="")["own"]
 
 
 def test_auto_estimate_by_volume_and_weight(world, zebra):

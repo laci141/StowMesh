@@ -6,6 +6,7 @@ preview of a template from the editor is a read — nothing is saved until the o
 """
 import json
 import uuid
+from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse, Response
@@ -21,10 +22,12 @@ from .orders import EXPIRED, can, do, posted
 from .reports import _int, warehouses, zone_of
 
 JOBS = 50
+NEW = "new"                                   # ?tpl=new: the editor of a new template of the warehouse
 KIND_TEXT = {"parcel": Msg("Parcel"), "item": Msg("Item"), "location": Msg("Location"), "tag": Msg("Tag")}
 JOB_STATUS = {"queued": Msg("waiting"), "sending": Msg("sending"), "sent": Msg("printed"), "failed": Msg("failed")}
 DONE = {"printer": Msg("The printer is saved."), "settings": Msg("Saved."), "template": Msg("The template is saved."),
         "builtin": Msg("The warehouse prints with the built-in template again."),
+        "deleted": Msg("The template is deleted."),
         "reprint": Msg("The job is sent to the printer again.")}
 
 
@@ -35,29 +38,38 @@ def _wh(c, raw):
     return whs, (wh if wh is not None else next(iter(ids), None))
 
 
-def _page(request, me, status=200, errors=None, wh=None, kind=None, body=None):
+def _page(request, me, status=200, errors=None, wh=None, code=None, body=None, new_code=""):
     q = request.query_params
-    kind = kind if kind in KINDS else q.get("kind") if q.get("kind") in KINDS else "parcel"
+    code = (code or q.get("tpl") or "parcel").strip().lower()
     with request.app.state.db.connect() as c:
         whs, wh = _wh(c, wh if wh is not None else _int(q.get("warehouse")))
-        printers, jobs, own, settings = [], [], False, {}
+        printers, jobs, own, settings, templates = [], [], False, {}, []
         if wh is not None:
             p = {"w": wh, "limit": JOBS}
             printers = c.all(f"SELECT * FROM {S}.printer WHERE warehouse_id = %(w)s ORDER BY code", p)
             jobs = c.all(f"""
-SELECT {TOP[c.dialect]} j.id, j.kind, j.label_count, j.status, j.error, j.tries, j.created_at, j.sent_at,
+SELECT {TOP[c.dialect]} j.id, j.kind, j.template_code, j.label_count, j.status, j.error, j.tries, j.created_at, j.sent_at,
        p.code AS printer, o.erp_doc_no AS doc_no, o.id AS order_id
   FROM {S}.print_job j LEFT JOIN {S}.printer p ON p.id = j.printer_id
   LEFT JOIN {S}.outbound_order o ON o.id = j.outbound_order_id
  WHERE j.warehouse_id = %(w)s ORDER BY j.id DESC {LIMIT[c.dialect]}""", p)
-            templ, own = PR.template(c, wh, kind)
+            mine = PR.own_templates(c, wh)
+            templates = [(k, KIND_TEXT[k]) for k in KINDS] + \
+                [(k, f"{t.get('name') or k} ({k})") for k, t in mine.items() if k not in KINDS]
+            if code != NEW and code not in KINDS and code not in mine:
+                code = "parcel"
+            if code == NEW:
+                templ = {**PR.builtin_template("parcel"), "name": "", "match": {"order.carrier": "DPD"}}
+            else:
+                templ, own = mine.get(code) or PR.builtin_template(code), code in mine
             if body is None:
                 body = json.dumps(templ, ensure_ascii=False, indent=1)
             settings = {n: setting(c, wh, n) for n in ("label_printer", "release_labels", "sscc_prefix")}
         tz = zone_of(whs, wh)
     edit = next((p for p in printers if p.code == (q.get("edit") or "").upper()), None)
     return render(request, "printers.html", status, me=me, whs=whs, wh=wh, printers=printers, jobs=jobs, tz=tz,
-                  kind=kind, kinds=KIND_TEXT, own=own, body=body or "", settings=settings, edit=edit,
+                  code=code, new=code == NEW, new_code=new_code, templates=templates, kinds=KIND_TEXT, own=own,
+                  body=body or "", settings=settings, edit=edit,
                   job_status=JOB_STATUS, errors=errors or [], step=str(uuid.uuid4()),
                   can_printer=can(me, "upsert_printer"), can_setting=can(me, "set_setting"),
                   can_template=can(me, "set_label_template"), can_reprint=can(me, "reprint_job"),
@@ -74,7 +86,8 @@ def printers_page(request: Request):
 
 def _save(request, me, form):
     wh, what, step = _int(form.get("warehouse")), form.get("what"), form.get("step")
-    kind = form.get("kind") if form.get("kind") in KINDS else "parcel"
+    tpl = (form.get("tpl") or "parcel").strip().lower()
+    code = (form.get("code") or "").strip().lower()
     if what == "printer":
         _, err = do(request, me, "upsert_printer", step, warehouse_id=wh, code=form.get("code") or "",
                     name=form.get("name") or "", address=form.get("address") or "",
@@ -87,16 +100,23 @@ def _save(request, me, form):
             if err:
                 break
     elif what in ("template", "builtin"):
-        _, err = do(request, me, "set_label_template", step, warehouse_id=wh, kind=kind,
-                    body=form.get("body") if what == "template" else None)
+        if what == "template" and tpl == NEW and code in KINDS:      # a new one must not replace a kind's template
+            err = Msg("Template code {code} is the built-in template of kind {code}", code=code)
+        else:
+            _, err = do(request, me, "set_label_template", step, warehouse_id=wh, code=code or tpl,
+                        body=form.get("body") if what == "template" else None)
+            if err is None and what == "template":
+                tpl = code or tpl
+            elif err is None and tpl not in KINDS:
+                what, tpl = "deleted", "parcel"
     elif what == "reprint":
         _, err = do(request, me, "reprint_job", step, job_id=_int(form.get("job")) or 0,
                     printer_code=form.get("printer") or None)
     else:
         err = Msg("The form is not valid, load the page again.")
     if err is None:
-        return RedirectResponse(f"/web/printers?warehouse={wh}&kind={kind}&done={what}", status_code=303)
-    return _page(request, me, 400, [err], wh, kind, form.get("body") if what == "template" else None)
+        return RedirectResponse(f"/web/printers?warehouse={wh}&tpl={quote(tpl)}&done={what}", status_code=303)
+    return _page(request, me, 400, [err], wh, tpl, form.get("body") if what == "template" else None, code)
 
 
 def _sub_step(step, name):
@@ -114,13 +134,17 @@ async def printers_submit(request: Request):
         return to_login(request)
     if not csrf_ok(request, form):
         return await run_in_threadpool(_page, request, me, 400, [EXPIRED], _int(form.get("warehouse")),
-                                       form.get("kind"), form.get("body"))
+                                       form.get("tpl"), form.get("body"), form.get("code") or "")
     return await run_in_threadpool(_save, request, me, form)
 
 
 def _preview(request, me, form):
     """(PDF, None) or (None, error) — the template from the editor with sample data, nothing saved."""
-    kind = form.get("kind") if form.get("kind") in KINDS else "parcel"
+    try:
+        kind = json.loads(form.get("body") or "").get("kind")
+    except (ValueError, AttributeError):
+        kind = None
+    kind = kind if kind in KINDS else "parcel"          # a wrong one: the check of the template says why
     try:
         with request.app.state.db.connect() as c:
             _, wh = _wh(c, _int(form.get("warehouse")))
@@ -134,14 +158,14 @@ async def printers_preview(request: Request):
     me, form = await posted(request)
     if me is None:
         return to_login(request)
-    kind = form.get("kind")
+    tpl, code = form.get("tpl"), form.get("code") or ""
     if not csrf_ok(request, form):
-        return await run_in_threadpool(_page, request, me, 400, [EXPIRED], _int(form.get("warehouse")), kind,
-                                       form.get("body"))
+        return await run_in_threadpool(_page, request, me, 400, [EXPIRED], _int(form.get("warehouse")), tpl,
+                                       form.get("body"), code)
     pdf, err = await run_in_threadpool(_preview, request, me, form)
     if err is not None:
-        return await run_in_threadpool(_page, request, me, 400, [err], _int(form.get("warehouse")), kind,
-                                       form.get("body"))
+        return await run_in_threadpool(_page, request, me, 400, [err], _int(form.get("warehouse")), tpl,
+                                       form.get("body"), code)
     return Response(pdf, media_type="application/pdf", headers={
         "Content-Disposition": 'inline; filename="stitok-nahlad.pdf"', "Cache-Control": "no-store"})
 

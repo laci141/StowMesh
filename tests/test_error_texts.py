@@ -17,6 +17,7 @@ ANY_CALL = re.compile(r'(?<!class )(?:DomainError|ApiError)\(')
 BODY = re.compile(r'_body\(\s*"([a-z_]+)"')
 # codes built at run time: returns.py raises f"{table}_required" for these tables, admin.py the codes of _conflicts
 BUILT = {"returns.py": {"warehouse_required", "erp_system_required"}, "admin.py": {"bad_code", "duplicate", "code_taken"}}
+OFFICE_ONLY = {"bad_printer", "no_printer", "sscc_exhausted"}     # Z88: printing is from the office, never the scanner
 
 
 def server_codes():
@@ -37,5 +38,5 @@ def test_every_server_error_code_has_an_app_text():
         codes |= extra
     keys = set(re.findall(r"'err\.([a-z_0-9]+)'", EN.read_text(encoding="utf-8")))
     assert len(codes) > 90                      # the scan itself still works
-    missing = sorted(codes - keys)
+    missing = sorted(codes - keys - OFFICE_ONLY)
     assert not missing, f"add err.<code> to app/lib/l10n/*.dart for: {missing}"

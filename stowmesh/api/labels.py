@@ -53,9 +53,10 @@ class PreviewRequest(BaseModel):
 
 @router.get("/preview", summary="PDF preview of the warehouse's label template with sample data (Z88)",
             response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
-def preview(request: Request, warehouse_id: int, kind: Literal["parcel", "item", "location", "tag"]):
+def preview(request: Request, warehouse_id: int, kind: Literal["parcel", "item", "location", "tag"],
+            template_code: str | None = None):
     with request.app.state.db.connect() as c:
-        return _pdf(printing.preview_pdf(c, warehouse_id, kind), f"stowmesh-{kind}-preview.pdf")
+        return _pdf(printing.preview_pdf(c, warehouse_id, kind, code=template_code), f"stowmesh-{kind}-preview.pdf")
 
 
 @router.post("/preview", summary="PDF preview of a template from an editor with sample data (Z88)",
@@ -70,8 +71,8 @@ def preview_template(body: PreviewRequest, request: Request):
 def print_jobs(request: Request, warehouse_id: int, limit: int = Query(50, ge=1, le=500)):
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
-SELECT {TOP[c.dialect]} j.id, j.kind, j.outbound_order_id, o.erp_doc_no, j.label_count, j.status, j.tries, j.error,
-       p.code AS printer, j.created_at, j.sent_at
+SELECT {TOP[c.dialect]} j.id, j.kind, j.template_code, j.outbound_order_id, o.erp_doc_no, j.label_count, j.status,
+       j.tries, j.error, p.code AS printer, j.created_at, j.sent_at
   FROM {S}.print_job j LEFT JOIN {S}.printer p ON p.id = j.printer_id
   LEFT JOIN {S}.outbound_order o ON o.id = j.outbound_order_id
  WHERE j.warehouse_id = %(w)s ORDER BY j.id DESC {LIMIT[c.dialect]}""", {"w": warehouse_id, "limit": limit})

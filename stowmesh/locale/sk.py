@@ -1393,4 +1393,15 @@ MESSAGES = {
     'The job is sent to the printer again.': 'Tlač je znova odoslaná na tlačiareň.',
     'Unknown fields: {fields}': 'Neznáme polia: {fields}',
     'active': 'aktívna',
+    # Z88: more templates of one kind (capability review 206)
+    'Template code: 1–30 small letters, digits, - or _': 'Kód šablóny: 1–30 malých písmen, číslic, - alebo _',
+    'Template code {code} is the built-in template of kind {code}': 'Kód šablóny {code} patrí vstavanej šablóne druhu {code}',
+    'Label template {code} of kind {kind} is not in this warehouse': 'Šablóna štítku {code} druhu {kind} v tomto sklade nie je',
+    'match is an object of field: value or [values]': 'match je objekt pole: hodnota alebo [hodnoty]',
+    'Delete the template': 'Zmazať šablónu',
+    'More templates of one kind: give each its own code and "match" (e.g. {example}); a label is printed with the template whose match holds with the most conditions, otherwise with the template of the kind.': 'Viac šablón jedného druhu: každej dajte vlastný kód a "match" (napr. {example}); štítok sa vytlačí podľa šablóny, ktorej match platí s najviac podmienkami, inak podľa šablóny druhu.',
+    'New template': 'Nová šablóna',
+    'Template code': 'Kód šablóny',
+    'A new template of the warehouse.': 'Nová šablóna skladu.',
+    'The template is deleted.': 'Šablóna je zmazaná.',
 }

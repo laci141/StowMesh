@@ -1106,14 +1106,17 @@ CREATE TABLE stowmesh.printer (
 )
 GO
 
--- Z88: a warehouse's own label template (JSON of blocks, stowmesh/label_layout.py) replaces the built-in one of the kind
+-- Z88: label templates of a warehouse (JSON of blocks, stowmesh/label_layout.py): code = the template, kind = the data
+-- it prints (parcel, item, location, tag); code = kind replaces the built-in one, other codes are further variants
+-- chosen by "match" in the body (e.g. by carrier or channel) or by template_code when printing
 CREATE TABLE stowmesh.label_template (
     warehouse_id SMALLINT NOT NULL,
+    code NVARCHAR(30) NOT NULL,
     kind NVARCHAR(20) NOT NULL CONSTRAINT label_template_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag')),
     body NVARCHAR(max) NOT NULL,
     updated_by INTEGER NOT NULL,
     updated_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-    CONSTRAINT label_template_pkey PRIMARY KEY (warehouse_id, kind),
+    CONSTRAINT label_template_pkey PRIMARY KEY (warehouse_id, code),
     CONSTRAINT label_template_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
     CONSTRAINT label_template_updated_by_fkey FOREIGN KEY(updated_by) REFERENCES stowmesh.app_user (id)
 )
@@ -1125,6 +1128,7 @@ CREATE TABLE stowmesh.print_job (
     warehouse_id SMALLINT NOT NULL,
     printer_id INTEGER NULL,
     kind NVARCHAR(20) NOT NULL CONSTRAINT print_job_kind_check CHECK (kind IN ('parcel', 'item', 'location', 'tag')),
+    template_code NVARCHAR(30) NULL,
     outbound_order_id BIGINT NULL,
     label_count INTEGER NOT NULL CONSTRAINT print_job_label_count_check CHECK (label_count BETWEEN 1 AND 1000),
     body NVARCHAR(max) NOT NULL,

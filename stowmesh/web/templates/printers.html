@@ -14,7 +14,7 @@
         {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
     </select>
     {% endcall %}
-    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="tpl" value="{{ code }}">
     {{ ui.filter_submit() }}
 </form>
 {% endif %}
@@ -34,7 +34,7 @@
                     <td class="px-3 py-2 font-mono text-xs">{{ p.address }}</td>
                     <td class="px-3 py-2 text-right">{{ p.dpi }}</td>
                     <td class="px-3 py-2">{{ _("yes") if p.is_active else _("no") }}</td>
-                    <td class="px-3 py-2 text-right">{% if can_printer %}<a class="text-primary hover:underline" href="/web/printers?warehouse={{ wh }}&kind={{ kind }}&edit={{ p.code }}#printer-form">{{ _("Change") }}</a>{% endif %}</td>
+                    <td class="px-3 py-2 text-right">{% if can_printer %}<a class="text-primary hover:underline" href="/web/printers?warehouse={{ wh }}&tpl={{ code }}&edit={{ p.code }}#printer-form">{{ _("Change") }}</a>{% endif %}</td>
                 </tr>
                 {% else %}
                 <tr><td colspan="6">{{ ui.empty(_("The warehouse has no label printer yet.")) }}</td></tr>
@@ -46,7 +46,7 @@
     <form id="printer-form" method="post" class="mt-3 flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
-        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="tpl" value="{{ code }}">
         <input type="hidden" name="what" value="printer">
         {% call ui.field(_("Code")) %}<input name="code" value="{{ edit.code if edit else '' }}" maxlength="20" class="input w-32 font-mono" {% if edit %}readonly{% endif %}>{% endcall %}
         {% call ui.field(_("Name")) %}<input name="name" value="{{ edit.name if edit else '' }}" maxlength="200" class="input">{% endcall %}
@@ -68,7 +68,7 @@
     <form method="post" class="flex flex-wrap items-end gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
-        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="tpl" value="{{ code }}">
         <input type="hidden" name="what" value="settings">
         {% call ui.field(_("Printer of parcel labels")) %}<select name="label_printer" class="input">
             <option value="">{{ _("the only active printer") }}</option>
@@ -86,22 +86,29 @@
 <section id="template" class="card mb-4">
     <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Label template") }}</h2>
     <p class="mb-3 text-xs text-text-mute">{{ _("A label is made of blocks in JSON: text with fields like {field}, a barcode, a line, a box, a group. Positions and sizes are in millimetres. The preview shows the template with sample data; nothing is saved until you press Save.", field="{order.doc_no}") }}</p>
+    <p class="mb-3 text-xs text-text-mute">{{ _("More templates of one kind: give each its own code and \"match\" (e.g. {example}); a label is printed with the template whose match holds with the most conditions, otherwise with the template of the kind.", example='"match": {"order.carrier": "DPD"}') }}</p>
     <nav class="mb-3 flex flex-wrap gap-2">
-        {% for k, label in kinds.items() %}
-        <a href="/web/printers?warehouse={{ wh }}&kind={{ k }}#template" class="btn btn-md {{ 'btn-primary' if k == kind else 'btn-secondary' }}">{{ label }}</a>
+        {% for k, label in templates %}
+        <a href="/web/printers?warehouse={{ wh }}&tpl={{ k }}#template" class="btn btn-md {{ 'btn-primary' if k == code else 'btn-secondary' }}">{{ label }}</a>
         {% endfor %}
+        {% if can_template %}<a href="/web/printers?warehouse={{ wh }}&tpl=new#template" class="btn btn-md {{ 'btn-primary' if new else 'btn-secondary' }}">{{ _("New template") }}</a>{% endif %}
     </nav>
-    <p class="mb-2 text-sm">{{ _("The warehouse's own template.") if own else _("The built-in template.") }}</p>
+    <p class="mb-2 text-sm">{{ _("A new template of the warehouse.") if new else _("The warehouse's own template.") if own else _("The built-in template.") }}</p>
     <form method="post" class="flex flex-col gap-3">
         {{ ui.step_fields(csrf, step) }}
         <input type="hidden" name="warehouse" value="{{ wh }}">
-        <input type="hidden" name="kind" value="{{ kind }}">
+        {% if new %}
+        <label class="flex flex-col gap-1 text-sm">{{ _("Template code") }}
+            <input name="code" value="{{ new_code }}" maxlength="30" pattern="[a-z0-9_\-]{1,30}" required class="input w-60 font-mono" placeholder="parcel-dpd"></label>
+        {% else %}<input type="hidden" name="code" value="{{ code }}">{% endif %}
+        <input type="hidden" name="tpl" value="{{ code }}">
         <textarea name="body" rows="22" spellcheck="false" class="input font-mono text-xs" style="height:auto;padding-top:.5rem" aria-label="{{ _("Label template") }}" {% if not can_template %}readonly{% endif %}>{{ body }}</textarea>
         <div class="flex flex-wrap items-center gap-3">
             <button type="submit" formaction="/web/printers/preview" formtarget="_blank" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}{{ _("Preview (PDF)") }}</button>
             <div class="flex-1"></div>
             {% if can_template %}
-            {% if own %}<button type="submit" name="what" value="builtin" class="btn btn-md btn-secondary">{{ _("Back to the built-in template") }}</button>{% endif %}
+            {% if own and code in kinds %}<button type="submit" name="what" value="builtin" class="btn btn-md btn-secondary">{{ _("Back to the built-in template") }}</button>
+            {% elif own %}<button type="submit" name="what" value="builtin" class="btn btn-md btn-secondary">{{ _("Delete the template") }}</button>{% endif %}
             <button type="submit" name="what" value="template" class="btn btn-md btn-primary">{{ _("Save") }}</button>
             {% endif %}
         </div>
@@ -120,7 +127,7 @@
                 <tr id="job-{{ j.id }}" class="hover:bg-surface align-middle">
                     <td class="px-3 py-2 font-mono text-xs">{{ j.id }}</td>
                     <td class="px-3 py-2 text-xs">{{ j.created_at|when(tz) }}</td>
-                    <td class="px-3 py-2">{{ j.label_count }} × {{ kinds[j.kind] }}</td>
+                    <td class="px-3 py-2">{{ j.label_count }} × {{ kinds[j.kind] }}{% if j.template_code and j.template_code != j.kind %} <span class="font-mono text-xs">{{ j.template_code }}</span>{% endif %}</td>
                     <td class="px-3 py-2">{% if j.order_id %}<a class="text-primary hover:underline" href="/web/orders/{{ j.order_id }}">{{ j.doc_no }}</a>{% endif %}</td>
                     <td class="px-3 py-2 font-mono text-xs">{{ j.printer or '—' }}</td>
                     <td class="px-3 py-2">{{ job_status[j.status] }}{% if j.error %}<div class="text-xs text-danger">{{ j.error }}</div>{% endif %}</td>
@@ -130,7 +137,7 @@
                         <form method="post" class="inline-flex items-center gap-2">
                             {{ ui.step_fields(csrf, step) }}
                             <input type="hidden" name="warehouse" value="{{ wh }}">
-                            <input type="hidden" name="kind" value="{{ kind }}">
+                            <input type="hidden" name="tpl" value="{{ code }}">
                             <input type="hidden" name="what" value="reprint">
                             <input type="hidden" name="job" value="{{ j.id }}">
                             {% if printers|length > 1 %}<select name="printer" class="input" aria-label="{{ _("Printer") }}">
