@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/pick_list.dart' show PickListScreen;
 import 'package:stowmesh_scanner/screens/pick_order.dart' show PickOrderScreen;
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
@@ -128,6 +129,15 @@ class _Run {
   bool has(String key) => find.byKey(Key(key)).evaluate().isNotEmpty;
   bool shows(String text) => find.textContaining(text).evaluate().isNotEmpty;
   bool get onOrder => find.byType(PickOrderScreen).evaluate().isNotEmpty;
+
+  /// On the list of documents and it has loaded (not the first load, not "no connection" without rows).
+  bool get onList =>
+      find.byType(PickListScreen).evaluate().isNotEmpty &&
+      find
+          .descendant(of: find.byType(PickListScreen), matching: find.byType(LinearProgressIndicator))
+          .evaluate()
+          .isEmpty &&
+      find.byIcon(Icons.wifi_off).evaluate().isEmpty;
   bool get openParcelLeft => server.parcels.values.any((p) => p['outbound_order_id'] == 3 && p['status'] == 'open');
   bool get askedShort => shows('niekto miesto prepočíta');
   bool get askedClose => shows('Ďalšie kusy pôjdu do nového balíka');
@@ -230,8 +240,20 @@ class _Run {
     await settle();
   }
 
-  /// Broken rule of a single move (checked after every move).
-  String? violation;
+  /// Broken rule of a single move (checked after every move), or a warehouse rule broken on the server
+  /// ([FakeServer.worldViolations]) or on the list ([_listViolation]).
+  String? get violation => _violation ?? server.worldViolations.firstOrNull ?? _listViolation();
+  set violation(String? v) => _violation = v;
+  String? _violation;
+
+  /// #241: the list of documents shows everything unfinished — an order with tasks left or a parcel open is on it
+  /// whenever the picker is on the list.
+  String? _listViolation() {
+    if (onOrder || !onList || (server.pickRows.isEmpty && !openParcelLeft)) return null;
+    if (find.byKey(const Key('pick.order.3')).evaluate().isNotEmpty) return null;
+    return 'on the list without the order (${server.pickRows.length} tasks left'
+        '${openParcelLeft ? ', a parcel open' : ''})';
+  }
 
   /// Enter must never act as the button that happens to have the focus, and a held Enter counts once
   /// (pilot 11.12.2026: a held Enter sent "Later" 60 times in 40 s).
@@ -591,6 +613,11 @@ class _Run {
 
   /// What the server wrote must match the warehouse (review v16 T3).
   void checkWritten() {
+    // ignore: avoid_print
+    // #241: nothing is sent into a closed task or parcel — every retry repeats its step, and nobody else closes the
+    // order here, so such a refusal means the screen offered again what was already written (seed 7117)
+    final closedRefusals = server.refusalCodes.where((c) => c == 'task_closed' || c == 'bad_parcel').toList();
+    expect(closedRefusals, isEmpty, reason: 'a step sent into a closed task or parcel\n$report');
     final accepted = <String, Map<String, dynamic>>{
       for (final c in server.commands)
         if (server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String: c,

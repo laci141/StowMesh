@@ -16,6 +16,18 @@ After every move of counting and receiving: no exception, a refusal of the serve
 one step at most, a scan in a modal window is not lost without a sign, and a step the server wrote is told to the
 person (the green message with the new total) or waits for Retry — never written silently.
 
+Warehouse rules checked after every move of every simulator and flow (#241):
+
+- **Nothing is written into a closed document.** The fake server remembers what a closed or cancelled parcel and a
+  closed receipt held, after every request, independently of its command handlers; any later change (or a cancelled
+  parcel opened again) is a violation (`FakeServer.worldViolations`, `fake_world_test.dart`). Picking also never
+  gets a `task_closed` or `bad_parcel` refusal: every retry repeats its step, so such a refusal means the screen
+  offered again what was already written.
+- **The list shows everything unfinished.** Whenever the picker is on the loaded list of documents, an order with
+  tasks left or a parcel open is on it.
+- At the end (see the table): every piece picked or reported missing, no parcel left open (the open parcel is
+  always reachable — the careful picker gets to it), the counted and received quantities are those on the server.
+
 The moves are weighted by what the screen shows, and the run starts in a random state, so every state gets its
 share; with 100+ runs a required state under 5 % fails the run (picking: 3 %).
 
@@ -100,3 +112,4 @@ both.
 | S04 | count simulator | A place finished while the answer was lost, left with Back, opened again from a list that did not reload: every entry was refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo". | A round that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange and has the new round. |
 | S05 | receive simulator | The same in receiving: every receipt into a receipt closed meanwhile was refused with "Príjemka PR-7 je closed". | A receipt that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange. |
 | S06 | free receipt simulator (Zebra, 15.12.2026) | After typing the supplier, the keypad count of the next scanned item went into the supplier field; a keyboard scanner would have typed the code there too. The issue screen had the same trap with "for whom". | A scan takes the focus from a typed field; the supplier, delivery note and "for whom" fields let a scanner through to the screen (`receive_free_test.dart`). |
+| S07 | picking simulator, rule "nothing into a closed task" (seed 7117, 19.12.2026) | The answer to the question after a pick got lost, then the reload after Retry too: the screen offered the picked task again, the picker took the item a second time and the server refused "Úloha je už uzavretá". | The pick is applied on the screen as soon as the server wrote it, whatever becomes of the answer to its question. |

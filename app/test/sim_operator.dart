@@ -109,8 +109,11 @@ class Operator {
   final Random rnd;
   final log = <String>[];
 
-  /// Broken rule of a single move (checked after every move).
-  String? violation;
+  /// Broken rule of a single move (checked after every move), or a warehouse rule the server saw broken
+  /// ([FakeServer.worldViolations]: nothing written into a closed document).
+  String? get violation => _violation ?? server.worldViolations.firstOrNull;
+  set violation(String? v) => _violation = v;
+  String? _violation;
 
   /// The last move was several actions (a refusal may be followed by another message).
   bool compound = false;

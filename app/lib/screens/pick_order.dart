@@ -831,8 +831,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       if (ask is Map<String, dynamic>) await _answer(ask, row);
       if (r['count_task'] != null) text = '$text. ${t('pick.count_task')}';
     }
-    if (!mounted || pending != null) return; // the answer to the question got lost: "Retry" stays on screen
+    if (!mounted) return;
+    // the pick is written whatever became of the answer to its question: never offer it again (#241, seed 7117 —
+    // the answer lost, then the reload lost, and the same task was picked a second time)
     if (row != null) setState(() => _applyLocally(step, row));
+    if (pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     ok(text, _stage == PickStage.done ? Cue.done : Cue.ok); // the last place: the "done" sound (V-Z3)
     var loaded = false;
     await guard(() async => loaded = await _load(quiet: true));

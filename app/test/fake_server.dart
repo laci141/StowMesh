@@ -976,6 +976,41 @@ class FakeServer {
 
   int inFlight = 0; // requests asked and not answered yet (slow Wi-Fi)
 
+  /// Warehouse rules no app action may get past, checked after every request — also one whose answer got lost
+  /// (#241): nothing is written into a closed or cancelled parcel or into a closed receipt. What a closed document
+  /// held is remembered when it is first seen closed; any later change is a violation. Independent of the command
+  /// handlers above, so a way around their refusals shows up too.
+  final worldViolations = <String>[];
+
+  /// Error codes of the refused commands, in order.
+  final refusalCodes = <String>[];
+  final _sealedParcels = <Object?, String>{};
+  final _sealedReceipts = <Object?, (List<Map<String, Object?>>, String)>{};
+
+  void _checkWorld(String request) {
+    for (final p in parcels.values) {
+      final id = p['parcel_id'];
+      final now = '${p['status']} ${p['units'] ?? 0} ${jsonEncode(p['content'] ?? const [])}';
+      if (p['status'] == 'closed' || p['status'] == 'cancelled') {
+        final was = _sealedParcels.putIfAbsent(id, () => now);
+        if (was != now) {
+          worldViolations.add('$request changed closed parcel $id: "$was" → "$now"');
+          _sealedParcels[id] = now;
+        }
+      } else if (_sealedParcels.remove(id)?.startsWith('cancelled') ?? false) {
+        worldViolations.add('$request opened cancelled parcel $id again'); // only a closed parcel is reopened
+      }
+    }
+    String received() => [for (final l in inboundLines) '${l['line_id']}:${l['qty_received']}'].join(' ');
+    for (final o in closedInbound) {
+      final (lines, was) = _sealedReceipts.putIfAbsent(o['order_id'], () => (inboundLines, received()));
+      if (identical(lines, inboundLines) && received() != was) {
+        worldViolations.add('$request changed closed receipt ${o['erp_doc_no']}: "$was" → "${received()}"');
+        _sealedReceipts[o['order_id']] = (inboundLines, received());
+      }
+    }
+  }
+
   Future<http.Response> handle(http.Request r) async {
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     inFlight++;
@@ -984,6 +1019,7 @@ class FakeServer {
       res = await _handle(r);
     } finally {
       inFlight--;
+      _checkWorld('${r.method} ${r.url.path}');
     }
     if (lose) {
       loseNextGet = null;
@@ -992,6 +1028,7 @@ class FakeServer {
     if (res.statusCode >= 400 && res.statusCode < 500 && r.url.path.startsWith('/v1/commands/')) {
       final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
       lastRefusal = b is Map ? '${b['message']}' : res.body;
+      refusalCodes.add(b is Map ? '${b['error']}' : '${res.statusCode}');
     }
     return res;
   }
