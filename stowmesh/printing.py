@@ -63,13 +63,44 @@ def template(c, wh, kind):
     return (json.loads(body), True) if body else (builtin_template(kind), False)
 
 
+FREE_FIELDS = ("ship_to.", "order.attrs.")      # address and attributes as they come from the ERP
+MORE_FIELDS = {"order.id", "order.attrs", "ship_to"}
+
+
+def _fields(node, out):
+    """Field names used in a template: {field} in strings and paths in "if" / "unless" (not in notes)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in ("if", "unless") and isinstance(v, str):
+                out.add(v.strip())
+            elif k != "note":
+                _fields(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _fields(v, out)
+    elif isinstance(node, str):
+        out.update(m.group(1) for m in label_layout._FIELD.finditer(node) if m.group(1))
+    return out
+
+
+def _known(path):
+    if path in MORE_FIELDS or path.startswith(FREE_FIELDS):
+        return True
+    head, _, rest = path.partition(".")
+    v = SAMPLE.get(head)
+    return v is not None and (not rest or (isinstance(v, dict) and rest in v))
+
+
 def checked(body, kind):
-    """A template from the office: valid, of the given kind and laid out with sample data (a wrong code in a field
-    shows already when saving, not at the first print)."""
+    """A template from the office: valid, of the given kind, with known fields and laid out with sample data (a typo
+    in a field or a wrong code shows already when saving, not as an empty place at the first print)."""
     try:
         t = label_layout.check(body)
         if t["kind"] != kind:
             raise label_layout.TemplateError(Msg("The template is of kind {kind}", kind=t["kind"]))
+        unknown = sorted(f for f in _fields(t, set()) if not _known(f))
+        if unknown:
+            raise label_layout.TemplateError(Msg("Unknown fields: {fields}", fields=", ".join(unknown[:10])))
         label_layout.layout(t, SAMPLE)
     except label_layout.TemplateError as e:
         raise DomainError("bad_template", e.args[0] if e.args and isinstance(e.args[0], Msg) else str(e)) from None

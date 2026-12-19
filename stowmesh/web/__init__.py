@@ -102,6 +102,7 @@ NAV = [   # (section, [(path, text, icon)])
                       ("/web/waves", Msg("Waves"), "truck"), ("/web/pick-areas", Msg("Areas"), "map-pin")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
+                          ("/web/printers", Msg("Label printers"), "printer"),
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle")]),
 ]
 
@@ -321,7 +322,7 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import master, new_goods, orders, picking, reports, sso, tag_returns   # noqa: F401 — register their pages
+    from . import master, new_goods, orders, picking, printers, reports, sso, tag_returns   # noqa: F401 — register their pages
     app.include_router(router)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

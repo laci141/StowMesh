@@ -1,0 +1,153 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Label printers") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Label printers") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Label printers"), _("Thermal printers in the warehouse (ZPL over the network), parcel labels printed when an order is released, the label templates of the warehouse and the last print jobs.")) }}
+{% if done %}{{ ui.done(done) }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    <input type="hidden" name="kind" value="{{ kind }}">
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+<section id="printers" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Printers") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Address")) }}{{ ui.th("dpi", True) }}{{ ui.th(_("Active")) }}<th></th></tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for p in printers %}
+                <tr id="printer-{{ p.code }}" class="hover:bg-surface">
+                    <td class="px-3 py-2 font-mono text-xs">{{ p.code }}</td>
+                    <td class="px-3 py-2">{{ p.name }}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ p.address }}</td>
+                    <td class="px-3 py-2 text-right">{{ p.dpi }}</td>
+                    <td class="px-3 py-2">{{ _("yes") if p.is_active else _("no") }}</td>
+                    <td class="px-3 py-2 text-right">{% if can_printer %}<a class="text-primary hover:underline" href="/web/printers?warehouse={{ wh }}&kind={{ kind }}&edit={{ p.code }}#printer-form">{{ _("Change") }}</a>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6">{{ ui.empty(_("The warehouse has no label printer yet.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_printer and wh %}
+    <form id="printer-form" method="post" class="mt-3 flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="what" value="printer">
+        {% call ui.field(_("Code")) %}<input name="code" value="{{ edit.code if edit else '' }}" maxlength="20" class="input w-32 font-mono" {% if edit %}readonly{% endif %}>{% endcall %}
+        {% call ui.field(_("Name")) %}<input name="name" value="{{ edit.name if edit else '' }}" maxlength="200" class="input">{% endcall %}
+        {% call ui.field(_("Address (IP or host, :port)")) %}<input name="address" value="{{ edit.address if edit else '' }}" maxlength="200" placeholder="192.168.1.50:9100" class="input font-mono">{% endcall %}
+        {% call ui.field("dpi") %}<select name="dpi" class="input">
+            {% for d in (203, 300, 600) %}<option value="{{ d }}" {% if (edit.dpi if edit else 203) == d %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select>{% endcall %}
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if not edit or edit.is_active %}checked{% endif %}> {{ _("active") }}</label>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save the printer") if edit else _("Add a printer") }}</button>
+    </form>
+    {% endif %}
+</section>
+
+{% if wh %}
+<section id="release" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Parcel labels") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("When an order is released, the system can print its parcel labels at once — a fixed number per order or an estimate from the volume of the goods. Parcel codes (SSCC) are made from the GS1 company prefix of the warehouse and a serial number; the check digit is added by the system.") }}</p>
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="what" value="settings">
+        {% call ui.field(_("Printer of parcel labels")) %}<select name="label_printer" class="input">
+            <option value="">{{ _("the only active printer") }}</option>
+            {% for p in printers if p.is_active %}<option value="{{ p.code }}" {% if settings.label_printer == p.code %}selected{% endif %}>{{ p.code }} — {{ p.name }}</option>{% endfor %}
+        </select>{% endcall %}
+        {% call ui.field(_("Labels at release (0 = none, number, auto)")) %}<input name="release_labels" value="{{ settings.release_labels }}" class="input w-28">{% endcall %}
+        {% call ui.field(_("GS1 prefix of parcel codes")) %}<input name="sscc_prefix" value="{{ settings.sscc_prefix }}" inputmode="numeric" maxlength="12" class="input w-40 font-mono">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
+    </form>
+    {% else %}
+    <p class="text-sm">{{ settings.label_printer or _("the only active printer") }} · {{ settings.release_labels }} · {{ settings.sscc_prefix }}</p>
+    {% endif %}
+</section>
+
+<section id="template" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Label template") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("A label is made of blocks in JSON: text with fields like {field}, a barcode, a line, a box, a group. Positions and sizes are in millimetres. The preview shows the template with sample data; nothing is saved until you press Save.", field="{order.doc_no}") }}</p>
+    <nav class="mb-3 flex flex-wrap gap-2">
+        {% for k, label in kinds.items() %}
+        <a href="/web/printers?warehouse={{ wh }}&kind={{ k }}#template" class="btn btn-md {{ 'btn-primary' if k == kind else 'btn-secondary' }}">{{ label }}</a>
+        {% endfor %}
+    </nav>
+    <p class="mb-2 text-sm">{{ _("The warehouse's own template.") if own else _("The built-in template.") }}</p>
+    <form method="post" class="flex flex-col gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <textarea name="body" rows="22" spellcheck="false" class="input font-mono text-xs" style="height:auto;padding-top:.5rem" aria-label="{{ _("Label template") }}" {% if not can_template %}readonly{% endif %}>{{ body }}</textarea>
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" formaction="/web/printers/preview" formtarget="_blank" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}{{ _("Preview (PDF)") }}</button>
+            <div class="flex-1"></div>
+            {% if can_template %}
+            {% if own %}<button type="submit" name="what" value="builtin" class="btn btn-md btn-secondary">{{ _("Back to the built-in template") }}</button>{% endif %}
+            <button type="submit" name="what" value="template" class="btn btn-md btn-primary">{{ _("Save") }}</button>
+            {% endif %}
+        </div>
+    </form>
+</section>
+
+<section id="jobs" class="card">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Last print jobs") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th("#") }}{{ ui.th(_("Created")) }}{{ ui.th(_("Labels")) }}{{ ui.th(_("Order")) }}{{ ui.th(_("Printer")) }}{{ ui.th(_("Status")) }}<th></th></tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for j in jobs %}
+                <tr id="job-{{ j.id }}" class="hover:bg-surface align-middle">
+                    <td class="px-3 py-2 font-mono text-xs">{{ j.id }}</td>
+                    <td class="px-3 py-2 text-xs">{{ j.created_at|when(tz) }}</td>
+                    <td class="px-3 py-2">{{ j.label_count }} × {{ kinds[j.kind] }}</td>
+                    <td class="px-3 py-2">{% if j.order_id %}<a class="text-primary hover:underline" href="/web/orders/{{ j.order_id }}">{{ j.doc_no }}</a>{% endif %}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ j.printer or '—' }}</td>
+                    <td class="px-3 py-2">{{ job_status[j.status] }}{% if j.error %}<div class="text-xs text-danger">{{ j.error }}</div>{% endif %}</td>
+                    <td class="px-3 py-2 text-right whitespace-nowrap">
+                        {% if j.kind == 'parcel' and j.order_id %}<a class="mr-2 text-primary hover:underline" href="/web/printers/jobs/{{ j.id }}/pdf" target="_blank">PDF</a>{% endif %}
+                        {% if can_reprint and j.status in ('sent', 'failed') %}
+                        <form method="post" class="inline-flex items-center gap-2">
+                            {{ ui.step_fields(csrf, step) }}
+                            <input type="hidden" name="warehouse" value="{{ wh }}">
+                            <input type="hidden" name="kind" value="{{ kind }}">
+                            <input type="hidden" name="what" value="reprint">
+                            <input type="hidden" name="job" value="{{ j.id }}">
+                            {% if printers|length > 1 %}<select name="printer" class="input" aria-label="{{ _("Printer") }}">
+                                <option value="">{{ j.printer or _("Printer") }}</option>
+                                {% for p in printers if p.is_active and p.code != j.printer %}<option value="{{ p.code }}">{{ p.code }}</option>{% endfor %}
+                            </select>{% endif %}
+                            <button type="submit" class="btn btn-md btn-secondary">{{ _("Print again") }}</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7">{{ ui.empty(_("No print jobs yet.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endblock %}
