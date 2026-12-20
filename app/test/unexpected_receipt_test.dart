@@ -5,7 +5,7 @@ import 'loans_test.dart' show open;
 import 'receive_test.dart' show openReceiving, scan, tap, message, prompt;
 import 'review_helpers.dart' show typeOnKeypad;
 
-/// Goods not on a receipt (Z90, Peter 20.12.2026): a known item the receipt does not have is put on the ramp blocked and
+/// Goods not on a receipt (Z90, 20.12.2026): a known item the receipt does not have is put on the ramp blocked and
 /// waits for the office to pair it with a receipt from the ERP; nothing is received onto a line of this receipt.
 void main() {
   testWidgets('receive: an item not on the receipt is offered as goods not on a receipt, No changes nothing',

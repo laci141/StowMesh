@@ -1,4 +1,4 @@
-"""Goods not on a receipt (Peter 20.12.2026): a known item that no receipt from the ERP has. The worker puts it on a place and
+"""Goods not on a receipt (Z90, 20.12.2026): a known item that no receipt from the ERP has. The worker puts it on a place and
 records it; with an ERP the row waits in the queue of new goods — the stock does not change and nothing goes to the ERP —
 until the office pairs it with a line of a receipt from the ERP (received like every receipt) or rejects it. Without an ERP
 the goods are received at once."""
