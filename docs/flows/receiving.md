@@ -14,6 +14,7 @@ stateDiagram-v2
     [*] --> scr_list : Receiving
     scr_list --> scr_receipt : a receipt (recv.order.#42;)
     scr_receipt --> scr_list : closed, or closed meanwhile by someone else
+    scr_receipt --> scr_receipt : How receiving works (recv.help), the goods stay on the ramp until put away
 ```
 
 <!-- code: app/lib/screens/receive.dart RecvStage -->
@@ -39,6 +40,11 @@ stateDiagram-v2
     ask_unexpected --> qty : yes, goods not on a receipt
     ask_unexpected --> item : no
     qty --> item : CONFIRM N not on a receipt, blocked on the ramp until the office pairs it
+
+    state "New goods? Take photos (recv.new_goods_q)" as ask_new_goods
+    item --> ask_new_goods : scan a code no item, place or tag has
+    ask_new_goods --> item : yes, photos in New goods, the goods lie on the ramp
+    ask_new_goods --> item : no
 
     state "Take back N of the last receipt? (recv.undo_q)" as ask_undo
     item --> ask_undo : Take back (recv.undo)

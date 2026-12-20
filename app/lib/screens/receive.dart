@@ -272,7 +272,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     return (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
   }
 
-  /// Not a place: an item scanned first is said so (Peter's test 20.12.: an EAN at "scan the ramp" got "place … is
+  /// Not a place: an item scanned first is said so (pilot test 20.12.: an EAN at "scan the ramp" got "place … is
   /// not in the system").
   Future<void> _notAPlace(String code, String itemKey, List<String> places) async {
     if (isWebLink(code)) return fail(t('scan.web_link'));
@@ -321,7 +321,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     unawaited(_askUnexpected(item)); // asked after the scan step, not under its busy bar
   }
 
-  /// A code no item has (Peter's test 20.12.: "item … is not on this receipt" for a made-up EAN, and nothing next):
+  /// A code no item has (pilot test 20.12.: "item … is not on this receipt" for a made-up EAN, and nothing next):
   /// a place or a tag is said so; other goods are offered as new goods with photos, lying on the ramp.
   Future<void> _unknownCode(String code) async {
     final upper = code.toUpperCase();
@@ -505,7 +505,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         RecvStage.quarantine => '${t('recv.scan_quarantine')}${_eg(_quarantines)}',
       };
 
-  /// What receiving is and what it is not (Peter's test 20.12.: "I did not understand what I am doing").
+  /// What receiving is and what it is not (pilot test 20.12.: "I did not understand what I am doing").
   Future<void> _help() => showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(

@@ -50,7 +50,7 @@ void main() {
     expect(find.byKey(const Key('recv.place_hint')), findsOneWidget);       // what a ramp is
     expect(find.text('Neznámy artikel'), findsOneWidget);                   // line with an error, not receivable
 
-    await scan(tester, hub, '8580000000099');                              // the item before the place (Peter 20.12.)
+    await scan(tester, hub, '8580000000099');                              // the item before the place (pilot test 20.12.)
     expect(message(tester), 'To je tovar, nie miesto. Najprv naskenuj rampu, kam prijatý tovar kladieš (napr. RAMPA)');
     await scan(tester, hub, 'KARANTENA');                                  // only damaged goods go there
     expect(message(tester), 'To je karanténa — tam ide iba poškodený tovar. Naskenuj rampu (napr. RAMPA)');
@@ -210,7 +210,7 @@ void main() {
     expect((r['qty'], r['location_id'], r.containsKey('condition')), ('4', 103, false));
   });
 
-  testWidgets('an unknown code on a receipt is offered as new goods lying on the ramp (Peter 20.12.)', (tester) async {
+  testWidgets('an unknown code on a receipt is offered as new goods lying on the ramp (pilot test 20.12.)', (tester) async {
     final (server, hub) = await openReceiving(tester, extra: ['capture_new_goods']);
     await tap(tester, 'recv.order.7');
     await scan(tester, hub, 'RAMPA');
