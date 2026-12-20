@@ -611,6 +611,7 @@ const Map<String, String> pl = {
   'recv.short_short': 'brakuje {n}',
   'recv.hint_qty': 'lub zeskanuj etykietę',
   'recv.lines_title': 'Wiersze przyjęcia',
+  'recv.lines_left': 'Wiersze przyjęcia — zostało {n} z {of}',
   'recv.undo_short': 'Cofnij skan',
   'recv.close_short': 'Zamknij',
   'recv.l.place': 'Miejsce przyjęcia (rampa)',

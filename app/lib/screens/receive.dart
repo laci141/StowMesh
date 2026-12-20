@@ -464,9 +464,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
   }
 
-  /// The step is written: its line takes the new total from the answer at once, so a lost reload of the lines
-  /// cannot look as if nothing was received (and invite the same receipt again) — it says so in orange (simulator
-  /// S03, as review v16 A1 in picking).
+  /// The step is written: its line takes the new total from the answer, the receipt is not loaded again — a truck
+  /// of 1 500 lines would come over LTE after every scan (pilot test 20.12.); "Refresh" loads what colleagues received.
+  /// Nothing can be lost after a written step, so it cannot look as if nothing was received (simulator S03).
   Future<void> _reloadThen(String text, int? lineId, num? total) async {
     setState(() {
       _line = null;
@@ -477,10 +477,16 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         _lines = [for (final l in _lines ?? const <RecvLine>[]) l.id == lineId ? l.withReceived(total) : l];
       }
     });
-    var loaded = false;
-    await guard(() async => loaded = await _load(quiet: true));
-    if (!mounted) return;
-    loaded ? ok(text) : warn('$text. ${t('pick.list_not_loaded')}');
+    ok(text);
+  }
+
+  /// Lines still to receive first (in line order), then the received ones, then those that cannot be received.
+  List<RecvLine> _sorted(List<RecvLine> lines) {
+    int rank(RecvLine l) => !l.usable ? 2 : (l.received < l.expected ? 0 : 1);
+    return [...lines]..sort((a, b) {
+        final r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : a.no.compareTo(b.no);
+      });
   }
 
   @override
@@ -528,6 +534,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       busy: busy,
       error: error,
       actions: [
+        IconButton(key: const Key('recv.refresh'), tooltip: t('common.refresh'), icon: const Icon(Icons.refresh),
+            onPressed: blocked ? null : () => guard(_load)),
         IconButton(key: const Key('recv.help'), tooltip: t('recv.help_title'), icon: const Icon(Icons.help_outline),
             onPressed: _help),
       ],
@@ -556,23 +564,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           : null,
       messages: messages(theme),
       scanBar: _scanBar(),
-      body: ListView(
-        padding: const EdgeInsets.all(StowSizes.screenPadding),
-        children: [
-          if (_stage == RecvStage.place)
-            TaskCard(padding: const EdgeInsets.all(14), children: [
-              Text(t('recv.place_hint'), key: const Key('recv.place_hint'), style: const TextStyle(fontSize: 16)),
-            ]),
-          if (_stage == RecvStage.quarantine) _quarantineCard(),
-          if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
-          if (_lines != null) ...[
-            const SizedBox(height: 16),
-            FieldLabel(t('recv.lines_title')),
-            const SizedBox(height: 8),
-            for (final l in _lines!) _lineTile(l),
-          ],
-        ],
-      ),
+      body: _body(line),
       secondary: [
         if (_stage == RecvStage.qty || _stage == RecvStage.quarantine)
           OutlinedButton.icon(
@@ -619,6 +611,30 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
               ),
             )
           : null,
+    );
+  }
+
+  /// Built lazily: only the tiles on the screen exist, also for a receipt of 1 500 lines.
+  Widget _body(RecvLine? line) {
+    final lines = _lines == null ? const <RecvLine>[] : _sorted(_lines!);
+    final left = lines.where((l) => l.usable && l.received < l.expected).length;
+    final head = <Widget>[
+      if (_stage == RecvStage.place)
+        TaskCard(padding: const EdgeInsets.all(14), children: [
+          Text(t('recv.place_hint'), key: const Key('recv.place_hint'), style: const TextStyle(fontSize: 16)),
+        ]),
+      if (_stage == RecvStage.quarantine) _quarantineCard(),
+      if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
+      if (_lines != null) ...[
+        const SizedBox(height: 16),
+        FieldLabel(t('recv.lines_left', {'n': left, 'of': lines.length}), key: const Key('recv.lines_left')),
+        const SizedBox(height: 8),
+      ],
+    ];
+    return ListView.builder(
+      padding: const EdgeInsets.all(StowSizes.screenPadding),
+      itemCount: head.length + lines.length,
+      itemBuilder: (_, i) => i < head.length ? head[i] : _lineTile(lines[i - head.length]),
     );
   }
 

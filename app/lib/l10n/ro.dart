@@ -599,6 +599,7 @@ const Map<String, String> ro = {
   'recv.short_short': 'lipsesc {n}',
   'recv.hint_qty': 'sau scanează o etichetă',
   'recv.lines_title': 'Rândurile recepției',
+  'recv.lines_left': 'Rândurile recepției — rămân {n} din {of}',
   'recv.undo_short': 'Anulează scanarea',
   'recv.close_short': 'Închide',
   'recv.l.place': 'Locație de recepție (rampă)',

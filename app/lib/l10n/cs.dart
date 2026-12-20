@@ -599,6 +599,7 @@ const Map<String, String> cs = {
   'recv.short_short': 'chybí {n}',
   'recv.hint_qty': 'nebo naskenuj štítek',
   'recv.lines_title': 'Řádky příjemky',
+  'recv.lines_left': 'Řádky příjemky — zbývá {n} z {of}',
   'recv.undo_short': 'Vrátit sken',
   'recv.close_short': 'Uzavřít',
   'recv.l.place': 'Místo příjmu (rampa)',

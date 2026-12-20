@@ -587,6 +587,7 @@ const Map<String, String> nl = {
   'recv.short_short': '{n} ontbreekt',
   'recv.hint_qty': 'of scan een etiket',
   'recv.lines_title': 'Regels van de ontvangst',
+  'recv.lines_left': 'Regels van de ontvangst — nog {n} van {of}',
   'recv.undo_short': 'Scan terugnemen',
   'recv.close_short': 'Afsluiten',
   'recv.l.place': 'Ontvangstlocatie (dock)',

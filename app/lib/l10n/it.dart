@@ -587,6 +587,7 @@ const Map<String, String> it = {
   'recv.short_short': 'mancano {n}',
   'recv.hint_qty': 'o scansiona un’etichetta',
   'recv.lines_title': 'Righe del ricevimento',
+  'recv.lines_left': 'Righe del ricevimento — restano {n} di {of}',
   'recv.undo_short': 'Annulla lettura',
   'recv.close_short': 'Chiudi',
   'recv.l.place': 'Ubicazione di ricevimento (baia)',

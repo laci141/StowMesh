@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart' show FieldLabel;
 import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/widgets/work_steps.dart' show receiptDiffText;
 import 'package:stowmesh_scanner/strings.dart' show T;
@@ -109,7 +110,30 @@ void main() {
     expect(find.text('Nie sú očakávané príjemky'), findsOneWidget);
   });
 
-  test('a hundred differences before closing: five lines and the rest as a count (Peter 20. 12.)', () {
+  testWidgets('a big receipt: lines still to receive on top, no reload after a scan, refresh on demand (pilot test 20.12.)',
+      (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    String left() => tester.widget<FieldLabel>(find.byKey(const Key('recv.lines_left'))).text;
+    expect(left(), 'Riadky príjemky — zostáva 2 z 3');
+    double top(int id) => tester.getTopLeft(find.byKey(Key('recv.line.$id'))).dy;
+    expect(top(61) < top(62), isTrue);                                       // line order while both are to do
+    await scan(tester, hub, 'RAMPA');
+    await scan(tester, hub, '8580000000001');                                // BRZ-100, line 61: 10 expected
+    await typeOnKeypad(tester, '10');
+    server.loseNextGet = '/v1/inbound-orders/';                              // a reload would hit it
+    await tap(tester, 'recv.confirm');
+    expect(server.loseNextGet, isNotNull, reason: 'the receipt is not loaded again after a scan');
+    expect(left(), 'Riadky príjemky — zostáva 1 z 3');
+    expect(top(62) < top(61), isTrue, reason: 'the received line goes below the one still to do');
+    expect(top(61) < top(63), isTrue, reason: 'a line that cannot be received stays last');
+    server.loseNextGet = null;
+    server.inboundLines[1]['qty_received'] = '5.000';                        // a colleague received FIL-200
+    await tap(tester, 'recv.refresh');
+    expect(left(), 'Riadky príjemky — zostáva 0 z 3');
+  });
+
+  test('a hundred differences before closing: five lines and the rest as a count (pilot test 20.12.)', () {
     final diff = [for (var i = 1; i <= 100; i++) {'line_no': i, 'expected': '6.000', 'received': '5.000'}];
     final t = T('sk');
     final lines = receiptDiffText(t, diff, (no) => 'A$no').split('\n');

@@ -611,6 +611,7 @@ const Map<String, String> uk = {
   'recv.short_short': 'бракує {n}',
   'recv.hint_qty': 'або відскануй етикетку',
   'recv.lines_title': 'Рядки приймання',
+  'recv.lines_left': 'Рядки приймання — залишилось {n} з {of}',
   'recv.undo_short': 'Скасувати сканування',
   'recv.close_short': 'Закрити',
   'recv.l.place': 'Місце приймання (рампа)',

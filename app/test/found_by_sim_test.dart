@@ -114,7 +114,8 @@ void main() {
         contains('Prijaté 3 ks BRZ-100'),
         reason: 'the screen says "${message(tester)}" at "${prompt(tester)}" — as if nothing was received',
       );
-      expect(find.byKey(const Key('work.warn')), findsOneWidget, reason: 'the lost list is said in orange');
+      expect(server.loseNextGet, isNotNull, reason: 'the receipt is not loaded again after a scan (1 500 lines)');
+      expect(find.byKey(const Key('work.warn')), findsNothing, reason: 'nothing was lost');
       expect(
         find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.textContaining('3', findRichText: true)),
         findsWidgets,

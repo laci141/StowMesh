@@ -588,6 +588,7 @@ const Map<String, String> en = {
   'recv.short_short': '{n} missing',
   'recv.hint_qty': 'or scan a tag',
   'recv.lines_title': 'Receipt lines',
+  'recv.lines_left': 'Receipt lines — {n} of {of} left',
   'recv.undo_short': 'Undo scan',
   'recv.close_short': 'Close',
   'recv.l.place': 'Receiving place (ramp)',

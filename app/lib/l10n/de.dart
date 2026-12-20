@@ -587,6 +587,7 @@ const Map<String, String> de = {
   'recv.short_short': '{n} fehlen',
   'recv.hint_qty': 'oder LE scannen',
   'recv.lines_title': 'Zeilen des Wareneingangs',
+  'recv.lines_left': 'Zeilen des Wareneingangs — noch {n} von {of}',
   'recv.undo_short': 'Scan zurücknehmen',
   'recv.close_short': 'Abschließen',
   'recv.l.place': 'Annahmeplatz (Rampe)',

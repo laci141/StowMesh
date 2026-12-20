@@ -587,6 +587,7 @@ const Map<String, String> hu = {
   'recv.short_short': '{n} hiányzik',
   'recv.hint_qty': 'vagy olvass be címkét',
   'recv.lines_title': 'A bevételezés sorai',
+  'recv.lines_left': 'A bevételezés sorai — hátra van {n} / {of}',
   'recv.undo_short': 'Visszavonás',
   'recv.close_short': 'Lezárás',
   'recv.l.place': 'Átvételi hely (rámpa)',

@@ -587,6 +587,7 @@ const Map<String, String> fr = {
   'recv.short_short': '{n} manquant(s)',
   'recv.hint_qty': 'ou scanner une étiquette',
   'recv.lines_title': 'Lignes de la réception',
+  'recv.lines_left': 'Lignes de la réception — reste {n} sur {of}',
   'recv.undo_short': 'Annuler le scan',
   'recv.close_short': 'Clôturer',
   'recv.l.place': 'Emplacement de réception (quai)',

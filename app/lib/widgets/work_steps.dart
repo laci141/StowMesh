@@ -532,7 +532,7 @@ String formatQty(String q) {
 String qtyText(num q) => formatQty(q is int ? '$q' : q.toStringAsFixed(3));
 
 /// The differences of a receipt before closing it: the first [shown] lines, the rest only as a count — with a hundred
-/// differences the question would be a wall of text (Peter 20. 12.). The answers stay under it either way.
+/// differences the question would be a wall of text (pilot test 20.12.). The answers stay under it either way.
 String receiptDiffText(T t, List diff, String Function(Object? lineNo) skuOf, {int shown = 5}) {
   final rows = diff.cast<Map<String, dynamic>>();
   return [
