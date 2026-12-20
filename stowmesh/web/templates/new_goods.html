@@ -37,6 +37,10 @@
             {% if r.barcode %}<div>{{ _("Maker's code") }} <span class="font-mono">{{ r.barcode }}</span>{% if r.same_barcode_waiting %} <span class="badge badge-primary">{{ _("the same code waits {n}× more, it is processed with it", n=r.same_barcode_waiting) }}</span>{% endif %}</div>{% endif %}
             {% if r.tag_code %}<div>{{ _("Our label") }} <span class="font-mono">{{ r.tag_code }}</span></div>{% endif %}
             <div>{{ _("Place") }} {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — {{ _("it is received when processed") }}{% else %}<span class="text-text-mute">{{ _("not given — after processing stock it in Receipt without a document") }}</span>{% endif %}</div>
+            {% if r.status == 'waiting' and r.item_id %}
+            <div><span class="badge badge-primary">{{ _("Not on a receipt") }}</span> <a href="/web/item/{{ r.item_id }}" class="font-mono text-primary hover:underline">{{ r.sku }}</a> {{ r.item_name }}{% if r.receipt_no %} · {{ _("came with receipt {doc}", doc=r.receipt_no) }}{% endif %}</div>
+            <div class="text-text-mute">{{ _("The goods lie blocked on the place, the stock and the ERP do not change until you pair them with a line of a receipt from the ERP.") }}</div>
+            {% endif %}
             {% if r.note %}<div class="text-text-mute">{{ _("Note:") }} {{ r.note }}</div>{% endif %}
             <div class="text-xs text-text-mute">{{ r.created_at|when(tz) }} · {{ r.created_by_name }}</div>
             {% if r.status != 'waiting' %}
@@ -52,7 +56,28 @@
 
     {% if r.status == 'waiting' %}
     {% if mine %}{{ ui.errors([error]) }}{% endif %}
-    {% if can_resolve %}
+    {% if can_resolve and r.item_id %}
+    <div class="rounded border border-border p-3 flex flex-col gap-2">
+        <div class="eyebrow">{{ _("Pair with a receipt from the ERP") }}</div>
+        {% if r.receipt_lines %}
+        <ul class="divide-y divide-border text-sm">
+            {% for ln in r.receipt_lines %}
+            <li class="flex flex-wrap items-center gap-2 py-1">
+                <span class="font-mono">{{ ln.erp_doc_no }}</span>
+                <span>{{ _("line {no}", no=ln.line_no) }}</span>
+                <span class="flex-1 text-text-mute">{{ _("expected {e}, received {r}", e=ln.qty_expected|num, r=ln.qty_received|num) }}{% if ln.supplier_ref %} · {{ ln.supplier_ref }}{% endif %}{% if ln.order_id == r.receipt_id %} · {{ _("the goods came with it") }}{% endif %}</span>
+                <form method="post" action="/web/new-goods#g{{ gid }}">
+                    {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="pair"><input type="hidden" name="inbound_line_id" value="{{ ln.inbound_line_id }}">
+                    <button class="btn btn-secondary text-xs">{{ _("Pair and receive") }}</button>
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <div class="text-sm text-text-mute">{{ _("No receipt from the ERP has this item yet — create it in the ERP; once it arrives it is offered here.") }}</div>
+        {% endif %}
+    </div>
+    {% elif can_resolve %}
     <div class="grid gap-3 lg:grid-cols-2">
         <div class="rounded border border-border p-3 flex flex-col gap-2">
             <div class="eyebrow">{{ _("Existing item") }}</div>

@@ -143,9 +143,11 @@ def test_capture_refusals_and_reject(ng):
     with pytest.raises(DomainError) as e:
         resolve(w, g["new_goods_id"], item_id=w.kotva)
     assert e.value.code == "bad_state"
-    with pytest.raises(DomainError) as e:                        # an item from the ERP does not learn a code
-        resolve(w, capture(w, barcode="5900000000777", photos=[photo()])["new_goods_id"], item_id=w.x)
-    assert e.value.code == "erp_owner"
+    # an item from the ERP does not learn a code (Z75, Z90): the office adds it in the ERP, without a place nothing is received
+    r = resolve(w, capture(w, barcode="5900000000777", photos=[photo()])["new_goods_id"], item_id=w.x)
+    assert (r["barcode_added"], r["barcode_to_erp"], r["rows"][0]["receipt_id"]) == (False, True, None)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE barcode = '5900000000777'") == 0
 
 
 def test_api_queue_photos_similar(ng):

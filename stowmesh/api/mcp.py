@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..core import S, DomainError, in_list
 from ..domain import run
-from ..new_goods import _waiting_same, known_item
+from ..new_goods import _erp_kinds, _waiting_same, known_item
 from . import new_goods as NG
 from .auth import Principal, staff
 from .commands import ROLES
@@ -30,7 +30,9 @@ TOOLS = [
     {"name": "new_goods_queue",
      "description": "New goods captured on the warehouse readers that wait for the office (oldest first): maker's "
                     "barcode, our tag, quantity, place where the goods lie (then processing receives them there), "
-                    "note, who and when, number of photos. status: waiting (default), done, rejected, all.",
+                    "note, who and when, number of photos. A row with item_id = goods not on a receipt: receipt_lines "
+                    "are the ERP receipt lines of that item it can be paired with (the receipt it came with first). "
+                    "status: waiting (default), done, rejected, all.",
      "inputSchema": {"type": "object", "properties": {"status": {"type": "string",
                                                                   "enum": ["waiting", "done", "rejected", "all"]},
                                                        "limit": _INT}}},
@@ -46,10 +48,14 @@ TOOLS = [
      "description": "Process a waiting row: item_id = an existing item, or sku + name (+ uom, category, tag_tracked) = "
                     "a new item of the warehouse's own master. The maker's barcode is learned to the item, photos go to "
                     "the item, a row with a place is received onto it; waiting rows with the same barcode go along. "
+                    "Goods not on a receipt (row with item_id, an item of a warehouse with an ERP): give inbound_line_id = "
+                    "one of the row's receipt_lines from new_goods_queue; it is received on that line of the ERP receipt. "
+                    "An ERP item without a line is not received — it only gets the item and waits for its receipt. "
                     "mode=preview (default) writes nothing and says what would happen; mode=apply does it.",
      "inputSchema": {"type": "object", "properties": {
          "new_goods_id": _INT, "item_id": _INT, "sku": _STR, "name": _STR, "uom": _STR, "category": _STR,
-         "tag_tracked": {"type": "boolean"}, "note": _STR, "mode": {"type": "string", "enum": ["preview", "apply"]}},
+         "tag_tracked": {"type": "boolean"}, "inbound_line_id": _INT, "note": _STR,
+         "mode": {"type": "string", "enum": ["preview", "apply"]}},
          "required": ["new_goods_id"]}},
     {"name": "reject_new_goods",
      "description": "Reject a waiting row with a reason (mistake, duplicate, goods sent back); stock does not change.",
@@ -118,13 +124,28 @@ def _allowed(who, command):
 def _preview(request, args):
     gid = _id(args, "new_goods_id")
     with request.app.state.db.connect() as c:
-        g = c.one(f"SELECT g.id, g.status, g.warehouse_id, g.barcode, g.tag_code, g.qty, l.code AS place "
-                  f"FROM {S}.new_goods g LEFT JOIN {S}.location l ON l.id = g.location_id WHERE g.id = %(g)s", {"g": gid})
+        g = c.one(f"SELECT g.id, g.status, g.warehouse_id, g.barcode, g.tag_code, g.qty, g.item_id, g.location_id, "
+                  f"l.code AS place FROM {S}.new_goods g LEFT JOIN {S}.location l ON l.id = g.location_id "
+                  "WHERE g.id = %(g)s", {"g": gid})
         if g is None:
             raise ToolError(f"New goods {gid} does not exist")
         if g.status != "waiting":
             raise ToolError(f"New goods {gid} is already {g.status}")
         item_id = _id(args, "item_id", required=False)
+        if item_id is None and not args.get("sku"):
+            item_id = g.item_id
+        line_id = _id(args, "inbound_line_id", required=False)
+        if line_id is not None:
+            ln = c.one(f"SELECT l.id, l.line_no, l.item_id, l.qty_expected, l.qty_received, o.erp_doc_no, o.warehouse_id "
+                       f"FROM {S}.inbound_line l JOIN {S}.inbound_order o ON o.id = l.order_id WHERE l.id = %(l)s",
+                       {"l": line_id})
+            if ln is None:
+                raise ToolError(f"Receipt line {line_id} does not exist")
+            if item_id is not None and ln.item_id != item_id:
+                raise ToolError(f"Receipt line {line_id} is for another item")
+            if ln.warehouse_id != g.warehouse_id:
+                raise ToolError(f"Receipt {ln.erp_doc_no} is for another warehouse")
+            item_id = ln.item_id
         if item_id is not None:
             it = c.one(f"SELECT id, sku, name, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id})
             if it is None:
@@ -137,14 +158,23 @@ def _preview(request, args):
             item = {"sku": args["sku"].strip(), "name": args["name"].strip(), "uom": args.get("uom") or "ks",
                     "category": args.get("category"), "tag_tracked": bool(args.get("tag_tracked")), "new": True,
                     "sku_taken": bool(taken)}
-        ids = [g.id] + (_waiting_same(c, g.warehouse_id, g.barcode, g.id) if g.barcode else [])
+        ids = [g.id] + (_waiting_same(c, g.warehouse_id, g.barcode, g.id) if g.barcode and line_id is None else [])
         p = {}
         rows = c.all(f"SELECT g.id, g.qty, g.tag_code, l.code AS place FROM {S}.new_goods g LEFT JOIN {S}.location l "
                      f"ON l.id = g.location_id WHERE g.id IN ({in_list('g', ids, p)}) ORDER BY g.id", p)
-    return _text({"preview": True, "item": item, "barcode_learned": g.barcode,
-                  "rows": [{"new_goods_id": r.id, "qty": r.qty, "tag_code": r.tag_code,
-                            "received_on": r.place, "photos_to_item": True} for r in rows],
-                  "note": "Nothing written. Call again with mode=apply to do it."})
+        erp_only = line_id is None and item_id is not None and _erp_kinds(c, item_id) == (False, True)
+        if erp_only and g.item_id is not None and g.location_id is not None:
+            raise ToolError("The item belongs to a warehouse with an ERP — give inbound_line_id, one of the row's "
+                            "receipt_lines from new_goods_queue")
+    out = {"preview": True, "item": item, "barcode_learned": g.barcode,
+           "rows": [{"new_goods_id": r.id, "qty": r.qty, "tag_code": r.tag_code,
+                     "received_on": None if erp_only else r.place, "waits_for_erp_receipt": erp_only and r.place is not None,
+                     "photos_to_item": True} for r in rows],
+           "note": "Nothing written. Call again with mode=apply to do it."}
+    if line_id is not None:
+        out["receipt_line"] = {"inbound_line_id": ln.id, "erp_doc_no": ln.erp_doc_no, "line_no": ln.line_no,
+                               "qty_expected": ln.qty_expected, "qty_received": ln.qty_received}
+    return _text(out)
 
 
 def _resolve(request, who, args):
@@ -152,9 +182,11 @@ def _resolve(request, who, args):
     if (args.get("mode") or "preview") != "apply":
         return _preview(request, args)
     kw = {"new_goods_id": _id(args, "new_goods_id"), "note": args.get("note")}
+    if args.get("inbound_line_id") is not None:
+        kw["inbound_line_id"] = _id(args, "inbound_line_id")
     if args.get("item_id") is not None:
         kw["item_id"] = _id(args, "item_id")
-    else:
+    elif args.get("sku") or args.get("name"):
         kw.update(sku=(args.get("sku") or "").strip(), name=(args.get("name") or "").strip(),
                   uom=args.get("uom") or "ks", category=args.get("category"), tag_tracked=bool(args.get("tag_tracked")))
     return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), "resolve_new_goods", **kw))

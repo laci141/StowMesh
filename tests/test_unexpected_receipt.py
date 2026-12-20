@@ -2,9 +2,16 @@
 records it; with an ERP the row waits in the queue of new goods — the stock does not change and nothing goes to the ERP —
 until the office pairs it with a line of a receipt from the ERP (received like every receipt) or rejects it. Without an ERP
 the goods are received at once."""
+import base64
+import json
+import re
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
+
+from stowmesh.api import create_app
+from stowmesh.api.auth import issue_token, register_device, set_pin
 
 from stowmesh.domain import DomainError, _insert
 
@@ -160,6 +167,25 @@ def test_bad_input_is_refused(ux):
     w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"], note="test")
 
 
+def test_recognized_new_goods_of_an_erp_item_wait_for_the_receipt(ux):
+    w = ux
+    png = {"content_type": "image/png",
+           "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}
+    g = w.do("capture_new_goods", warehouse_id=w.wh, qty=2, barcode="4006381333931", location_id=w.a3, photos=[png])
+    before, msgs = w.stock(w.a3, w.y), outbox(w)
+    r = resolve(w, g["new_goods_id"], item_id=w.y)          # the office recognized Y, an item of the ERP
+    assert not r["barcode_added"] and r["barcode_to_erp"]                # codes of an ERP item come from the ERP
+    assert r["rows"][0]["waiting"] and r["rows"][0]["receipt_id"] is None
+    assert (row(w, g["new_goods_id"]).status, row(w, g["new_goods_id"]).item_id) == ("waiting", w.y)
+    assert w.stock(w.a3, w.y) == before and outbox(w) == msgs
+    with pytest.raises(DomainError) as e:                   # recognized once — now it needs the line
+        resolve(w, g["new_goods_id"])
+    assert e.value.code == "receipt_line_required"
+    y = receipt(w, "Y200", 2)
+    resolve(w, g["new_goods_id"], inbound_line_id=y["lines"][0]["line_id"])
+    assert w.stock(w.a3, w.y)[0] == before[0] + 2 and row(w, g["new_goods_id"]).status == "done"
+
+
 def test_a_known_code_in_new_goods_points_to_goods_not_on_a_receipt(ux):
     w = ux
     with pytest.raises(DomainError) as e:
@@ -167,3 +193,69 @@ def test_a_known_code_in_new_goods_points_to_goods_not_on_a_receipt(ux):
              photos=[{"content_type": "image/png", "data_base64": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAA"}])
     assert e.value.code == "known_item" and e.value.data["item_id"] == w.x
     assert "not on a receipt" in str(e.value)
+
+
+def test_web_pairs_goods_not_on_a_receipt(ux):
+    """Web /web/new-goods: the row shows the item and the ERP receipt lines of it; pairing receives on the line."""
+    from tests.test_web import Web
+    w = ux
+    web = Web(w)
+    cl = web.client()
+    assert web.login(cl, "web_kancel", "246810").status_code == 303
+    came = receipt(w, "Y200", 1)
+    g = unexpected(w, qty=2, location_id=w.a2, inbound_order_id=came["order_id"], note="paleta navyše")
+    erp = receipt(w, "X100", 2)
+    line = erp["lines"][0]["line_id"]
+    page = cl.get("/web/new-goods").text
+    assert "Mimo príjemky" in page and f"prišiel s príjemkou {came['doc']}" in page and "Spárovať a prijať" in page
+    assert f'name="inbound_line_id" value="{line}"' in page
+    y_line = came["lines"][0]["line_id"]
+    assert f'name="inbound_line_id" value="{y_line}"' not in page        # a line of another item is not offered
+
+    def post(**form):
+        html = cl.get("/web/new-goods").text
+        step = re.search(rf'name="step" value="([0-9a-f-]{{36}})">\s*<input type="hidden" name="new_goods_id" '
+                         rf'value="{g["new_goods_id"]}"', html).group(1)
+        return cl.post("/web/new-goods", data={"csrf": cl.cookies.get("sm_csrf"), "step": step,
+                                                "new_goods_id": g["new_goods_id"], **form})
+    r = post(action="pair", inbound_line_id=str(y_line))
+    assert r.status_code == 409 and row(w, g["new_goods_id"]).status == "waiting"
+    before = w.stock(w.a2, w.x)[0]
+    r = post(action="pair", inbound_line_id=str(line))
+    assert (r.status_code, r.headers["location"]) == (303, "/web/new-goods?done=paired")
+    assert w.stock(w.a2, w.x)[0] == before + 2 and row(w, g["new_goods_id"]).receipt_id == erp["order_id"]
+    assert erp["doc"] in cl.get("/web/new-goods?status=done").text
+
+
+def test_api_and_mcp_offer_receipt_lines(ux):
+    """GET /v1/new-goods gives receipt_lines (the receipt it came with first); MCP previews the pairing and applies it."""
+    w = ux
+    set_pin(w.db, "ucto", "123456")
+    register_device(w.db, "MCP-UX", "pc")
+    client = TestClient(create_app(w.db))
+    ucto = {"Authorization": f"Bearer {issue_token(w.db, 'MCP-UX', 'ucto')}"}
+    old = receipt(w, "X100", 1)
+    came = receipt(w, "X100", 4)
+    g = unexpected(w, qty=1, location_id=w.a3, inbound_order_id=came["order_id"])
+    rows = client.get("/v1/new-goods", headers=ucto).json()["rows"]
+    mine = next(x for x in rows if x["new_goods_id"] == g["new_goods_id"])
+    ids = [x["inbound_line_id"] for x in mine["receipt_lines"]]
+    assert ids[0] == came["lines"][0]["line_id"] and old["lines"][0]["line_id"] in ids
+    n = iter(range(1, 100))
+
+    def tool(name, **args):
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": next(n), "method": "tools/call",
+                                      "params": {"name": name, "arguments": args}}, headers=ucto)
+        res = r.json()["result"]
+        return res, (None if res.get("isError") else json.loads(res["content"][0]["text"]))
+    _, q = tool("new_goods_queue")
+    assert next(x for x in q["rows"] if x["new_goods_id"] == g["new_goods_id"])["receipt_lines"][0][
+        "inbound_line_id"] == ids[0]
+    res, _ = tool("resolve_new_goods", new_goods_id=g["new_goods_id"])     # an ERP item needs the line
+    assert res["isError"] and "inbound_line_id" in res["content"][0]["text"]
+    _, pre = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], inbound_line_id=ids[0])
+    assert pre["preview"] and pre["receipt_line"]["erp_doc_no"] == came["doc"] and pre["rows"][0]["received_on"]
+    assert len(pre["rows"]) == 1 and row(w, g["new_goods_id"]).status == "waiting"
+    before = w.stock(w.a3, w.x)[0]
+    _, done = tool("resolve_new_goods", new_goods_id=g["new_goods_id"], inbound_line_id=ids[0], mode="apply")
+    assert done["rows"][0]["receipt_id"] == came["order_id"] and w.stock(w.a3, w.x)[0] == before + 1

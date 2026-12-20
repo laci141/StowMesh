@@ -1,5 +1,6 @@
 """The queue of new goods (Z86): what waits for processing, photos and searching similar items (for MCP too)."""
 import re
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -42,9 +43,37 @@ def rows_out(c, rows):
         for r in c.all(f"SELECT warehouse_id, barcode, COUNT(*) AS n FROM {S}.new_goods WHERE status = 'waiting' "
                        f"AND barcode IN ({in_list('b', codes, q)}) GROUP BY warehouse_id, barcode", q):
             same[(r.warehouse_id, r.barcode)] = r.n
+    lines = _open_lines(c, {(r.warehouse_id, r.item_id) for r in rows if r.item_id and r.status == "waiting"})
     return [{**row_out(r), "photos": photos.get(r.new_goods_id, []),
              "same_barcode_waiting": max(same.get((r.warehouse_id, r.barcode), 1) - 1, 0)
-             if r.barcode and r.status == "waiting" else 0} for r in rows]
+             if r.barcode and r.status == "waiting" else 0,
+             "receipt_lines": _candidates(lines.get((r.warehouse_id, r.item_id), []), r.receipt_id)
+             if r.item_id and r.status == "waiting" else []} for r in rows]
+
+
+def _open_lines(c, keys):
+    """Goods not on a receipt (Z90): lines of receipts (not returns) that still take goods, by (warehouse, item)."""
+    out = {}
+    if not keys:
+        return out
+    p = {}
+    items = in_list("i", sorted({i for _, i in keys}), p)
+    for r in c.all(f"""
+SELECT l.id AS inbound_line_id, l.line_no, l.item_id, l.qty_expected, l.qty_received, o.id AS order_id, o.warehouse_id,
+       o.erp_doc_no, o.supplier_ref, o.expected_at, o.status AS order_status
+  FROM {S}.inbound_line l JOIN {S}.inbound_order o ON o.id = l.order_id
+ WHERE l.item_id IN ({items}) AND o.kind IN ('purchase', 'transfer_in') AND o.status IN ('expected', 'receiving', 'received')
+   AND l.status IN ('open', 'partial', 'complete')
+ ORDER BY o.id, l.line_no""", p):
+        if (r.warehouse_id, r.item_id) in keys:
+            out.setdefault((r.warehouse_id, r.item_id), []).append(row_out(r))
+    return out
+
+
+def _candidates(lines, came_with):
+    """The receipt the goods came with first, then the lines still missing goods, the oldest receipt first."""
+    return sorted(lines, key=lambda x: (x["order_id"] != came_with,
+                                        Decimal(x["qty_received"]) >= Decimal(x["qty_expected"]), x["order_id"]))
 
 
 @router.get("", summary="The queue of new goods: waiting (by default), processed or rejected rows")

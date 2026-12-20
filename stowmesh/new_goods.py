@@ -234,7 +234,9 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
     with a place is received (receiving without a document; our label = the whole count onto that tag, an item tracked by tags
     without a label = a new tag for every piece). Further waiting rows with the same code are processed with it.
     inbound_line_id = a line of a receipt (from the ERP) of the item: only this row is received onto it like every receipt
-    (goods not on a receipt, an item of a warehouse with an ERP). All or nothing."""
+    (goods not on a receipt, an item of a warehouse with an ERP). Without a line, a row with a place of an item of an ERP only
+    gets the item and keeps waiting for its receipt (waiting: true); a row that already has the item needs the line.
+    All or nothing."""
     g = lock(c, "new_goods", new_goods_id, Msg("New goods"))
     if g.status != "waiting":
         raise DomainError("bad_state", "New goods {id} are already processed" if g.status == "done"
@@ -254,15 +256,25 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
     line = _receipt_line(c, g, it, inbound_line_id) if inbound_line_id is not None else None
     rows = [g] + ([lock(c, "new_goods", x, Msg("New goods")) for x in _waiting_same(c, g.warehouse_id, g.barcode, g.id)]
                   if g.barcode and line is None else [])
-    if line is None and any(r.location_id is not None for r in rows) and _erp_kinds(c, it.id) == (False, True):
+    local, erp = _erp_kinds(c, it.id)
+    erp_only = line is None and (local, erp) == (False, True)
+    if erp_only and g.item_id is not None and g.location_id is not None:
         raise DomainError("receipt_line_required", "Item {sku} belongs to a warehouse with an ERP — choose the line of its "
                           "receipt from the ERP", sku=it.sku)
-    learned = learn_barcode(c, ctx, item_id=it.id, barcode=g.barcode)["added"] if g.barcode else False
+    # the codes of an item of an ERP come from the ERP (Z75): the office adds the maker's code there, nothing is learned
+    learned = learn_barcode(c, ctx, item_id=it.id, barcode=g.barcode)["added"] if g.barcode and local else False
     n = _note(note)
     out = []
     for r in rows:
         photos = _photos_to_item(c, r.id, it.id)
         receipt = None
+        if erp_only and r.location_id is not None:
+            # goods of an ERP item on a place: recognized, they wait for the receipt from the ERP as goods not on a receipt
+            update(c, "new_goods", r.id, {"item_id": it.id})
+            _log(c, ctx, {"new_goods_id": r.id, "action": "identified", "item_id": it.id, "created": created})
+            out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": r.location_id, "photos_added": photos,
+                        "receipt_id": None, "receipt_no": None, "tags": [], "waiting": True})
+            continue
         if line is not None:
             receive(c, ctx, inbound_line_id=line.id, qty=r.qty, location_id=r.location_id, tag_code=r.tag_code)
             receipt = {"order_id": line.order_id, "erp_doc_no": line.erp_doc_no, "tags": []}
@@ -279,9 +291,9 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
         out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": r.location_id, "photos_added": photos,
                     "receipt_id": receipt["order_id"] if receipt else None,
                     "receipt_no": receipt["erp_doc_no"] if receipt else None,
-                    "tags": receipt["tags"] if receipt else []})
+                    "tags": receipt["tags"] if receipt else [], "waiting": False})
     return {"item_id": it.id, "sku": it.sku, "name": it.name, "created": created, "barcode": g.barcode,
-            "barcode_added": learned, "rows": out}
+            "barcode_added": learned, "barcode_to_erp": bool(g.barcode) and not local, "rows": out}
 
 
 def reject_new_goods(c, ctx, *, new_goods_id, note):

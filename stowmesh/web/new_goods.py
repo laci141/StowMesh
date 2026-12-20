@@ -2,7 +2,8 @@
 place). The office handles a row: assigns an existing item (SKU or barcode, or one of the similar ones by the
 text from the photo), creates a new item of the master data without ERP, or rejects the row with a reason. A row
 with a place is received at once when handled; without a place it is stocked later by an ordinary receipt without
-a document.
+a document. Goods not on a receipt (Z90): a known item of a warehouse with an ERP waits until the office pairs it with
+a line of a receipt from the ERP (received on it like every receipt) or rejects it.
 """
 import uuid
 
@@ -21,6 +22,9 @@ from .reports import _int, _text, api, warehouses, zone_of
 
 STATUS = {"waiting": Msg("Waiting"), "done": Msg("Processed"), "rejected": Msg("Rejected")}
 DONE = {"resolved": Msg("Processed — the item has a code and photos, with a place the goods are received."),
+        "identified": Msg("The item is assigned — it is an item of the ERP: add the maker's code in the ERP; the goods wait "
+                         "for its receipt from the ERP."),
+        "paired": Msg("Paired — the goods are received on the line of the receipt from the ERP."),
         "rejected": Msg("The line is rejected.")}
 
 
@@ -79,8 +83,16 @@ def _act(request, me, form):
                 return (None, Msg("I do not know the item “{code}” — try Search similar or create a new one.",
                                   code=code[:60])), None
             item_id = hit.id
-        return do(request, me, "resolve_new_goods", step, new_goods_id=gid, item_id=item_id,
-                  note=_text(form.get("note"), 500)), "resolved"
+        result, err = do(request, me, "resolve_new_goods", step, new_goods_id=gid, item_id=item_id,
+                         note=_text(form.get("note"), 500))
+        waits = result is not None and any(r.get("waiting") for r in result.get("rows", []))
+        return (result, err), "identified" if waits else "resolved"
+    if action == "pair":
+        line_id = _int(form.get("inbound_line_id"))
+        if line_id is None:
+            return (None, Msg("Choose the line of the receipt from the ERP.")), None
+        return do(request, me, "resolve_new_goods", step, new_goods_id=gid, inbound_line_id=line_id,
+                  note=_text(form.get("note"), 500)), "paired"
     if action == "create":
         return do(request, me, "resolve_new_goods", step, new_goods_id=gid, sku=(form.get("sku") or "").strip(),
                   name=(form.get("name") or "").strip(), uom=_text(form.get("uom"), 10) or "ks",
