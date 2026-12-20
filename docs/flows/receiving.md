@@ -33,6 +33,13 @@ stateDiagram-v2
     quarantine --> qty : Cancel (recv.cancel), still damaged
     qty --> item : Cancel
 
+    state "Receive it not on a receipt? (recv.unexpected_q)" as ask_unexpected
+    item --> ask_unexpected : scan a known item the receipt does not have
+    qty --> ask_unexpected : scan a known item the receipt does not have
+    ask_unexpected --> qty : yes, goods not on a receipt
+    ask_unexpected --> item : no
+    qty --> item : CONFIRM N not on a receipt, blocked on the ramp until the office pairs it
+
     state "Take back N of the last receipt? (recv.undo_q)" as ask_undo
     item --> ask_undo : Take back (recv.undo)
     ask_undo --> item : yes, the last receipt is taken back
@@ -52,6 +59,19 @@ Notes
 - A receipt written while the reload after it was lost still shows its new total and says the list did not load
   (simulator S03), so the same receipt is not given twice.
 - A receipt without lines (lost answer when it opened) keeps *Retry*, which loads them (S02).
+
+## Goods not on a receipt
+
+A known item came that the receipt does not have (Z90). In *Receiving* the receiver scans it, answers yes to
+*Receive it not on a receipt?* and types the count (a tag may be scanned; no damaged, FIFO or expiry — the goods
+wait anyway). In *New goods* a code the warehouse knows asks the same; the screen then wants the place where the goods
+lie, the count and optionally our tag — no photo. `receive_unexpected` writes it: with an ERP a row of the new goods
+queue, the goods lie blocked at the place, the stock and the ERP do not change until the office pairs the row with a
+line of a receipt from the ERP on the web (*Pair and receive*) or rejects it; without an ERP they are received at once.
+Without the right `receive_unexpected` the scan only says the item is not on the receipt, as before.
+
+Code: [`app/lib/screens/receive.dart`](../../app/lib/screens/receive.dart) — `_scanItem`, `_askUnexpected`, `_confirm`;
+[`app/lib/screens/new_goods.dart`](../../app/lib/screens/new_goods.dart) — `_known`, `_save`, `_send`.
 
 ## Receipt without a document
 
