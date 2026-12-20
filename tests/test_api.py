@@ -160,6 +160,21 @@ def test_receipt_flow_over_http(api):
     assert w.stock(w.a1, w.x)[0] == 5
 
 
+def test_close_receipt_with_difference_over_http(api):
+    """Pilot test 20.12.: closing a receipt with a difference gave 500 — the error data carried Decimal quantities."""
+    w = api.w
+    o = api.cmd("create_inbound_order", api.erp, warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="API-PRI-DIFF",
+                erp_doc_no="API-PRI-DIFF", lines=[["1", "X100", "6"]])
+    line = o.json()["lines"][0]["line_id"]
+    jano = api.login(api.rf1, "jano", "123456")
+    assert api.cmd("receive", jano, inbound_line_id=line, qty=5, location_id=w.dock).status_code == 200
+    r = api.cmd("close_receipt", jano, order_id=o.json()["order_id"])
+    assert (r.status_code, r.json()["error"]) == (409, "discrepancies"), r.text
+    assert r.json()["data"]["lines"] == [{"line_no": 1, "expected": "6.000", "received": "5.000"}]
+    r = api.cmd("close_receipt", jano, order_id=o.json()["order_id"], confirm_discrepancies=True)
+    assert (r.status_code, r.json()["status"]) == (200, "closed"), r.text
+
+
 def test_damaged_receipt_over_http(api):
     """Z67: the scanner sends goods condition; damaged goes only to quarantine."""
     w = api.w

@@ -11,11 +11,13 @@ import email.message
 import json
 import logging
 import re
+from decimal import Decimal
 
 import anyio
 import anyio.to_thread
 from anyio.lowlevel import RunVar
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -271,7 +273,9 @@ def install(app: FastAPI):
 
     @app.exception_handler(DomainError)
     def domain_error(request: Request, e: DomainError):
-        return reply(request, e.code, e.msg, domain_status(e.code), data=e.data)
+        # quantities in the data as text, like in every answer (Decimal in JSONResponse = 500, pilot test 20.12.)
+        return reply(request, e.code, e.msg, domain_status(e.code),
+                     data=jsonable_encoder(e.data, custom_encoder={Decimal: str}))
 
     @app.exception_handler(Overloaded)
     def overloaded(request: Request, e: Overloaded):
