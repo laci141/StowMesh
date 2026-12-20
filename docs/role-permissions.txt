@@ -94,6 +94,7 @@ lose_loan
 print_labels
 print_parcel_labels
 receive_free
+receive_unexpected
 reject_new_goods
 reject_receipt_part
 release
@@ -197,6 +198,7 @@ putaway
 receive
 receive_free
 receive_return
+receive_unexpected
 report_signal
 tag_move
 tag_return
@@ -255,6 +257,7 @@ putaway
 receive
 receive_free
 receive_return
+receive_unexpected
 recount_list
 reject_new_goods
 release
