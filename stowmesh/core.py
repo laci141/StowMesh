@@ -21,6 +21,8 @@ PICKABLE = ("storage", "pick")
 
 # MariaDB: the session has time_zone +00:00 (db.MY_SESSION) — NOW(6) and CURRENT_DATE are in UTC like stored times
 NOW = {PG: "now()", MS: "SYSDATETIMEOFFSET()", MY: "NOW(6)"}
+SECONDS_AGO = {PG: "now() - make_interval(secs => %(age)s)", MS: "DATEADD(second, -%(age)s, SYSDATETIMEOFFSET())",
+               MY: "NOW(6) - INTERVAL %(age)s SECOND"}       # the time %(age)s seconds ago
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
 LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 

@@ -2,6 +2,7 @@
 
 All three files are the source of truth and are written by hand; tests/test_schema_parity.py guards that they do not diverge.
 """
+import json
 import re
 from pathlib import Path
 
@@ -388,6 +389,31 @@ def upgrade_erp_versions(db):
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "erp_item_ref", "c": "erp_version"}):
             c.execute(f"ALTER TABLE stowmesh.erp_item_ref ADD erp_version {'INTEGER NULL' if db.dialect == MS else 'INTEGER'}")
             done.append("erp_item_ref.erp_version")
+    return done
+
+
+def upgrade_dispatch_queue(db):
+    """An existing database: who took a print job or a carrier request and when (claimed_at, claimed_by), and the
+    handover list a shipped parcel is on (parcel.handover_request_id, filled from the lists made so far) — review v18.
+    Repeating changes nothing. Returns a list of changes."""
+    ts = {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect]
+    vc = "NVARCHAR(100) NULL" if db.dialect == MS else "VARCHAR(100)"
+    done = []
+    with db.begin() as c:
+        for table in ("print_job", "carrier_request"):
+            for col, kind in (("claimed_at", ts), ("claimed_by", vc)):
+                if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": col}):
+                    c.execute(f"ALTER TABLE stowmesh.{table} ADD {col} {kind}")
+                    done.append(f"{table}.{col}")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "handover_request_id"}):
+            c.execute(f"ALTER TABLE stowmesh.parcel ADD handover_request_id {'BIGINT NULL' if db.dialect == MS else 'BIGINT'}")
+            done.append("parcel.handover_request_id")
+            # a list that did not fail first, a failed one only for parcels on no other list
+            for r in c.all("SELECT id, parcels FROM stowmesh.carrier_request WHERE action = 'close_day' "
+                           "ORDER BY CASE WHEN status = 'failed' THEN 1 ELSE 0 END, id"):
+                for pid in json.loads(r.parcels):
+                    c.execute("UPDATE stowmesh.parcel SET handover_request_id = %(r)s WHERE id = %(p)s "
+                              "AND handover_request_id IS NULL", {"r": r.id, "p": pid})
     return done
 
 

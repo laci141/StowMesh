@@ -93,6 +93,8 @@ def main():
     sub.add_parser("upgrade-short-release", help="an existing database: releasing an order shortened (Z87)")
     sub.add_parser("upgrade-labels", help="an existing database: printing labels from the server (Z88)")
     sub.add_parser("upgrade-erp-versions", help="an existing database: versions of ERP messages (review v17)")
+    sub.add_parser("upgrade-dispatch-queue", help="an existing database: claims of print jobs and carrier requests, "
+                                                  "parcels on handover lists (review v18)")
     pu = sub.add_parser("purge-ui-events", help="deletes the record of the app's controls older than the kept days")
     pu.add_argument("--days", type=int, default=None, help="otherwise STOWMESH_UI_EVENTS_DAYS, otherwise 30")
     e = sub.add_parser("email", help="the user's e-mail for single sign-on to the web (docs/web-sso.md)")
@@ -185,6 +187,10 @@ def main():
             from ..ddl import upgrade_erp_versions
             done = upgrade_erp_versions(db)
             print(f"added: {', '.join(done)}" if done else "versions of ERP messages are in the schema")
+        elif a.cmd == "upgrade-dispatch-queue":
+            from ..ddl import upgrade_dispatch_queue
+            done = upgrade_dispatch_queue(db)
+            print(f"added: {', '.join(done)}" if done else "the claims of print jobs and carrier requests are in the schema")
         elif a.cmd == "purge-ui-events":
             from .app import ui_events_days
             from .ui_events import purge

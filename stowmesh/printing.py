@@ -3,6 +3,9 @@ item, location or tag; the warehouse has its own templates under a code (label_t
 built-in one (stowmesh/label_templates/*.json), other codes are variants chosen by "match" or by template_code. A print job is made in the step's transaction as ZPL (print_job, status queued) and sent to the
 printer (printer.address, raw TCP, port 9100 by default) only after the commit — a printer that is off does not roll
 back the step; a failed job stays failed with the error and is sent again by reprint_job or by the scheduler.
+The scheduler also sends jobs nobody took after the commit (queued). A job that may have printed (the printer stopped
+answering after the connection, or the job was left in sending longer than STALE_S) is not sent again by itself — a
+person decides on a reprint, so that two identical labels do not come out (review v18 H3).
 
 Parcel codes printed by the system (SSCC) come from sscc_seq behind the warehouse's sscc_prefix; parcel_label keeps
 which order a printed label belongs to, so that the label of one order does not open a parcel of another.
@@ -11,14 +14,16 @@ import datetime as dt
 import json
 import logging
 import math
+import os
 import re
 import socket
+import uuid
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import barcodes, label_layout, label_zpl, parts
-from .core import S, DomainError, Msg, in_list, insert, lock, one, require_role, setting
+from .core import SECONDS_AGO, S, DomainError, Msg, in_list, insert, lock, one, require_role, setting
 from .labels_pdf import render_layouts
 
 COMMANDS = ("upsert_printer", "set_label_template", "print_parcel_labels", "print_labels", "reprint_job")
@@ -29,6 +34,8 @@ TEMPLATES = Path(__file__).resolve().parent / "label_templates"
 PORT = 9100
 TIMEOUT_S = 3
 MAX_TRIES = 5                      # the scheduler sends a failed job again at most this many times in all
+STALE_S = 600                      # a job in sending longer than this: the process stopped, it may have printed
+MAYBE = "may have printed"         # the error of a job the scheduler does not send again by itself
 MAX_PARCEL_LABELS = 20
 FILL_RATIO = Decimal("0.8")        # release_labels = auto: goods fill a parcel to 80 % of its volume
 _ADDRESS = re.compile(r"^[A-Za-z0-9.\-]{1,190}(:[0-9]{1,5})?$")
@@ -490,50 +497,79 @@ def job_preview_pdf(c, job_id):
     return preview_pdf(c, job.warehouse_id, "parcel", rows=rows, code=code)
 
 
+class MaybePrinted(OSError):
+    """The printer took the connection and stopped answering during sending: some labels may have come out."""
+
+
+def claim_token():
+    """Who took a print job or a carrier request: the computer, the process and the claim."""
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:12]}"[:100]
+
+
 def _tcp(address, data):
     host, _, port = address.partition(":")
     with socket.create_connection((host, int(port or PORT)), timeout=TIMEOUT_S) as s:
-        s.sendall(data)
+        try:
+            s.sendall(data)
+        except OSError as e:
+            raise MaybePrinted(f"{type(e).__name__}: {e}") from e
 
 
 def send_jobs(db, job_ids):
     """Sends queued jobs after the commit, each claimed in its own short transaction (two processes never send one job
-    twice). A printer that failed is not tried again in the same call. db.print_transport replaces TCP (tests)."""
+    twice; claimed_at, claimed_by). A printer that failed is not tried again in the same call. A job that may have
+    printed (MaybePrinted) fails with MAYBE and is not sent again by the scheduler. db.print_transport replaces TCP
+    (tests)."""
     transport = getattr(db, "print_transport", None) or _tcp
     dead, out = set(), {}
     for jid in job_ids:
+        token = claim_token()
         with db.begin() as c:
-            if not c.execute(f"UPDATE {S}.print_job SET status = 'sending', tries = tries + 1 "
-                             "WHERE id = %(j)s AND status = 'queued'", {"j": jid}):
+            if not c.execute(f"UPDATE {S}.print_job SET status = 'sending', tries = tries + 1, "
+                             f"claimed_at = {_now(c)}, claimed_by = %(t)s WHERE id = %(j)s AND status = 'queued'",
+                             {"j": jid, "t": token}):
                 continue
             job = c.one(f"SELECT j.body, p.address, p.id AS printer_id FROM {S}.print_job j "
                         f"JOIN {S}.printer p ON p.id = j.printer_id WHERE j.id = %(j)s", {"j": jid})
-        err = "the printer did not answer before" if job.printer_id in dead else None
+        err, maybe = ("the printer did not answer before" if job.printer_id in dead else None), False
         if err is None:
             try:
                 transport(job.address, job.body.encode("utf-8"))
             except OSError as e:
-                err = f"{type(e).__name__}: {e}"[:500]
+                maybe = isinstance(e, MaybePrinted)
+                err = (f"{MAYBE} — the printer stopped answering during sending; reprint only if the labels did not "
+                       f"come out ({e})" if maybe else f"{type(e).__name__}: {e}")[:500]
                 dead.add(job.printer_id)
                 log.warning("print job %s to %s failed: %s", jid, job.address, err)
-        with db.begin() as c:
+        with db.begin() as c:                   # only the job this call took (also when given up as stuck meanwhile)
+            p = {"j": jid, "t": token, "e": err, "n": MAX_TRIES}
             if err is None:
                 c.execute(f"UPDATE {S}.print_job SET status = 'sent', error = NULL, sent_at = {_now(c)} "
-                          "WHERE id = %(j)s", {"j": jid})
+                          "WHERE id = %(j)s AND claimed_by = %(t)s AND status IN ('sending', 'failed')", p)
             else:
-                c.execute(f"UPDATE {S}.print_job SET status = 'failed', error = %(e)s WHERE id = %(j)s",
-                          {"j": jid, "e": err})
+                c.execute(f"UPDATE {S}.print_job SET status = 'failed', error = %(e)s"
+                          + (", tries = %(n)s" if maybe else "") +
+                          " WHERE id = %(j)s AND claimed_by = %(t)s AND status = 'sending'", p)
         out[jid] = "sent" if err is None else "failed"
     return out
 
 
 def retry_failed(db):
-    """Scheduler: failed jobs with a printer and fewer than MAX_TRIES attempts are sent again."""
+    """Scheduler: jobs nobody took after the commit (queued — the process stopped between the commit and sending) and
+    failed jobs with a printer and fewer than MAX_TRIES attempts are sent. A job in sending longer than STALE_S may
+    have printed: it fails with MAYBE and waits for a person's reprint (review v18 H3)."""
     with db.begin() as c:
-        ids = c.column(f"SELECT id FROM {S}.print_job WHERE status = 'failed' AND printer_id IS NOT NULL "
-                       "AND tries < %(n)s ORDER BY id", {"n": MAX_TRIES})
+        for jid in c.column(f"SELECT id FROM {S}.print_job WHERE status = 'sending' AND (claimed_at IS NULL "
+                            f"OR claimed_at < {SECONDS_AGO[c.dialect]}) ORDER BY id", {"age": STALE_S}):
+            log.warning("print job %s stuck in sending — given up, it may have printed", jid)
+            c.execute(f"UPDATE {S}.print_job SET status = 'failed', tries = %(n)s, error = %(e)s "
+                      "WHERE id = %(j)s AND status = 'sending'",
+                      {"n": MAX_TRIES, "j": jid, "e": f"{MAYBE} — sending did not finish; reprint only if the labels "
+                                                      "did not come out"})
+        ids = c.column(f"SELECT id FROM {S}.print_job WHERE printer_id IS NOT NULL AND (status = 'queued' "
+                       "OR (status = 'failed' AND tries < %(n)s)) ORDER BY id", {"n": MAX_TRIES})
         for part in (ids[i:i + 500] for i in range(0, len(ids), 500)):
-            p = {}
+            p = {"n": MAX_TRIES}
             c.execute(f"UPDATE {S}.print_job SET status = 'queued' WHERE id IN ({in_list('j', part, p)}) "
-                      "AND status = 'failed'", p)
+                      "AND status = 'failed' AND tries < %(n)s", p)
     return send_jobs(db, ids) if ids else {}

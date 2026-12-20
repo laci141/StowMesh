@@ -178,6 +178,8 @@ def ship_order(c, ctx, *, order_id, tracking=None):
     if unknown:
         raise DomainError("bad_parcel", "Parcels {ids} are not parcels of this order to ship", ids=sorted(unknown))
     moved = ship_parcels(c, ctx, pids, tracking)
+    from .carriers import withdraw                                      # review v18 H1: no shipment after this
+    withdraw(c, order.id, pids, f"withdrawn: order {order.erp_doc_no} was shipped")
     set_status(c, ctx, "outbound_order", order.id, "confirmed", "shipped")
     shipments.settle(c, ctx, order.shipment_id)
     return {"order_id": order.id, "status": "shipped", "parcels": len(pids), "units": moved}
