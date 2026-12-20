@@ -81,7 +81,7 @@ class _Receiver extends Operator {
   num received(int line) => num.parse('${server.inboundLines.firstWhere((l) => l['line_id'] == line)['qty_received']}');
 
   String get stage => switch (prompt) {
-        'Naskenuj miesto príjmu (rampu)' => 'place',
+        'Naskenuj miesto príjmu (rampu) (napr. RAMPA)' || 'Naskenuj miesto príjmu (rampu)' => 'place',
         'Naskenuj artikel z príjemky' => 'item',
         'Spočítaj a zadaj počet (môžeš naskenovať aj nálepku)' => 'qty',
         final p => p,

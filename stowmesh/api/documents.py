@@ -76,7 +76,11 @@ def inbound_orders(request: Request, who: Principal = Depends(user),
     return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
 
 
-@router.get("/inbound-orders/{order_id}", summary="A receipt with lines and receipt parts")
+PLACES_NAMED = 3  # receiving places and quarantines of the warehouse the receipt names
+
+
+@router.get("/inbound-orders/{order_id}", summary="A receipt with lines, receipt parts and the warehouse's ramps and "
+                                                   "quarantines")
 def inbound_order(order_id: int, request: Request, who: Principal = Depends(user)):
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
@@ -96,7 +100,12 @@ SELECT rp.id AS part_id, rp.part_no, rp.status, rp.cancel_reason, rp.created_at,
               WHERE x.order_id = %(o)s AND m.kind IN ('receipt', 'unreceive')
               GROUP BY m.receipt_part_id) q ON q.receipt_part_id = rp.id
  WHERE rp.order_id = %(o)s ORDER BY rp.part_no""", p)
-    return {**row_out(head), "lines": [row_out(r) for r in lines], "parts": [row_out(r) for r in parts]}
+        # the scanner names them in its prompts: "scan the ramp, e.g. …", "take the damaged piece to the quarantine …"
+        places = c.all(f"SELECT kind, code FROM {S}.location WHERE warehouse_id = %(w)s AND kind IN ('receiving', "
+                       f"'quarantine') AND is_active = %(a)s ORDER BY kind, code", {"w": head.warehouse_id, "a": True})
+    named = {k: [r.code for r in places if r.kind == k][:PLACES_NAMED] for k in ("receiving", "quarantine")}
+    return {**row_out(head), "lines": [row_out(r) for r in lines], "parts": [row_out(r) for r in parts],
+            "receiving_places": named["receiving"], "quarantine_places": named["quarantine"]}
 
 
 @router.get("/return-reasons", summary="Reasons of goods returned by customers")

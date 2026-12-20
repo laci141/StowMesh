@@ -11,6 +11,7 @@ import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 import '../theme/activity.dart';
+import 'new_goods.dart';
 
 /// Open receipts (expected or being received).
 class ReceiveListScreen extends StatefulWidget {
@@ -183,6 +184,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
   ({int stockId, int lineId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
+  List<String> _ramps = const []; // receiving places and quarantines of the warehouse, named in the prompts
+  List<String> _quarantines = const [];
   final _qty = TextEditingController();
 
   @override
@@ -212,7 +215,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         Navigator.pop(context, GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
         return false;
       }
-      setState(() => _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)]);
+      setState(() {
+        _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
+        _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];
+        _quarantines = [for (final x in r['quarantine_places'] as List? ?? const []) '$x'];
+      });
       return true;
     } catch (e) {
       if (!quiet) fail(e);
@@ -257,10 +264,27 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     if (!blocked && _stage == RecvStage.qty && _line != null) qtyKey(key, _qty, _confirm);
   }
 
-  Future<void> _scanPlace(String code) async {
+  /// " (e.g. PRIJEM-1)" after a prompt, when the warehouse has such places.
+  String _eg(List<String> codes) => codes.isEmpty ? '' : t('recv.eg', {'codes': codes.join(', ')});
+
+  Future<Map<String, dynamic>?> _findPlace(String code) async {
     final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    return (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
+  }
+
+  /// Not a place: an item scanned first is said so (Peter's test 20.12.: an EAN at "scan the ramp" got "place … is
+  /// not in the system").
+  Future<void> _notAPlace(String code, String itemKey, List<String> places) async {
+    if (isWebLink(code)) return fail(t('scan.web_link'));
+    final items = await _get('/v1/items', {'code': code});
+    if ((items['rows'] as List).isNotEmpty) return fail(t(itemKey, {'eg': _eg(places)}));
+    fail(t('pick.unknown_place', {'code': code}));
+  }
+
+  Future<void> _scanPlace(String code) async {
+    final loc = await _findPlace(code);
+    if (loc == null) return _notAPlace(code, 'recv.item_at_place', _ramps);
+    if (loc['kind'] == 'quarantine') return fail(t('recv.quarantine_at_place', {'eg': _eg(_ramps)}));
     _rampId = loc['location_id'] as int;
     _rampCode = code;
     _stage = RecvStage.item;
@@ -268,10 +292,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   }
 
   Future<void> _scanQuarantine(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
-    if (loc['kind'] != 'quarantine') return fail(t('ret.need_quarantine', {'code': code}));
+    final loc = await _findPlace(code);
+    if (loc == null) return _notAPlace(code, 'recv.item_at_quarantine', _quarantines);
+    if (loc['kind'] != 'quarantine') {
+      return fail('${t('ret.need_quarantine', {'code': code})}${_eg(_quarantines)}');
+    }
     _quarId = loc['location_id'] as int;
     _quarCode = code;
     setState(() => _stage = RecvStage.qty);
@@ -287,12 +312,35 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final lines = (_lines ?? const <RecvLine>[]).where((l) => l.usable && ids.contains(l.itemId)).toList()
       ..sort((a, b) => (a.received >= a.expected ? 1 : 0).compareTo(b.received >= b.expected ? 1 : 0));
     if (lines.isNotEmpty) return _select(lines.first);
+    if (found.isEmpty) return _unknownCode(code);
     // a known item the receipt does not have (Z90): put it aside as goods not on a receipt, the office pairs it
     final item = found.where((x) => x['is_active'] != false).firstOrNull;
     if (item == null || !mounted || !App.of(context).session.can('receive_unexpected')) {
       return fail(t('recv.not_on_order', {'code': code}));
     }
     unawaited(_askUnexpected(item)); // asked after the scan step, not under its busy bar
+  }
+
+  /// A code no item has (Peter's test 20.12.: "item … is not on this receipt" for a made-up EAN, and nothing next):
+  /// a place or a tag is said so; other goods are offered as new goods with photos, lying on the ramp.
+  Future<void> _unknownCode(String code) async {
+    final upper = code.toUpperCase();
+    if (tagRe.hasMatch(upper)) return fail(t('recv.tag_at_item'));
+    if (isWebLink(code)) return fail(t('scan.web_link'));
+    if (await _findPlace(upper) != null) return fail(t('recv.place_at_item', {'code': upper}));
+    if (!mounted) return;
+    if (!App.of(context).session.can('capture_new_goods')) return fail(t('recv.unknown_code', {'code': code}));
+    unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
+  }
+
+  Future<void> _askNewGoods(String code) async {
+    final yes = await askYesNo(t('recv.new_goods_q', {'code': code}), icon: Icons.add_a_photo_outlined,
+        detail: t('recv.new_goods_detail'), yes: t('recv.new_goods_yes'), no: t('recv.new_goods_no'));
+    if (yes != true || !mounted) return;
+    final ramp = _rampId == null ? null : (id: _rampId!, code: _rampCode!);
+    final saved = await Navigator.push<Object>(
+        context, stowRoute(context, (_) => NewGoodsScreen(barcode: code, place: ramp)));
+    if (saved is String && mounted) ok(saved);
   }
 
   Future<void> _askUnexpected(Map<String, dynamic> item) async {
@@ -395,7 +443,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final res = r!;
     switch (step.command) {
       case 'close_receipt':
-        Navigator.pop(context, t('recv.closed', {'no': widget.docNo}));
+        Navigator.pop(context, '${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
         return;
       case 'receive':
         final l = _line!;
@@ -407,7 +455,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           'total': qtyText(total), 'expected': qtyText(l.expected),
         });
         if (total > l.expected) text = '$text ${t('recv.over', {'n': qtyText((total - l.expected))})}';
-        if (step.args['condition'] == 'damaged') text = '$text ${t('recv.damaged_to', {'place': _quarCode})}';
+        if (step.args['condition'] == 'damaged') {
+          text = '$text ${t('recv.damaged_done', {'place': _quarCode, 'ramp': _rampCode})}';
+        }
         await _reloadThen(text, l.id, total);
       case 'receive_unexpected':
         final l = _line!;
@@ -449,11 +499,22 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   }
 
   String _prompt() => switch (_stage) {
-        RecvStage.place => t('recv.scan_place'),
+        RecvStage.place => '${t('recv.scan_place')}${_eg(_ramps)}',
         RecvStage.item => t('recv.scan_item'),
         RecvStage.qty => t('recv.enter_qty'),
-        RecvStage.quarantine => t('ret.scan_quarantine'),
+        RecvStage.quarantine => '${t('recv.scan_quarantine')}${_eg(_quarantines)}',
       };
+
+  /// What receiving is and what it is not (Peter's test 20.12.: "I did not understand what I am doing").
+  Future<void> _help() => showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(t('recv.help_title')),
+          content: SingleChildScrollView(
+              child: Text(t('recv.help'), key: const Key('recv.help.text'), style: const TextStyle(fontSize: 17))),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(t('common.ok')))],
+        ),
+      );
 
   ScanBar _scanBar() => switch (_stage) {
         RecvStage.place => ScanBar(prompt: _prompt(), kind: ScanKind.location, title: t('recv.l.place')),
@@ -474,7 +535,19 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       docNo: widget.docNo,
       busy: busy,
       error: error,
-      strip: _rampCode != null && _stage != RecvStage.place
+      actions: [
+        IconButton(key: const Key('recv.help'), tooltip: t('recv.help_title'), icon: const Icon(Icons.help_outline),
+            onPressed: _help),
+      ],
+      strip: _stage == RecvStage.quarantine
+          ? InfoStrip(
+              icon: Icons.heart_broken_outlined,
+              iconColor: context.stowColors.warn,
+              child: Text(t('recv.strip_quarantine', {'ramp': _rampCode ?? ''}),
+                  key: const Key('recv.strip.quarantine'),
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            )
+          : _rampCode != null && _stage != RecvStage.place
           ? InfoStrip(
               icon: Icons.shelves,
               iconColor: context.stowColors.locationText,
@@ -494,6 +567,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       body: ListView(
         padding: const EdgeInsets.all(StowSizes.screenPadding),
         children: [
+          if (_stage == RecvStage.place)
+            TaskCard(padding: const EdgeInsets.all(14), children: [
+              Text(t('recv.place_hint'), key: const Key('recv.place_hint'), style: const TextStyle(fontSize: 16)),
+            ]),
+          if (_stage == RecvStage.quarantine) _quarantineCard(),
           if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
           if (_lines != null) ...[
             const SizedBox(height: 16),
@@ -579,6 +657,28 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     );
   }
 
+  /// The damaged piece goes somewhere else than the ramp: said in words, with the quarantine to scan.
+  Widget _quarantineCard() {
+    final c = context.stowColors;
+    return TaskCard(padding: const EdgeInsets.all(14), children: [
+      Row(children: [
+        Icon(Icons.heart_broken, size: 30, color: c.warn),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(t('recv.quarantine_title'), key: const Key('recv.quarantine.title'),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.warn)),
+        ),
+      ]),
+      const SizedBox(height: 6),
+      Text(t('recv.quarantine_hint', {'ramp': _rampCode ?? ''}), style: const TextStyle(fontSize: 16)),
+      if (_quarantines.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Text(_quarantines.join(', '), key: const Key('recv.quarantine.places'),
+            style: monoStyle(context, 24, c.locationText)),
+      ],
+    ]);
+  }
+
   Widget _entry(RecvLine l) {
     final c = context.stowColors;
     return TaskCard(children: [
@@ -627,6 +727,16 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
                 label: Text(t('ret.cond.damaged')),
               ),
       ),
+      if (_damaged)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+              _quarCode != null
+                  ? t('recv.damaged_note_known', {'place': _quarCode, 'ramp': _rampCode ?? ''})
+                  : t('recv.damaged_note', {'ramp': _rampCode ?? ''}),
+              key: const Key('recv.damaged.note'),
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: context.stowColors.warn)),
+        ),
       if (_damaged && _quarCode != null)
         Align(
           alignment: Alignment.centerLeft,
@@ -634,7 +744,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
             key: const Key('recv.quarantine'),
             icon: const Icon(Icons.shelves),
             onPressed: blocked ? null : () => setState(() => _stage = RecvStage.quarantine),
-            label: Text(t('recv.damaged_to', {'place': _quarCode})),
+            label: Text(t('recv.change_quarantine')),
           ),
         ),
       const SizedBox(height: 8),

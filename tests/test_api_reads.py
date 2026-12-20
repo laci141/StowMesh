@@ -207,6 +207,9 @@ def test_inbound_orders(st):
     (line,) = pending["lines"]
     assert (line["sku"], line["uom"], line["qty_expected"], line["qty_received"]) == ("X-100", "ks", "2.000", "2.000")
     assert [(p["part_no"], p["status"], p["qty_received"]) for p in pending["parts"]] == [(1, "open", "2.000")]
+    # the ramps and quarantines of the warehouse: the scanner names them ("scan the ramp, e.g. PRIJEM")
+    assert "PRIJEM" in pending["receiving_places"] and "A-01" not in pending["receiving_places"]
+    assert isinstance(pending["quarantine_places"], list)
     done = rd.get(f"/v1/inbound-orders/{rows[0]['order_id']}").json()
     assert [(p["status"], p["qty_received"]) for p in done["parts"]] == [("confirmed", "5.000")]
     assert rd.get("/v1/inbound-orders/999999").json()["error"] == "not_found"

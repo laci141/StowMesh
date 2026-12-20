@@ -46,8 +46,14 @@ void main() {
     expect(server.lastInboundQuery['status'], 'expected,receiving');
     expect(server.lastInboundQuery['kind'], 'purchase,transfer_in');      // returns have their own screen
     await tap(tester, 'recv.order.7');
-    expect(prompt(tester), 'Naskenuj miesto príjmu (rampu)');
+    expect(prompt(tester), 'Naskenuj miesto príjmu (rampu) (napr. RAMPA)');    // the ramps of the warehouse named
+    expect(find.byKey(const Key('recv.place_hint')), findsOneWidget);       // what a ramp is
     expect(find.text('Neznámy artikel'), findsOneWidget);                   // line with an error, not receivable
+
+    await scan(tester, hub, '8580000000099');                              // the item before the place (Peter 20.12.)
+    expect(message(tester), 'To je tovar, nie miesto. Najprv naskenuj rampu, kam prijatý tovar kladieš (napr. RAMPA)');
+    await scan(tester, hub, 'KARANTENA');                                  // only damaged goods go there
+    expect(message(tester), 'To je karanténa — tam ide iba poškodený tovar. Naskenuj rampu (napr. RAMPA)');
 
     await scan(tester, hub, 'TG0000000026');
     expect(message(tester), 'Miesto TG0000000026 nie je v systéme');      // a tag is not a receiving place
@@ -94,7 +100,8 @@ void main() {
     expect(closes, hasLength(2));
     expect(closes[0].containsKey('confirm_discrepancies'), isFalse);
     expect(closes[1], containsPair('confirm_discrepancies', true));
-    expect(message(tester), 'Príjemka PR-7 je uzavretá');
+    expect(message(tester),
+        'Príjemka PR-7 je uzavretá. Tovar čaká na rampe — na police ho dáš v Zaskladnení z rampy.');  // what comes next
     expect(find.text('Nie sú očakávané príjemky'), findsOneWidget);
   });
 
@@ -103,7 +110,11 @@ void main() {
     await tap(tester, 'recv.order.7');
     await scan(tester, hub, 'RAMPA');
     await scan(tester, hub, '8580000000077');
-    expect(message(tester), 'Artikel 8580000000077 nie je na tejto príjemke');
+    expect(message(tester), 'Kód 8580000000077 sklad nepozná. Daj tovar bokom a povedz to kancelárii');
+    await scan(tester, hub, 'A-01-02');                                     // a shelf instead of the item
+    expect(message(tester), 'A-01-02 je miesto, nie tovar. Naskenuj tovar; rampu zmeníš tlačidlom Zmeniť');
+    await scan(tester, hub, 'TG0000000077');                                // a tag before the item
+    expect(message(tester), 'To je štítok. Najprv naskenuj tovar, štítok patrí k počtu');
     await scan(tester, hub, '8580000000001');
     await tap(tester, 'recv.cancel');
     expect(prompt(tester), 'Naskenuj artikel z príjemky');
@@ -122,16 +133,23 @@ void main() {
     await scan(tester, hub, '8580000000099');
     await typeOnKeypad(tester, '2');
     await tap(tester, 'recv.damaged');
+    expect(find.text('Po potvrdení ťa appka pošle s týmto kusom do karantény — nie na RAMPA.'), findsOneWidget);
     await key(tester, LogicalKeyboardKey.enter);                            // confirm asks for the quarantine first
-    expect(prompt(tester), 'Naskenuj miesto karantény');
+    expect(prompt(tester), 'Odnes poškodený kus do karantény a naskenuj jej štítok (napr. KARANTENA)');
+    expect(find.text('Poškodený tovar nepatrí na rampu'), findsOneWidget);  // said in words, not only the prompt
+    expect(find.byKey(const Key('recv.quarantine.places')), findsOneWidget);
+    expect(find.text('Poškodený → karanténa, nie RAMPA'), findsOneWidget);  // the strip no longer says the ramp
+    expect(find.text('Príjem na RAMPA'), findsNothing);
     expect(server.sent('receive'), isEmpty);
     await scan(tester, hub, 'RAMPA');
-    expect(message(tester), 'Poškodený tovar patrí iba do karantény — RAMPA nie je karanténa');
+    expect(message(tester), 'Poškodený tovar patrí iba do karantény — RAMPA nie je karanténa (napr. KARANTENA)');
     expect(server.sent('receive'), isEmpty);
     await scan(tester, hub, 'KARANTENA');                                   // the scan finishes the confirm
     final dmg = server.sent('receive').single;
     expect((dmg['inbound_line_id'], dmg['qty'], dmg['location_id'], dmg['condition']), (62, '2', 106, 'damaged'));
-    expect(message(tester), 'Prijaté 2 ks FIL-200 — spolu 2 z 5 Poškodený — do karantény KARANTENA');
+    expect(message(tester),
+        'Prijaté 2 ks FIL-200 — spolu 2 z 5 — poškodený, blokovaný v karanténe KARANTENA. Ďalší tovar zas na RAMPA.');
+    expect(find.text('Príjem na RAMPA'), findsOneWidget);                   // back on the ramp
 
     await scan(tester, hub, '8580000000099');                                // the rest is fine: to the ramp
     expect(find.byKey(const Key('recv.quarantine')), findsNothing);         // not damaged by default
@@ -143,7 +161,7 @@ void main() {
     await scan(tester, hub, '8580000000099');                                // damaged again: no second scan
     await typeOnKeypad(tester, '1');
     await tap(tester, 'recv.damaged');
-    expect(find.text('Poškodený — do karantény KARANTENA'), findsOneWidget);
+    expect(find.text('Tento kus ide do karantény KARANTENA (blokovaný), nie na RAMPA. Odnes ho tam.'), findsOneWidget);
     await key(tester, LogicalKeyboardKey.enter);
     final again = server.sent('receive').last;
     expect((again['qty'], again['location_id'], again['condition']), ('1', 106, 'damaged'));
@@ -182,7 +200,7 @@ void main() {
     await typeOnKeypad(tester, '4');
     await tap(tester, 'recv.damaged');
     await key(tester, LogicalKeyboardKey.enter);
-    expect(prompt(tester), 'Naskenuj miesto karantény');
+    expect(prompt(tester), 'Odnes poškodený kus do karantény a naskenuj jej štítok (napr. KARANTENA)');
     await tap(tester, 'recv.cancel');                                       // back to the quantity, nothing sent
     expect(prompt(tester), 'Spočítaj a zadaj počet (môžeš naskenovať aj nálepku)');
     expect(tester.widget<TextField>(find.byKey(const Key('recv.qty'))).controller!.text, '4');
@@ -190,5 +208,33 @@ void main() {
     await key(tester, LogicalKeyboardKey.enter);
     final r = server.sent('receive').single;
     expect((r['qty'], r['location_id'], r.containsKey('condition')), ('4', 103, false));
+  });
+
+  testWidgets('an unknown code on a receipt is offered as new goods lying on the ramp (Peter 20.12.)', (tester) async {
+    final (server, hub) = await openReceiving(tester, extra: ['capture_new_goods']);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'RAMPA');
+    await scan(tester, hub, '2009121900013');
+    expect(find.text('Kód 2009121900013 sklad nepozná. Je to nový tovar?'), findsOneWidget);
+    await tap(tester, 'ask.yes');
+    expect(find.text('2009121900013'), findsOneWidget);                     // the code is already filled in
+    expect(tester.widget<Text>(find.byKey(const Key('ng.place'))).data, 'RAMPA');  // the goods lie on the ramp
+    await tap(tester, 'ng.save');
+    expect(server.sent('capture_new_goods'), isEmpty);                      // no photo: not saved
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tap(tester, 'ask.yes');                                           // drop the unsaved new goods
+    expect(prompt(tester), 'Naskenuj artikel z príjemky');                 // back on the receipt
+  });
+
+  testWidgets('the help says what receiving is and what putaway is', (tester) async {
+    await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await tap(tester, 'recv.help');
+    expect(find.textContaining('Príjem = kontrola dodávky proti príjemke.'), findsOneWidget);
+    expect(find.textContaining('v Zaskladnení'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recv.help.text')), findsNothing);
   });
 }

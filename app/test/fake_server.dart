@@ -1073,7 +1073,10 @@ class FakeServer {
       final ret = returnOrders.where((o) => o['order_id'] == id).firstOrNull;
       if (ret != null) return _json(200, {...ret, 'lines': returnLines[id], 'parts': []});
       final order = [...inboundOrders, ...closedInbound].firstWhere((o) => o['order_id'] == id);
-      return _json(200, {...order, 'lines': inboundLines, 'parts': []});
+      return _json(200, {
+        ...order, 'lines': inboundLines, 'parts': [],
+        'receiving_places': ['RAMPA'], 'quarantine_places': ['KARANTENA'],
+      });
     }
     if (path == '/v1/return-reasons') return _json(200, {'rows': returnReasons});
     if (path == '/v1/issue-reasons') return _json(200, {'rows': issueReasons});

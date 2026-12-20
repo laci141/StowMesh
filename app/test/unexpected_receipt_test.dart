@@ -50,7 +50,8 @@ void main() {
     expect(message(tester), 'Artikel 8580000000099 nie je na tejto príjemke');
     expect(find.byKey(const Key('ask.yes')), findsNothing);
     await scan(tester, hub, '8580000000077');                              // an unknown code: no question either
-    expect(message(tester), 'Artikel 8580000000077 nie je na tejto príjemke');
+    expect(message(tester), 'Kód 8580000000077 sklad nepozná. Daj tovar bokom a povedz to kancelárii');
+    expect(find.byKey(const Key('ask.yes')), findsNothing);
   });
 
   testWidgets('new goods: a known code becomes goods not on a receipt — place required, no photo', (tester) async {

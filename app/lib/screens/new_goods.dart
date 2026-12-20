@@ -49,7 +49,12 @@ const maxGoodsPhotos = 5;
 /// A code the warehouse already knows is refused here (receive it without a document); the same code already
 /// waiting in the queue needs no photo.
 class NewGoodsScreen extends StatefulWidget {
-  const NewGoodsScreen({super.key});
+  /// From a receipt: the unknown [barcode] scanned there and the ramp the goods lie on; saving goes back with the
+  /// message.
+  const NewGoodsScreen({super.key, this.barcode, this.place});
+
+  final String? barcode;
+  final ({int id, String code})? place;
 
   @override
   State<NewGoodsScreen> createState() => _NewGoodsScreenState();
@@ -64,6 +69,13 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
   final List<Uint8List> _photos = [];
   final _qty = TextEditingController(text: '1');
   final _note = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _barcode = widget.barcode;
+    _place = widget.place;
+  }
 
   @override
   void dispose() {
@@ -185,6 +197,15 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (r == null || !mounted) return;
     final res = r!;
     final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};
+    final text = step.command != 'receive_unexpected'
+        ? t('ng.done', {'id': res['new_goods_id']})
+        : t(res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received', args);
+    if (widget.barcode != null) {
+      _photos.clear(); // saved: nothing unsaved holds the way back
+      _barcode = _tag = _item = null;
+      Navigator.pop(context, text); // back to the receipt it came from
+      return;
+    }
     setState(() {
       _place = null;
       _barcode = null;
@@ -195,9 +216,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
       _qty.text = '1';
       _note.clear();
     });
-    ok(step.command != 'receive_unexpected'
-        ? t('ng.done', {'id': res['new_goods_id']})
-        : t(res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received', args));
+    ok(text);
   }
 
   /// Photos and codes not saved yet are only on the reader (systematic flow test: Back dropped them without a word).
