@@ -432,6 +432,7 @@ const Map<String, String> it = {
   'err.wrong_location': 'Ubicazione sbagliata – la merce o il carrello vanno altrove',
   'err.wrong_parcel': 'Questo articolo non va in questo collo',
   'err.wrong_warehouse': 'Questa ubicazione è in un altro magazzino',
+  'err.receipt_line_required': 'L’articolo appartiene a un magazzino con ERP — scegli la riga del suo ricevimento',
   'scan.l.location': 'SCANSIONA UBICAZIONE',
   'scan.l.article': 'SCANSIONA ARTICOLO',
   'scan.l.package': 'SCANSIONA',

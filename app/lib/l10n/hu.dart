@@ -432,6 +432,7 @@ const Map<String, String> hu = {
   'err.wrong_location': 'Rossz hely – az áru vagy a kocsi máshova tartozik',
   'err.wrong_parcel': 'Ez a cikk nem ebbe a csomagba tartozik',
   'err.wrong_warehouse': 'Ez a hely egy másik raktárban van',
+  'err.receipt_line_required': 'A cikk ERP-s raktárhoz tartozik — válaszd ki a bevételezése sorát',
   'scan.l.location': 'HELY BEOLVASÁSA',
   'scan.l.article': 'CIKK BEOLVASÁSA',
   'scan.l.package': 'BEOLVASÁS',

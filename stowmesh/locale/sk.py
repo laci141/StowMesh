@@ -473,8 +473,8 @@ MESSAGES = {
     "Scan the place where you put the goods — there are more warehouses": "Naskenuj miesto, kam si tovar položil — skladov je viac",
     "Note": "Poznámka",
     "Write a reason": "Napíš dôvod",
-    "The warehouse already knows code {code}: {sku} {name} — receive it in Receiving without a document":
-        "Kód {code} už sklad pozná: {sku} {name} — prijmi ho v Príjme bez dokladu",
+    "The warehouse already knows code {code}: {sku} {name} — these are not new goods, receive them as goods not on a receipt":
+        "Kód {code} už sklad pozná: {sku} {name} — nie je to nový tovar, prijmi ho ako tovar mimo príjemky",
     "{code} is not a maker's barcode (4 to 64 characters, not a code of a place or a tag)":
         "{code} nie je čiarový kód výrobcu (4 až 64 znakov, nie kód miesta ani nálepky)",
     "Tag {tag} is already in the warehouse — stick a new one": "Nálepka {tag} už v sklade je — nalep novú",
@@ -493,6 +493,14 @@ MESSAGES = {
     "Choose an existing item, or give the SKU and name of a new one":
         "Vyber existujúci artikel, alebo zadaj SKU a názov nového",
     "Reason": "Dôvod",
+    "Item {sku} has no code in any ERP system": "Artikel {sku} nemá kód v žiadnom systéme ERP",
+    "Receipt {id}": "Príjemka {id}",
+    "Item {sku} belongs to a warehouse with an ERP — choose the line of its receipt from the ERP":
+        "Artikel {sku} patrí skladu s ERP — vyber riadok jeho príjemky z ERP",
+    "New goods {id} have no place — receive them on the scanner": "Nový tovar {id} nemá miesto — prijmi ho na čítačke",
+    "Receipt {doc} is for another warehouse": "Príjemka {doc} je pre iný sklad",
+    "Document {doc} is a customer return, not a receipt": "Doklad {doc} je vratka od zákazníka, nie príjemka",
+    "Line {no} of receipt {doc} is for another item, not {sku}": "Riadok {no} príjemky {doc} je na iný artikel, nie {sku}",
     # stowmesh/issues.py
     "An issue reason needs a code (1–20 characters) and a name": "Dôvod výdaja potrebuje kód (1–20 znakov) a názov",
     "A project needs a code (1–20 characters) and a name": "Projekt potrebuje kód (1–20 znakov) a názov",

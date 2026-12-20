@@ -432,6 +432,7 @@ const Map<String, String> ro = {
   'err.wrong_location': 'Loc greșit – marfa sau căruciorul aparțin altui loc',
   'err.wrong_parcel': 'Acest articol nu aparține acestui colet',
   'err.wrong_warehouse': 'Acest loc este în alt depozit',
+  'err.receipt_line_required': 'Articolul aparține unui depozit cu ERP — alege rândul recepției lui',
   'scan.l.location': 'SCANEAZĂ LOCAȚIA',
   'scan.l.article': 'SCANEAZĂ ARTICOLUL',
   'scan.l.package': 'SCANEAZĂ',

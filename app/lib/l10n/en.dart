@@ -433,6 +433,7 @@ const Map<String, String> en = {
   'err.wrong_location': 'Wrong place — the goods or the cart belong to another place',
   'err.wrong_parcel': 'This item does not belong in this parcel',
   'err.wrong_warehouse': 'This place is in another warehouse',
+  'err.receipt_line_required': 'The item belongs to a warehouse with an ERP — choose the line of its receipt',
   'scan.l.location': 'SCAN PLACE',
   'scan.l.article': 'SCAN ITEM',
   'scan.l.package': 'SCAN',

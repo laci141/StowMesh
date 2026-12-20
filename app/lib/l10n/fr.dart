@@ -432,6 +432,7 @@ const Map<String, String> fr = {
   'err.wrong_location': 'Mauvais emplacement – les articles ou le chariot vont ailleurs',
   'err.wrong_parcel': 'Cet article ne va pas dans ce colis',
   'err.wrong_warehouse': 'Cet emplacement est dans un autre entrepôt',
+  'err.receipt_line_required': 'L’article appartient à un entrepôt avec ERP — choisis la ligne de sa réception',
   'scan.l.location': 'SCANNER L’EMPLACEMENT',
   'scan.l.article': 'SCANNER L’ARTICLE',
   'scan.l.package': 'SCANNER',

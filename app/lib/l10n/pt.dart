@@ -432,6 +432,7 @@ const Map<String, String> pt = {
   'err.wrong_location': 'Local errado – a mercadoria ou o carrinho pertencem a outro local',
   'err.wrong_parcel': 'Este artigo não pertence a este volume',
   'err.wrong_warehouse': 'Este local está noutro armazém',
+  'err.receipt_line_required': 'O artigo pertence a um armazém com ERP — escolhe a linha da sua receção',
   'scan.l.location': 'LER LOCALIZAÇÃO',
   'scan.l.article': 'LER ARTIGO',
   'scan.l.package': 'LER',

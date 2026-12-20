@@ -432,6 +432,7 @@ const Map<String, String> cs = {
   'err.wrong_location': 'Špatné místo – zboží nebo vozík patří na jiné místo',
   'err.wrong_parcel': 'Tato položka do tohoto balíku nepatří',
   'err.wrong_warehouse': 'Toto místo je v jiném skladu',
+  'err.receipt_line_required': 'Artikl patří skladu s ERP — vyber řádek jeho příjemky',
   'scan.l.location': 'SKENUJ MÍSTO',
   'scan.l.article': 'SKENUJ POLOŽKU',
   'scan.l.package': 'SKENUJ',

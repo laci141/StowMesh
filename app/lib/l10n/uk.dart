@@ -432,6 +432,7 @@ const Map<String, String> uk = {
   'err.wrong_location': 'Не те місце – товар чи візок належать до іншого місця',
   'err.wrong_parcel': 'Цей товар не належить до цього пакунка',
   'err.wrong_warehouse': 'Це місце на іншому складі',
+  'err.receipt_line_required': 'Артикул належить складу з ERP — вибери рядок його приймання',
   'scan.l.location': 'СКАНУЙ МІСЦЕ',
   'scan.l.article': 'СКАНУЙ ТОВАР',
   'scan.l.package': 'СКАНУЙ',

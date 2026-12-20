@@ -105,6 +105,7 @@ ROLES = {
     "finish_parcel_check": FLOOR + ("office",),
     "resolve_parcel_check": ("office", "supervisor"),
     "capture_new_goods": ("receiver", "supervisor", "office"),  # Z86: new goods into the queue
+    "receive_unexpected": ("receiver", "supervisor", "office"),  # goods not on a receipt: into the queue (ERP) or received
     "resolve_new_goods": ("office",),                         # item, code, photos, receipt (save_item + learn_barcode)
     "reject_new_goods": ("office", "supervisor"),
     # counting and signals
@@ -277,6 +278,7 @@ PARAMS = {
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "pick_area": str,                                         # V-D1, V-D3: picking area
     "new_goods_id": INT, "photos": _list(list[Photo], 5),     # Z86: new goods
+    "inbound_order_id": INT,                                  # goods not on a receipt: the receipt they came with
     "check_id": INT, "counts": _list(list[CheckCount]),       # V-C1: parcel check
     "address": str, "dpi": INT, "printer_code": str, "body": str | dict, "job_id": INT,   # Z88: printing
     "item_ids": _list(list[INT]),

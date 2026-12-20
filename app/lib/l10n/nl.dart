@@ -432,6 +432,7 @@ const Map<String, String> nl = {
   'err.wrong_location': 'Verkeerde plaats – het goed of de kar hoort ergens anders',
   'err.wrong_parcel': 'Dit artikel hoort niet in dit pakket',
   'err.wrong_warehouse': 'Deze plaats ligt in een ander magazijn',
+  'err.receipt_line_required': 'Het artikel hoort bij een magazijn met ERP — kies de regel van zijn ontvangst',
   'scan.l.location': 'SCAN LOCATIE',
   'scan.l.article': 'SCAN ARTIKEL',
   'scan.l.package': 'SCAN',
