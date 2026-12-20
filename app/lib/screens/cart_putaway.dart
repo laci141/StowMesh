@@ -82,9 +82,14 @@ class _CartPutawayScreenState extends State<CartPutawayScreen> with ScanListener
     final ramp = await _get('/v1/work/putaway', {});
     final route = await _get('/v1/work/putaway-route', {'cart_location_id': widget.cartId});
     if (!mounted) return;
+    final current = _stop;
     setState(() {
       _ramp = [for (final x in ramp['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
       _stops = [for (final x in route['stops'] as List) CartStop.fromJson(x as Map<String, dynamic>)];
+      // the stops are re-sorted by the route (a new suggestion after "full"): stay on the same item; a finished stop
+      // is gone and its index is the next one
+      final same = current == null ? -1 : _stops!.indexWhere((s) => s.itemId == current.itemId && s.tag == current.tag);
+      if (same >= 0) _at = same;
       if (_at >= _stops!.length) _at = 0;
     });
   }

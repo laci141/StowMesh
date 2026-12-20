@@ -60,4 +60,23 @@ void main() {
     expect(step, containsPair('reason', 'other'));
     expect(server.sent('mark_full'), hasLength(1));
   });
+
+  testWidgets('cart: after "full" the stop moves later on the route and the screen stays on the same item', (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    server.cartLoad.addAll({40: 10, 41: 4});
+    server.cartPlaces[41] = [108];                                          // FIL-200 → A-01-03, between A-01-02 and B-05-01
+    await scan(tester, hub, 'VOZ-01');
+    await tester.tap(find.byKey(const Key('pcart.go')));
+    await tester.pumpAndSettle();
+    expect(find.text('Choď na A-01-02'), findsOneWidget);
+    expect(find.text('Zastávka 1 z 2'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('pcart.other_place')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ask.yes')));                    // JE PLNÉ: B-05-01 is now after A-01-03
+    await tester.pumpAndSettle();
+    expect(find.text('Choď na B-05-01'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('pcart.stop_sku'))).data, 'BRZ-100');
+    expect(find.text('Zastávka 2 z 2'), findsOneWidget);
+  });
 }

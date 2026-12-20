@@ -342,14 +342,15 @@ class FakeServer {
   /// Putaway with cart VOZ-01 (Z91): item id -> quantity on the cart; places marked full for an item (mark_full).
   final cartLoad = <int, num>{};
   final fullPlaces = <(int, int)>{};
+  final cartPlaces = <int, List<int>>{40: [101, 102], 41: []};
 
-  /// Like putaway.route: brake pads go to A-01-02, B-05-01 next (a place marked full is skipped), filters have no place.
+  /// Like putaway.route: brake pads go to A-01-02, B-05-01 next (a place marked full is skipped), filters have no
+  /// place; the stops in route order (here by the place code), stops without a place last.
   List<Map<String, Object?>> _cartStops() {
-    const placesOf = {40: [101, 102], 41: <int>[]};
-    return [
+    final stops = [
       for (final e in cartLoad.entries)
         if (e.value > 0) () {
-          final pl = [for (final p in placesOf[e.key]!) if (!fullPlaces.contains((p, e.key))) p];
+          final pl = [for (final p in cartPlaces[e.key]!) if (!fullPlaces.contains((p, e.key))) p];
           return {
             'item_id': e.key,
             'sku': e.key == 40 ? 'BRZ-100' : 'FIL-200',
@@ -366,6 +367,8 @@ class FakeServer {
           };
         }(),
     ];
+    String key(Map<String, Object?> s) => '${s['location_code'] == null ? 1 : 0}${s['location_code'] ?? ''}';
+    return stops..sort((a, b) => key(a).compareTo(key(b)));
   }
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
