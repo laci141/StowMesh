@@ -70,7 +70,7 @@ def test_with_an_erp_the_goods_wait_and_nothing_goes_to_the_erp(ux):
     assert e.value.code == "receipt_line_required"
 
     erp = receipt(w, "X100", 3)                  # the office made the receipt in the ERP, it came
-    r = resolve(w, g["new_goods_id"], inbound_line_id=erp["lines"][0]["line_id"], note="CP doplnená v Money")
+    r = resolve(w, g["new_goods_id"], inbound_line_id=erp["lines"][0]["line_id"], note="CP doplnená v ERP")
     assert (r["item_id"], r["created"], r["rows"][0]["receipt_id"]) == (w.x, False, erp["order_id"])
     assert w.stock(w.a2, w.x)[0] == before[0] + 3
     with w.db.connect() as c:
