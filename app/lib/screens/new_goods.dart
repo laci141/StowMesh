@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -58,6 +59,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
   ({int id, String code})? _place;
   String? _barcode;
   String? _tag;
+  Map<String, dynamic>? _item; // a known item: goods not on a receipt (Z90) instead of new goods
   bool _sameWaiting = false;
   final List<Uint8List> _photos = [];
   final _qty = TextEditingController(text: '1');
@@ -110,13 +112,30 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (isWebLink(code)) return fail(t('scan.web_link'));
     final items = await _get('/v1/items', {'code': code});
     final known = (items['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (known != null) return fail(t('ng.known', {'sku': known['sku'], 'name': known['name'] ?? ''}));
+    if (known != null) return unawaited(_known(known)); // asked after the scan step, not under its busy bar
     final waiting = await _get('/v1/new-goods', {'barcode': code});
     setState(() {
       _barcode = code;
       _sameWaiting = (waiting['rows'] as List).isNotEmpty;
     });
     ok(_sameWaiting ? t('ng.waiting') : null);
+  }
+
+  /// A code the warehouse knows is not new goods: offered as goods not on a receipt (Z90) — the same place, tag and
+  /// count, no photo; the office pairs them with a receipt from the ERP.
+  Future<void> _known(Map<String, dynamic> item) async {
+    final args = {'sku': item['sku'], 'name': item['name'] ?? ''};
+    if (item['is_active'] == false || !App.of(context).session.can('receive_unexpected')) {
+      return fail(t('ng.known', args));
+    }
+    final yes = await askYesNo(t('ng.known_q', args));
+    if (yes != true || !mounted) return;
+    setState(() {
+      _item = item;
+      _barcode = null;
+      _sameWaiting = false;
+    });
+    ok(_place == null ? t('ng.place_needed') : null);
   }
 
   Future<void> _shoot({required bool gallery}) async {
@@ -133,10 +152,21 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
   }
 
   Future<void> _save() async {
-    if (_photos.isEmpty && !_sameWaiting) return fail(t('ng.photo_needed'));
+    final item = _item;
+    if (item == null && _photos.isEmpty && !_sameWaiting) return fail(t('ng.photo_needed'));
+    if (item != null && _place == null) return fail(t('ng.place_needed'));
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     final note = _note.text.trim();
+    if (item != null) {
+      return _send(WorkStep('receive_unexpected', {
+        'item_id': item['item_id'],
+        'qty': qtyText(q),
+        'location_id': _place!.id,
+        'tag_code': ?_tag,
+        if (note.isNotEmpty) 'note': note,
+      }));
+    }
     await _send(WorkStep('capture_new_goods', {
       'qty': qtyText(q),
       'barcode': ?_barcode,
@@ -153,20 +183,25 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     Map<String, dynamic>? r;
     await guard(() async => r = await run(step));
     if (r == null || !mounted) return;
+    final res = r!;
+    final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};
     setState(() {
       _place = null;
       _barcode = null;
       _tag = null;
+      _item = null;
       _sameWaiting = false;
       _photos.clear();
       _qty.text = '1';
       _note.clear();
     });
-    ok(t('ng.done', {'id': r!['new_goods_id']}));
+    ok(step.command != 'receive_unexpected'
+        ? t('ng.done', {'id': res['new_goods_id']})
+        : t(res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received', args));
   }
 
   /// Photos and codes not saved yet are only on the reader (systematic flow test: Back dropped them without a word).
-  bool get _unsaved => _photos.isNotEmpty || _barcode != null || _tag != null;
+  bool get _unsaved => _photos.isNotEmpty || _barcode != null || _tag != null || _item != null;
 
   Future<void> _leave() async {
     final drop = await askYesNo(t('ng.leave_q'), icon: Icons.delete_outline, careful: true,
@@ -176,6 +211,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
       _photos.clear();
       _barcode = null;
       _tag = null;
+      _item = null;
     });
     Navigator.pop(context);
   }
@@ -207,7 +243,8 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final c = context.stowColors;
-    final empty = _photos.isEmpty && _barcode == null && _tag == null && _place == null;
+    final empty = _photos.isEmpty && _barcode == null && _tag == null && _place == null && _item == null;
+    final item = _item;
     return PopScope(
       canPop: !_unsaved,
       onPopInvokedWithResult: (didPop, _) {
@@ -227,6 +264,23 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(t('ng.hint'), key: const Key('ng.hint'), style: TextStyle(fontSize: 15, color: muted)),
             ),
+          if (item != null)
+            TaskCard(padding: const EdgeInsets.all(14), children: [
+              Row(children: [
+                Expanded(child: FieldLabel(t('ng.unexpected'))),
+                IconButton(
+                  key: const Key('ng.item.clear'),
+                  tooltip: t('ng.remove'),
+                  onPressed: blocked ? null : () => setState(() => _item = null),
+                  icon: const Icon(Icons.close),
+                ),
+              ]),
+              Text('${item['sku']}', key: const Key('ng.item'), style: monoStyle(context, 22, c.articleText)),
+              Text('${item['name'] ?? ''}', style: const TextStyle(fontSize: 16)),
+              const SizedBox(height: 6),
+              Text(t('recv.unexpected_note'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.warn)),
+            ])
+          else
           TaskCard(padding: const EdgeInsets.all(14), children: [
             FieldLabel(t('ng.photos', {'n': _photos.length, 'max': maxGoodsPhotos})),
             const SizedBox(height: 8),
@@ -276,16 +330,19 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
           ]),
           const SizedBox(height: 12),
           TaskCard(padding: const EdgeInsets.all(14), children: [
-            _line('barcode', Icons.view_week, c.articleText, t('ng.barcode'), _barcode,
-                () => setState(() {
-                      _barcode = null;
-                      _sameWaiting = false;
-                    })),
-            const Divider(),
+            if (item == null) ...[
+              _line('barcode', Icons.view_week, c.articleText, t('ng.barcode'), _barcode,
+                  () => setState(() {
+                        _barcode = null;
+                        _sameWaiting = false;
+                      })),
+              const Divider(),
+            ],
             _line('tag', Icons.sell_outlined, c.locationText, t('ng.tag'), _tag, () => setState(() => _tag = null)),
             const Divider(),
             _line('place', Icons.shelves, c.locationText, t('ng.place'), _place?.code, () => setState(() => _place = null)),
-            Text(_place == null ? t('ng.no_place') : t('ng.with_place'), key: const Key('ng.place_hint'),
+            Text(_place != null ? t('ng.with_place') : item != null ? t('ng.place_needed') : t('ng.no_place'),
+                key: const Key('ng.place_hint'),
                 style: TextStyle(fontSize: 14, color: muted)),
           ]),
           const SizedBox(height: 12),

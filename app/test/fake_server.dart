@@ -33,6 +33,7 @@ class FakeServer {
   final parcels = <String, Map<String, Object?>>{};
   final customers = <Object?, String>{}; // order id -> whom it goes to (GET /v1/parcels says it, V-B7)
   final newGoods = <Map<String, dynamic>>[]; // the new goods queue (Z86)
+  bool ownMasterData = false; // a warehouse without an ERP: goods not on a receipt are received at once (Z90)
   final parcelChecks = <Map<String, dynamic>>[]; // checks the office gave (GET /v1/work/parcel-checks, V-C1)
   final history = <Map<String, dynamic>>[]; // GET /v1/work/my-history rows (18.12.)
   Map<String, String>? lastHistoryQuery;
@@ -1687,6 +1688,19 @@ class FakeServer {
         final id = 70 + newGoods.length;
         newGoods.add({'new_goods_id': id, 'barcode': b['barcode'], 'tag_code': b['tag_code'], 'status': 'waiting'});
         result = {'new_goods_id': id, 'status': 'waiting', 'photos': photos.length};
+      case 'receive_unexpected': // Z90, what new_goods.py refuses
+        final q = num.tryParse('${b['qty']}') ?? 0;
+        if (q <= 0) return _refuse('bad_qty', 'Počet musí byť väčší ako 0');
+        if (b['location_id'] == null) return _refuse('bad_payload', 'Chýba miesto');
+        if (ownMasterData) {
+          result = {'new_goods_id': null, 'status': 'received', 'item_id': b['item_id'], 'qty': b['qty'],
+              'location_id': b['location_id'], 'receipt_id': 60, 'receipt_no': 'PR60', 'tags': []};
+        } else {
+          final id = 70 + newGoods.length;
+          newGoods.add({'new_goods_id': id, 'item_id': b['item_id'], 'tag_code': b['tag_code'], 'status': 'waiting'});
+          result = {'new_goods_id': id, 'status': 'waiting', 'item_id': b['item_id'], 'qty': b['qty'],
+              'location_id': b['location_id'], 'tag_code': b['tag_code'], 'receipt_id': b['inbound_order_id']};
+        }
       case 'receive_free':
         final lines = (b['receipt_lines'] as List).cast<Map<String, dynamic>>();
         for (final l in lines) {

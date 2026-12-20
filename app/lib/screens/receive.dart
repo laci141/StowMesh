@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -114,6 +116,19 @@ class RecvLine {
   RecvLine._(this.id, this.no, this.itemId, this.sku, this.itemName, this.uom, this.expected, this.received, this.status,
       this.errorText);
 
+  /// A known item no line of the receipt has: received as goods not on a receipt (Z90), not onto a line.
+  RecvLine.unexpected(Map<String, dynamic> item)
+      : id = 0,
+        no = 0,
+        itemId = item['item_id'] as int,
+        sku = '${item['sku']}',
+        itemName = '${item['name'] ?? ''}',
+        uom = '${item['uom'] ?? ''}',
+        expected = 0,
+        received = 0,
+        status = 'unexpected',
+        errorText = null;
+
   /// The line after a receipt (or a take back) the server wrote: [received] is its new total.
   RecvLine withReceived(num received) =>
       RecvLine._(id, no, itemId, sku, itemName, uom, expected, received, status, errorText);
@@ -130,6 +145,8 @@ class RecvLine {
   final String? errorText;
 
   bool get usable => const ['open', 'partial', 'complete'].contains(status);
+
+  bool get unexpected => status == 'unexpected';
 }
 
 enum RecvStage { place, item, qty, quarantine }
@@ -265,11 +282,24 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   Future<void> _scanItem(String code) async {
     final r = await _get('/v1/items', {'code': code});
-    final ids = {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id']};
+    final found = (r['rows'] as List).cast<Map<String, dynamic>>();
+    final ids = {for (final x in found) x['item_id']};
     final lines = (_lines ?? const <RecvLine>[]).where((l) => l.usable && ids.contains(l.itemId)).toList()
       ..sort((a, b) => (a.received >= a.expected ? 1 : 0).compareTo(b.received >= b.expected ? 1 : 0));
-    if (lines.isEmpty) return fail(t('recv.not_on_order', {'code': code}));
-    _select(lines.first);
+    if (lines.isNotEmpty) return _select(lines.first);
+    // a known item the receipt does not have (Z90): put it aside as goods not on a receipt, the office pairs it
+    final item = found.where((x) => x['is_active'] != false).firstOrNull;
+    if (item == null || !mounted || !App.of(context).session.can('receive_unexpected')) {
+      return fail(t('recv.not_on_order', {'code': code}));
+    }
+    unawaited(_askUnexpected(item)); // asked after the scan step, not under its busy bar
+  }
+
+  Future<void> _askUnexpected(Map<String, dynamic> item) async {
+    final yes = await askYesNo(t('recv.unexpected_q', {'sku': item['sku'], 'name': item['name'] ?? ''}));
+    if (yes != true || !mounted) return;
+    _select(RecvLine.unexpected(item));
+    setState(() {});
   }
 
   void _select(RecvLine l) {
@@ -297,6 +327,15 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final l = _line!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    if (l.unexpected) {
+      return _send(WorkStep('receive_unexpected', {
+        'item_id': l.itemId,
+        'qty': qtyText(q),
+        'location_id': _rampId,
+        'tag_code': ?_tag,
+        'inbound_order_id': widget.orderId, // a hint for the office: the goods came with this receipt
+      }));
+    }
     if (_damaged && _quarId == null) {
       _confirmAfterPlace = true;
       setState(() => _stage = RecvStage.quarantine);
@@ -370,6 +409,12 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         if (total > l.expected) text = '$text ${t('recv.over', {'n': qtyText((total - l.expected))})}';
         if (step.args['condition'] == 'damaged') text = '$text ${t('recv.damaged_to', {'place': _quarCode})}';
         await _reloadThen(text, l.id, total);
+      case 'receive_unexpected':
+        final l = _line!;
+        final args = {'qty': '${step.args['qty']}', 'sku': l.sku, 'place': _rampCode};
+        await _reloadThen(res['status'] == 'waiting'
+            ? t('ng.unexpected_waiting', args)
+            : t('ng.unexpected_received', {...args, 'no': res['receipt_no']}), null, null);
       case 'correct_receipt':
         final lineId = _last?.lineId;
         _last = null;
@@ -548,12 +593,23 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         ),
       ]),
       const SizedBox(height: 6),
-      Text(t('recv.so_far', {
-        'received': qtyText(l.received), 'expected': qtyText(l.expected), 'uom': l.uom,
-      }), style: const TextStyle(fontSize: 16)),
+      if (l.unexpected)
+        Text(t('recv.unexpected_note'), key: const Key('recv.unexpected'),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.warn))
+      else
+        Text(t('recv.so_far', {
+          'received': qtyText(l.received), 'expected': qtyText(l.expected), 'uom': l.uom,
+        }), style: const TextStyle(fontSize: 16)),
       if (_tag != null) checkLine(true, t('put.new_tag', {'tag': _tag})),
       const SizedBox(height: 12),
       QtyField(controller: _qty, uom: l.uom, fieldKey: const Key('recv.qty')),
+      if (!l.unexpected) ..._lineExtras(),
+    ]);
+  }
+
+  /// Damaged, FIFO date and expiry: only for a line of the receipt (goods not on a receipt wait blocked anyway).
+  List<Widget> _lineExtras() {
+    return [
       const SizedBox(height: 10),
       SizedBox(
         height: 56,
@@ -602,6 +658,6 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
               : t('lot.best_before_set', {'date': isoDate(_bestBefore!)})),
         ),
       ),
-    ]);
+    ];
   }
 }

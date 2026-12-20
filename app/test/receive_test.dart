@@ -10,9 +10,9 @@ import 'fake_server.dart';
 import 'review_helpers.dart' show key, typeOnKeypad;
 
 /// Logged-in receiver on the list of receipts.
-Future<(FakeServer, ScanHub)> openReceiving(WidgetTester tester) async {
+Future<(FakeServer, ScanHub)> openReceiving(WidgetTester tester, {List<String> extra = const []}) async {
   forgetReceivingPlace();
-  final server = FakeServer()..userCommands = ['receive', 'correct_receipt', 'close_receipt', 'putaway'];
+  final server = FakeServer()..userCommands = ['receive', 'correct_receipt', 'close_receipt', 'putaway', ...extra];
   final session = newSession(server);
   final scanner = ScanHub();
   scanner.startKeyboard();
