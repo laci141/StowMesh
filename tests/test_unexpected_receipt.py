@@ -163,6 +163,27 @@ def test_our_tag_goes_with_the_goods(ux):
     assert (t.parent_id, t.tag_item_id) == (w.a1, w.x) and w.stock(t.id, w.x)[0] == 2
 
 
+def test_a_count_of_tagged_waiting_goods_books_nothing(ux):
+    """The tag of waiting goods is not in the warehouse yet: the count says so and the goods counted without it are
+    expected on the place — pairing then puts them onto the tag, the loose stock stays as it was."""
+    w = ux
+    loc, tag = w.a3, w.tags(1)[0]
+    before = w.stock(loc, w.x)[0]
+    g = unexpected(w, qty=2, location_id=loc, tag_code=tag)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
+    with pytest.raises(DomainError) as e:
+        w.do("count_scan", count_id=cid, location_id=loc, tag_code=tag, qty=2)
+    assert e.value.code == "unknown_tag"
+    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=before + 2)
+    w.do("finish_location", count_id=cid, location_id=loc)
+    assert w.stock(loc, w.x)[0] == before
+    x = receipt(w, "X100", 2)
+    resolve(w, g["new_goods_id"], inbound_line_id=x["lines"][0]["line_id"])
+    with w.db.connect() as c:
+        t = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(c)s AND kind = 'tag'", {"c": tag})
+    assert (w.stock(loc, w.x)[0], w.stock(t, w.x)[0]) == (before, 2)
+
+
 def test_without_an_erp_the_goods_are_received_at_once(ux):
     w = ux
     msgs = outbox(w)
