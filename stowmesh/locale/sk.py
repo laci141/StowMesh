@@ -1446,4 +1446,15 @@ MESSAGES = {
     'Carrier config is an object': 'Nastavenie prepravcu je objekt',
     # review v17 V3
     'warehouse_id {id} and warehouse_code {code} are not the same warehouse': 'warehouse_id {id} a warehouse_code {code} nie sú ten istý sklad',
+    # stowmesh/putaway.py (Z91)
+    "{code} is not a cart of this warehouse": "{code} nie je vozík tohto skladu",
+    "Cart {code} has a picking run in progress": "Vozík {code} má rozbehnutú jazdu vychystávania",
+    "{code} is not the ramp — only goods from the ramp go onto a cart":
+        "{code} nie je rampa — na vozík ide iba tovar z rampy",
+    "Give the stock and the quantity, or a tag": "Zadaj zásobu a množstvo, alebo nálepku",
+    "Nothing of the receipt lies on the ramp": "Z príjemky na rampe nič neleží",
+    "Unknown reason {reason}": "Neznámy dôvod {reason}",
+    "The cart has {have}, not {q}": "Na vozíku je {have}, nie {q}",
+    "Cart {code} is in putaway": "Vozík {code} je v zaskladnení",
+    "Cart {id} does not exist": "Vozík {id} neexistuje",
 }

@@ -335,6 +335,25 @@ def upgrade_short_release(db):
     return done
 
 
+def upgrade_putaway(db):
+    """An existing database: directed putaway with a cart (Z91) — tables putaway_cart and putaway_full.
+    Repeating changes nothing. Returns a list of changes."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        for table in ("putaway_cart", "putaway_full"):
+            if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                continue
+            c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+            done.append(table)
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+    return done
+
+
 HAS_SEQUENCE = {
     PG: "SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = 'stowmesh' AND sequence_name = %(t)s",
     MS: "SELECT COUNT(*) FROM sys.sequences WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s)",

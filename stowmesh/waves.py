@@ -21,6 +21,7 @@ from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, 
 from .db import Row
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
+from .stockops import release_cart
 
 COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
@@ -1202,8 +1203,11 @@ SELECT COUNT(*) FROM {S}.task t JOIN {S}.allocation a ON a.task_id = t.id AND a.
                          "WHERE le.effective_id = %(l)s AND s.qty > 0 GROUP BY s.item_id ORDER BY s.item_id",
                          {"l": cart.id})
             if left:
+                if c.scalar(f"SELECT COUNT(*) FROM {S}.putaway_cart WHERE cart_location_id = %(l)s", {"l": cart.id}):
+                    raise DomainError("cart_in_putaway", "Cart {code} is in putaway", code=cart_code)
                 raise DomainError("cart_not_empty", "There are goods on cart {code} — return them to the shelf", code=cart_code,
                                   data={"items": [{"item_id": x.item_id, "qty": str(x.qty)} for x in left]})
+            release_cart(c, cart.id)                     # Z91: an emptied putaway cart
         vals["cart_location_id"] = cart.id
     elif r.method == "batch" or r.merge_location_id is not None:
         raise DomainError("cart_required", "Collecting onto a cart: scan the cart")

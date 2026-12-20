@@ -36,7 +36,7 @@ stateDiagram-v2
     item --> ask_undo : Take back (ret.undo)
     ask_undo --> item : yes or no
 
-    state "Close with these differences?" as ask_differences
+    state "Close with these differences? (recv.diff_q)" as ask_differences
     item --> scr_list : Close (ret.close), nothing differs
     item --> ask_differences : Close, the server lists the differences
     ask_differences --> scr_list : yes

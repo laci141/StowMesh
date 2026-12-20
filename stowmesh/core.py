@@ -418,10 +418,11 @@ def effective(c, location_id):
                Msg("Location {id}", id=location_id))
 
 
-def goods_target(c, loc, wh):
+def goods_target(c, loc, wh, *, cart_ok=False):
     """M3: may goods go here by an ordinary movement (receipt, putaway, move, return from a parcel, initial stock)?
     An active location of the same warehouse; not a loan location (only lending goes there) nor a cart (only the
-    collection of a run), nor a tag on them. Returns the effective location (for a tag its parent; U15: it must be active)."""
+    collection of a run or loading a cart for putaway, Z91: cart_ok), nor a tag on them. Returns the effective location
+    (for a tag its parent; U15: it must be active)."""
     if not loc.is_active or loc.warehouse_id != wh:
         raise DomainError("bad_location", "Location {code} is not an active location of this warehouse", code=loc.code)
     eff = effective(c, loc.id)
@@ -429,7 +430,7 @@ def goods_target(c, loc, wh):
         raise DomainError("bad_location", "Tag {code} is on an inactive location", code=loc.code)
     if eff.effective_kind == "loan":
         raise DomainError("bad_location", "{code} is a loan location — goods go there only by lending", code=loc.code)
-    if eff.effective_kind == "cart":
+    if eff.effective_kind == "cart" and not cart_ok:
         raise DomainError("bad_location", "{code} is a cart — goods go there only by collecting a run", code=loc.code)
     return eff
 

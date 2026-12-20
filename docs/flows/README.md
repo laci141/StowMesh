@@ -8,7 +8,7 @@ longer in the code.
 | Flow | Page | Screens |
 |---|---|---|
 | Receiving, receipt without a document | [receiving.md](receiving.md) | `receive.dart`, `receive_free.dart` |
-| Putaway | [putaway.md](putaway.md) | `putaway.dart` |
+| Putaway, putaway with a cart | [putaway.md](putaway.md) | `putaway.dart`, `cart_putaway.dart` |
 | Picking with parcels | [picking.md](picking.md) | `pick_order.dart` |
 | Counting | [counting.md](counting.md) | `count.dart` |
 | Issue and loans | [issue-loans.md](issue-loans.md) | `issue.dart`, `loans.dart` |
@@ -40,7 +40,7 @@ stateDiagram-v2
   `onPressed` / `onTap` / `onSelected` / `onChanged` in the file must be on some transition of the file's graphs.
 - **Questions**: the text key in brackets in the label of the `ask_*` state, e.g. `(iss.leave_q)`. Every
   `askYesNo(t('…'))` of the file must be drawn. Questions whose text comes from elsewhere (the server's question
-  after a pick, the list of receipt differences) are drawn without a key.
+  after a pick) are drawn without a key.
 - Scans, ESC and system Back are drawn in words; they have no key. A screen file with more screens (lists, a return
   form) may have more graphs; their keys and questions are checked together.
 

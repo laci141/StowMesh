@@ -1,0 +1,180 @@
+"""Directed putaway with a cart (Z91): loading from the ramp, the route of stops, unloading, a place full for an item."""
+import pytest
+from fastapi.testclient import TestClient
+
+from stowmesh.api import create_app
+from stowmesh.api.auth import issue_token, set_pin
+from stowmesh.ddl import upgrade_putaway
+from stowmesh.domain import DomainError, _insert
+from stowmesh.putaway import route
+
+S = "stowmesh"
+
+
+@pytest.fixture(scope="module")
+def cw(world):
+    """Carts K1, K2; A-01 walk 30, A-02 walk 10, A-03 walk 20; X lies 5 at A-01 and 2 at A-02; Y lies 3 at A-03."""
+    w = world
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        w.k1 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="K1", kind="cart"))
+        w.k2 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="K2", kind="cart"))
+        for loc, seq in ((w.a1, 30), (w.a2, 10), (w.a3, 20)):
+            c.execute(f"UPDATE {S}.location SET walk_seq = %(s)s WHERE id = %(l)s", {"s": seq, "l": loc})
+    w.received_stock("X100", 5, to=w.a1)
+    w.received_stock("X100", 2, to=w.a2)
+    w.received_stock("Y200", 3, to=w.a3)
+    return w
+
+
+def _ramp(w, item_code, qty, **kw):
+    return w.received_stock(item_code, qty, **kw)["stock_id"]
+
+
+def _stops(w, cart):
+    with w.db.connect() as c:
+        return route(c, cart)["stops"]
+
+
+def test_load_route_unload(cw):
+    w = cw
+    sx, sy = _ramp(w, "X100", 4), _ramp(w, "Y200", 2)
+    w.do("load_cart", cart_location_id=w.k1, stock_id=sx, qty=4)
+    w.do("load_cart", cart_location_id=w.k1, stock_id=sy, qty=2)
+    assert w.stock(w.k1, w.x) == (4, 0) and w.stock(w.dock, w.x)[0] == 0
+    stops = _stops(w, w.k1)
+    # X goes where most of it lies (A-01, not A-02); by the route A-03 (20) comes before A-01 (30)
+    assert [(s["sku"], s["location_code"], s["qty"], s["rule"]) for s in stops] == [
+        ("Y-200", "A-03", "2.000", "same_item"), ("X-100", "A-01", "4.000", "same_item")]
+    assert [o["location_code"] for o in stops[1]["others"]] == ["A-02"]
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT user_id FROM {S}.putaway_cart WHERE cart_location_id = %(l)s", {"l": w.k1}) == w.worker
+
+    w.do("unload_cart", cart_location_id=w.k1, item_id=w.y, qty=2, location_id=w.a3)
+    with pytest.raises(DomainError) as e:
+        w.do("unload_cart", cart_location_id=w.k1, item_id=w.x, qty=5, location_id=w.a1)
+    assert e.value.code == "insufficient_stock"
+    w.do("unload_cart", cart_location_id=w.k1, item_id=w.x, qty=4, location_id=w.a2, reason="other")
+    assert w.stock(w.a2, w.x)[0] == 6 and w.stock(w.k1, w.x)[0] == 0
+    with w.db.connect() as c:          # the empty cart is no longer in putaway; the moves are putaway with a reason
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.putaway_cart WHERE cart_location_id = %(l)s", {"l": w.k1}) == 0
+        kinds = c.all(f"SELECT kind, reason_code FROM {S}.stock_movement WHERE from_location_id = %(l)s ORDER BY id",
+                      {"l": w.k1})
+    assert [(k.kind, k.reason_code) for k in kinds] == [("putaway", None), ("putaway", "other")]
+    assert _stops(w, w.k1) == []
+
+
+def test_only_from_the_ramp_onto_a_cart(cw):
+    w = cw
+    with w.db.connect() as c:
+        shelf = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s",
+                         {"l": w.a3, "i": w.y})
+    with pytest.raises(DomainError) as e:
+        w.do("load_cart", cart_location_id=w.k2, stock_id=shelf, qty=1)
+    assert e.value.code == "not_on_ramp"
+    sx = _ramp(w, "X100", 1)
+    with pytest.raises(DomainError) as e:
+        w.do("load_cart", cart_location_id=w.a1, stock_id=sx, qty=1)
+    assert e.value.code == "bad_cart"
+    with pytest.raises(DomainError) as e:            # a cart is still no target of an ordinary move
+        w.do("putaway", stock_id=sx, qty=1, to_location_id=w.k2)
+    assert e.value.code == "bad_location"
+    w.do("putaway", stock_id=sx, qty=1, to_location_id=w.a1)
+
+
+def test_full_place_is_skipped_until_goods_leave_it(cw):
+    w = cw
+    sx = _ramp(w, "X100", 3)
+    w.do("load_cart", cart_location_id=w.k2, stock_id=sx, qty=3)
+    best = _stops(w, w.k2)[0]["location_code"]
+    best_id = w.a1 if best == "A-01" else w.a2
+    w.do("mark_full", location_id=best_id, item_id=w.x)
+    after = _stops(w, w.k2)[0]
+    assert after["location_code"] != best and after["location_code"] in ("A-01", "A-02")
+    assert best not in [o["location_code"] for o in after["others"]]
+    with w.db.connect() as c:                         # a piece leaves the full place: it is suggested again
+        sid = c.scalar(f"SELECT MIN(id) FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s AND qty > 0",
+                       {"l": best_id, "i": w.x})
+    w.do("putaway", stock_id=sid, qty=1, to_location_id=w.a3)
+    again = _stops(w, w.k2)[0]
+    assert best in [again["location_code"]] + [o["location_code"] for o in again["others"]]
+    w.do("unload_cart", cart_location_id=w.k2, item_id=w.x, qty=3, location_id=best_id)
+
+
+def test_whole_receipt_with_a_tag_onto_a_cart(cw):
+    w = cw
+    (tag,) = w.tags(1)
+    doc = w.next_doc("PRI")
+    o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+             lines=[("1", "X100", 2), ("2", "Y200", 5)])
+    w.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=2, location_id=w.dock)
+    w.do("receive", inbound_line_id=o["lines"][1]["line_id"], qty=5, location_id=w.dock, tag_code=tag)
+    other = _ramp(w, "X100", 1)                       # another receipt stays on the ramp
+    out = w.do("load_receipt_to_cart", cart_location_id=w.k1, order_id=o["order_id"])
+    assert (out["qty"], out["tags"]) == ("7", [tag])
+    stops = _stops(w, w.k1)
+    assert {(s["sku"], s["tag_code"], s["qty"]) for s in stops} == {("X-100", None, "2.000"), ("Y-200", tag, "5.000")}
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT qty FROM {S}.stock WHERE id = %(s)s", {"s": other}) == 1
+    with pytest.raises(DomainError) as e:
+        w.do("load_receipt_to_cart", cart_location_id=w.k1, order_id=o["order_id"])
+    assert e.value.code == "nothing_on_ramp"
+    w.do("tag_move", tag_code=tag, to_location_id=w.a3)
+    w.do("unload_cart", cart_location_id=w.k1, item_id=w.x, qty=2, location_id=w.a1)
+    assert _stops(w, w.k1) == []
+    w.do("putaway", stock_id=other, qty=1, to_location_id=w.a1)
+
+
+def test_all_places_full_suggests_the_nearest_empty_place_by_code(cw):
+    """All places of X and Y are full: each gets another empty place, the nearest by the code (A-09 shares "A-0" with
+    the places of the items, A-15 "A-", B-01 nothing); an empty place is suggested to one stop only."""
+    w = cw
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        empty = {code: _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code=code, kind="storage"))
+                 for code in ("B-01", "A-15", "A-09")}
+    sx, sy = _ramp(w, "X100", 1), _ramp(w, "Y200", 1)
+    w.do("load_cart", cart_location_id=w.k2, stock_id=sx, qty=1)
+    w.do("load_cart", cart_location_id=w.k2, stock_id=sy, qty=1)
+    for loc, item in ((w.a1, w.x), (w.a2, w.x), (w.a3, w.x), (w.a3, w.y)):
+        w.do("mark_full", location_id=loc, item_id=item)
+    stops = _stops(w, w.k2)
+    assert {s["rule"] for s in stops} == {"empty_near"}
+    assert sorted(s["location_code"] for s in stops) == ["A-09", "A-15"]
+    x_at = next(s["location_code"] for s in stops if s["item_id"] == w.x)
+    w.do("mark_full", location_id=empty[x_at], item_id=w.x)       # X does not fit there: the next empty place
+    stops = _stops(w, w.k2)
+    assert x_at not in [s["location_code"] for s in stops if s["item_id"] == w.x]
+    for s in stops:
+        w.do("unload_cart", cart_location_id=w.k2, item_id=s["item_id"], qty=1, location_id=empty[s["location_code"]])
+    assert _stops(w, w.k2) == []
+
+
+def test_http_route_and_carts(cw):
+    w = cw
+    set_pin(w.db, "jano", "123456")
+    client = TestClient(create_app(w.db))
+    device = issue_token(w.db, "RF-01")
+    token = client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
+                        headers={"Authorization": f"Bearer {device}"}).json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    sx = _ramp(w, "X100", 2)
+    r = client.post("/v1/commands/load_cart", headers=h,
+                    json={"step_id": "6d0a3e2e-2f1c-4c8e-9a51-0b0f5d1e7a01", "cart_location_id": w.k2, "stock_id": sx,
+                          "qty": "2"})
+    assert r.status_code == 200, r.text
+    carts = client.get("/v1/work/putaway-carts", headers=h).json()["rows"]
+    assert [(x["cart_code"], x["items"], x["mine"]) for x in carts] == [("K2", 1, True)]
+    rt = client.get("/v1/work/putaway-route", headers=h, params={"cart_location_id": w.k2}).json()
+    assert (rt["cart_code"], [s["sku"] for s in rt["stops"]], rt["user_name"]) == ("K2", ["X-100"], "Jano")
+    assert client.get("/v1/work/putaway-route", headers=h, params={"cart_location_id": w.a1}).status_code == 404
+    w.do("unload_cart", cart_location_id=w.k2, item_id=w.x, qty=2, location_id=w.a1)
+
+
+def test_upgrade_putaway(cw):
+    w = cw
+    with w.db.begin() as c:
+        c.execute(f"DROP TABLE {S}.putaway_full")
+        c.execute(f"DROP TABLE {S}.putaway_cart")
+    assert upgrade_putaway(w.db) == ["putaway_cart", "putaway_full"]
+    assert upgrade_putaway(w.db) == []

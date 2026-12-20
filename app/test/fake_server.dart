@@ -325,6 +325,7 @@ class FakeServer {
       'tag_item_name': 'Brzdové platničky',
       'tag_uom': 'ks',
     },
+    'VOZ-01': {'location_id': 112, 'kind': 'cart'}, // a cart for putaway (Z91)
     '1127D1LE': {
       'location_id': 111,
       'kind': 'tag',
@@ -337,6 +338,35 @@ class FakeServer {
     },
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
+
+  /// Putaway with cart VOZ-01 (Z91): item id -> quantity on the cart; places marked full for an item (mark_full).
+  final cartLoad = <int, num>{};
+  final fullPlaces = <(int, int)>{};
+
+  /// Like putaway.route: brake pads go to A-01-02, B-05-01 next (a place marked full is skipped), filters have no place.
+  List<Map<String, Object?>> _cartStops() {
+    const placesOf = {40: [101, 102], 41: <int>[]};
+    return [
+      for (final e in cartLoad.entries)
+        if (e.value > 0) () {
+          final pl = [for (final p in placesOf[e.key]!) if (!fullPlaces.contains((p, e.key))) p];
+          return {
+            'item_id': e.key,
+            'sku': e.key == 40 ? 'BRZ-100' : 'FIL-200',
+            'item_name': e.key == 40 ? 'Brzdové platničky' : 'Olejový filter',
+            'uom': 'ks',
+            'qty': '${e.value}',
+            'tag_code': null,
+            'location_id': pl.firstOrNull,
+            'location_code': pl.isEmpty ? null : _codeOf(pl.first),
+            'rule': pl.isEmpty ? null : 'same_item',
+            'others': [
+              for (final p in pl.skip(1)) {'location_id': p, 'location_code': _codeOf(p), 'qty': '3.000'},
+            ],
+          };
+        }(),
+    ];
+  }
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
   final Map<String, Map<String, Object?>> issuedTags = {
@@ -1317,6 +1347,16 @@ class FakeServer {
               if (s['place_code'] == 'RAMPA') s,
           ],
         });
+      case '/v1/work/putaway-carts':
+        return _json(200, {
+          'rows': [
+            if (cartLoad.values.any((q) => q > 0))
+              {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'user_name': 'Jano', 'items': cartLoad.length, 'mine': true},
+          ],
+        });
+      case '/v1/work/putaway-route':
+        if (r.url.queryParameters['cart_location_id'] != '112') return _json(404, {'error': 'not_found', 'message': ''});
+        return _json(200, {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'stops': _cartStops()});
       case '/v1/stock':
         return _json(200, {'rows': _stockAt(r.url.queryParameters), 'next_after_id': null});
       case '/v1/items':
@@ -1613,6 +1653,24 @@ class FakeServer {
         final empty = ((p['units'] as num?) ?? 0) == 0;
         p['status'] = empty ? 'cancelled' : 'closed';
         result = {'parcel_id': b['parcel_id'], 'status': p['status']};
+      case 'load_cart':
+        final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
+        final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
+        if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na rampe je málo'});
+        s['qty'] = '$left';
+        final item = s['item_id'] as int;
+        cartLoad[item] = (cartLoad[item] ?? 0) + num.parse('${b['qty']}');
+        result = {'cart_location_id': b['cart_location_id'], 'stock_id': b['stock_id'], 'qty': b['qty']};
+      case 'unload_cart':
+        final item = b['item_id'] as int;
+        final left = (cartLoad[item] ?? 0) - num.parse('${b['qty']}');
+        if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na vozíku je málo'});
+        cartLoad[item] = left;
+        if (left == 0) cartLoad.remove(item);
+        result = {'cart_location_id': 112, 'item_id': item, 'qty': b['qty'], 'to_location_id': b['location_id']};
+      case 'mark_full':
+        fullPlaces.add((b['location_id'] as int, b['item_id'] as int));
+        result = {'location_id': b['location_id'], 'item_id': b['item_id'], 'qty_at_mark': '6.000'};
       case 'putaway':
         final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');

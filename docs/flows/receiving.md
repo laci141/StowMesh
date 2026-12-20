@@ -24,6 +24,7 @@ stateDiagram-v2
     [*] --> item : the receiving place is known
     place --> item : scan the receiving place
     item --> place : change the place
+    item --> item : Refresh (recv.refresh), what colleagues received meanwhile
     item --> qty : scan an item of the receipt
     qty --> qty : scan a new tag for the pieces, or another item
     qty --> qty : damaged on or off (recv.damaged), dates (recv.fifo, recv.best_before)
@@ -51,7 +52,7 @@ stateDiagram-v2
     ask_undo --> item : yes, the last receipt is taken back
     ask_undo --> item : no
 
-    state "Close with these differences?" as ask_differences
+    state "Close with these differences? (recv.diff_q)" as ask_differences
     item --> scr_list : Close the receipt (recv.close), nothing differs
     item --> ask_differences : Close, the server lists the differences
     place --> ask_differences : Close

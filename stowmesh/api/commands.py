@@ -77,6 +77,10 @@ ROLES = {
     "upsert_local_item": ("office", "admin"),
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
+    "load_cart": ("receiver", "picker", "supervisor"),            # Z91: directed putaway with a cart
+    "load_receipt_to_cart": ("receiver", "picker", "supervisor"),
+    "unload_cart": ("receiver", "picker", "supervisor"),
+    "mark_full": ("receiver", "picker", "supervisor"),
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
     "opening": ("admin",),
@@ -260,7 +264,7 @@ PARAMS = {
     "wave_id": INT, "run_id": INT, "user_id": INT, "slots": INT, "min_orders": INT, "max_wait_min": INT,
     "lead_min": INT,
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
-    "travel_mode": str, "cart_code": str,
+    "travel_mode": str, "cart_code": str, "cart_location_id": INT,
     "max_volume_l": QTY, "max_weight_kg": QTY,
     "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,
@@ -289,7 +293,7 @@ PARAMS = {
 # and fire templates prematurely
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
+AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
         "dispatch": "dispatch", "shipments": "dispatch", "parcel_checks": "dispatch", "new_goods": "receiving", "counting": "counting", "differences": "counting", "signals": "signals",
         "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing", "carriers": "dispatch"}
 

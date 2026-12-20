@@ -1094,6 +1094,32 @@ CREATE TABLE stowmesh.new_goods_photo (
 )
 GO
 
+-- riadené zaskladnenie (Z91): vozík v zaskladnení a miesto plné pre artikel
+CREATE TABLE stowmesh.putaway_cart (
+    cart_location_id BIGINT NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    user_id INTEGER NOT NULL,
+    started_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT putaway_cart_pkey PRIMARY KEY (cart_location_id),
+    CONSTRAINT putaway_cart_cart_location_id_warehouse_id_fkey FOREIGN KEY(cart_location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
+    CONSTRAINT putaway_cart_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id)
+)
+GO
+
+CREATE TABLE stowmesh.putaway_full (
+    location_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    qty_at_mark NUMERIC(15, 3) NOT NULL CONSTRAINT putaway_full_qty_at_mark_check CHECK (qty_at_mark >= 0),
+    marked_by INTEGER NOT NULL,
+    marked_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT putaway_full_pkey PRIMARY KEY (location_id, item_id),
+    CONSTRAINT putaway_full_location_id_warehouse_id_fkey FOREIGN KEY(location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
+    CONSTRAINT putaway_full_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
+    CONSTRAINT putaway_full_marked_by_fkey FOREIGN KEY(marked_by) REFERENCES stowmesh.app_user (id)
+)
+GO
+
 -- Z88: label printers of a warehouse (ZPL over TCP, address host:port, port 9100 by default)
 CREATE TABLE stowmesh.printer (
     id INTEGER NOT NULL IDENTITY(1,1),

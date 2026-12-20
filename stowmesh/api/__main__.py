@@ -92,6 +92,7 @@ def main():
     sub.add_parser("upgrade-new-goods", help="an existing database: the queue of new goods (Z86)")
     sub.add_parser("upgrade-short-release", help="an existing database: releasing an order shortened (Z87)")
     sub.add_parser("upgrade-labels", help="an existing database: printing labels from the server (Z88)")
+    sub.add_parser("upgrade-putaway", help="an existing database: directed putaway with a cart (Z91)")
     sub.add_parser("upgrade-erp-versions", help="an existing database: versions of ERP messages (review v17)")
     sub.add_parser("upgrade-dispatch-queue", help="an existing database: claims of print jobs and carrier requests, "
                                                   "parcels on handover lists (review v18)")
@@ -179,6 +180,10 @@ def main():
             from ..ddl import upgrade_short_release
             done = upgrade_short_release(db)
             print(f"added: {', '.join(done)}" if done else "releasing an order shortened is in the schema")
+        elif a.cmd == "upgrade-putaway":
+            from ..ddl import upgrade_putaway
+            done = upgrade_putaway(db)
+            print(f"added: {', '.join(done)}" if done else "directed putaway is in the schema")
         elif a.cmd == "upgrade-labels":
             from ..ddl import upgrade_labels
             done = upgrade_labels(db)

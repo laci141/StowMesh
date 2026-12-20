@@ -18,7 +18,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, receipt, returns, runs,
+from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
 from .core import S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
@@ -30,7 +30,7 @@ MAX_TRIES = 6
 log = logging.getLogger("stowmesh.domain")
 
 COMMANDS = {}
-for _mod in (items, orders, receipt, free_receipt, returns, issues, holds, loans, stockops, tagreturn, outbound, carts, dispatch,
+for _mod in (items, orders, receipt, free_receipt, returns, issues, holds, loans, stockops, putaway, tagreturn, outbound, carts, dispatch,
              shipments, parcel_checks, new_goods, counting, differences, signals, waves, space, admin, printing, carriers):
     for _name in _mod.COMMANDS:
         COMMANDS[_name] = getattr(_mod, _name)

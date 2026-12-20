@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from .. import putaway as putaway_mod
 from ..core import S, in_list, setting
 from ..parts import help_places
 from .auth import Principal, staff, user
@@ -448,10 +449,12 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
        s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
        s.hold_code, s.qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
-       lt.received_at
+       lt.received_at, il.order_id, io.erp_doc_no
   FROM {S}.stock s
   JOIN {S}.item i ON i.id = s.item_id
   JOIN {S}.lot lt ON lt.id = s.lot_id
+  LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
+  LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
   JOIN {S}.location l ON l.id = s.location_id
   LEFT JOIN {S}.location pl ON pl.id = l.parent_id
  WHERE s.qty > 0 AND COALESCE(pl.kind, l.kind) = 'receiving' {wh}
@@ -474,6 +477,22 @@ SELECT s.item_id, s.warehouse_id, COALESCE(pl.id, l.id) AS location_id, COALESCE
                     {"location_id": r.location_id, "location_code": r.location_code, "qty": str(r.qty)})
     return {"rows": [{**row_out(r), "erp_pending": bool(r.erp_pending),
                       "suggested": places.get((r.item_id, r.warehouse_id), [])[:3]} for r in rows]}
+
+
+@router.get("/putaway-carts", summary="Carts in putaway that carry goods (Z91), mine marked")
+def putaway_carts(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
+    with request.app.state.db.connect() as c:
+        rows = putaway_mod.carts(c, warehouse_id)
+    return {"rows": [{**row_out(r), "mine": r.user_id == who.user_id} for r in rows]}
+
+
+@router.get("/putaway-route", summary="Stops of a cart in putaway in route order with the suggested place (Z91)")
+def putaway_route(request: Request, cart_location_id: int, who: Principal = Depends(user)):
+    with request.app.state.db.connect() as c:
+        kind = c.scalar(f"SELECT kind FROM {S}.location WHERE id = %(l)s", {"l": cart_location_id})
+        if kind != "cart":
+            raise ApiError(404, "not_found", "Cart {id} does not exist", id=cart_location_id)
+        return putaway_mod.route(c, cart_location_id)
 
 
 LEAD_ROLES = frozenset(("supervisor", "office"))
