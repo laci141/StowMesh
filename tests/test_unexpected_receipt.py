@@ -118,6 +118,27 @@ def test_the_line_must_fit(ux):
     assert r["rows"][0]["receipt_no"] == x["doc"]
 
 
+@pytest.mark.parametrize("extra", [0, 2])
+def test_a_count_before_pairing_does_not_book_the_waiting_goods_twice(ux, extra):
+    """Capability review 20.12.: the waiting goods are on the place, so a count there expects them — it books only
+    what is really over them, and pairing then receives them once; stock = what lies on the shelf."""
+    w = ux
+    loc = w.a2
+    before = w.stock(loc, w.x)[0]
+    g = unexpected(w, qty=3, location_id=loc)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=before + 3 + extra)
+    w.do("finish_location", count_id=cid, location_id=loc)
+    assert w.stock(loc, w.x)[0] == before + extra       # the waiting 3 are not booked by the count
+    with w.db.connect() as c:
+        d = c.all(f"SELECT delta FROM {S}.stock_difference sd JOIN {S}.count_location cl ON cl.id = sd.count_location_id "
+                  "WHERE cl.count_id = %(c)s", {"c": cid})
+    assert [x.delta for x in d] == ([extra] if extra else [])
+    erp = receipt(w, "X100", 3)
+    resolve(w, g["new_goods_id"], inbound_line_id=erp["lines"][0]["line_id"])
+    assert w.stock(loc, w.x)[0] == before + 3 + extra   # exactly what lies on the shelf
+
+
 def test_rejected_goods_leave_no_trace_in_the_stock(ux):
     w = ux
     before, msgs = w.stock(w.a3, w.y), outbox(w)

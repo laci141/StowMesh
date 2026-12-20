@@ -170,6 +170,10 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
                           sum=entry.qty_counted,
                           data={"qty_counted": entry.qty_counted})
     exp, ver = snapshot(c, target.location_id, item_id)
+    # Z90: goods not on a receipt lie on the place until the office pairs them (receipt = then) — they are expected
+    # here, so the count does not book them as a surplus and pairing does not receive them a second time
+    exp += D(c.scalar(f"SELECT COALESCE(SUM(qty), 0) FROM {S}.new_goods WHERE status = 'waiting' "
+                      "AND location_id = %(l)s AND item_id = %(i)s", {"l": target.location_id, "i": item_id}))
     entered = entry.entries > 0 and not entry.needs_recount
     if mode == "check":
         return _check(c, ctx, target, entry, q, exp, ver, entered)
