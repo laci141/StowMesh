@@ -619,6 +619,7 @@ const Map<String, String> ro = {
   'lines.full_detail': 'Rândul următor așteaptă. Poți trimite aceste rânduri acum și continua cu următoarele.',
   'lines.full_send': 'Trimite acum',
   'lines.full_wait': 'Încă nu',
+  'lines.next_kept': 'Rândul început, {sku}, este primul din lista nouă.',
   'lines.of_max': '{lines} din {max}',
   'iss.remove': 'Șterge rândul',
   'menu.loans': 'Împrumuturi',

@@ -605,6 +605,7 @@ const Map<String, String> hu = {
   'lines.full_detail': 'A következő sor vár. Ezeket a sorokat most elküldheted, és folytathatod a következőkkel.',
   'lines.full_send': 'Küldés most',
   'lines.full_wait': 'Még nem',
+  'lines.next_kept': 'A félbehagyott {sku} sor az új lista első sora.',
   'lines.of_max': '{lines} / {max}',
   'iss.remove': 'Sor törlése',
   'menu.loans': 'Kölcsönzés',

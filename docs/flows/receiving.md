@@ -82,8 +82,8 @@ stateDiagram-v2
 
     state "One step takes at most 100 lines (lines.full_q)" as ask_full
     qty --> ask_full : ADD with 100 lines already
-    ask_full --> place : send these now, received
-    ask_full --> item : wait, the line is not added
+    ask_full --> item : send these now, received; the line in progress starts the next list
+    ask_full --> qty : wait, the line is not added
 
     state "Drop N lines? (iss.leave_q)" as ask_leave
     item --> ask_leave : Back or system Back with lines

@@ -171,10 +171,13 @@ mixin ScanListener<W extends StatefulWidget> on State<W> {
 /// from a tap, and not in the first [armAfter]: a slip of the glove followed by the habitual Enter, or by a second
 /// tap where "Later" was a moment ago (now "Yes"), wrote a "not found" (simulator, review v16).
 class PadAnswer extends StatefulWidget {
-  const PadAnswer({super.key, required this.child, this.careful = false});
+  const PadAnswer({super.key, required this.child, this.careful = false, this.escapeNo = true});
 
   final Widget child;
   final bool careful;
+
+  /// ESC answers "no" (false); when false, ESC closes the panel with no answer (null) — review v18 M2.
+  final bool escapeNo;
 
   static const armAfter = Duration(milliseconds: 700);
 
@@ -221,7 +224,7 @@ class _PadAnswerState extends State<PadAnswer> {
     _keys ??= hub.keys.listen((k) {
       if (!mounted || !_onTop) return;
       if (k.kind == PadKind.enter) widget.careful ? _refuse('enter') : Navigator.pop(context, true);
-      if (k.kind == PadKind.escape) Navigator.pop(context, false);
+      if (k.kind == PadKind.escape) widget.escapeNo ? Navigator.pop(context, false) : Navigator.pop(context);
     });
     _scans ??= hub.scans.listen((s) {
       if (_onTop) _refuse('scan', s.code);

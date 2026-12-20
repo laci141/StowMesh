@@ -238,8 +238,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
   /// [yes] / [no] name what each answer does (paper test 16.12.: a bare Yes/No to "is it not there?" says nothing);
   /// [detail] = what follows, smaller under the question. [careful]: see [PadAnswer.careful].
+  /// true = yes, false = the "no" answer. [escapeNo] false: ESC is no answer (null), for a question whose "no" loses
+  /// something (review v18 M2); otherwise ESC answers "no" as the pickers are used to.
   Future<bool?> askYesNo(String text,
-          {IconData icon = Icons.help, bool careful = false, String? yes, String? no, String? detail}) {
+          {IconData icon = Icons.help, bool careful = false, bool escapeNo = true, String? yes, String? no,
+          String? detail}) {
     Sounds.cue(Cue.attention);
     return showModalBottomSheet<bool>(
         context: context,
@@ -261,7 +264,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
           const half = StowSizes.gapSecondary / 2;
           // a named answer is a few words: smaller letters, so it fits half the strip in two lines
           const named = WidgetStatePropertyAll(TextStyle(fontSize: 18, height: 1.15, fontWeight: FontWeight.w800));
-          return PadAnswer(careful: careful, child: SafeArea(
+          return PadAnswer(careful: careful, escapeNo: escapeNo, child: SafeArea(
             top: false,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Icon(icon, size: 48),

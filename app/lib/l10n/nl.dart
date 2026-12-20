@@ -605,6 +605,7 @@ const Map<String, String> nl = {
   'lines.full_detail': 'De volgende regel wacht. Je kunt deze regels nu versturen en verdergaan met de volgende.',
   'lines.full_send': 'Nu versturen',
   'lines.full_wait': 'Nog niet',
+  'lines.next_kept': 'De regel in bewerking, {sku}, is de eerste van de nieuwe lijst.',
   'lines.of_max': '{lines} van {max}',
   'iss.remove': 'Regel verwijderen',
   'menu.loans': 'Uitleningen',

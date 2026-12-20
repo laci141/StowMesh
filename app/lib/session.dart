@@ -102,32 +102,37 @@ class Session extends ChangeNotifier {
   Set<String> roles = {};
   Set<String> commands = {};
 
-  /// The step on the way or waiting for "Retry" (set by the work screens). It is kept on the device too, bound to
-  /// the server and the person, so a restart of the app does not lose its id while its result is unknown (review
-  /// v17 V5).
+  /// The step on the way or waiting for "Retry" (set by the work screens) of the logged-in person. It is kept on the
+  /// device too, for each server and person, so a restart of the app does not lose its id while its result is unknown
+  /// (review v17 V5), and a colleague logging in meanwhile neither sees it nor drops it — it waits for its own person
+  /// (review v18 H4).
   UnsentStep? get unsent => _unsent;
   set unsent(UnsentStep? u) {
+    final who = u?.userId ?? _unsent?.userId ?? user?.id, server = api?.baseUrl;
     _unsent = u;
-    final server = api?.baseUrl;
-    unawaited(store.write(
-        'unsent_step',
-        u == null || server == null
-            ? null
-            : jsonEncode({'server': server, 'user_id': u.userId, 'step': u.step.toJson()})));
+    if (server == null || who == null) return;
+    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson()}));
   }
 
   UnsentStep? _unsent;
 
-  /// The kept step of this server from before a restart (none for another server or a broken record).
-  Future<UnsentStep?> _readUnsent(String server) async {
-    try {
-      final j = jsonDecode(await store.read('unsent_step') ?? 'null');
-      if (j is! Map || j['server'] != server) return null;
-      final step = WorkStep.fromJson(j['step']);
-      return step == null ? null : UnsentStep(step, j['user_id'] as int?);
-    } on FormatException {
-      return null;
+  static String _unsentKey(String server, int who) => 'unsent|$server|$who';
+
+  /// The kept step of this person on this server (none for a broken record). A record of the single step kept before
+  /// v18 ('unsent_step') moves to its own person.
+  Future<UnsentStep?> _readUnsent(String server, int who) async {
+    var j = await _get(_unsentKey(server, who));
+    if (j is! Map) {
+      final old = await _get('unsent_step');
+      if (old is Map && old['server'] == server && old['user_id'] == who) {
+        await _put(_unsentKey(server, who), {'step': old['step']});
+        await store.write('unsent_step', null);
+        j = old;
+      }
     }
+    if (j is! Map) return null;
+    final step = WorkStep.fromJson(j['step']);
+    return step == null ? null : UnsentStep(step, who);
   }
 
   /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
@@ -185,10 +190,10 @@ class Session extends ChangeNotifier {
       return;
     }
     api = _clientFactory(server);
-    _unsent = await _readUnsent(api!.baseUrl);
     if (_sessionToken != null) {
       try {
         await _loadMe();
+        _unsent = await _readUnsent(api!.baseUrl, user!.id);
         touch();
         _keptAfterRestart();
         _set(Stage.loggedIn);
@@ -250,26 +255,32 @@ class Session extends ChangeNotifier {
   Future<Map<String, dynamic>?> readDraft(String screen) async {
     final k = _draftKey(screen);
     if (k == null) return null;
-    await _drafts;
-    try {
-      final j = jsonDecode(await store.read(k) ?? 'null');
-      return j is Map<String, dynamic> ? j : null;
-    } on FormatException {
-      return null;
-    }
+    final j = await _get(k);
+    return j is Map<String, dynamic> ? j : null;
   }
 
   /// [draft] null = nothing kept any more (sent, or dropped by the person).
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
     final k = _draftKey(screen);
-    if (k == null) return Future.value();
-    return _drafts = _drafts.then((_) async {
-      final keys = await _draftKeys();
-      draft == null ? keys.remove(k) : keys.add(k);
-      await store.write(k, draft == null ? null : jsonEncode(draft));
-      await store.write('draft_keys', jsonEncode(keys.toList()));
-    });
+    return k == null ? Future.value() : _put(k, draft);
   }
+
+  /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
+  Future<Object?> _get(String k) async {
+    await _drafts;
+    try {
+      return jsonDecode(await store.read(k) ?? 'null');
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> _put(String k, Object? value) => _drafts = _drafts.then((_) async {
+        final keys = await _draftKeys();
+        value == null ? keys.remove(k) : keys.add(k);
+        await store.write(k, value == null ? null : jsonEncode(value));
+        await store.write('draft_keys', jsonEncode(keys.toList()));
+      });
 
   Future<Set<String>> _draftKeys() async {
     try {
@@ -280,12 +291,13 @@ class Session extends ChangeNotifier {
     }
   }
 
-  /// A new registration of the device: drafts of the old one are dropped.
+  /// A new registration of the device: drafts and kept steps of the old one are dropped.
   Future<void> _dropDrafts() => _drafts = _drafts.then((_) async {
         for (final k in await _draftKeys()) {
           await store.write(k, null);
         }
         await store.write('draft_keys', null);
+        await store.write('unsent_step', null);
       });
 
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
@@ -324,23 +336,30 @@ class Session extends ChangeNotifier {
       await store.write('idle_minutes', '$idle');
     }
     await _loadMe();
+    _unsent = await _readUnsent(api!.baseUrl, user!.id); // only this person's own kept step (review v18 H4)
     touch();
     loggedOutWhy = null;
     await _sendUnsent();
+    if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
     _set(Stage.loggedIn);
+  }
+
+  /// A step of another person kept on this server: it waits for them, this person is only told that the previous
+  /// person's last step may not have gone through (review v16 A6) — nothing of it is shown or sent (review v18 H4).
+  Future<bool> _othersKept(String server, int who) async {
+    final own = _unsentKey(server, who), others = 'unsent|$server|';
+    await _drafts;
+    if ((await _draftKeys()).any((k) => k.startsWith(others) && k != own)) return true;
+    final old = await _get('unsent_step');
+    return old is Map && old['server'] == server && old['user_id'] != who;
   }
 
   /// The step kept from before the logout: again with its id for the same person, never under another name.
   /// While its result is unknown (another outage) the step stays kept with the same id and the home screen offers
-  /// to send it again (review v17 V5).
+  /// to send it again (review v17 V5). A step of another person waits for them (review v18 H4).
   Future<void> _sendUnsent() async {
     final u = unsent;
-    if (u == null) return;
-    if (u.userId != user?.id) {
-      unsent = null;
-      notice = ('unsent_other', null);
-      return;
-    }
+    if (u == null || u.userId != user?.id) return;
     try {
       await runStep(this, u.step);
       unsent = null;
@@ -361,17 +380,10 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The app started with the person still logged in and a kept step: its result is unknown — the home screen offers
-  /// to send it again (never on its own); a step of another person is dropped with a warning.
+  /// The app started with the person still logged in and a kept step of theirs: its result is unknown — the home
+  /// screen offers to send it again (never on its own).
   void _keptAfterRestart() {
-    final u = _unsent;
-    if (u == null) return;
-    if (u.userId == user?.id) {
-      notice = ('unsent_unknown', null);
-    } else {
-      unsent = null;
-      notice = ('unsent_other', null);
-    }
+    if (_unsent != null) notice = ('unsent_unknown', null);
   }
 
   /// Logout by the person ([why] null), or after the idle limit ('idle': an unsent step is kept).

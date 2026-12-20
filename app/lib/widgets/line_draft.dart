@@ -35,7 +35,9 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
   /// Sent, or dropped by the person.
   void dropDraft() => unawaited(App.of(context).session.saveDraft(draftName, null));
 
-  /// Once, when the screen opens: the kept lines of this person, restored or dropped by their answer.
+  /// Once, when the screen opens: the kept lines of this person, restored or dropped by their answer. Only the explicit
+  /// "Drop" drops them; ESC (no answer) leaves the screen with the lines still kept, asked again next time (review
+  /// v18 M2) — staying would start new lines that overwrite the kept ones.
   Future<void> offerDraft() async {
     if (_offered) return;
     _offered = true;
@@ -44,12 +46,15 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
     if (d == null || !mounted) return;
     if (n == 0) return dropDraft();
     final back = await askYesNo(t('draft.restore_q', {'n': t.n('iss.lines', n)}),
-        icon: Icons.restore, detail: t('draft.restore_detail'), yes: t('draft.restore'), no: t('draft.drop'));
+        icon: Icons.restore, escapeNo: false, detail: t('draft.restore_detail'), yes: t('draft.restore'),
+        no: t('draft.drop'));
     if (!mounted) return;
     if (back == true) {
       setState(() => restoreDraft(d));
-    } else {
+    } else if (back == false) {
       dropDraft();
+    } else {
+      await Navigator.of(context).maybePop();
     }
   }
 }

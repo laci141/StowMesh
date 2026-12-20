@@ -605,6 +605,7 @@ const Map<String, String> pt = {
   'lines.full_detail': 'A linha seguinte espera. Podes enviar estas linhas agora e continuar com as seguintes.',
   'lines.full_send': 'Enviar agora',
   'lines.full_wait': 'Ainda não',
+  'lines.next_kept': 'A linha em curso, {sku}, é a primeira da nova lista.',
   'lines.of_max': '{lines} de {max}',
   'iss.remove': 'Remover a linha',
   'menu.loans': 'Empréstimos',

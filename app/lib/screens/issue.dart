@@ -192,19 +192,21 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   Future<void> _add() async {
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
-    // one step takes at most 100 lines: the next one waits, the person may issue these first (review v17 S4)
+    final item = _item!;
+    final IssueLine line = (
+      locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
+      uom: '${item['uom'] ?? ''}', qty: qtyText(q),
+    );
+    // one step takes at most 100 lines: the person may issue these first, this line then starts the next list
+    // (review v17 S4, v18 M3)
     if (_lines.length >= maxStepLines) {
       final send = await askYesNo(t('lines.full_q', {'max': '$maxStepLines'}),
           detail: t('lines.full_detail'), yes: t('lines.full_send'), no: t('lines.full_wait'));
-      if (send == true && mounted) await _issue(ask: false);
+      if (send == true && mounted) await _issue(ask: false, carry: line);
       return;
     }
-    final item = _item!;
     setState(() {
-      _lines.add((
-        locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
-        uom: '${item['uom'] ?? ''}', qty: qtyText(q),
-      ));
+      _lines.add(line);
       _item = null;
       // the next item is usually from the same place; after a tag, the next piece has its own tag
       _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
@@ -217,7 +219,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
 
   bool get _projectRequired => _reasons?.where((r) => r['code'] == _reason).firstOrNull?['project_required'] == true;
 
-  Future<void> _issue({bool ask = true}) async {
+  Future<void> _issue({bool ask = true, IssueLine? carry}) async {
     if (_reason == null) return fail(t('iss.pick_reason'));
     if (_project == null && _projectRequired) return fail(t('iss.pick_project'));
     final reason = _project == null ? _reasonName : '$_reasonName · $_project';
@@ -232,10 +234,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       if (_project != null) 'project': _project,
       'issue_lines': [for (final l in _lines) {'location_id': l.locationId, 'item_id': l.itemId, 'qty': l.qty}],
       if (recipient.isNotEmpty) 'recipient': recipient,
-    }));
+    }), carry: carry);
   }
 
-  Future<void> _send(WorkStep step) async {
+  /// [carry]: the line that did not fit into the issued ones — after the answer it is the first line of the next list,
+  /// with the same reason, project and recipient.
+  Future<void> _send(WorkStep step, {IssueLine? carry}) async {
     Map<String, dynamic>? r;
     dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
     await guard(() async => r = await run(step));
@@ -246,13 +250,20 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     }
     setState(() {
       _lines.clear();
-      _recipient.clear();
-      _reason = null;
-      _project = null;
-      _place = null;
-      _stage = IssueStage.place;
+      _item = null;
+      if (carry != null) {
+        _lines.add(carry);
+        _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+      } else {
+        _recipient.clear();
+        _reason = null;
+        _project = null;
+        _place = null;
+        _stage = IssueStage.place;
+      }
     });
-    ok(t('iss.done', {'no': r!['issue_no']}));
+    if (carry != null) keepDraft();
+    ok([t('iss.done', {'no': r!['issue_no']}), if (carry != null) t('lines.next_kept', {'sku': carry.sku})].join(' '));
   }
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept

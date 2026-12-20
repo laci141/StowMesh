@@ -619,6 +619,7 @@ const Map<String, String> cs = {
   'lines.full_detail': 'Další řádek počká. Tyto řádky můžeš odeslat teď a pokračovat dalšími.',
   'lines.full_send': 'Odeslat teď',
   'lines.full_wait': 'Ještě ne',
+  'lines.next_kept': 'Rozpracovaný řádek {sku} je první v novém seznamu.',
   'lines.of_max': '{lines} z {max}',
   'iss.remove': 'Odebrat řádek',
   'menu.loans': 'Výpůjčky',

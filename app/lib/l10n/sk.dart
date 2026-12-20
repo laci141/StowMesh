@@ -619,6 +619,7 @@ const Map<String, String> sk = {
   'lines.full_detail': 'Ďalší riadok počká. Tieto riadky môžeš odoslať teraz a pokračovať ďalšími.',
   'lines.full_send': 'Odoslať teraz',
   'lines.full_wait': 'Ešte nie',
+  'lines.next_kept': 'Rozpracovaný riadok {sku} je prvý v novom zozname.',
   'lines.of_max': '{lines} z {max}',
   'iss.remove': 'Odstrániť riadok',
   'menu.loans': 'Výpožičky',

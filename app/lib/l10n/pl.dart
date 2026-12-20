@@ -633,6 +633,7 @@ const Map<String, String> pl = {
   'lines.full_detail': 'Następny wiersz poczeka. Możesz wysłać te wiersze teraz i kontynuować kolejnymi.',
   'lines.full_send': 'Wyślij teraz',
   'lines.full_wait': 'Jeszcze nie',
+  'lines.next_kept': 'Rozpoczęty wiersz {sku} jest pierwszy na nowej liście.',
   'lines.of_max': '{lines} z {max}',
   'iss.remove': 'Usuń wiersz',
   'menu.loans': 'Wypożyczenia',

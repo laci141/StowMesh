@@ -173,19 +173,21 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     if (_perPiece && q != q.roundToDouble()) return fail(t('rcf.whole'));
-    // one step takes at most 100 lines: the next one waits, the person may send these first (review v17 S4)
+    final item = _item!;
+    final FreeLine line = (
+      locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
+      uom: '${item['uom'] ?? ''}', qty: qtyText(q), perPiece: _perPiece, tag: _tag,
+    );
+    // one step takes at most 100 lines: the person may send these first, this line then starts the next list
+    // (review v17 S4, v18 M3)
     if (_lines.length >= maxStepLines) {
       final send = await askYesNo(t('lines.full_q', {'max': '$maxStepLines'}),
           detail: t('lines.full_detail'), yes: t('lines.full_send'), no: t('lines.full_wait'));
-      if (send == true && mounted) await _receive(ask: false);
+      if (send == true && mounted) await _receive(ask: false, carry: line);
       return;
     }
-    final item = _item!;
     setState(() {
-      _lines.add((
-        locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
-        uom: '${item['uom'] ?? ''}', qty: qtyText(q), perPiece: _perPiece, tag: _tag,
-      ));
+      _lines.add(line);
       _item = null;
       _tag = null;
       _stage = FreeStage.item; // the next item usually goes to the same place
@@ -194,7 +196,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     ok();
   }
 
-  Future<void> _receive({bool ask = true}) async {
+  Future<void> _receive({bool ask = true, FreeLine? carry}) async {
     if (ask) {
       final yes = await askYesNo(t('rcf.send_q', {'n': t.n('iss.lines', _lines.length)}));
       if (yes != true || !mounted) return;
@@ -208,10 +210,12 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       ],
       if (supplier.isNotEmpty) 'supplier': supplier,
       if (note.isNotEmpty) 'delivery_note': note,
-    }));
+    }), carry: carry);
   }
 
-  Future<void> _send(WorkStep step) async {
+  /// [carry]: the line that did not fit into the sent ones — after the answer it is the first line of the next list,
+  /// with the same supplier and delivery note at the same place.
+  Future<void> _send(WorkStep step, {FreeLine? carry}) async {
     Map<String, dynamic>? r;
     dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
     await guard(() async => r = await run(step));
@@ -222,15 +226,21 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     }
     setState(() {
       _lines.clear();
-      _supplier.clear();
-      _note.clear();
       _item = null;
       _tag = null;
-      _place = null;
-      _stage = FreeStage.place;
       _newTags = [for (final c in r!['tags'] as List? ?? const []) '$c'];
+      if (carry != null) {
+        _lines.add(carry);
+        _stage = FreeStage.item;
+      } else {
+        _supplier.clear();
+        _note.clear();
+        _place = null;
+        _stage = FreeStage.place;
+      }
     });
-    ok(t('rcf.done', {'no': r!['erp_doc_no']}));
+    if (carry != null) keepDraft();
+    ok([t('rcf.done', {'no': r!['erp_doc_no']}), if (carry != null) t('lines.next_kept', {'sku': carry.sku})].join(' '));
   }
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept

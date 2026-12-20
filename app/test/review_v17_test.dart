@@ -83,7 +83,8 @@ void main() {
 
     await again.disconnect(); // another registration of the device: nothing kept
     await Future<void>.delayed(Duration.zero);
-    expect(await store.read('unsent_step'), isNull);
+    expect(await store.read('unsent|https://example.invalid|5'), isNull);
+    expect(await store.read('draft_keys'), isNull);
   });
 
   test('V5 a kept step of another person is not sent under this one', () async {
@@ -92,7 +93,7 @@ void main() {
     s.unsent = UnsentStep(receipt(1), -1);
     await s.sessionExpired();
     await s.login('jano', '1234');
-    expect(s.notice?.$1, 'unsent_other');
+    expect(s.notice?.$1, 'unsent_other'); // review v18 H4: it waits for its own person, this one is only told
     expect(s.unsent, isNull);
     expect(server.commands, isEmpty);
   });

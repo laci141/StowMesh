@@ -605,6 +605,7 @@ const Map<String, String> de = {
   'lines.full_detail': 'Die nächste Zeile wartet. Du kannst diese Zeilen jetzt senden und mit den nächsten weitermachen.',
   'lines.full_send': 'Jetzt senden',
   'lines.full_wait': 'Noch nicht',
+  'lines.next_kept': 'Die angefangene Zeile {sku} ist die erste der neuen Liste.',
   'lines.of_max': '{lines} von {max}',
   'iss.remove': 'Zeile entfernen',
   'menu.loans': 'Ausleihen',

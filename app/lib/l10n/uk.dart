@@ -633,6 +633,7 @@ const Map<String, String> uk = {
   'lines.full_detail': 'Наступний рядок зачекає. Можеш надіслати ці рядки зараз і продовжити з наступними.',
   'lines.full_send': 'Надіслати зараз',
   'lines.full_wait': 'Ще ні',
+  'lines.next_kept': 'Розпочатий рядок {sku} — перший у новому списку.',
   'lines.of_max': '{lines} з {max}',
   'iss.remove': 'Видалити рядок',
   'menu.loans': 'Позики',
