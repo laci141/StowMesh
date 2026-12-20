@@ -1319,6 +1319,7 @@ MESSAGES = {
     "No label to print": "Nie je čo tlačiť",
     "Parcel codes behind prefix {prefix} are used up — set a new sscc_prefix":
         "Kódy balíkov za predponou {prefix} sa minuli — nastav novú sscc_prefix",
+    "Carrier request": "Požiadavka dopravcovi",
     "Print job": "Tlač",
     "Print job {id}": "Tlač {id}",
     "Print job {id} is still being sent": "Tlač {id} sa ešte odosiela",
