@@ -530,3 +530,18 @@ String formatQty(String q) {
 
 /// A quantity computed on the device (sum, difference) as the server writes it: at most thousandths.
 String qtyText(num q) => formatQty(q is int ? '$q' : q.toStringAsFixed(3));
+
+/// The differences of a receipt before closing it: the first [shown] lines, the rest only as a count — with a hundred
+/// differences the question would be a wall of text (Peter 20. 12.). The answers stay under it either way.
+String receiptDiffText(T t, List diff, String Function(Object? lineNo) skuOf, {int shown = 5}) {
+  final rows = diff.cast<Map<String, dynamic>>();
+  return [
+    for (final d in rows.take(shown))
+      t('recv.diff_line', {
+        'sku': skuOf(d['line_no']),
+        'received': formatQty('${d['received']}'),
+        'expected': formatQty('${d['expected']}'),
+      }),
+    if (rows.length > shown) t('recv.diff_more', {'n': rows.length - shown}),
+  ].join('\n');
+}

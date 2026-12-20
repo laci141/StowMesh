@@ -322,16 +322,8 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     if (diff == null || !mounted) return;
     _differences = null;
     final byNo = {for (final l in _lines ?? const <Map<String, dynamic>>[]) l['line_no']: l};
-    final text = [
-      t('recv.diff_q'),
-      for (final d in diff.cast<Map<String, dynamic>>())
-        t('recv.diff_line', {
-          'sku': byNo[d['line_no']]?['sku'] ?? '${d['line_no']}',
-          'received': formatQty('${d['received']}'),
-          'expected': formatQty('${d['expected']}'),
-        }),
-    ].join('\n');
-    final yes = await askYesNo(text);
+    final yes = await askYesNo(t('recv.diff_q'),
+        detail: receiptDiffText(t, diff, (no) => '${byNo[no]?['sku'] ?? no}'));
     if (yes == true && mounted) await _close(confirmed: true);
   }
 

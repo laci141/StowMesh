@@ -5,6 +5,8 @@ import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
+import 'package:stowmesh_scanner/widgets/work_steps.dart' show receiptDiffText;
+import 'package:stowmesh_scanner/strings.dart' show T;
 
 import 'fake_server.dart';
 import 'review_helpers.dart' show key, typeOnKeypad;
@@ -81,7 +83,7 @@ void main() {
     expect(find.byKey(const Key('recv.undo')), findsNothing);
 
     await scan(tester, hub, '8580000000001');
-    await typeOnKeypad(tester, '10'); // the keypad of the reader, no tap into the field
+    await typeOnKeypad(tester, '7'); // the keypad of the reader, no tap into the field
     await tap(tester, 'recv.best_before');                                  // expiry date from the package
     await tester.tap(find.text('15').last);
     await tester.tap(find.text('OK'));
@@ -92,6 +94,8 @@ void main() {
     await tap(tester, 'recv.confirm');
     expect(server.sent('receive').last, containsPair('inbound_line_id', 61));
     expect(server.sent('receive').last, containsPair('best_before', bb));
+    expect(find.text('chýba 3'), findsOneWidget);                           // 7 of 10: the shortage shown like "+1 navyše"
+    expect(find.byKey(const Key('recv.short.62')), findsNothing);           // 0 of 5 is "still to do", not a shortage
 
     await tap(tester, 'recv.close');                                        // filters missing: confirm differences
     expect(find.textContaining('FIL-200: prijaté 0, očakávané 5'), findsOneWidget);
@@ -103,6 +107,16 @@ void main() {
     expect(message(tester),
         'Príjemka PR-7 je uzavretá. Tovar čaká na rampe — na police ho dáš v Zaskladnení z rampy.');  // what comes next
     expect(find.text('Nie sú očakávané príjemky'), findsOneWidget);
+  });
+
+  test('a hundred differences before closing: five lines and the rest as a count (Peter 20. 12.)', () {
+    final diff = [for (var i = 1; i <= 100; i++) {'line_no': i, 'expected': '6.000', 'received': '5.000'}];
+    final t = T('sk');
+    final lines = receiptDiffText(t, diff, (no) => 'A$no').split('\n');
+    expect(lines, hasLength(6));
+    expect(lines.first, 'A1: prijaté 5, očakávané 6');
+    expect(lines.last, '… a ďalšie rozdiely: 95');
+    expect(receiptDiffText(t, diff.take(5).toList(), (no) => 'A$no').split('\n'), hasLength(5));   // five fit whole
   });
 
   testWidgets('item not on the receipt; the receiving place is remembered', (tester) async {

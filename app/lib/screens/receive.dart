@@ -413,16 +413,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     if (diff == null || !mounted) return;
     _differences = null;
     final byNo = {for (final l in _lines ?? const <RecvLine>[]) l.no: l};
-    final text = [
-      t('recv.diff_q'),
-      for (final d in diff.cast<Map<String, dynamic>>())
-        t('recv.diff_line', {
-          'sku': byNo[d['line_no']]?.sku ?? '${d['line_no']}',
-          'received': formatQty('${d['received']}'),
-          'expected': formatQty('${d['expected']}'),
-        }),
-    ].join('\n');
-    final yes = await askYesNo(text);
+    final yes = await askYesNo(t('recv.diff_q'),
+        detail: receiptDiffText(t, diff, (no) => byNo[no]?.sku ?? '$no'));
     if (yes == true && mounted) await _close(confirmed: true);
   }
 
@@ -652,6 +644,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           if (l.usable && over > 0)
             Text(t('recv.over_short', {'n': qtyText(over)}),
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.warn)),
+          // a started line with pieces missing; an untouched one (0 of 6) is plain "still to do"
+          if (l.usable && over < 0 && l.received > 0)
+            Text(t('recv.short_short', {'n': qtyText(-over)}),
+                key: Key('recv.short.${l.id}'),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.error)),
         ]),
       ),
     );
