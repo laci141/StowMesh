@@ -1,6 +1,7 @@
 """Foreign labels (Z72): codes already stuck on from the original system are taken over (import_tags) and then act as
 TG… tags — initial stock, receipt, putaway into a tag, tag move and issue from it."""
 import base64
+import re
 from decimal import Decimal
 
 import pytest
@@ -150,6 +151,82 @@ def test_label_printed_outside_is_adopted_on_first_use(ti):
     with pytest.raises(DomainError) as e:                                   # the setting off: only imported codes
         w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=kabel, qty=1, migration_id=9103, tag_code="6C21K8A6")
     assert e.value.code == "bad_tag"
+
+
+def _new_goods(w, barcode, tag_code=None):
+    return w.do("capture_new_goods", qty=1, warehouse_id=w.wh, barcode=barcode, tag_code=tag_code,
+                photos=[{"content_type": "image/png",
+                         "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}])
+
+
+def test_ean8_of_the_label_shape_stays_a_barcode(ti):
+    """Review v19 H2 (T13): the workshop shape matches about every fourth 8-digit number, so also an EAN-8 — a code with
+    a correct GS1 check digit is a maker's barcode: New goods learns it, no tag is adopted from it."""
+    from stowmesh.core import gtin_valid
+    w = ti
+    ean8 = "21011238"                               # day 01, a valid EAN-8
+    assert gtin_valid(ean8) and re.fullmatch(KOD, ean8)
+    w.set("foreign_tag_pattern", KOD)
+    try:
+        r = _new_goods(w, ean8)
+        with w.db.connect() as c:
+            row = c.one(f"SELECT barcode, tag_code FROM {S}.new_goods WHERE id = %(i)s", {"i": r["new_goods_id"]})
+            assert (row.barcode, row.tag_code) == (ean8, None)
+            assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": ean8})
+        with pytest.raises(DomainError) as e:       # not taken as a label in receiving either
+            w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
+                {"item_id": save(w, sku="EAN8-TEST", name="EAN-8"), "qty": 1, "location_id": w.a2, "tag_code": ean8}])
+        assert e.value.code == "bad_tag"
+        assert not gtin_valid("21011239") and re.fullmatch(KOD, "21011239")   # a wrong check digit: still a label
+    finally:
+        w.set("foreign_tag_pattern", "")
+
+
+def test_foreign_pattern_is_a_setting_of_one_warehouse(ti):
+    """Review v19 H2: set_setting checks the pattern and reports overlaps; the pattern of another warehouse does not
+    adopt codes here."""
+    w = ti
+    with pytest.raises(DomainError) as e:
+        w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="foreign_tag_pattern", value="[0-9")
+    assert e.value.code == "bad_setting"
+    with pytest.raises(DomainError) as e:            # would match an empty code
+        w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="foreign_tag_pattern", value="[0-9]*")
+    assert e.value.code == "bad_setting"
+    try:
+        r = w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="foreign_tag_pattern", value=KOD)
+        assert r["value"] == KOD and set(r["matches"]) == {"adopted", "locations", "skus", "barcodes"}
+        assert r["matches"]["skus"] >= 1            # 6C21K000 from the test above has the shape
+    finally:
+        w.set("foreign_tag_pattern", "")
+    with w.db.begin() as c:
+        wh2 = _insert(c, "warehouse", dict(code="WKOD", name="Iný sklad"))
+        _insert(c, "setting", dict(warehouse_id=wh2, name="foreign_tag_pattern", value=KOD), returning=False)
+    try:
+        kabel = save(w, sku="KABEL-5", name="Kábel 5")
+        with pytest.raises(DomainError) as e:
+            w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
+                {"item_id": kabel, "qty": 1, "location_id": w.a2, "tag_code": "6C21K8B1"}])
+        assert e.value.code == "bad_tag"
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.setting WHERE warehouse_id = %(w)s", {"w": wh2})
+            c.execute(f"DELETE FROM {S}.warehouse WHERE id = %(w)s", {"w": wh2})
+
+
+def test_live_is_a_setting(ti):
+    """Review v19 M5: live is switched by set_setting (not by SQL); then the opening balance is refused."""
+    w = ti
+    it = save(w, sku="LIVE-1", name="Ostrá prevádzka")
+    try:
+        w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="live", value="1")
+        with pytest.raises(DomainError) as e:
+            w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=it, qty=1, migration_id=9201)
+        assert e.value.code == "live"
+        with pytest.raises(DomainError) as e:
+            w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="live", value="2")
+        assert e.value.code == "bad_setting"
+    finally:
+        w.set("live", "0")
 
 
 def test_imported_code_is_never_a_barcode_or_location(ti):

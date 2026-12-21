@@ -552,27 +552,45 @@ def tag_code(n):
     return "TG" + n9 + tag_check_digit(n9)
 
 
-def foreign_tag_patterns(c):
-    """Z93: the patterns of labels printed outside Stowmesh (setting foreign_tag_pattern of any warehouse)."""
+def gtin_valid(code):
+    """An EAN-8, UPC-A, EAN-13 or GTIN-14 with a correct GS1 check digit."""
+    s = str(code)
+    if not (s.isascii() and s.isdigit() and len(s) in (8, 12, 13, 14)):
+        return False
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(s[:-1])))
+    return (10 - total % 10) % 10 == int(s[-1])
+
+
+def foreign_tag_patterns(c, wh=None):
+    """Z93: the patterns of labels printed outside Stowmesh — setting foreign_tag_pattern of the warehouse wh (review v19
+    H2: a setting of one warehouse does not apply in another); wh=None = of all warehouses (the scanner's quick guess)."""
     out = []
-    for v in c.column(f"SELECT DISTINCT value FROM {S}.setting WHERE name = 'foreign_tag_pattern'"):
+    sql = f"SELECT DISTINCT value FROM {S}.setting WHERE name = 'foreign_tag_pattern'"
+    for v in (c.column(sql + " AND warehouse_id = %(w)s", {"w": wh}) if wh is not None else c.column(sql)):
         try:
             if v:
                 out.append(re.compile(v))
-        except re.error:
+        except re.error:            # set_setting refuses an invalid one; an old value written by hand is ignored
             pass
     return out
+
+
+def foreign_tag_shape(c, code, wh=None):
+    """Z93 + review v19 H2: the code has the shape of a foreign label of the warehouse and is not a valid EAN/GTIN (a
+    maker's barcode with a correct check digit is never taken for a label automatically)."""
+    return not gtin_valid(code) and any(p.fullmatch(code) for p in foreign_tag_patterns(c, wh))
 
 
 _FOREIGN_CODE = re.compile(r"[A-Z0-9-]{1,20}")    # tag_import_ck1
 
 
-def adopt_foreign_tag(c, ctx, code):
-    """Z93: a code of the shape of labels printed outside Stowmesh is adopted on its first use (tag_import, source
-    'scan') — unless it is a location, a barcode or an SKU (a scan would not be unambiguous). True = adopted."""
+def adopt_foreign_tag(c, ctx, code, wh=None):
+    """Z93: a code of the shape of labels printed outside Stowmesh (of the warehouse wh) is adopted on its first use
+    (tag_import, source 'scan') — unless it is a location, a barcode, an SKU (a scan would not be unambiguous) or a valid
+    EAN/GTIN. True = adopted."""
     if ctx is None or ctx.user_id is None or not _FOREIGN_CODE.fullmatch(code) or re.fullmatch(r"TG[0-9]{10}", code):
         return False
-    if not any(p.fullmatch(code) for p in foreign_tag_patterns(c)):
+    if not foreign_tag_shape(c, code, wh):
         return False
     p = {"c": code}
     if (c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE kind <> 'tag' AND code = %(c)s", p)
@@ -583,13 +601,14 @@ def adopt_foreign_tag(c, ctx, code):
     return True
 
 
-def parse_tag(c, code, ctx=None):
+def parse_tag(c, code, ctx=None, wh=None):
     """Checks the form, the check digit and that the code was printed (Z31); an adopted foreign code (Z72) must be in
-    tag_import, a code of the shape of labels printed outside Stowmesh is adopted now (Z93, with ctx). Returns the tag code."""
+    tag_import, a code of the shape of labels printed outside Stowmesh (of the warehouse wh) is adopted now (Z93, with
+    ctx). Returns the tag code."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
         if code and (c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code})
-                     or adopt_foreign_tag(c, ctx, code)):
+                     or adopt_foreign_tag(c, ctx, code, wh)):
             return code
         raise DomainError("bad_tag", "{code} is not a tag code", code=code)
     if tag_check_digit(code[2:11]) != code[11]:

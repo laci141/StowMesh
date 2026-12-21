@@ -934,6 +934,46 @@ def test_public_tree_has_no_private_paths():
     assert bad == []
 
 
+def test_tests_have_no_dates_near_today():
+    """Review v19 T8: a date literal within 60 days of today goes into the past soon (nightly CI 21.12.2026: a loan due
+    date '20.12.' failed) — tests compute dates from today; a date needed as a fixed fact goes to the exceptions."""
+    from datetime import date, timedelta
+    today = date.today()
+    pats = (re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b"), re.compile(r"\b(\d{1,2})\.\s?(\d{1,2})\.\s?(20\d\d)\b"))
+    literal = re.compile(r"'[^']*'|\"[^\"]*\"")
+    bad = []
+    for f in _tracked():
+        if not (f.startswith(("tests/", "app/test/")) and f.endswith((".py", ".dart"))) or f == "tests/test_review_v6.py":
+            continue
+        doc = False                                     # inside a docstring: a date there describes, it is not data
+        for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
+            s = line.strip()
+            starts_doc = s.startswith(('"""', "r\"\"\""))
+            if doc or starts_doc or s.startswith(("#", "//")):
+                if s.count('"""') % 2 == 1:
+                    doc = not doc
+                continue
+            code = " ".join(literal.findall(line.split(" # ")[0].split(" // ")[0]))
+            for k, rx in enumerate(pats):
+                for m in rx.finditer(code):
+                    y, mo, d = (m.groups() if k == 0 else m.groups()[::-1])
+                    try:
+                        when = date(int(y), int(mo), int(d))
+                    except ValueError:
+                        continue
+                    if abs(when - today) <= timedelta(days=60) and "fixed date" not in line:
+                        bad.append(f"{f}:{i}: {line.strip()[:100]}")
+    assert bad == [], "\n".join(bad)
+
+
+def test_every_default_setting_has_a_checker():
+    """Review v19 T10 (M5, H2): every key of core.DEFAULTS is changed by set_setting with a checker, or is written by
+    the system itself (waves.INTERNAL_SETTINGS); nothing is left for a hand-written SQL."""
+    from stowmesh import core, waves
+    assert set(core.DEFAULTS) == set(waves.SETTINGS) | set(waves.INTERNAL_SETTINGS)
+    assert not set(waves.SETTINGS) & set(waves.INTERNAL_SETTINGS)
+
+
 def test_public_ci_is_locked_down():
     """Ch. 5: CI read-only, third-party action pinned to a SHA, debug APK is not passed off as a release."""
     ci = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

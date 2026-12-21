@@ -11,6 +11,7 @@ Locks: orders -> lines -> tasks -> runs -> wave (by id).
 """
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -79,6 +80,16 @@ def _group_key(v):
     return ",".join(fields)
 
 
+def _pattern(v):
+    """Z93 (review v19 H2): a regular expression of a whole code; it must compile, must not match an empty code and may
+    have at most 200 characters."""
+    if not v:
+        return ""
+    if len(v) > 200 or re.compile(v).fullmatch(""):
+        raise ValueError
+    return v
+
+
 SETTINGS = {
     "pick_count_pct": _int_range(0, 100), "pick_count_cooldown_days": _int_range(0),
     "surplus_pct": _int_range(0), "surplus_qty": _int_range(0), "low_qty_confirm": _int_range(0),
@@ -99,7 +110,9 @@ SETTINGS = {
     "pick_abandon_min": _int_range(1), "route_start": lambda v: v, "route_end": lambda v: v,
     "pick_alloc": _choice("fifo", "distance"), "pick_alloc_days": _int_range(0), "pick_min_life_days": _int_range(0),
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
+    "foreign_tag_pattern": _pattern, "live": _choice("0", "1"),
 }
+INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 
 
 def _put_setting(c, wh, name, value):
@@ -117,7 +130,7 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
     raw = "" if value is None else str(value).strip()
     try:
         v = SETTINGS[name](raw)
-    except (ValueError, ArithmeticError):
+    except (ValueError, ArithmeticError, re.error):
         raise DomainError("bad_setting", "Setting {name}: invalid value {raw}", name=name, raw=repr(raw)) from None
     if name in ("route_start", "route_end", "return_damaged_hold", "receipt_damaged_hold") and v:
         table, col = ("hold_code", "code") if name.endswith("_damaged_hold") else ("location", "code")
@@ -143,7 +156,21 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
                 raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
                                   g=g)
     _put_setting(c, warehouse_id, name, v)
-    return {"warehouse_id": warehouse_id, "name": name, "value": v}
+    out = {"warehouse_id": warehouse_id, "name": name, "value": v}
+    if name == "foreign_tag_pattern" and v:
+        out["matches"] = _pattern_matches(c, warehouse_id, re.compile(v))
+    return out
+
+
+def _pattern_matches(c, wh, rx):
+    """Review v19 H2: what an existing code of the warehouse the pattern of foreign labels would take — adopted codes
+    (expected) and codes of places, SKUs and barcodes (these stay what they are, but the office should see the overlap)."""
+    def n(sql, p=None):
+        return sum(1 for x in c.column(sql, p or {}) if x and rx.fullmatch(str(x)))
+    return {"adopted": n(f"SELECT code FROM {S}.tag_import"),
+            "locations": n(f"SELECT code FROM {S}.location WHERE warehouse_id = %(w)s AND kind <> 'tag'", {"w": wh}),
+            "skus": n(f"SELECT sku FROM {S}.item"),
+            "barcodes": n(f"SELECT barcode FROM {S}.item_barcode")}
 
 
 # ------------------------------------------------------------------ rules, templates, scope of work

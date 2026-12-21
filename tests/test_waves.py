@@ -236,7 +236,8 @@ def test_settings_are_validated(ww):
     w = ww
     assert w.do("set_setting", w.office, warehouse_id=w.wh, name="pick_abandon_min", value="45")["value"] == "45"
     for name, value in (("pick_abandon_min", "-1"), ("pick_grouping", "box"), ("pick_group_key", "colour"),
-                        ("route_start", "NIKDE"), ("live", "1")):
+                        ("route_start", "NIKDE"), ("live", "yes"), ("foreign_tag_pattern", "[0-9"),
+                        ("foreign_tag_pattern", "[0-9]*")):
         with pytest.raises(DomainError) as e:
             w.do("set_setting", w.office, warehouse_id=w.wh, name=name, value=value)
         assert e.value.code == "bad_setting", name

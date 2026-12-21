@@ -129,7 +129,7 @@ void main() {
   testWidgets('lend to a new borrower, then return a damaged thing to quarantine', (tester) async {
     final (server, hub) = await open(tester, ['lend', 'return_loan'], 'menu.loans');
     expect(find.text('FIL-200'), findsOneWidget);
-    expect(find.text('po termíne od 2026-12-01'), findsOneWidget);
+    expect(find.text('po termíne od 2026-12-01'), findsOneWidget); // fixed date: overdue
 
     await tap(tester, 'loan.lend');
     await scan(tester, hub, 'ext-9');                                      // unknown card: a new borrower

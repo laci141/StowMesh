@@ -184,8 +184,8 @@ def test_only_free_unheld_stock_and_due_default(ln):
     finally:
         w.set("loan_days", 0)
     assert r["due_on"] is not None
-    changed = w.do("change_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], due_on=date(2027, 1, 31), note="predĺžené")
-    assert changed["due_on"] == "2027-01-31"
+    changed = w.do("change_loan", ctx=w.lender_ctx, loan_id=r["loan_id"], due_on=date.today() + timedelta(days=90), note="predĺžené")
+    assert changed["due_on"] == (date.today() + timedelta(days=90)).isoformat()
     with pytest.raises(DomainError) as e:                        # a holder with an open loan stays active
         w.do("upsert_borrower", ctx=w.lender_ctx, ident="OS-0042", is_active=False)
     assert e.value.code == "open_loans"

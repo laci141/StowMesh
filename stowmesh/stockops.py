@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 
 from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
-                   goods_target, in_list, insert, normalize_code,
+                   goods_target, in_list, insert, normalize_code, receipt_location_id,
                    lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
 
@@ -15,7 +15,7 @@ _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code
 
 def _target_tag(c, ctx, code, item_id, parent_id, wh):
     """An existing or new tag (the first scan creates it under the parent)."""
-    code = parse_tag(c, code, ctx)
+    code = parse_tag(c, code, ctx, wh)
     tag = find_tag(c, code)
     if tag is None:
         parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, Msg("Location"))
@@ -28,6 +28,12 @@ def _target_tag(c, ctx, code, item_id, parent_id, wh):
         raise DomainError("wrong_item", "Tag {code} belongs to another item", code=code)
     goods_target(c, tag, wh)            # U15: an existing tag may be elsewhere than the scanned location
     return tag
+
+
+def _from_receiving(c, src_eff, wh):
+    """Review v19 H3: a putaway is goods leaving receiving (a receiving location or the receipt location of the warehouse);
+    any other move is a move, with or without a reason."""
+    return src_eff.effective_kind == "receiving" or src_eff.effective_id == receipt_location_id(c, wh)
 
 
 def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None, tag_code=None,
@@ -98,7 +104,7 @@ def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None
     if need > 0:                            # K26: allocations read without a lock changed meanwhile — again
         raise Retry()
     take_stock(c, src.id, q)
-    kind = kind or ("tag" if tagging else ("putaway" if reason is None and task_id is None else "move"))
+    kind = kind or ("tag" if tagging else ("putaway" if _from_receiving(c, src_eff, src.warehouse_id) else "move"))
     move(c, ctx, kind, src.warehouse_id, src.item_id, src.lot_id, q, from_location_id=src.location_id,
          to_location_id=tgt_loc.id, from_hold=src.hold_code, to_hold=src.hold_code,
          reason_code=(reason or None) and str(reason)[:20], task_id=task_id, stock_from_id=src.id, stock_to_id=to_id,

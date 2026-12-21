@@ -192,9 +192,9 @@ def test_putaway_is_shown_and_filtered_as_a_move(rw):
         stock = c.scalar(f"SELECT id FROM {S}.stock WHERE item_id = %(i)s AND location_id = %(l)s",
                          {"i": rw.lano, "l": rw.a2})
     rw.do("putaway", stock_id=stock, qty=1, to_location_id=rw.a3)
-    with rw.db.connect() as c:
+    with rw.db.connect() as c:                     # shelf -> shelf is a move (review v19 H3)
         assert c.scalar(f"SELECT kind FROM {S}.stock_movement WHERE id = (SELECT MAX(id) FROM {S}.stock_movement)"
-                        ) == "putaway"
+                        ) == "move"
     rows = table(ok(rw, "/web/movements", format="csv", item="LANO", kind="move"))[1:]
     assert [(x[1], x[4], x[6], x[7]) for x in rows] == [("Presun", "1", "A-02", "A-03")]
     page = ok(rw, "/web/movements").text

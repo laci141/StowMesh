@@ -140,7 +140,7 @@ def test_rendering():
     assert tr(from_json(to_json(nested)), "sk") == "Lokácia 7 neexistuje"
     assert tr(Msg("No such template {x}", x=1), "sk") == "No such template 1"     # untranslated = English
     assert tr(Msg("Braces {} stay without fields"), "sk") == "Braces {} stay without fields"
-    assert human_numbers("A.01.002 on 16.12.2026: 1.000 and 2.500", "en") == "A.01.002 on 16.12.2026: 1 and 2.5"
+    assert human_numbers("A.01.002 on 16.12.2025: 1.000 and 2.500", "en") == "A.01.002 on 16.12.2025: 1 and 2.5"
     assert catalog("xx") == {} and languages()[:2] == ["en", "sk"]
     res = localize({"status": "pending_replan", "message": str(nested), "message_i18n": to_json(nested)}, "sk")
     assert res == {"status": "pending_replan", "message": "Lokácia 7 neexistuje", "lang": "sk"}

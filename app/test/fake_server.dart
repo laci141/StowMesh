@@ -606,7 +606,7 @@ class FakeServer {
       'uom': 'ks',
       'qty': '2.000',
       'outstanding_qty': '2.000',
-      'due_on': '2026-12-01',
+      'due_on': '2026-12-01', // fixed date: long past = overdue
       'overdue': true,
     },
   ];

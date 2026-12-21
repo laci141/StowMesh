@@ -21,5 +21,19 @@ class TagShape {
     }
   }
 
-  bool hasMatch(String code) => _own.hasMatch(code) || _foreign.any((r) => r.hasMatch(code));
+  /// A maker's EAN/GTIN with a correct check digit is never a foreign label (review v19 H2: the workshop shape matched
+  /// every fourth EAN-8).
+  bool hasMatch(String code) =>
+      _own.hasMatch(code) || (!gtinValid(code) && _foreign.any((r) => r.hasMatch(code)));
+}
+
+/// EAN-8, UPC-A, EAN-13 or GTIN-14 with a correct GS1 check digit (the same rule as core.gtin_valid on the server).
+bool gtinValid(String s) {
+  if (![8, 12, 13, 14].contains(s.length) || !RegExp(r'^[0-9]+$').hasMatch(s)) return false;
+  var total = 0;
+  for (var i = 0; i < s.length - 1; i++) {
+    final d = s.codeUnitAt(s.length - 2 - i) - 48;
+    total += i.isEven ? 3 * d : d;
+  }
+  return (10 - total % 10) % 10 == s.codeUnitAt(s.length - 1) - 48;
 }

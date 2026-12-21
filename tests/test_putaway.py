@@ -196,6 +196,29 @@ def test_a_shelf_receipt_location_is_the_ramp_and_never_a_suggestion(cw):
             c.execute(f"DELETE FROM {S}.putaway_full")
 
 
+def _last_kind(w):
+    with w.db.connect() as c:
+        return c.scalar(f"SELECT kind FROM {S}.stock_movement WHERE id = (SELECT MAX(id) FROM {S}.stock_movement)")
+
+
+def test_kind_of_a_move_follows_the_source(cw):
+    """Review v19 H3 (T5): ramp -> shelf = putaway, shelf -> shelf = move (with or without a reason), the receipt
+    location -> shelf = putaway. Movements are immutable: older shelf -> shelf putaways stay as they were written."""
+    w = cw
+    w.do("putaway", stock_id=_ramp(w, "X100", 2), qty=2, to_location_id=w.a1)
+    assert _last_kind(w) == "putaway"
+    w.do("putaway", stock_id=_on(w, w.a1, w.x), qty=1, to_location_id=w.a2)
+    assert _last_kind(w) == "move"
+    w.do("putaway", stock_id=_on(w, w.a2, w.x), qty=1, to_location_id=w.a1, reason="presun")
+    assert _last_kind(w) == "move"
+    w.set("receipt_location", "A-03")
+    try:
+        w.do("putaway", stock_id=_on(w, w.a3, w.y), qty=1, to_location_id=w.a1)
+        assert _last_kind(w) == "putaway"
+    finally:
+        w.set("receipt_location", "")
+
+
 def test_upgrade_putaway(cw):
     w = cw
     with w.db.begin() as c:

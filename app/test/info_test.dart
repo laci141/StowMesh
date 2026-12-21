@@ -28,7 +28,7 @@ void main() {
         findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const Key('info.move.1')), 100,
         scrollable: find.descendant(of: find.byKey(const Key('info.list')), matching: find.byType(Scrollable)));
-    expect(find.text('Presun'), findsOneWidget, reason: 'putaway is a move (21.12.2026)');
+    expect(find.text('Presun'), findsOneWidget, reason: 'putaway is a move');
     expect(find.text('RAMPA → B-05-01'), findsOneWidget);
     expect(find.text('— → RAMPA'), findsOneWidget);
     expect(server.commands, isEmpty, reason: 'Info writes nothing');
