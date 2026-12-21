@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -28,7 +29,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   List<Map<String, dynamic>> _projects = const [];
   String? _project;
   IssueStage _stage = IssueStage.place;
-  ({int id, String code, int warehouseId})? _place;
+  ({int id, String code, int warehouseId, bool tag})? _place;
   Map<String, dynamic>? _item;
   List<Map<String, dynamic>> _where = const []; // places of the item scanned instead of a place (21.12.)
   final List<IssueLine> _lines = [];
@@ -62,7 +63,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   Map<String, Object?>? draftNow() => _lines.isEmpty
       ? null
       : {
-          'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
+          'place': _place == null ? null : {
+                  'id': _place!.id,
+                  'code': _place!.code,
+                  'warehouse_id': _place!.warehouseId,
+                  'tag': _place!.tag,
+                },
           'lines': [
             for (final l in _lines)
               {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
@@ -76,7 +82,14 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   @override
   void restoreDraft(Map<String, dynamic> d) {
     final p = d['place'];
-    _place = p is Map ? (id: p['id'] as int, code: '${p['code']}', warehouseId: p['warehouse_id'] as int? ?? 1) : null;
+    _place = p is Map
+        ? (
+            id: p['id'] as int,
+            code: '${p['code']}',
+            warehouseId: p['warehouse_id'] as int? ?? 1,
+            tag: p['tag'] as bool? ?? tagRe.hasMatch('${p['code']}'), // a draft kept before the kind was kept
+          )
+        : null;
     _lines
       ..clear()
       ..addAll([
@@ -91,7 +104,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
     _item = null;
-    _stage = _place == null || tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+    _stage = _place == null || _place!.tag ? IssueStage.place : IssueStage.item;
   }
 
   @override
@@ -147,10 +160,10 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final code = scan.code.trim();
     switch (_stage) {
       case IssueStage.place:
-        guard(() => _scanPlace(code.toUpperCase(), item: code));
+        guard(() => _scanPlace(code));
       case IssueStage.item:
       case IssueStage.qty:
-        guard(() => tagRe.hasMatch(code.toUpperCase()) ? _scanPlace(code.toUpperCase()) : _scanItem(code));
+        guard(() => _scanItem(code));
     }
   }
 
@@ -161,14 +174,17 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     qtyKey(key, _qty, () async => _add());
   }
 
-  /// [item]: the code as scanned — when it is no place, it may be the item itself (the person does not know the
-  /// place or it has no label, Dielňa 21.12.): the app then finds where the item lies.
-  Future<void> _scanPlace(String code, {String? item}) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (loc == null) return item == null ? fail(t('pick.unknown_place', {'code': code})) : _itemFirst(item);
-    _takePlace(loc, code);
-    ok();
+  /// A place or a tag; the item itself also works (the person does not know the place or it has no label, Dielňa
+  /// 21.12.): the app then finds where the item lies.
+  Future<void> _scanPlace(String code) async {
+    final s = await scanCode(_get, code, context: 'place');
+    if (s.isPlace) {
+      _takePlace(s.location!, s.code);
+      return ok();
+    }
+    if (s.kind == 'item') return _itemFirst(s.items.first);
+    if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
+    fail(isWebLink(code) ? t('scan.web_link') : t('iss.unknown_code', {'code': code}));
   }
 
   void _takePlace(Map<String, dynamic> loc, String code, [Map<String, dynamic>? item]) {
@@ -176,7 +192,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     suggestQty(_qty, tag ? '1' : '');
     setState(() {
       _where = const [];
-      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
+      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1, tag: tag);
       // a tag names the exact piece: its item is known, only the count is left
       _item = item ??
           (tag
@@ -187,10 +203,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   }
 
   /// The item scanned first: one place with its free stock = that place; more = the person taps the one in hand.
-  Future<void> _itemFirst(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('iss.unknown_code', {'code': code}));
+  Future<void> _itemFirst(Map<String, dynamic> item) async {
     final s = await _get('/v1/stock', {'item_id': item['item_id'], 'limit': 200});
     final free = <int, Map<String, dynamic>>{};
     for (final row in (s['rows'] as List).cast<Map<String, dynamic>>()) {
@@ -225,16 +238,15 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   }
 
   Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    final s = await scanCode(_get, code, context: 'item');
+    final item = s.kind == 'item' ? s.items.first : null;
     if (item == null) {
-      // a sticker of another system (Dielňa KOD 12036U3I, 21.12.) or a place: no item code, the place names it
-      final l = await _get('/v1/locations', {'code': code.toUpperCase()});
-      final loc = (l['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-      if (loc != null) {
-        _takePlace(loc, code.toUpperCase());
+      // a tag (also a sticker of another system, Dielňa KOD 12036U3I, 21.12.) or a place: the place names the goods
+      if (s.isPlace) {
+        _takePlace(s.location!, s.code);
         return ok();
       }
+      if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
       return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     }
     _qty.clear();
@@ -265,7 +277,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       _lines.add(line);
       _item = null;
       // the next item is usually from the same place; after a tag, the next piece has its own tag
-      _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+      _stage = _place!.tag ? IssueStage.place : IssueStage.item;
     });
     keepDraft();
     ok();
@@ -309,7 +321,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       _item = null;
       if (carry != null) {
         _lines.add(carry);
-        _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+        _stage = _place!.tag ? IssueStage.place : IssueStage.item;
       } else {
         _recipient.clear();
         _reason = null;
