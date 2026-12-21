@@ -103,7 +103,8 @@ NAV = [   # (section, [(path, text, icon)])
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/printers", Msg("Label printers"), "printer"),
-                          ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle")]),
+                          ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
+                          ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
 ]
 
 

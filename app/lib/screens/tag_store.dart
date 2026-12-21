@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
+import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
+import 'new_goods.dart';
 
 typedef StoredTag = ({String tag, String sku, String name, String place, bool moved});
 
@@ -66,7 +70,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       setState(() => _issued = issued);
       return warn(_withNote(t('ts.issued_q', {'tag': found, 'place': place.code})));
     }
-    if (loc == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ts.unknown', {'code': code}));
+    if (loc == null) return _notTag(code);
     if (loc['kind'] != 'tag') {
       setState(() => _place = (id: loc['location_id'] as int, code: found));
       return ok(_note);
@@ -76,6 +80,27 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (loc['parent_id'] == place.id) return _stored(loc, place.code, moved: false);
     _pendingTag = loc;
     await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
+  }
+
+  /// Neither a place nor a tag (Dielňa 21.12.: a carton's own code, an EAN): an item is moved in the putaway screen;
+  /// a code the warehouse does not know is offered as new goods on this place.
+  Future<void> _notTag(String code) async {
+    if (isWebLink(code)) return fail(t('scan.web_link'));
+    final r = await _get('/v1/items', {'code': code});
+    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    if (item != null) return fail(t('ts.item', {'code': code, 'sku': '${item['sku']}', 'menu': t('menu.putaway')}));
+    if (!mounted) return;
+    if (!App.of(context).session.can('capture_new_goods')) return fail(t('ts.unknown', {'code': code}));
+    unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
+  }
+
+  Future<void> _askNewGoods(String code) async {
+    final yes = await askYesNo(t('recv.new_goods_q', {'code': code}), icon: Icons.add_a_photo_outlined,
+        detail: t('ts.new_goods_detail'), yes: t('recv.new_goods_yes'), no: t('recv.new_goods_no'));
+    if (yes != true || !mounted) return;
+    final saved = await Navigator.push<Object>(
+        context, stowRoute(context, (_) => NewGoodsScreen(barcode: code, place: _place)));
+    if (saved is String && mounted) ok(saved);
   }
 
   Future<void> _return() async {

@@ -406,6 +406,41 @@ async def short_reasons_submit(request: Request):
     return await run_in_threadpool(_short_reason_save, request, me, form)
 
 
+def _issue_reasons_page(request, me, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT code, name, project_required FROM {S}.issue_reason ORDER BY name")
+    return render(request, "issue_reasons.html", status, me=me, rows=rows, errors=errors or [], form=form or {},
+                  step=str(uuid.uuid4()), can_edit=can(me, "upsert_issue_reason"),
+                  saved=request.query_params.get("done") == "saved")
+
+
+@router.get("/issue-reasons")
+def issue_reasons_page(request: Request):
+    """Reasons of an issue without a document: without one the scanner cannot issue anything (Dielňa 21.12.)."""
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _issue_reasons_page(request, me)
+
+
+def _issue_reason_save(request, me, form):
+    _, err = do(request, me, "upsert_issue_reason", form.get("step"), code=form.get("code") or "",
+                name=form.get("name") or "", project_required=form.get("project_required") == "1")
+    if err is None:
+        return RedirectResponse("/web/issue-reasons?done=saved", status_code=303)
+    return _issue_reasons_page(request, me, 400, [err], form)
+
+
+@router.post("/issue-reasons")
+async def issue_reasons_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_issue_reasons_page, request, me, 400, [EXPIRED], form)
+    return await run_in_threadpool(_issue_reason_save, request, me, form)
+
+
 # ------------------------------------------------------------------ labels
 
 def _labels_form(request, me, status=200, errors=None, form=None):

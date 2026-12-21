@@ -30,6 +30,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   IssueStage _stage = IssueStage.place;
   ({int id, String code, int warehouseId})? _place;
   Map<String, dynamic>? _item;
+  List<Map<String, dynamic>> _where = const []; // places of the item scanned instead of a place (21.12.)
   final List<IssueLine> _lines = [];
   final _qty = TextEditingController();
   final _recipient = TextEditingController();
@@ -146,7 +147,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final code = scan.code.trim();
     switch (_stage) {
       case IssueStage.place:
-        guard(() => _scanPlace(code.toUpperCase()));
+        guard(() => _scanPlace(code.toUpperCase(), item: code));
       case IssueStage.item:
       case IssueStage.qty:
         guard(() => tagRe.hasMatch(code.toUpperCase()) ? _scanPlace(code.toUpperCase()) : _scanItem(code));
@@ -160,21 +161,67 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     qtyKey(key, _qty, () async => _add());
   }
 
-  Future<void> _scanPlace(String code) async {
+  /// [item]: the code as scanned — when it is no place, it may be the item itself (the person does not know the
+  /// place or it has no label, Dielňa 21.12.): the app then finds where the item lies.
+  Future<void> _scanPlace(String code, {String? item}) async {
     final r = await _get('/v1/locations', {'code': code});
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    if (loc == null) return item == null ? fail(t('pick.unknown_place', {'code': code})) : _itemFirst(item);
+    _takePlace(loc, code);
+    ok();
+  }
+
+  void _takePlace(Map<String, dynamic> loc, String code, [Map<String, dynamic>? item]) {
     final tag = loc['kind'] == 'tag';
     suggestQty(_qty, tag ? '1' : '');
     setState(() {
+      _where = const [];
       _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
       // a tag names the exact piece: its item is known, only the count is left
-      _item = tag
-          ? {'item_id': loc['tag_item_id'], 'sku': loc['tag_sku'], 'name': loc['tag_item_name'], 'uom': loc['tag_uom']}
-          : null;
-      _stage = tag ? IssueStage.qty : IssueStage.item;
+      _item = item ??
+          (tag
+              ? {'item_id': loc['tag_item_id'], 'sku': loc['tag_sku'], 'name': loc['tag_item_name'], 'uom': loc['tag_uom']}
+              : null);
+      _stage = _item != null ? IssueStage.qty : IssueStage.item;
     });
-    ok();
+  }
+
+  /// The item scanned first: one place with its free stock = that place; more = the person taps the one in hand.
+  Future<void> _itemFirst(String code) async {
+    final r = await _get('/v1/items', {'code': code});
+    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('iss.unknown_code', {'code': code}));
+    final s = await _get('/v1/stock', {'item_id': item['item_id'], 'limit': 200});
+    final free = <int, Map<String, dynamic>>{};
+    for (final row in (s['rows'] as List).cast<Map<String, dynamic>>()) {
+      final q = (num.tryParse('${row['qty']}') ?? 0) - (num.tryParse('${row['allocated_qty']}') ?? 0);
+      if (row['hold_code'] != null || q <= 0 || !_issuable.contains(row['location_kind'])) continue;
+      final id = row['location_id'] as int;
+      final had = free[id];
+      free[id] = {...row, 'free': (had == null ? 0 : had['free'] as num) + q};
+    }
+    final places = free.values.toList()..sort((a, b) => '${a['location_code']}'.compareTo('${b['location_code']}'));
+    if (places.isEmpty) return fail(t('iss.nowhere', {'sku': item['sku']}));
+    if (places.length == 1) {
+      _pickWhere(places.single, item);
+      return ok(t('iss.found', {'sku': item['sku'], 'place': _whereName(places.single)}));
+    }
+    setState(() {
+      _where = places;
+      _item = item;
+    });
+    warn(t('iss.where', {'sku': item['sku'], 'n': '${places.length}'}));
+  }
+
+  static const _issuable = {'storage', 'pick', 'quarantine', 'receiving', 'tag'};
+
+  String _whereName(Map<String, dynamic> w) => w['location_kind'] == 'tag' && w['place_code'] != w['location_code']
+      ? '${w['location_code']} · ${w['place_code']}'
+      : '${w['location_code']}';
+
+  void _pickWhere(Map<String, dynamic> w, Map<String, dynamic> item) {
+    _takePlace({'location_id': w['location_id'], 'kind': w['location_kind'], 'warehouse_id': w['warehouse_id']},
+        '${w['location_code']}', item);
   }
 
   Future<void> _scanItem(String code) async {
@@ -281,7 +328,8 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   }
 
   ScanBar _scanBar() => switch (_stage) {
-        IssueStage.place => ScanBar(prompt: t('iss.scan_place'), kind: ScanKind.location),
+        IssueStage.place =>
+          ScanBar(prompt: t('iss.scan_place'), kind: ScanKind.location, hint: t('iss.hint_place')),
         IssueStage.item => ScanBar(prompt: t('iss.scan_item'), kind: ScanKind.article),
         IssueStage.qty => ScanBar(prompt: t('iss.qty'), kind: ScanKind.count, label: t('scan.l.count'), title: t('iss.qty')),
       };
@@ -329,6 +377,22 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
               const SizedBox(height: 10),
               QtyField(controller: _qty, uom: '${item['uom'] ?? ''}', fieldKey: const Key('iss.qty'), small: true),
             ]),
+          if (_where.isNotEmpty && _stage == IssueStage.place && item != null) ...[
+            ListHeader(t('iss.where_title', {'sku': '${item['sku']}'})),
+            for (final w in _where)
+              ListCard(
+                key: Key('iss.where.${w['location_code']}'),
+                onTap: blocked
+                    ? null
+                    : () {
+                        _pickWhere(w, item);
+                        ok();
+                      },
+                trailing: CountOf(value: formatQty('${w['free']}'), label: '${w['uom'] ?? ''}'),
+                child: Text(_whereName(w), style: monoStyle(context, 20, context.stowColors.locationText)),
+              ),
+            const SizedBox(height: 12),
+          ],
           if (reasons != null && reasons.isEmpty)
             Text(t('iss.no_reasons'), key: const Key('iss.no_reasons'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: context.stowColors.error)),

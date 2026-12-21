@@ -204,4 +204,41 @@ void main() {
     expect((back['location_id'], back['qty']), (104, '1'));
     expect(message(tester), 'Vrátené 1 ks BRZ-100 na TG0000000026');
   });
+
+  testWidgets('issue: the item scanned instead of the place — one place is taken, more are offered (Dielňa 21.12.)',
+      (tester) async {
+    final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
+    expect(find.byKey(const Key('scan.bar')), findsOneWidget); // no scanner yet: the blue block opens the camera
+    await scan(tester, hub, '8580000000099');                  // FIL-200 lies only in tag TG0000000034 on the ramp
+    expect(find.byKey(const Key('scan.bar')), findsNothing);   // the scanner scans
+    expect(message(tester), 'FIL-200 leží na TG0000000034 · RAMPA');
+    expect(find.byKey(const Key('iss.sku')), findsOneWidget);
+    await tap(tester, 'iss.add');                              // a tag suggests 1
+
+    await scan(tester, hub, 'XX-NIC');
+    expect(message(tester), 'XX-NIC nie je miesto ani artikel');
+
+    await scan(tester, hub, '8580000000001');                  // BRZ-100: free on B-05-01 (2 of 3) and on the ramp
+    expect(message(tester), 'BRZ-100 leží na 2 miestach — ťukni, odkiaľ berieš');
+    expect(find.byKey(const Key('iss.where.RAMPA')), findsOneWidget);
+    await tap(tester, 'iss.where.B-05-01');
+    expect(find.byKey(const Key('iss.place')), findsOneWidget);
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'iss.add');
+    await tap(tester, 'iss.reason.DAMAGED');
+    await tap(tester, 'iss.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('issue_stock').single['issue_lines'], [
+      {'location_id': 105, 'item_id': 41, 'qty': '1'},
+      {'location_id': 102, 'item_id': 40, 'qty': '2'},
+    ]);
+  });
+
+  testWidgets('issue: an item with no free stock asks for the place', (tester) async {
+    final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
+    server.stock.clear();
+    await scan(tester, hub, '8580000000001');
+    expect(message(tester), 'BRZ-100 nie je na sklade voľný — naskenuj miesto, kde leží');
+    expect(find.byKey(const Key('iss.sku')), findsNothing);
+  });
 }

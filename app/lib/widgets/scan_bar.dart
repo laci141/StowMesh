@@ -70,7 +70,14 @@ class ScanBar extends StatelessWidget {
       container: true,
       child: Material(
         color: c.scanFill(kind),
-        child: Padding(
+        // on a phone the coloured block itself opens the camera: people tapped it, or the keyboard in it, and got
+        // the typing line instead (Dielňa 21.12.)
+        child: ValueListenableBuilder<bool>(
+          valueListenable: app.scanner.hasScanner,
+          builder: (context, hasScanner, child) => hasScanner
+              ? child!
+              : InkWell(key: const Key('scan.bar'), onTap: () => scanWithCamera(context, this), child: child),
+          child: Padding(
           padding: small ? const EdgeInsets.fromLTRB(10, 4, 6, 4) : const EdgeInsets.fromLTRB(18, 12, 10, 12),
           child: Row(children: [
             Icon(icon ?? scanIcon(kind), size: small ? 30 : 44, color: fg),
@@ -113,6 +120,7 @@ class ScanBar extends StatelessWidget {
               },
             ),
           ]),
+          ),
         ),
       ),
     );

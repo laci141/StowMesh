@@ -147,6 +147,29 @@ def test_p4_2_short_reasons_codebook(wm):
     assert r.status_code == 400 and "kód (1–20 znakov)" in r.text
 
 
+def test_issue_reasons_codebook(wm):
+    """Dielňa 21.12.: without issue reasons the scanner could issue nothing — the supervisor keeps them on the web:
+    adds one (with "needs a project"), renames it; sending the same form again duplicates nothing."""
+    c = logged(wm, "web_vedko", "112233")
+    page = c.get("/web/issue-reasons")
+    assert page.status_code == 200 and "Číselník je prázdny" in page.text and "/web/issue-reasons" in page.text
+    form = {"csrf": csrf(c), "step": step_of(page.text), "code": "likvidacia", "name": "Likvidácia (spáliť)"}
+    r = c.post("/web/issue-reasons", data=form)
+    assert r.status_code == 303 and r.headers["location"] == "/web/issue-reasons?done=saved", r.text
+    assert c.post("/web/issue-reasons", data=form).status_code == 303
+    page = c.get("/web/issue-reasons?done=saved").text
+    assert "Uložené." in page and 'value="Likvidácia (spáliť)"' in page and "LIKVIDACIA" in page
+    r = c.post("/web/issue-reasons", data={"csrf": csrf(c), "step": step_of(page), "code": "LIKVIDACIA",
+                                           "name": "Zničené", "project_required": "1"})
+    assert r.status_code == 303
+    with wm.db.connect() as k:
+        rows = k.all(f"SELECT name, project_required FROM {S}.issue_reason")
+    assert [(x.name, bool(x.project_required)) for x in rows] == [("Zničené", True)]
+    page = c.get("/web/issue-reasons").text
+    r = c.post("/web/issue-reasons", data={"csrf": csrf(c), "step": step_of(page), "code": "", "name": "x"})
+    assert r.status_code == 400
+
+
 def test_p3_3_items_search_by_other_codes(wm):
     """P3.3: the item list on the web finds an item by another code too (OE with spaces and a dash), the item card
     shows the other codes with their kind."""

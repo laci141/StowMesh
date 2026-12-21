@@ -9,8 +9,9 @@ import 'fake_server.dart';
 import 'putaway_test.dart' show message, prompt, scan;
 
 /// Logged-in app on the screen storing tags on a place.
-Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester) async {
+Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester, {List<String> extra = const []}) async {
   final server = FakeServer();
+  server.userCommands = [...server.userCommands, ...extra];
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
   final session = newSession(server);
@@ -208,5 +209,22 @@ void main() {
 
     await scan(tester, hub, 'NEZARADENE');                               // nothing left there now
     expect(message(tester), 'Na mieste NEZARADENE nič nie je');
+  });
+
+  testWidgets('an item code is said to be an item; an unknown code is offered as new goods on the place (Dielňa 21.12.)',
+      (tester) async {
+    final (server, hub) = await openTagStore(tester, extra: ['capture_new_goods']);
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    expect(message(tester),
+        '8580000000001 je artikel BRZ-100, nie nálepka — artikel bez nálepky presunieš v „Zaskladnenie z rampy“');
+    expect(server.sent('tag_move'), isEmpty);
+
+    await scan(tester, hub, '651285BE');                                 // a carton's own code nobody knows
+    expect(find.text('Kód 651285BE sklad nepozná. Je to nový tovar?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await tester.pumpAndSettle();
+    expect(find.text('651285BE'), findsOneWidget);                       // the code is filled in
+    expect(tester.widget<Text>(find.byKey(const Key('ng.place'))).data, 'B-05-01');
   });
 }
