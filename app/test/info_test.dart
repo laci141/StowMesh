@@ -5,7 +5,7 @@ import 'fake_server.dart';
 import 'review_helpers.dart';
 import 'zebra_screen.dart';
 
-/// Info on the reader (Stowmesh-private P3.2, with P3.3): scan goods or a place — where the goods lie
+/// Info on the reader (P3.2, with P3.3): scan goods or a place — where the goods lie
 /// and how many, what lies on the place, the last movements. Only reading.
 void main() {
   setUpAll(loadRealFonts);

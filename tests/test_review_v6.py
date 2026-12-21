@@ -924,6 +924,16 @@ def test_public_tree_has_no_dead_references():
     assert sorted(unknown) == []
 
 
+def test_public_tree_has_no_private_paths():
+    """Review v19 T9: no imports from the private repository, no 'do not commit' scratch files, no absolute
+    sys.path entries - CI cannot collect such a file and it leaks local paths."""
+    private = re.compile(r"Stowmesh-" + "private|necommit|do not " + "commit|sys\\.path\\.insert\\([^)]*['\"][A-Za-z]:", re.I)
+    allowed = {"tests/test_review_v6.py", "tools/app_gate.py"}   # app_gate: optional local records, skipped when absent
+    bad = [f"{f}:{i}: {line.strip()[:100]}" for f in _tracked() if f not in allowed
+           for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1) if private.search(line)]
+    assert bad == []
+
+
 def test_public_ci_is_locked_down():
     """Ch. 5: CI read-only, third-party action pinned to a SHA, debug APK is not passed off as a release."""
     ci = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
