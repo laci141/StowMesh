@@ -472,6 +472,12 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
   JOIN {S}.location_effective le ON le.id = s.location_id
  WHERE s.qty > 0 AND {where}
  ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p)
+        # all rows waiting, not only the listed ones: the tile shows it (Dielňa: 1600 rows on the receipt location)
+        total = len(rows) if len(rows) < limit else c.scalar(f"""
+SELECT COUNT(*) FROM {S}.stock s
+  JOIN {S}.lot lt ON lt.id = s.lot_id
+  JOIN {S}.location_effective le ON le.id = s.location_id
+ WHERE s.qty > 0 AND {where}""", {k: v for k, v in p.items() if k != "limit"})
         sug, pos = {}, {}
         for wh in sorted({r.warehouse_id for r in rows}):
             got = putaway_mod.suggest(c, wh, [r.item_id for r in rows if r.warehouse_id == wh], exclude=location_id)
@@ -481,7 +487,7 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
            for r in rows]
     # the route of the suggested places; rows without a suggestion last (in the order of receiving)
     out.sort(key=lambda x: (x["suggestion"]["location_id"] is None, pos.get(x["suggestion"]["location_id"], 0)))
-    return {"rows": out}
+    return {"rows": out, "total": total}
 
 
 @router.get("/putaway-carts", summary="Carts without a picking run that carry goods (goods on their way to places)")

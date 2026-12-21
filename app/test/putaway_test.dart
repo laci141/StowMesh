@@ -95,6 +95,19 @@ void main() {
     expect(server.sent('putaway').single, containsPair('stock_id', 201));
   });
 
+  testWidgets('the Move tile shows all rows waiting, not only the loaded list (Peter 21.12.)', (tester) async {
+    final server = FakeServer()..moveLimit = 1;
+    final session = newSession(server);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
+    await tester.pumpAndSettle();
+    final badge = (tester.widget<Badge>(find.byKey(const Key('menu.putaway.badge'))).label as Text).data;
+    expect(badge, '2');                                                     // the list gives 1
+    expect(find.text('2 položky na zaradenie'), findsOneWidget);
+  });
+
   testWidgets('lost answer: retry sends the same step, stock moves once', (tester) async {
     final (server, hub) = await openPutaway(tester);
     await scan(tester, hub, '8580000000001');

@@ -381,6 +381,17 @@ class FakeServer {
     return moveLimit == null || itemIds.isNotEmpty ? rows : rows.take(moveLimit!).toList();
   }
 
+  /// "total" of GET /v1/work/putaway: all rows waiting, also those cut by moveLimit.
+  int _moveTotal(String? source) {
+    final limit = moveLimit;
+    moveLimit = null;
+    try {
+      return _moveRows(source).length;
+    } finally {
+      moveLimit = limit;
+    }
+  }
+
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
   final Map<String, Map<String, Object?>> issuedTags = {
     '1C22C8AK': {
@@ -1346,6 +1357,8 @@ class FakeServer {
       case '/v1/work/putaway':
         return _json(200, {
           'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
+          if ((r.url.queryParametersAll['item_id'] ?? const []).isEmpty)
+            'total': _moveTotal(r.url.queryParameters['location_id']),
         });
       case '/v1/work/putaway-carts':
         final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};

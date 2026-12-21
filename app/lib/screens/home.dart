@@ -91,7 +91,11 @@ final _entries = [
     Icons.forklift,
     'putaway',
     (_) => const PutawayScreen(),
-    (s) => _rows(s, '/v1/work/putaway'),
+    (s) async {
+      // total = everything waiting, the list itself is cut at its limit (an older server sends no total)
+      final r = await s.api!.get('/v1/work/putaway', token: s.token);
+      return (r['total'] as int?) ?? (r['rows'] as List).length;
+    },
     'home.putaway',
   ),
   _Entry(
@@ -457,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                   Badge.count(
                     key: Key('${e.label}.badge'),
                     count: n,
-                    maxCount: 999,
+                    maxCount: 99999, // the real number (Dielňa: 1600 rows to put away), not "999+"
                     backgroundColor: Colors.white,
                     textColor: a.color,
                   ),
