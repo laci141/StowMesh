@@ -26,6 +26,7 @@ from ..api.reads import LIMIT, TOP
 from ..core import LABEL_SHEETS, NO_ERP, S, DomainError, setting, barcode_candidates, in_list, raw_scan, scanned_code, tag_code
 from ..i18n import Msg
 from ..items import code_key
+from ..labels_ods import render as render_ods
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, can, do, posted
@@ -448,7 +449,7 @@ async def issue_reasons_submit(request: Request):
 # ------------------------------------------------------------------ labels
 
 SERIES_SHOWN = 10
-_KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.pdf")
+_KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.(pdf|ods)")
 
 
 def _series(c):
@@ -513,9 +514,13 @@ def labels_page(request: Request):
 
 
 def _labels_pdf(request, me, form):
-    """(PDF, None) or (None, errors)."""
+    """(PDF or ODS, None) or (None, errors). fmt=ods: a spreadsheet for OpenOffice, one label per page of the roll —
+    a roll printer prints it 1:1, while a PDF from a browser gets a fixed paper of the driver (Dielňa 21.12.2026)."""
     kind = form.get("kind")
     sheet = SHEETS.get(form.get("sheet")) or SHEETS["a4_3x8"]
+    ods = form.get("fmt") == "ods"
+    if ods and (sheet[2], sheet[3]) != (1, 1):
+        return None, [Msg("The file for OpenOffice is only for a roll (one label per page) — choose a roll.")]
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
@@ -564,6 +569,8 @@ def _labels_pdf(request, me, form):
         except DomainError as e:
             return None, [say(e)]
     try:
+        if ods:
+            return render_ods(items, page=sheet[1], margin=sheet[4], border=form.get("border") == "1"), None
         pdf = render_pdf(items, cols=sheet[2], rows=sheet[3], page=sheet[1], margin=sheet[4],
                          border=form.get("border") == "1")
     except ValueError as e:
@@ -585,8 +592,9 @@ async def labels_submit(request: Request):
     kind = form.get("kind") if form.get("kind") in LABEL_KINDS else "labels"
     # The browser's "Save" of a PDF that came from a POST fetches the address again with GET and would store the form
     # page — so the PDF is kept for a while and shown from its own address, which saves as the PDF.
-    token = await run_in_threadpool(_keep_pdf, pdf)
-    name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.pdf"
+    ext = "ods" if form.get("fmt") == "ods" else "pdf"
+    token = await run_in_threadpool(_keep_pdf, pdf, ext)
+    name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.{ext}"
     if kind == "new_tags":      # back to a fresh form (a new step): the next press gives out further numbers
         return RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
     return RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
@@ -596,7 +604,7 @@ PDF_DIR = os.path.join(tempfile.gettempdir(), "stowmesh-labels")
 PDF_KEEP_S = 24 * 3600
 
 
-def _keep_pdf(pdf):
+def _keep_pdf(pdf, ext="pdf"):
     os.makedirs(PDF_DIR, exist_ok=True)
     old = time.time() - PDF_KEEP_S
     for f in os.listdir(PDF_DIR):
@@ -607,7 +615,7 @@ def _keep_pdf(pdf):
         except OSError:
             pass
     token = uuid.uuid4().hex
-    with open(os.path.join(PDF_DIR, token + ".pdf"), "wb") as fh:
+    with open(os.path.join(PDF_DIR, f"{token}.{ext}"), "wb") as fh:
         fh.write(pdf)
     return token
 
@@ -616,11 +624,15 @@ def _keep_pdf(pdf):
 def labels_pdf_file(request: Request, token: str, name: str):
     if current_user(request) is None:
         return to_login(request)
-    p = os.path.join(PDF_DIR, token + ".pdf")
-    if not re.fullmatch(r"[0-9a-f]{32}", token) or not re.fullmatch(r"[\w.-]{1,80}\.pdf", name) \
+    ext = name.rsplit(".", 1)[-1]
+    p = os.path.join(PDF_DIR, f"{token}.{ext}")
+    if not re.fullmatch(r"[0-9a-f]{32}", token) or not re.fullmatch(r"[\w.-]{1,80}\.(pdf|ods)", name) \
             or not os.path.isfile(p):
         return RedirectResponse("/web/labels", status_code=303)
     with open(p, "rb") as fh:
-        pdf = fh.read()
-    return Response(pdf, media_type="application/pdf", headers={
+        data = fh.read()
+    if ext == "ods":            # a download: OpenOffice opens it and prints with the page size of the roll
+        return Response(data, media_type="application/vnd.oasis.opendocument.spreadsheet", headers={
+            "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, max-age=86400"})
+    return Response(data, media_type="application/pdf", headers={
         "Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "private, max-age=86400"})

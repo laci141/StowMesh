@@ -25,7 +25,11 @@
 {% if done %}
 <div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
     {{ _("Done — {n} new tags.", n=done_n or '') }}
+    {% if done.endswith('.ods') %}
+    <a href="/web/labels/pdf/{{ done }}" class="font-semibold text-primary hover:underline">{{ _("Download the file for OpenOffice") }}</a>
+    {% else %}
     <a href="/web/labels/pdf/{{ done }}" target="_blank" class="font-semibold text-primary hover:underline">{{ _("Open the PDF for printing") }}</a>
+    {% endif %}
 </div>
 {% endif %}
 
@@ -43,6 +47,7 @@
         {{ sheet_fields() }}
         <div class="flex-1"></div>
         <button type="submit" class="btn btn-md btn-primary">{{ icon('printer', 'w-4 h-4') }}{{ _("Print new tags") }}</button>
+        <button type="submit" name="fmt" value="ods" class="btn btn-md btn-secondary" title="{{ _('A roll printer (Brother 62 mm): open the file in OpenOffice and print — the label comes out at its real size.') }}">{{ _("File for OpenOffice (roll)") }}</button>
     </div>
     <p class="text-xs text-text-mute">{{ _("Every number is given out by the system only once: TG, a serial number from one series of the database and a check digit. It never repeats — not even when two people print at the same moment — and every print is written below (numbers, who, when).") }}</p>
 </form>
@@ -99,6 +104,7 @@
     <div class="flex flex-wrap items-center gap-3">
         <div class="flex-1"></div>
         <button type="submit" class="btn btn-md btn-primary">{{ icon('printer', 'w-4 h-4') }}{{ _("Create the PDF") }}</button>
+        <button type="submit" name="fmt" value="ods" class="btn btn-md btn-secondary" title="{{ _('A roll printer (Brother 62 mm): open the file in OpenOffice and print — the label comes out at its real size.') }}">{{ _("File for OpenOffice (roll)") }}</button>
     </div>
 </form>
 {% endblock %}

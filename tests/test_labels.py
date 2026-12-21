@@ -94,6 +94,40 @@ def test_roll_tag_code_under_qr():
     assert _text_pos(s)[1] > _qr_box(s)[2]
 
 
+def test_roll_labels_as_ods():
+    """A roll printer prints a browser's PDF on a fixed paper of the driver (turned, scaled); OpenOffice Calc sends its own
+    page size (Dielňa 21.12.2026). One label = one page of the roll's size: a row with a manual page break."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from stowmesh.labels_ods import render as render_ods
+    labels = [Label("TG0000000018", [Line("TG0000000018", 11, True)]),
+              Label("TG0000000019", [Line("TG0000000019", 11, True), Line("SKU-1", 9), Line("Ťažný čep & <ľavý>", 8, wrap=2)]),
+              Label(None, [Line("BEZ QR", 20, True)])]
+    z = zipfile.ZipFile(io.BytesIO(render_ods(labels, page=(62, 29), margin=(1, 1), border=True)))
+    first = z.infolist()[0]
+    assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+    assert z.read("mimetype") == b"application/vnd.oasis.opendocument.spreadsheet"
+    ns = {"table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0", "fo": "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0",
+          "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0", "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+          "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0"}
+    content = ET.fromstring(z.read("content.xml"))
+    rows = content.findall(".//table:table-row", ns)
+    assert len(rows) == 3
+    brk = {s.get(f"{{{ns['style']}}}name"): s.find("style:table-row-properties", ns).get(f"{{{ns['fo']}}}break-before")
+           for s in content.findall(".//style:style[@style:family='table-row']", ns)}
+    assert [brk[r.get(f"{{{ns['table']}}}style-name")] for r in rows] == ["auto", "page", "page"]
+    assert len(content.findall(".//draw:image", ns)) == 2 == len([n for n in z.namelist() if n.startswith("Pictures/")])
+    assert z.read("Pictures/qr1.png")[:8] == b"\x89PNG\r\n\x1a\n"
+    said = ["".join(p.itertext()) for p in rows[1].findall(".//text:p", ns) if "".join(p.itertext())]
+    assert said[:2] == ["TG0000000019", "SKU-1"] and said[2].startswith("Ťažný čep & <ľavý")
+    page = ET.fromstring(z.read("styles.xml")).find(".//style:page-layout-properties", ns)
+    assert (page.get(f"{{{ns['fo']}}}page-width"), page.get(f"{{{ns['fo']}}}page-height")) == ("62.00mm", "29.00mm")
+    manifest = z.read("META-INF/manifest.xml").decode()
+    assert "Pictures/qr2.png" in manifest and "Pictures/qr3.png" not in manifest
+
+
 def test_layout_limits():
     for kw in ({"cols": 0}, {"rows": 41}, {"cols": 20, "margin": (100, 5)}):
         with pytest.raises(ValueError):

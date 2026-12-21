@@ -272,6 +272,17 @@ def test_labels(wm):
         assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (b"175.75", b"82.20")
     finally:
         wm.set("label_sheet", "a4_3x8")
+    # the file for OpenOffice (Dielňa 21.12.2026): only for a roll, downloaded as an attachment
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)],
+                                       "sheet": "roll_62x29", "fmt": "ods"})
+    at = r.headers["location"]
+    assert r.status_code == 303 and at.startswith("/web/labels/pdf/") and at.endswith(".ods")
+    f = wm.c.get(at)
+    assert f.headers["content-type"] == "application/vnd.oasis.opendocument.spreadsheet" and f.content[:2] == b"PK"
+    assert f.headers["content-disposition"].startswith("attachment;")
+    r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)],
+                                       "sheet": "a4_3x8", "fmt": "ods"})
+    assert r.status_code == 400 and "OpenOffice" in r.text
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})
     assert r.status_code == 400 and "NIC-TAKE" in r.text
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh), "codes": "ZZ-9"})

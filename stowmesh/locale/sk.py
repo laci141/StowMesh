@@ -1061,6 +1061,12 @@ MESSAGES = {
     "Locations — the code starts with (no codes = all)": "Lokácie — kód začína (bez kódov = všetky)",
     "Codes — tags (TG…), item SKUs or location codes, one per line": "Kódy — nálepky (TG…), SKU artiklov alebo kódy lokácií, jeden na riadok",
     "Create the PDF": "Vytvoriť PDF",
+    "File for OpenOffice (roll)": "Súbor pre OpenOffice (rolka)",
+    "A roll printer (Brother 62 mm): open the file in OpenOffice and print — the label comes out at its real size.":
+        "Tlačiareň s rolkou (Brother 62 mm): súbor otvor v OpenOffice a vytlač — štítok vyjde v skutočnej veľkosti.",
+    "Download the file for OpenOffice": "Stiahnuť súbor pre OpenOffice",
+    "The file for OpenOffice is only for a roll (one label per page) — choose a roll.":
+        "Súbor pre OpenOffice je len pre rolku (jeden štítok na stranu) — vyber rolku.",
     "At most {n} labels in one go.": "Naraz najviac {n} štítkov.",
     # stowmesh/web/templates/location.html
     "Print a label": "Vytlačiť štítok",
