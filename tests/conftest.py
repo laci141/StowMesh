@@ -1,5 +1,6 @@
 """Shared fixtures: each test module gets its own clean database on PostgreSQL and SQL Server.
 The invariant checker runs after the module — any deviation = test failure."""
+import os
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal
@@ -10,9 +11,21 @@ from stowmesh.db import MS, MY, PG
 from stowmesh.ddl import install
 from stowmesh.domain import Ctx, _insert, run
 from stowmesh.invariants import check
-from tests.dbs import fresh_db
+from tests.dbs import CREATED, drop_db, fresh_db
 
 DIALECTS = (PG, MS, MY)
+
+
+def pytest_sessionfinish(session):
+    """Test databases are dropped at the end of the run so they do not fill the Docker disk
+    (~150 databases, ~10 GB on SQL Server); STOWMESH_KEEP_TEST_DBS=1 keeps them for inspection."""
+    if os.environ.get("STOWMESH_KEEP_TEST_DBS"):
+        return
+    for dialect, db in sorted(CREATED):
+        try:
+            drop_db(dialect, db)
+        except Exception:   # a server that is down must not turn a green run red
+            pass
 S = "stowmesh"
 
 
