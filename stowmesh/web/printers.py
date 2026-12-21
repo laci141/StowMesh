@@ -18,6 +18,7 @@ from ..core import S, DomainError, setting
 from ..i18n import Msg
 from ..label_layout import KINDS
 from . import csrf_ok, current_user, render, router, say, to_login
+from .master import SHEETS
 from .orders import EXPIRED, can, do, posted
 from .reports import _int, warehouses, zone_of
 
@@ -64,12 +65,12 @@ SELECT {TOP[c.dialect]} j.id, j.kind, j.template_code, j.label_count, j.status, 
                 templ, own = mine.get(code) or PR.builtin_template(code), code in mine
             if body is None:
                 body = json.dumps(templ, ensure_ascii=False, indent=1)
-            settings = {n: setting(c, wh, n) for n in ("label_printer", "release_labels", "sscc_prefix")}
+            settings = {n: setting(c, wh, n) for n in ("label_printer", "release_labels", "sscc_prefix", "label_sheet")}
         tz = zone_of(whs, wh)
     edit = next((p for p in printers if p.code == (q.get("edit") or "").upper()), None)
     return render(request, "printers.html", status, me=me, whs=whs, wh=wh, printers=printers, jobs=jobs, tz=tz,
                   code=code, new=code == NEW, new_code=new_code, templates=templates, kinds=KIND_TEXT, own=own,
-                  body=body or "", settings=settings, edit=edit,
+                  body=body or "", settings=settings, edit=edit, sheets=SHEETS,
                   job_status=JOB_STATUS, errors=errors or [], step=str(uuid.uuid4()),
                   can_printer=can(me, "upsert_printer"), can_setting=can(me, "set_setting"),
                   can_template=can(me, "set_label_template"), can_reprint=can(me, "reprint_job"),
@@ -99,6 +100,10 @@ def _save(request, me, form):
                         value=(form.get(name) or "").strip())
             if err:
                 break
+    elif what == "sheet":
+        _, err = do(request, me, "set_setting", step, warehouse_id=wh, name="label_sheet",
+                    value=form.get("label_sheet") or "")
+        what = "settings"
     elif what in ("template", "builtin"):
         if what == "template" and tpl == NEW and code in KINDS:      # a new one must not replace a kind's template
             err = Msg("Template code {code} is the built-in template of kind {code}", code=code)

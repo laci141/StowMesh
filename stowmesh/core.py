@@ -26,6 +26,8 @@ SECONDS_AGO = {PG: "now() - make_interval(secs => %(age)s)", MS: "DATEADD(second
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
 LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 
+LABEL_SHEETS = ("a4_3x8", "a4_2x7", "a4_4x10", "roll_62x40", "roll_100x50")    # Z94: sheets of label PDFs (web)
+
 DEFAULTS = {          # warehouse settings (table setting) when the customer has not set them
     "pick_count_pct": "0",          # Z30: percentage of picks with a cycle count on the location where the picker stands
     "pick_count_cooldown_days": "90",  # Z30: a whole location is offered during picking if nobody counted it this many days
@@ -54,6 +56,7 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "receipt_location": "",         # Z92: location of goods received without a scanned place ("" = the place is scanned)
     "foreign_tag_pattern": "",      # Z93: regular expression (whole code) of labels printed outside Stowmesh — such a code
                                     # becomes a tag on its first use, like an adopted one (Z72); "" = only TG… and adopted
+    "label_sheet": "a4_3x8",        # Z94: sheet of label PDFs from the web offered first (the printer of the warehouse)
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)

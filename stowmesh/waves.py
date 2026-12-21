@@ -16,7 +16,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
-from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
+from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
                    new_status, normalize_code, one, quantity, sets, set_status, setting, update)
 from .db import Row
 from .pickrules import GROUPING, chunks, db_now
@@ -92,6 +92,7 @@ SETTINGS = {
     "release_labels": lambda v: v if v == "auto" else _int_range(0, 20)(v),
     "label_printer": lambda v: normalize_code(v) if v else "",
     "receipt_location": lambda v: normalize_code(v) if v else "",
+    "label_sheet": _choice(*LABEL_SHEETS),
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),

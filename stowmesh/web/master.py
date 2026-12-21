@@ -23,7 +23,7 @@ from .. import labels as LB
 from ..admin import KINDS as LOC_KINDS
 from ..admin import MAX_BULK
 from ..api.reads import LIMIT, TOP
-from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code, tag_code
+from ..core import LABEL_SHEETS, NO_ERP, S, DomainError, setting, barcode_candidates, in_list, raw_scan, scanned_code, tag_code
 from ..i18n import Msg
 from ..items import code_key
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
@@ -45,8 +45,7 @@ SHEETS = {   # key: (text, sheet mm, columns, rows, margin mm)
     "roll_62x40": (Msg("Roll {size}", size="62 × 40 mm"), (62.0, 40.0), 1, 1, (1.0, 1.0)),
     "roll_100x50": (Msg("Roll {size}", size="100 × 50 mm"), (100.0, 50.0), 1, 1, (2.0, 2.0)),
 }
-SHEET_COOKIE = "sm_label_sheet"     # the sheet last printed from this browser — the printer stands at the computer
-SHEET_COOKIE_S = 400 * 24 * 3600
+assert tuple(SHEETS) == LABEL_SHEETS
 UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")      # data: units of measure as stored
 
 
@@ -458,22 +457,25 @@ SELECT {TOP[c.dialect]} t.id, t.warehouse_id, t.first_no, t.last_no, t.printed_a
  ORDER BY t.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
 
 
-def _last_sheet(request):
-    s = request.cookies.get(SHEET_COOKIE)
+def _wh_sheet(c, whs, wh):
+    """Z94: the sheet the warehouse prints on (setting label_sheet) — of the chosen warehouse, otherwise the first."""
+    wh = wh if any(w.id == wh for w in whs) else (whs[0].id if whs else None)
+    s = setting(c, wh, "label_sheet") if wh is not None else None
     return s if s in SHEETS else "a4_3x8"
 
 
 def _labels_form(request, me, status=200, errors=None, form=None):
     q = request.query_params
-    sheet = _last_sheet(request)
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         series = _series(c)
+        sheet = _wh_sheet(c, whs, _int((form or {}).get("warehouse")))
         if form is None and _int(q.get("series")):       # "Print again" of a series: its known codes
-            r = c.one(f"SELECT first_no, last_no FROM {S}.tag_print WHERE id = %(i)s", {"i": _int(q.get("series"))})
+            r = c.one(f"SELECT first_no, last_no, warehouse_id FROM {S}.tag_print WHERE id = %(i)s",
+                      {"i": _int(q.get("series"))})
             if r is not None:
                 last = min(r.last_no, r.first_no + MAX_LABELS - 1)
-                form = {"kind": "tags", "sheet": sheet,
+                form = {"kind": "tags", "sheet": _wh_sheet(c, whs, r.warehouse_id),
                         "codes": "\n".join(tag_code(n) for n in range(r.first_no, last + 1))}
     new_ok = can(me, "print_tags")
     form = form or {"kind": "tags", "sheet": sheet}
@@ -584,13 +586,8 @@ async def labels_submit(request: Request):
     token = await run_in_threadpool(_keep_pdf, pdf)
     name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.pdf"
     if kind == "new_tags":      # back to a fresh form (a new step): the next press gives out further numbers
-        resp = RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
-    else:
-        resp = RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
-    if form.get("sheet") in SHEETS:
-        resp.set_cookie(SHEET_COOKIE, form["sheet"], max_age=SHEET_COOKIE_S, httponly=True, samesite="lax",
-                        path="/web", secure=request.app.state.web.cookie_secure)
-    return resp
+        return RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
+    return RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
 
 
 PDF_DIR = os.path.join(tempfile.gettempdir(), "stowmesh-labels")

@@ -83,6 +83,25 @@
     {% endif %}
 </section>
 
+<section id="sheet" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Labels from the web (PDF)") }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ _("The format the page Labels offers first — the sheet or roll the warehouse's printer prints on. The PDF is printed at actual size (100 %), not fitted to the page.") }}</p>
+    {% if can_setting %}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="tpl" value="{{ code }}">
+        <input type="hidden" name="what" value="sheet">
+        {% call ui.field(_("Format of labels")) %}<select name="label_sheet" class="input">
+            {% for k, s in sheets.items() %}<option value="{{ k }}" {% if settings.label_sheet == k %}selected{% endif %}>{{ s[0] }}</option>{% endfor %}
+        </select>{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
+    </form>
+    {% else %}
+    <p class="text-sm">{{ sheets[settings.label_sheet][0] if settings.label_sheet in sheets else settings.label_sheet }}</p>
+    {% endif %}
+</section>
+
 <section id="template" class="card mb-4">
     <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Label template") }}</h2>
     <p class="mb-3 text-xs text-text-mute">{{ _("A label is made of blocks in JSON: text with fields like {field}, a barcode, a line, a box, a group. Positions and sizes are in millimetres. The preview shows the template with sample data; nothing is saved until you press Save.", field="{order.doc_no}") }}</p>

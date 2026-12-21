@@ -5,7 +5,7 @@ import re
 import pytest
 
 from stowmesh.api.auth import set_pin
-from stowmesh.core import tag_code
+from stowmesh.core import DomainError, tag_code
 from stowmesh.domain import _insert
 from tests.test_web import Web
 
@@ -255,8 +255,15 @@ def test_labels(wm):
     assert 'filename="stitky-items-' in wm.c.get(at).headers["content-disposition"]
     assert is_pdf(wm.c.get(at)) and wm.web.client().get(at).status_code == 303          # again (Save); not without login
     assert wm.c.get("/web/labels/pdf/" + "0" * 32 + "/x.pdf").headers["location"] == "/web/labels"     # gone → the form
-    page = wm.c.get("/web/labels").text            # this computer printed on the roll: the roll is offered first
-    assert '<option value="roll_62x40" selected>' in page and '<option value="a4_3x8" selected>' not in page
+    assert '<option value="a4_3x8" selected>' in wm.c.get("/web/labels").text     # Z94: the warehouse's sheet, not the last
+    with pytest.raises(DomainError):
+        wm.do("set_setting", ctx=wm.boss_ctx, warehouse_id=wm.wh, name="label_sheet", value="a5")
+    wm.do("set_setting", ctx=wm.boss_ctx, warehouse_id=wm.wh, name="label_sheet", value="roll_62x40")
+    try:                                            # the warehouse prints on a Brother roll: the roll is offered first
+        page = wm.c.get("/web/labels").text
+        assert '<option value="roll_62x40" selected>' in page and '<option value="a4_3x8" selected>' not in page
+    finally:
+        wm.set("label_sheet", "a4_3x8")
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})
     assert r.status_code == 400 and "NIC-TAKE" in r.text
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh), "codes": "ZZ-9"})
@@ -273,7 +280,7 @@ def test_new_tags_once_per_form(wm):
     c = logged(wm, "web_vedko", "112233")
     page = c.get("/web/labels")
     assert "Vytlačiť nové nálepky" in page.text and 'value="24"' in page.text   # its own form, 24 by default
-    assert '<option value="a4_3x8" selected>' in page.text                      # nothing printed here yet: A4
+    assert '<option value="a4_3x8" selected>' in page.text                      # the default sheet of a warehouse: A4
     form = {"csrf": csrf(c), "step": step_of(page.text), "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)}
 
     def printed():
@@ -296,6 +303,11 @@ def test_new_tags_once_per_form(wm):
     assert r.status_code == 303 and printed() == 6                           # a fresh form gives further numbers
     again = c.get(f"/web/labels?series={sid}").text                          # the same sheet once more: known codes
     assert '<option value="tags" selected>' in again and tag_code(first) in again.split("<textarea")[1]
+    wm.set("label_sheet", "roll_62x40")         # Print again offers the sheet of the series' warehouse
+    try:
+        assert '<option value="roll_62x40" selected>' in c.get(f"/web/labels?series={sid}").text
+    finally:
+        wm.set("label_sheet", "a4_3x8")
 
 
 def test_pages_need_login(wm):
