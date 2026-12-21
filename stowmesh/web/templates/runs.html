@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Runs") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Runs") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Runs"), _("Runs still to be picked. The supervisor gives a run to a picker by name — also a run in progress, whose started orders go along — or takes it back to the pool.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+{% if mode == 'push' %}
+{{ ui.notice(_("Runs are assigned by the supervisor (push): a picker sees only the runs given to him. A run nobody worked on {n} min is marked stale and stays with its picker until you give it to someone else.", n=idle)) }}
+{% elif mode %}
+<p class="mb-3 text-sm text-text-mute">{{ _("Pickers take runs themselves (pull). A run nobody worked on {n} min goes back to the pool by itself.", n=idle) }} <a href="/web/settings?warehouse={{ wh }}#s-pick_assign" class="text-primary hover:underline">{{ _("Warehouse settings") }}</a></p>
+{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Run")) }}{{ ui.th(_("Wave")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Picker")) }}{{ ui.th(_("Places done"), True) }}{{ ui.th(_("Last seen")) }}{% if can_assign or can_unassign %}{{ ui.th("") }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in runs %}
+            <tr id="run-{{ r.id }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2 tabular-nums">{{ r.id }}{% if r.part_no %} <span class="text-xs text-text-mute">{{ _("part {n}", n=r.part_no) }}</span>{% endif %}</td>
+                <td class="px-3 py-2">{% if r.wave_id %}<a href="/web/waves/{{ r.wave_id }}" class="text-primary hover:underline">{{ r.wave_no }}</a>{% else %}—{% endif %}</td>
+                <td class="px-3 py-2">{{ run_status.get(r.status, r.status) }}{% if r.id in stale %} <span class="badge bg-amber-50 text-amber-900">{{ _("stale") }}</span>{% endif %}</td>
+                <td class="px-3 py-2">{{ r.assigned_name or '—' }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.tasks_done }} / {{ r.tasks }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.last_seen_at|when(tz) }}</td>
+                {% if can_assign or can_unassign %}
+                <td class="px-3 py-2">
+                    {% if r.cart_dropped_at %}<span class="text-xs text-text-mute">{{ _("waits for the merge") }}</span>
+                    {% else %}
+                    <div class="flex flex-wrap items-center gap-2">
+                    {% if can_assign %}
+                    <form method="post" class="flex items-center gap-2">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="run" value="{{ r.id }}">
+                        <input type="hidden" name="action" value="assign">
+                        <select name="user" class="input" aria-label="{{ _("Picker of run {id}", id=r.id) }}">
+                            <option value="">{{ _("— picker —") }}</option>
+                            {% for p in pickers %}<option value="{{ p.id }}"{% if p.id == r.assigned_to %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Give") }}</button>
+                    </form>
+                    {% endif %}
+                    {% if can_unassign and r.status != 'open' %}
+                    <form method="post">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="run" value="{{ r.id }}">
+                        <input type="hidden" name="action" value="unassign">
+                        <button type="submit" class="btn btn-md btn-ghost">{{ _("Back to the pool") }}</button>
+                    </form>
+                    {% endif %}
+                    </div>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="7">{{ ui.empty(_("No run is waiting or being picked.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

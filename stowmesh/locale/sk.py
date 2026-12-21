@@ -1480,4 +1480,335 @@ MESSAGES = {
     "Cart {code} has a picking run in progress": "Vozík {code} má rozbehnutú jazdu vychystávania",
     "Scan the place of the goods — the warehouse has no receipt location (setting receipt_location)":
         "Naskenuj miesto tovaru — sklad nemá miesto príjmu (nastavenie receipt_location)",
+    # review v19 #287: web Settings of the warehouse
+    "Operation is live":
+        "Ostrá prevádzka",
+    "Once yes, the initial stock (opening) can no longer be written.":
+        "Po zapnutí sa už nedá zapísať počiatočný stav (opening).",
+    "The warehouse uses tags (labels on goods or packages).":
+        "Sklad používa nálepky (štítky na tovare alebo balení).",
+    "Labels printed elsewhere":
+        "Nálepky tlačené inde",
+    "A regular expression of a whole code of labels printed outside Stowmesh; such a code becomes a tag on its first use. A barcode with a valid check digit (EAN-8, EAN-13) is never taken. Empty = only own and adopted tags.":
+        "Regulárny výraz celého kódu nálepiek tlačených mimo Stowmesh; taký kód sa pri prvom použití stane nálepkou. Čiarový kód s platnou kontrolnou číslicou (EAN-8, EAN-13) sa nikdy neprevezme. Prázdne = len vlastné a prevzaté nálepky.",
+    "Labels from the web":
+        "Štítky z webu",
+    "Sheet or roll offered first when printing labels from the web.":
+        "Hárok alebo rolka ponúknutá ako prvá pri tlači štítkov z webu.",
+    "Code of the printer of parcel labels printed at release.":
+        "Kód tlačiarne štítkov balíkov tlačených pri uvoľnení.",
+    "Parcel labels at release":
+        "Štítky balíkov pri uvoľnení",
+    "0 = none, N labels per order, auto = estimate from the goods.":
+        "0 = žiadne, N štítkov na objednávku, auto = odhad podľa tovaru.",
+    "Parcel code prefix":
+        "Predpona kódu balíka",
+    "Extension digit and GS1 company prefix of parcel codes (SSCC).":
+        "Rozširujúca číslica a firemná predpona GS1 kódov balíkov (SSCC).",
+    "Place of received goods":
+        "Miesto prijatého tovaru",
+    "Location of goods received without a scanned place. Empty = the receiver scans the place.":
+        "Miesto tovaru prijatého bez naskenovaného miesta. Prázdne = príjemca miesto naskenuje.",
+    "Hold of damaged receipt":
+        "Blokácia poškodeného príjmu",
+    "Hold code of goods damaged at receipt from a supplier.":
+        "Kód blokácie tovaru poškodeného pri príjme od dodávateľa.",
+    "Surplus over %":
+        "Prebytok nad %",
+    "A surplus over this percentage of the expected quantity is written as held.":
+        "Prebytok nad toto percento očakávaného množstva sa zapíše ako blokovaný.",
+    "Surplus with nothing expected":
+        "Prebytok bez očakávania",
+    "With nothing expected, a surplus over this many pieces is written as held.":
+        "Keď sa nič neočakáva, prebytok nad toľko kusov sa zapíše ako blokovaný.",
+    "Hold of a suggested place (min)":
+        "Podržanie navrhnutého miesta (min)",
+    "An empty place suggested to an item is kept for it this many minutes, so two workers do not get it. 0 = not kept.":
+        "Prázdne miesto navrhnuté artiklu sa preň podrží toľko minút, aby ho nedostali dvaja skladníci. 0 = nepodrží sa.",
+    "Return without a document":
+        "Vrátka bez dokladu",
+    "A worker may take a return without a document from the ERP.":
+        "Skladník môže prijať vrátku bez dokladu z ERP.",
+    "Hold of a damaged return":
+        "Blokácia poškodenej vrátky",
+    "Hold code of damaged goods from a return.":
+        "Kód blokácie poškodeného tovaru z vrátky.",
+    "Issue without a document":
+        "Výdaj bez dokladu",
+    "The supervisor and the office may issue goods without a document from the ERP.":
+        "Vedúci a kancelária môžu vydať tovar bez dokladu z ERP.",
+    "Loan days":
+        "Dni výpožičky",
+    "Default due date of a loan in days. 0 = no due date.":
+        "Predvolená lehota výpožičky v dňoch. 0 = bez lehoty.",
+    "Holds told to the ERP":
+        "Blokácie hlásené do ERP",
+    "Hold codes whose change the ERP is told about, separated by commas.":
+        "Kódy blokácií, ktorých zmena sa hlási do ERP, oddelené čiarkou.",
+    "Who takes a run":
+        "Kto berie jazdu",
+    "pull = a picker takes the next run on the scanner; push = the supervisor gives each run to a picker by name (Waves → run) — the picker sees only runs given to him, a stale run stays his until the supervisor gives it to someone else.":
+        "pull = skladník si vezme ďalšiu jazdu na skeneri; push = vedúci dá každú jazdu skladníkovi menom (Vlny → jazda) — skladník vidí len jazdy dané jemu, opustená jazda ostane jeho, kým ju vedúci nedá inému.",
+    "Release of orders":
+        "Uvoľňovanie objednávok",
+    "manual = the office releases waves; continuous = “Next work” makes a run from waiting orders.":
+        "manual = kancelária uvoľňuje vlny; continuous = „Ďalšia práca“ zostaví jazdu z čakajúcich objednávok.",
+    "Idle run (min)":
+        "Nečinná jazda (min)",
+    "A run nobody worked on this many minutes goes back to the pool (with pull) or is shown as stale (with push).":
+        "Jazda, na ktorej nikto toľko minút nepracoval, sa vráti do zásobníka (pri pull) alebo sa ukáže ako opustená (pri push).",
+    "Merging shipments":
+        "Spájanie zásielok",
+    "The highest level at which orders of one shipment are merged.":
+        "Najvyššia úroveň, na ktorej sa spájajú objednávky jednej zásielky.",
+    "What makes a shipment":
+        "Čo tvorí zásielku",
+    "Fields of the order that must be the same, separated by commas (customer, ship_to, ship_date, carrier, channel, kind, attrs.X).":
+        "Polia objednávky, ktoré musia byť rovnaké, oddelené čiarkou (customer, ship_to, ship_date, carrier, channel, kind, attrs.X).",
+    "Choice of stock":
+        "Výber zásoby",
+    "fifo = the oldest lot first; distance = closer to the route within a tolerance of days.":
+        "fifo = najstaršia šarža prvá; distance = bližšie k trase v rámci tolerancie dní.",
+    "Tolerance of days":
+        "Tolerancia dní",
+    "With “closer to the route”: how many days newer a lot may overtake an older one.":
+        "Pri „bližšie k trase“: o koľko dní novšia šarža smie predbehnúť staršiu.",
+    "Minimum shelf life (days)":
+        "Minimálna trvanlivosť (dni)",
+    "Only a lot with at least this many days to its best-before date is allocated.":
+        "Rezervuje sa len šarža, ktorej do dátumu spotreby ostáva aspoň toľko dní.",
+    "now = released shortened at once, wait = waits for the goods, N = released shortened after N hours.":
+        "now = uvoľní sa skrátená hneď, wait = čaká na tovar, N = uvoľní sa skrátená po N hodinách.",
+    "An order in progress with at least this many open places is offered to another picker as help. 0 = off.":
+        "Rozpracovaná objednávka s aspoň toľkými otvorenými miestami sa ponúkne inému skladníkovi ako pomoc. 0 = vypnuté.",
+    "With at most this many pieces left after a pick, the scanner asks “X pcs left?”.":
+        "Keď po vychystaní ostane najviac toľko kusov, skener sa spýta „Ostalo X ks?“.",
+    "Parcel with a difference":
+        "Balík s rozdielom",
+    "A parcel with a check difference is not packed or shipped until resolved.":
+        "Balík s rozdielom pri kontrole sa nezabalí ani neodošle, kým sa rozdiel nevyrieši.",
+    "“Later” at one place":
+        "„Neskôr“ na jednom mieste",
+    "“Later” from this many different people in a day means a recount of the place.":
+        "„Neskôr“ od toľkých rôznych ľudí za deň znamená prepočítanie miesta.",
+    "Start of a run":
+        "Začiatok jazdy",
+    "Code of the location where a run starts. Empty = the first stop.":
+        "Kód miesta, kde jazda začína. Prázdne = prvá zastávka.",
+    "End of a run":
+        "Koniec jazdy",
+    "Code of the location where a run ends. Empty = the last stop.":
+        "Kód miesta, kde jazda končí. Prázdne = posledná zastávka.",
+    "Time per stop (s)":
+        "Čas na zastávku (s)",
+    "Estimated time per stop until the space model sets it.":
+        "Odhad času na zastávku, kým ho neurčí model priestoru.",
+    "Walking speed (m/s)":
+        "Rýchlosť chôdze (m/s)",
+    "Speed for paths given only in metres.":
+        "Rýchlosť pre cesty zadané len v metroch.",
+    "Count with checks":
+        "Inventúra s kontrolami",
+    "A count decides missing items and recounts a mismatch blind.":
+        "Inventúra rozhodne chýbajúce artikle a nezhodu prepočíta naslepo.",
+    "Counts during picking (%)":
+        "Inventúra pri vychystávaní (%)",
+    "Percentage of picks with a count of the place where the picker stands.":
+        "Percento vychystaní s inventúrou miesta, pri ktorom skladník stojí.",
+    "Whole place counted after (days)":
+        "Celé miesto po (dňoch)",
+    "A whole place is offered during picking if nobody counted it this many days.":
+        "Pri vychystávaní sa ponúkne inventúra celého miesta, ak ho toľko dní nikto nepočítal.",
+    "Recounts a day":
+        "Prepočítaní za deň",
+    "Capacity of the daily list of suspicious places.":
+        "Kapacita denného zoznamu podozrivých miest.",
+    "Recount from score":
+        "Prepočítať od skóre",
+    "A place gets on the list from this suspicion score.":
+        "Miesto sa dostane na zoznam od tohto skóre podozrenia.",
+    "Half-life of suspicion (days)":
+        "Polčas podozrenia (dni)",
+    "After this many days a signal counts half.":
+        "Po toľkých dňoch sa signál počíta polovicou.",
+    "Operation and labels":
+        "Prevádzka a štítky",
+    "Receiving and putaway":
+        "Príjem a zaskladnenie",
+    "Returns, issues and loans":
+        "Vrátky, výdaje a výpožičky",
+    "Route":
+        "Trasa",
+    "Counting":
+        "Inventúra",
+    "the picker takes it (pull)":
+        "skladník si ju vezme (pull)",
+    "the supervisor assigns it (push)":
+        "vedúci ju pridelí (push)",
+    "manual (waves)":
+        "ručne (vlny)",
+    "continuous":
+        "priebežne",
+    "none":
+        "žiadne",
+    "in picking":
+        "pri vychystávaní",
+    "on a pallet":
+        "na palete",
+    "in a parcel":
+        "v balíku",
+    "oldest first (FIFO)":
+        "najstaršie prvé (FIFO)",
+    "closer to the route":
+        "bližšie k trase",
+    "Administration":
+        "Správa",
+    "Warehouse settings":
+        "Nastavenia skladu",
+    "Every setting of the warehouse in one place: what it does, its default and its value now. A change applies at once on all scanners and is written in the history with who made it.":
+        "Všetky nastavenia skladu na jednom mieste: čo robia, predvolená a súčasná hodnota. Zmena platí hneď na všetkých skeneroch a zapíše sa do histórie aj s tým, kto ju urobil.",
+    "Setting":
+        "Nastavenie",
+    "Value":
+        "Hodnota",
+    "Default":
+        "Predvolené",
+    "Last change":
+        "Posledná zmena",
+    "default":
+        "predvolené",
+    "History":
+        "História",
+    "History of {name}":
+        "História: {name}",
+    "all settings":
+        "všetky nastavenia",
+    "History of changes":
+        "História zmien",
+    "No change yet — the values are the defaults or were set before the history.":
+        "Zatiaľ žiadna zmena — hodnoty sú predvolené alebo boli nastavené pred históriou.",
+    # review v19 #287: web Runs (assign, back to the pool)
+    "The run is given to the picker — he sees it on the scanner.":
+        "Jazda je daná skladníkovi — vidí ju na skeneri.",
+    "The run is back in the pool.":
+        "Jazda je späť v zásobníku.",
+    "Choose the picker.":
+        "Vyber skladníka.",
+    "Runs still to be picked. The supervisor gives a run to a picker by name — also a run in progress, whose started orders go along — or takes it back to the pool.":
+        "Jazdy, ktoré ešte treba vychystať. Vedúci dá jazdu skladníkovi menom — aj rozbehnutú, rozpracované objednávky idú s ňou — alebo ju vráti do zásobníka.",
+    "Runs are assigned by the supervisor (push): a picker sees only the runs given to him. A run nobody worked on {n} min is marked stale and stays with its picker until you give it to someone else.":
+        "Jazdy prideľuje vedúci (push): skladník vidí len jazdy dané jemu. Jazda, na ktorej nikto {n} min nepracoval, sa označí ako opustená a ostane jej skladníkovi, kým ju nedáš inému.",
+    "Pickers take runs themselves (pull). A run nobody worked on {n} min goes back to the pool by itself.":
+        "Skladníci si berú jazdy sami (pull). Jazda, na ktorej nikto {n} min nepracoval, sa sama vráti do zásobníka.",
+    "stale":
+        "opustená",
+    "waits for the merge":
+        "čaká na spojenie",
+    "Picker of run {id}":
+        "Skladník jazdy {id}",
+    "— picker —":
+        "— skladník —",
+    "Give":
+        "Daj",
+    "Back to the pool":
+        "Späť do zásobníka",
+    "No run is waiting or being picked.":
+        "Žiadna jazda nečaká ani sa nevychystáva.",
+    # review v19 #287: web Counts and Count differences
+    "cycle count":
+        "cyklická inventúra",
+    "ad hoc count":
+        "mimoriadna inventúra",
+    "count after a shortage":
+        "inventúra po chýbaní",
+    "recount":
+        "prepočítanie",
+    "count during picking":
+        "inventúra pri vychystávaní",
+    "being counted":
+        "počíta sa",
+    "closed":
+        "uzavretá",
+    "cancelled":
+        "zrušená",
+    "in progress":
+        "rozpracovaná",
+    "confirmed — sent to ERP":
+        "potvrdená — odoslaná do ERP",
+    "The count round is created — counters see it on the scanner.":
+        "Kolo inventúry je vytvorené — inventurista ho vidí na skeneri.",
+    "The recount list is created.":
+        "Zoznam na prepočítanie je vytvorený.",
+    "The batch is created — check it, give categories and confirm it.":
+        "Dávka je vytvorená — skontroluj ju, priraď kategórie a potvrď ju.",
+    "Categories are saved.":
+        "Kategórie sú uložené.",
+    "The batch is confirmed and goes to the ERP.":
+        "Dávka je potvrdená a ide do ERP.",
+    "The batch is cancelled — its differences go into the next batch.":
+        "Dávka je zrušená — jej rozdiely pôjdu do ďalšej dávky.",
+    "Give the codes of the places to count.":
+        "Zadaj kódy miest na inventúru.",
+    "At most {n} places in one round.":
+        "Najviac {n} miest v jednom kole.",
+    "Unknown places: {codes}":
+        "Neznáme miesta: {codes}",
+    "Counts":
+        "Inventúra",
+    "Count differences":
+        "Rozdiely inventúry",
+    "Count rounds of the warehouse. A round from the office or the daily recount list goes to the counters' scanners; a difference corrects the stock at once and waits for a batch to the ERP (Differences).":
+        "Kolá inventúry skladu. Kolo z kancelárie alebo denný zoznam na prepočítanie ide na skenery inventuristov; rozdiel hneď opraví zásobu a čaká na dávku do ERP (Rozdiely inventúry).",
+    "New count round":
+        "Nové kolo inventúry",
+    "Places (codes separated by a space, comma or new line)":
+        "Miesta (kódy oddelené medzerou, čiarkou alebo novým riadkom)",
+    "Create the round":
+        "Vytvoriť kolo",
+    "Recount of suspicious places":
+        "Prepočítanie podozrivých miest",
+    "The places with the highest suspicion from everyday work (Not found, shortage, Later), the rest of the daily capacity the longest uncounted places. Places being counted are skipped.":
+        "Miesta s najvyšším podozrením z bežnej práce (Nenašiel som, chýbanie, Neskôr), zvyšok dennej kapacity miesta najdlhšie nepočítané. Miesta, ktoré sa práve počítajú, sa vynechajú.",
+    "Make today's recount list":
+        "Vytvoriť dnešný zoznam na prepočítanie",
+    "Round":
+        "Kolo",
+    "No count round yet.":
+        "Zatiaľ žiadne kolo inventúry.",
+    "A count difference corrects the stock in the warehouse at once. To the ERP it never goes by itself: create a batch, check it, give the lines a category and confirm it — only then one message goes to the ERP. A cancelled batch gives its differences back to the next one.":
+        "Rozdiel inventúry hneď opraví zásobu v sklade. Do ERP nikdy nejde sám: vytvor dávku, skontroluj ju, priraď riadkom kategóriu a potvrď ju — až potom ide do ERP jedna správa. Zrušená dávka vráti svoje rozdiely do ďalšej.",
+    "Expected":
+        "Očakávané",
+    "Counted":
+        "Napočítané",
+    "Difference":
+        "Rozdiel",
+    "Batch {id} for {erp} — in progress":
+        "Dávka {id} pre {erp} — rozpracovaná",
+    "The batch has no line.":
+        "Dávka nemá žiadny riadok.",
+    "Save categories":
+        "Uložiť kategórie",
+    "Confirm and send to the ERP":
+        "Potvrdiť a poslať do ERP",
+    "Reason of cancelling":
+        "Dôvod zrušenia",
+    "Cancel the batch":
+        "Zrušiť dávku",
+    "Differences not in a batch ({n})":
+        "Rozdiely mimo dávky ({n})",
+    "ERP":
+        "ERP",
+    "Create a batch":
+        "Vytvoriť dávku",
+    "Only the first {n} are shown.":
+        "Zobrazených je len prvých {n}.",
+    "Every count difference is in a batch.":
+        "Každý rozdiel inventúry je v dávke.",
+    "Batches":
+        "Dávky",
+    "Batch":
+        "Dávka",
+    "No batch yet.":
+        "Zatiaľ žiadna dávka.",
 }

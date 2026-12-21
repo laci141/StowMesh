@@ -97,14 +97,18 @@ NAV = [   # (section, [(path, text, icon)])
                         ("/web/to-order", Msg("To reorder"), "alert-triangle"),
                         ("/web/movements", Msg("Movements"), "clock"), ("/web/issues", Msg("Issues"), "file-text"),
                         ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
-                        ("/web/new-goods", Msg("New goods"), "folder")]),
+                        ("/web/new-goods", Msg("New goods"), "folder"),
+                        ("/web/counts", Msg("Counts"), "file-text"),
+                        ("/web/differences", Msg("Count differences"), "alert-triangle")]),
     (Msg("Picking"), [("/web/picking", Msg("Board"), "bar-chart"), ("/web/orders", Msg("Orders"), "inbox"),
-                      ("/web/waves", Msg("Waves"), "truck"), ("/web/pick-areas", Msg("Areas"), "map-pin")]),
+                      ("/web/waves", Msg("Waves"), "truck"), ("/web/runs", Msg("Runs"), "clock"),
+                      ("/web/pick-areas", Msg("Areas"), "map-pin")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/printers", Msg("Label printers"), "printer"),
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
+    (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key")]),
 ]
 
 
@@ -323,7 +327,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import master, new_goods, orders, picking, printers, reports, sso, tag_returns   # noqa: F401 — register their pages
+    from . import (counts, master, new_goods, orders, picking, printers, reports, runs, settings,  # noqa: F401
+                   sso, tag_returns)
     app.include_router(router)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

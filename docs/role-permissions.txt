@@ -290,6 +290,7 @@ start_run
 tag_move
 tag_return
 take_next_run
+unassign_run
 unpick
 unrelease_wave
 upsert_borrower

@@ -133,6 +133,7 @@ ROLES = {
     "start_run": ("picker", "supervisor"),
     "leave_run": ("picker", "supervisor"),
     "assign_run": ("supervisor",),
+    "unassign_run": ("supervisor",),
     # space model (docs/behaviour.md 3.5)
     "upsert_travel_mode": ("supervisor", "admin"),
     "import_space_model": ("supervisor", "admin"),

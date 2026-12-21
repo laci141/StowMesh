@@ -26,7 +26,7 @@ from .runs import LIVE, new_run
 
 COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
-            "take_next_run", "assign_run", "leave_run", "start_run")
+            "take_next_run", "assign_run", "unassign_run", "leave_run", "start_run")
 INTERNAL = ("tick_abandoned", "tick_template")     # parts of the scheduler (wave_tick), not in the API
 
 log = logging.getLogger("stowmesh.waves")
@@ -156,7 +156,13 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
             if g and GROUPING.index(g) > GROUPING.index(v):
                 raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
                                   g=g)
+    old = setting(c, warehouse_id, name)
     _put_setting(c, warehouse_id, name, v)
+    if old != v:                         # review v19 #287: who changed what, when and from what (web Settings)
+        insert(c, "event_log", dict(event_type="setting", user_id=ctx.user_id, device_id=ctx.device_id,
+                                    session_id=ctx.session_id,
+                                    payload=json.dumps({"warehouse_id": warehouse_id, "name": name, "from": old,
+                                                        "to": v})), returning=False)
     out = {"warehouse_id": warehouse_id, "name": name, "value": v}
     if name == "foreign_tag_pattern" and v:
         out["matches"] = _pattern_matches(c, warehouse_id, re.compile(v))
@@ -1235,6 +1241,18 @@ def assign_run(c, ctx, *, run_id, user_id):
         update(c, "pick_run", r.id, {"assigned_to": user_id, "last_seen_at": DBNOW})
         _hand_over(c, r.id, user_id)
     return {"run_id": r.id, "assigned_to": user_id}
+
+
+def unassign_run(c, ctx, *, run_id):
+    """The supervisor takes a run from its picker (review v19 #287, web Runs): it returns to the pool, done tasks stay
+    done; with pull anybody takes it, with push the supervisor gives it to someone (assign_run)."""
+    r = lock(c, "pick_run", run_id, Msg("Run"))
+    if r.status not in ("assigned", "in_progress"):
+        raise DomainError("bad_state", "Run {id} is {status}", id=run_id, status=r.status)
+    if r.cart_dropped_at is not None:           # M9
+        raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
+    set_status(c, ctx, "pick_run", r.id, r.status, "open", extra={"assigned_to": None})
+    return {"run_id": r.id, "status": "open"}
 
 
 def leave_run(c, ctx, *, run_id):
