@@ -17,7 +17,8 @@ when it comes, the row is paired with its line (resolve_new_goods with inbound_l
 """
 import json
 
-from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, goods_target, in_list, insert,
+from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, foreign_tag_patterns, goods_target,
+                   in_list, insert,
                    location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
                    update)
 from .free_receipt import receive_free
@@ -54,10 +55,11 @@ def known_item(c, code):
 
 
 def _is_tag(c, code):
-    """Our label: the tag shape TG… or an adopted code (Z72)."""
+    """Our label: the tag shape TG…, an adopted code (Z72) or the shape of labels printed outside Stowmesh (Z93)."""
     s = normalize_code(code)
     return bool(_TAG_LIKE.fullmatch(s)) or bool(
-        c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": s}))
+        c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": s})) or any(
+        p.fullmatch(s) for p in foreign_tag_patterns(c))
 
 
 def _waiting_same(c, warehouse_id, barcode, exclude=None):
@@ -66,11 +68,11 @@ def _waiting_same(c, warehouse_id, barcode, exclude=None):
                     {"w": warehouse_id, "b": barcode, "x": exclude})
 
 
-def _new_tag(c, tag_code):
+def _new_tag(c, ctx, tag_code):
     """Our label that is not in the warehouse yet and does not wait in the queue, or None."""
     if tag_code is None or not _code_text(tag_code):
         return None
-    tag = parse_tag(c, tag_code)
+    tag = parse_tag(c, tag_code, ctx)
     if find_tag(c, tag) is not None:
         raise DomainError("tag_used", "Tag {tag} is already in the warehouse — stick a new one", tag=tag)
     if c.scalar(f"SELECT COUNT(*) FROM {S}.new_goods WHERE tag_code = %(t)s AND status = 'waiting'", {"t": tag}):
@@ -117,7 +119,7 @@ def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=
                                              {"c": code.upper()}):
             raise DomainError("bad_payload", "{code} is not a maker's barcode (4 to 64 characters, not a code of a place "
                               "or a tag)", code=code)
-    tag = _new_tag(c, tag_code)
+    tag = _new_tag(c, ctx, tag_code)
     loc = _place(c, location_id, warehouse_id) if location_id is not None else None
     pics = list(photos or [])
     if len(pics) > PHOTOS_MAX:
@@ -168,7 +170,7 @@ def receive_unexpected(c, ctx, *, item_id, qty, location_id, tag_code=None, inbo
                                          **({"tag_code": tag_code, "per_piece": False} if tag_code else {})}])
         return {"new_goods_id": None, "status": "received", "item_id": it.id, "qty": q, "location_id": loc.id,
                 "receipt_id": r["order_id"], "receipt_no": r["erp_doc_no"], "tags": r["tags"]}
-    tag = _new_tag(c, tag_code)
+    tag = _new_tag(c, ctx, tag_code)
     came_with = None
     if inbound_order_id is not None:
         o = one(c, f"SELECT id, warehouse_id FROM {S}.inbound_order WHERE id = %(o)s", {"o": inbound_order_id},

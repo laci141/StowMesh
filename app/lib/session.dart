@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'sound.dart';
 import 'steps.dart';
+import 'tag_shape.dart';
 import 'ui_log.dart';
 
 /// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
@@ -447,6 +448,7 @@ class Session extends ChangeNotifier {
       for (final l in (me['receipt_locations'] as List? ?? const []).cast<Map<String, dynamic>>())
         (id: l['location_id'] as int, code: '${l['code']}', warehouseId: l['warehouse_id'] as int),
     ];
+    tagRe.foreign = [for (final p in (me['tag_patterns'] as List? ?? const [])) '$p'];
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
@@ -458,6 +460,7 @@ class Session extends ChangeNotifier {
     roles = {};
     commands = {};
     receiptLocations = const [];
+    tagRe.foreign = const [];
     uiLog.sessionId = null;
     Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own
     await store.write('session_token', null);

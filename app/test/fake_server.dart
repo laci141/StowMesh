@@ -23,6 +23,7 @@ class FakeServer {
   String? userLang = 'sk';
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
   List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
+  List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
@@ -1190,6 +1191,7 @@ class FakeServer {
                 'ui_events': ?uiEvents,
                 'prefs': prefs,
                 'receipt_locations': receiptLocations,
+                'tag_patterns': tagPatterns,
               });
       case '/v1/ui-events':
         final b = jsonDecode(r.body) as Map<String, dynamic>;

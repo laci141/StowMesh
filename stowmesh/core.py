@@ -52,6 +52,8 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "release_labels": "0",          # Z88: parcel labels printed at release: 0 = no, N per order, auto = estimate
     "label_printer": "",            # Z88: printer (code) of parcel labels printed at release
     "receipt_location": "",         # Z92: location of goods received without a scanned place ("" = the place is scanned)
+    "foreign_tag_pattern": "",      # Z93: regular expression (whole code) of labels printed outside Stowmesh — such a code
+                                    # becomes a tag on its first use, like an adopted one (Z72); "" = only TG… and adopted
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
@@ -547,12 +549,44 @@ def tag_code(n):
     return "TG" + n9 + tag_check_digit(n9)
 
 
-def parse_tag(c, code):
+def foreign_tag_patterns(c):
+    """Z93: the patterns of labels printed outside Stowmesh (setting foreign_tag_pattern of any warehouse)."""
+    out = []
+    for v in c.column(f"SELECT DISTINCT value FROM {S}.setting WHERE name = 'foreign_tag_pattern'"):
+        try:
+            if v:
+                out.append(re.compile(v))
+        except re.error:
+            pass
+    return out
+
+
+_FOREIGN_CODE = re.compile(r"[A-Z0-9-]{1,20}")    # tag_import_ck1
+
+
+def adopt_foreign_tag(c, ctx, code):
+    """Z93: a code of the shape of labels printed outside Stowmesh is adopted on its first use (tag_import, source
+    'scan') — unless it is a location, a barcode or an SKU (a scan would not be unambiguous). True = adopted."""
+    if ctx is None or ctx.user_id is None or not _FOREIGN_CODE.fullmatch(code) or re.fullmatch(r"TG[0-9]{10}", code):
+        return False
+    if not any(p.fullmatch(code) for p in foreign_tag_patterns(c)):
+        return False
+    p = {"c": code}
+    if (c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE kind <> 'tag' AND code = %(c)s", p)
+            or c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE barcode = %(c)s", p)
+            or c.scalar(f"SELECT COUNT(*) FROM {S}.item WHERE sku = %(c)s", p)):
+        return False
+    insert(c, "tag_import", dict(code=code, source="scan", imported_by=ctx.user_id), returning=False)
+    return True
+
+
+def parse_tag(c, code, ctx=None):
     """Checks the form, the check digit and that the code was printed (Z31); an adopted foreign code (Z72) must be in
-    tag_import. Returns the tag code."""
+    tag_import, a code of the shape of labels printed outside Stowmesh is adopted now (Z93, with ctx). Returns the tag code."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
-        if code and c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code}):
+        if code and (c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code})
+                     or adopt_foreign_tag(c, ctx, code)):
             return code
         raise DomainError("bad_tag", "{code} is not a tag code", code=code)
     if tag_check_digit(code[2:11]) != code[11]:

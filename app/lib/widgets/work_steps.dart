@@ -12,6 +12,7 @@ import '../strings.dart';
 import '../theme/stow_theme.dart';
 import '../ui_log.dart';
 import 'scan_bar.dart';
+export '../tag_shape.dart';
 
 /// What a work screen tells the list it goes back to when it is not a green "done": the work is gone meanwhile
 /// (a round finished, a receipt closed) and the list says so in orange.
@@ -399,9 +400,6 @@ Future<DateTime?> pickDate(BuildContext context, DateTime initial, DateTime firs
 /// "2026-12-05" — a date as the server takes it.
 String isoDate(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-/// Code of a tag (sticker on a place or a pallet): TG + 10 digits.
-final tagRe = RegExp(r'^TG[0-9]{10}$');
 
 /// A scan on a screen that takes none (a list, the menu): said at the bottom with a buzz, never lost in silence.
 /// Taps go through it: as a snack bar it covered the lower order cards on the Zebra for 5 s, and the next tap on the

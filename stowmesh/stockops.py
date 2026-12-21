@@ -13,9 +13,9 @@ _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_c
 _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
 
 
-def _target_tag(c, code, item_id, parent_id, wh):
+def _target_tag(c, ctx, code, item_id, parent_id, wh):
     """An existing or new tag (the first scan creates it under the parent)."""
-    code = parse_tag(c, code)
+    code = parse_tag(c, code, ctx)
     tag = find_tag(c, code)
     if tag is None:
         parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, Msg("Location"))
@@ -48,7 +48,7 @@ def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None
     src_eff = effective(c, src0.location_id)
     if tag_code:
         parent = to_location_id if to_location_id is not None else src_eff.effective_id
-        tgt_loc = _target_tag(c, tag_code, src0.item_id, parent, src0.warehouse_id)
+        tgt_loc = _target_tag(c, ctx, tag_code, src0.item_id, parent, src0.warehouse_id)
     else:
         if to_location_id is None:
             raise DomainError("bad_location", "The move target is missing")
@@ -228,7 +228,7 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
         raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
     target = loc
     if tag_code:
-        target = _target_tag(c, tag_code, item_id, loc.id, loc.warehouse_id)
+        target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id)
     lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before))
     sid = add_stock(c, ctx, loc.warehouse_id, item_id, lot_id, q, location_id=target.id)
     move(c, ctx, "opening", loc.warehouse_id, item_id, lot_id, q, to_location_id=target.id, stock_to_id=sid,

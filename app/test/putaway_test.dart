@@ -8,8 +8,10 @@ import 'fake_server.dart';
 import 'review_helpers.dart' show typeOnKeypad;
 
 /// Logged-in app on the put away screen.
-Future<(FakeServer, ScanHub)> openPutaway(WidgetTester tester, {int? moveLimit}) async {
-  final server = FakeServer()..moveLimit = moveLimit;
+Future<(FakeServer, ScanHub)> openPutaway(WidgetTester tester, {int? moveLimit, List<String> tagPatterns = const []}) async {
+  final server = FakeServer()
+    ..moveLimit = moveLimit
+    ..tagPatterns = tagPatterns;
   final session = newSession(server);
   final scanner = ScanHub();
   scanner.startKeyboard();
@@ -68,6 +70,30 @@ void main() {
     expect(message(tester), 'Presunuté 4 ks na TG0000000099');
     expect(prompt(tester), 'Naskenuj artikel z rampy alebo miesto, odkiaľ presúvaš');
     expect(find.text('6 ks'), findsOneWidget);                              // what is left on the ramp
+  });
+
+  testWidgets('a label printed outside Stowmesh (the old workshop code) is a new tag like TG… (Peter 21.12.)',
+      (tester) async {
+    const kod = r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}';
+    final (server, hub) = await openPutaway(tester, tagPatterns: [kod]);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, '6C21K8A3');
+    expect(message(tester), 'Nová nálepka 6C21K8A3: najprv naskenuj miesto, potom nálepku');
+    await scan(tester, hub, 'a-01-02');
+    await scan(tester, hub, '6c21k8a3');
+    expect(find.text('Do novej nálepky 6C21K8A3'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway').single, containsPair('tag_code', '6C21K8A3'));
+  });
+
+  testWidgets('without the setting the old code is no tag — an unknown place', (tester) async {
+    final (_, hub) = await openPutaway(tester);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await scan(tester, hub, '6C21K8A3');
+    expect(message(tester), contains('6C21K8A3'));
+    expect(find.text('Do novej nálepky 6C21K8A3'), findsNothing);
   });
 
   testWidgets('the second bucket with the same code: no error, the count already holds all of it (Dielňa 21.12.)',

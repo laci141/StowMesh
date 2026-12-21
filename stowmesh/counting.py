@@ -140,7 +140,7 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
     parent = _start(c, ctx, doc, row)
     target = parent
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, ctx)
         tag = find_tag(c, code)
         if tag is None:
             raise DomainError("unknown_tag", "Tag {code} is not in the system — count the goods without the tag",

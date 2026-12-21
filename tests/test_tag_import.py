@@ -1,11 +1,13 @@
 """Foreign labels (Z72): codes already stuck on from the original system are taken over (import_tags) and then act as
 TG… tags — initial stock, receipt, putaway into a tag, tag move and issue from it."""
+import base64
 from decimal import Decimal
 
 import pytest
 
 from stowmesh.domain import DomainError, _insert
 from stowmesh.invariants import check
+from tests.test_putaway import _client
 
 S = "stowmesh"
 
@@ -107,6 +109,47 @@ def test_unknown_foreign_code_is_not_a_tag(ti):
         w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=it, qty=1, migration_id=9102, tag_code="ZZ99ZZ99")
     assert e.value.code == "bad_tag"
     assert tag(w, "ZZ99ZZ99") is None
+
+
+KOD = r"[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}"     # the workshop label: date + tenths of a second
+
+
+def test_label_printed_outside_is_adopted_on_first_use(ti):
+    """Z93 (Peter 21.12.): the workers keep printing their own labels (the old code from the date and time) — a code of
+    that shape is a tag on its first use, no import needed; another shape, a location, SKU or barcode is not."""
+    w = ti
+    kabel = save(w, sku="KABEL-3", name="Kábel 3x1,5")
+    save(w, sku="6C21K000", name="Artikel s tvarom štítku")
+    w.set("foreign_tag_pattern", KOD)
+    try:
+        client, h = _client(w)                      # the scanner takes such a code as a tag, like TG…
+        assert client.get("/v1/auth/me", headers=h).json()["tag_patterns"] == [KOD]
+        got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
+            {"item_id": kabel, "qty": 50, "location_id": w.a2, "tag_code": "6c21k8a3"}])    # printed 21.12.2026
+        assert tag(w, "6C21K8A3").parent_id == w.a2 and got["lines"][0]["stock"]
+        assert tag(w, "6C21K8A3").tag_item_id == kabel and w.stock(tag(w, "6C21K8A3").id, kabel) == (50, 0)
+        with w.db.connect() as c:
+            r = c.one(f"SELECT source, imported_by FROM {S}.tag_import WHERE code = '6C21K8A3'")
+            assert (r.source, r.imported_by) == ("scan", w.ctx.user_id)
+        free = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[{"item_id": kabel, "qty": 5, "location_id": w.a2}])
+        w.do("putaway", stock_id=free["lines"][0]["stock"][0]["stock_id"], qty=5, tag_code="6C21K8A4")  # marking
+        assert w.stock(tag(w, "6C21K8A4").id, kabel) == (5, 0)
+        for code in ("6C21K8A3",                    # already a tag of these goods: the second piece needs a new label
+                     "6C41K8A5",                    # day 41 — not the shape
+                     "6C21K000"):                   # an SKU
+            with pytest.raises(DomainError) as e:
+                w.do("capture_new_goods", qty=1, warehouse_id=w.wh, barcode="8580000009991", tag_code=code,
+                     photos=[{"content_type": "image/png",
+                              "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}])
+            assert e.value.code == ("tag_used" if code == "6C21K8A3" else "bad_tag"), code
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code IN ('6C41K8A5', '6C21K000')") == 0
+            assert check(c).get("21_tag_import") is None
+    finally:
+        w.set("foreign_tag_pattern", "")
+    with pytest.raises(DomainError) as e:                                   # the setting off: only imported codes
+        w.do("opening", ctx=w.boss_ctx, location_id=w.a1, item_id=kabel, qty=1, migration_id=9103, tag_code="6C21K8A6")
+    assert e.value.code == "bad_tag"
 
 
 def test_imported_code_is_never_a_barcode_or_location(ti):

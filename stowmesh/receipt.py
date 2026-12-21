@@ -94,7 +94,7 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     tag_id = None
     tag = None
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, ctx)
         tag = find_tag(c, code)
     if damaged:     # Z67: quarantine where the goods really end up — an existing tag may lie on the ramp
         require_quarantine(c, tag.id if tag is not None else loc.id)

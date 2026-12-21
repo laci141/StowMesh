@@ -337,8 +337,8 @@ def upgrade_short_release(db):
 
 def upgrade_putaway(db):
     """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
-    and no table putaway_cart (Z92: a cart is an ordinary location of a move). Repeating changes nothing. Returns a
-    list of changes."""
+    and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93).
+    Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -355,8 +355,9 @@ def upgrade_putaway(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
-        if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", "receipt_location"):
-            done.append("setting.receipt_location")
+        for name in ("receipt_location", "foreign_tag_pattern"):         # Z92, Z93
+            if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
+                done.append(f"setting.{name}")
     return done
 
 
