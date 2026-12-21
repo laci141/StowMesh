@@ -176,8 +176,6 @@ def test_U2_cancel_during_batch_collect_is_not_an_alarm(world):
         pid = w.do("open_parcel", order_id=o2, sscc=_sscc())["parcel_id"]
         assert w.do("sort_item", run_id=rid, item_id=iid, parcel_id=pid, qty=2)["order_status"] == "picked"
         assert _status(w, "pick_run", rid) == "done" and w.stock(cart, iid) == (Decimal(3), Decimal(0))
-        with w.db.connect() as c:
-            assert "15_cart_free_goods" not in check(c)
         w.do("putaway", stock_id=_stock_id(w, cart, iid), to_location_id=L, qty=3)
         _clean(w)
         w.do("cancel_order", order_id=o2, reason="koniec testu")

@@ -118,20 +118,6 @@ SELECT l.id FROM {S}.{t}_line l JOIN {S}.{t}_order o ON o.id = l.order_id
    AND (SELECT COUNT(*) FROM {S}.erp_item_ref r
          WHERE r.erp_system_id = o.erp_system_id AND r.erp_code = l.erp_item_code) = 1"""
        for t, states in (("inbound", "'expected', 'receiving', 'received'"), ("outbound", "'new', 'allocated', 'short'"))},
-    # M24: unallocated goods on a cart without a live run (goods go onto a cart only by collecting of a run with an allocation).
-    # Allowed are states of the flow: a cancellation during collecting (the last run of the cart cancelled, or U2: done when
-    # only part of its orders was cancelled — the goods wait to be returned to the shelf; start_run does not accept a non-empty cart) and a
-    # shortage on the cart (the recount of the cart is not done yet).
-    "15_cart_free_goods": f"""
-SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
- WHERE l.kind = 'cart' AND s.qty > s.allocated_qty
-   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id
-                    AND r.status IN ('open', 'assigned', 'in_progress'))
-   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status IN ('cancelled', 'done')
-                    AND r.id = (SELECT MAX(r2.id) FROM {S}.pick_run r2 WHERE r2.cart_location_id = l.id))
-   AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id
-                    AND cl.status IN ('pending', 'counting'))
-   AND NOT EXISTS (SELECT 1 FROM {S}.putaway_cart pc WHERE pc.cart_location_id = l.id)""",
     # M24: a shipment belongs only to a released order (a returned wave releases it)
     "16_shipment_unreleased_order": f"""
 SELECT o.id FROM {S}.outbound_order o
@@ -306,13 +292,6 @@ SELECT b.item_id FROM {S}.item_barcode b
    AND (EXISTS (SELECT 1 FROM {S}.item_barcode o WHERE o.barcode = b.barcode AND o.item_id <> b.item_id)
         OR NOT EXISTS (SELECT 1 FROM {S}.erp_item_ref r JOIN {S}.erp_system e ON e.id = r.erp_system_id
                         WHERE r.item_id = b.item_id AND {LOCAL_DOCS}))""",
-    # Z91: a cart in putaway is a cart without a live picking run and without goods allocated on it
-    "23_putaway_cart": f"""
-SELECT pc.cart_location_id FROM {S}.putaway_cart pc JOIN {S}.location l ON l.id = pc.cart_location_id
- WHERE l.kind <> 'cart'
-    OR EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status IN ('open', 'assigned', 'in_progress'))
-    OR EXISTS (SELECT 1 FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id
-                WHERE le.effective_id = l.id AND s.allocated_qty > 0)""",
     # Z69: stock.adjusted only from a confirmed batch and at most one (a batch whose differences cancelled out has none);
     # a cancelled batch has no lines and a batch difference belongs to its warehouse and the ERP system of the item's owner
     "19_difference_batch_message": f"""

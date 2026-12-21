@@ -282,7 +282,8 @@ def test_work_putaway(st, out):
     rd, s = st
     (row,) = rd.rows("/v1/work/putaway", warehouse_id=rd.w.wh)            # only 2 unconfirmed pcs left at the dock
     assert (row["stock_id"], row["qty"], row["erp_pending"], row["place_code"]) == (s["pending"], "2.000", True, "PRIJEM")
-    assert {x["location_code"] for x in row["suggested"]} == {"A-01", "A-03"}   # a tag counts toward the rack
+    sug = row["suggestion"]                                                  # a tag counts toward the rack
+    assert {sug["location_code"]} | {x["location_code"] for x in sug["others"]} == {"A-01", "A-03"}
 
 
 def test_work_count(st, out):

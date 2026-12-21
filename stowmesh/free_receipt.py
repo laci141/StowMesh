@@ -8,7 +8,7 @@ received by pieces by default.
 from uuid import uuid4
 
 from .core import (LOCAL_DOCS, S, DomainError, Msg, in_list, insert, location, lock, new_status, no_erp, one, quantity,
-                   require_role, update)
+                   receipt_place, require_role, update)
 from .receipt import close_receipt, confirm_now, receive_line
 from .stockops import print_tags
 
@@ -46,7 +46,8 @@ def _erp_of(c, item_ids, erp_system_id):
 
 def receive_free(c, ctx, *, warehouse_id, receipt_lines, supplier=None, delivery_note=None, note=None,
                  erp_system_id=None):
-    """receipt_lines = [{item_id, qty, location_id, per_piece?, tag_code?, best_before?}] (at most 100).
+    """receipt_lines = [{item_id, qty, location_id?, per_piece?, tag_code?, best_before?}] (at most 100); without
+    location_id onto the receipt location of the warehouse (Z92).
     per_piece None = by the item (tracked by tags = by pieces); by pieces the quantity must be a whole number.
     tag_code = the whole line into one (printed) tag. Everything, or nothing."""
     require_role(c, ctx, *ROLES)
@@ -85,7 +86,7 @@ def receive_free(c, ctx, *, warehouse_id, receipt_lines, supplier=None, delivery
                                              erp_item_code=codes[ln["item_id"]], item_id=ln["item_id"],
                                              qty_expected=ln["qty"]))
         new_status(c, ctx, "inbound_line", lid, "open")
-        loc = location(c, ln["location_id"])
+        loc = location(c, receipt_place(c, warehouse_id, ln["location_id"]))
         got = []
         for q, tag in ([(1, next(tags)) for _ in range(int(ln["qty"]))] if ln["per_piece"]
                        else [(ln["qty"], ln["tag_code"])]):

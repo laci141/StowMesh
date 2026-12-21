@@ -7,7 +7,7 @@ import json
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..core import S, scanned_code
+from ..core import S, receipt_location_id, scanned_code
 from ..i18n import Msg
 from ..parcel_checks import checks_of
 from .auth import Principal, erp_scope, staff, user
@@ -103,9 +103,12 @@ SELECT rp.id AS part_id, rp.part_no, rp.status, rp.cancel_reason, rp.created_at,
         # the scanner names them in its prompts: "scan the ramp, e.g. …", "take the damaged piece to the quarantine …"
         places = c.all(f"SELECT kind, code FROM {S}.location WHERE warehouse_id = %(w)s AND kind IN ('receiving', "
                        f"'quarantine') AND is_active = %(a)s ORDER BY kind, code", {"w": head.warehouse_id, "a": True})
+        rl = receipt_location_id(c, head.warehouse_id)     # Z92: received there without a scanned place
+        rl_code = c.scalar(f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": rl}) if rl else None
     named = {k: [r.code for r in places if r.kind == k][:PLACES_NAMED] for k in ("receiving", "quarantine")}
     return {**row_out(head), "lines": [row_out(r) for r in lines], "parts": [row_out(r) for r in parts],
-            "receiving_places": named["receiving"], "quarantine_places": named["quarantine"]}
+            "receiving_places": named["receiving"], "quarantine_places": named["quarantine"],
+            "receipt_location": {"location_id": rl, "code": rl_code} if rl else None}
 
 
 @router.get("/return-reasons", summary="Reasons of goods returned by customers")

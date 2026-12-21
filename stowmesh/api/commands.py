@@ -77,10 +77,7 @@ ROLES = {
     "upsert_local_item": ("office", "admin"),
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
-    "load_cart": ("receiver", "picker", "supervisor"),            # Z91: directed putaway with a cart
-    "load_receipt_to_cart": ("receiver", "picker", "supervisor"),
-    "unload_cart": ("receiver", "picker", "supervisor"),
-    "mark_full": ("receiver", "picker", "supervisor"),
+    "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
     "opening": ("admin",),

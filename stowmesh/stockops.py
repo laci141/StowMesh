@@ -38,17 +38,9 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
                tag_code=tag_code, entry_method=entry_method)
 
 
-def release_cart(c, cart_id):
-    """Z91: an emptied cart is no longer in putaway. The caller holds the lock of the cart (load_cart, unload_cart,
-    start_run); an emptying by another movement leaves the row until then — reads show only carts with goods."""
-    if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id "
-                    "WHERE le.effective_id = %(l)s AND s.qty > 0", {"l": cart_id}):
-        c.execute(f"DELETE FROM {S}.putaway_cart WHERE cart_location_id = %(l)s", {"l": cart_id})
-
-
 def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None, tag_code=None, entry_method="scan",
-        cart_ok=False, kind=None):
-    """putaway; cart_ok = loading a cart for putaway (Z91), kind = the kind of the movement instead of the derived one."""
+        kind=None):
+    """putaway; kind = the kind of the movement instead of the derived one."""
     q = quantity(qty)
     src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, Msg("Stock {id}", id=stock_id))
     if src0.location_id is None:
@@ -67,7 +59,7 @@ def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None
         raise DomainError("bad_location", "The target is the same location")
     if src_eff.effective_kind == "loan":                                # Z64: only lending and returning
         raise DomainError("bad_location", "Goods move to and from a loan location only by lending and returning")
-    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id, cart_ok=cart_ok)   # M3: cart and loans too
+    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)   # M3: loans and the cart of a run too
     tagging = tgt_loc.kind == "tag" and tgt_eff.effective_id == src_eff.effective_id
 
     # E11: when marking on the same location the allocated part may go too — the allocations are locked before the stock
@@ -190,8 +182,8 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
                     count_location_id=count_location_id)
 
 
-def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None, cart_ok=False):
-    """tag_move; cart_ok = onto a cart for putaway (Z91)."""
+def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
+    """tag_move."""
     code = parse_tag(c, tag_code)
     t0 = find_tag(c, code)
     if t0 is None:
@@ -200,7 +192,7 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
     dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, Msg("Location"))
     if dest.kind == "tag":
         raise DomainError("bad_location", "The tag cannot be moved to {code}", code=dest.code)
-    goods_target(c, dest, tag.warehouse_id, cart_ok=cart_ok)
+    goods_target(c, dest, tag.warehouse_id)
     if dest.id == tag.parent_id:
         return {"tag_id": tag.id, "moved": False}
     frm = tag.parent_id
@@ -231,7 +223,7 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
     best_before = use-by date of the converted lot (P1)."""
     q = quantity(qty)
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
-    goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor a cart
+    goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor the cart of a run
     if setting(c, loc.warehouse_id, "live") == "1":
         raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
     target = loc

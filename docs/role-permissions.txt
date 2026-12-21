@@ -163,8 +163,6 @@ drop_cart
 finish_parcel_check
 found_here
 leave_run
-load_cart
-load_receipt_to_cart
 mark_full
 merge_order
 move_allocated
@@ -182,7 +180,6 @@ start_run
 tag_move
 tag_return
 take_next_run
-unload_cart
 unpick
 
 [receiver]
@@ -196,8 +193,6 @@ create_return
 finish_parcel_check
 found_here
 learn_barcode
-load_cart
-load_receipt_to_cart
 mark_full
 print_labels
 print_tags
@@ -209,7 +204,6 @@ receive_unexpected
 report_signal
 tag_move
 tag_return
-unload_cart
 
 [supervisor]
 allocate
@@ -249,8 +243,6 @@ issue_stock
 learn_barcode
 leave_run
 lend
-load_cart
-load_receipt_to_cart
 lose_loan
 mark_full
 merge_order
@@ -298,7 +290,6 @@ start_run
 tag_move
 tag_return
 take_next_run
-unload_cart
 unpick
 unrelease_wave
 upsert_borrower

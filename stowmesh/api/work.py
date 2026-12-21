@@ -437,17 +437,23 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
     return {**row_out(t), "places": [row_out(r) for r in places]}
 
 
-@router.get("/putaway", summary="What to put away: stock on receiving locations with a suggestion where the item already lies")
+@router.get("/putaway", summary="What to move: stock on the ramp (or on one source location — a cart, a place) with "
+                                 "the suggested place, in the route order of the suggestions (Z91, Z92)")
 def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
-            limit: int = Query(200, ge=1, le=MAX)):
-    p, wh = {"limit": limit}, ""
+            location_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
+    p = {"limit": limit}
+    if location_id is not None:
+        where, p["src"] = "le.effective_id = %(src)s", location_id
+    else:
+        where = "le.effective_kind = 'receiving'"
     if warehouse_id is not None:
-        wh, p["wh"] = "AND s.warehouse_id = %(wh)s", warehouse_id
+        where += " AND s.warehouse_id = %(wh)s"
+        p["wh"] = warehouse_id
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
-       s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
-       s.hold_code, s.qty,
+       s.location_id, le.code AS location_code, le.kind AS location_kind, le.effective_id AS place_id,
+       le.effective_code AS place_code, le.effective_kind AS place_kind, s.hold_code, s.qty, s.allocated_qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
        lt.received_at, il.order_id, io.erp_doc_no
   FROM {S}.stock s
@@ -455,44 +461,26 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
   JOIN {S}.lot lt ON lt.id = s.lot_id
   LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
   LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
-  JOIN {S}.location l ON l.id = s.location_id
-  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
- WHERE s.qty > 0 AND COALESCE(pl.kind, l.kind) = 'receiving' {wh}
+  JOIN {S}.location_effective le ON le.id = s.location_id
+ WHERE s.qty > 0 AND {where}
  ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p)
-        items = sorted({r.item_id for r in rows})
-        places = {}
-        if items:
-            names = {f"i{k}": v for k, v in enumerate(items)}
-            for r in c.all(f"""
-SELECT s.item_id, s.warehouse_id, COALESCE(pl.id, l.id) AS location_id, COALESCE(pl.code, l.code) AS location_code,
-       SUM(s.qty) AS qty
-  FROM {S}.stock s
-  JOIN {S}.location l ON l.id = s.location_id
-  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
- WHERE s.qty > 0 AND COALESCE(pl.kind, l.kind) IN ('storage', 'pick')
-   AND s.item_id IN ({', '.join(f'%({n})s' for n in names)})
- GROUP BY s.item_id, s.warehouse_id, COALESCE(pl.id, l.id), COALESCE(pl.code, l.code)
- ORDER BY s.item_id, SUM(s.qty) DESC, COALESCE(pl.code, l.code)""", names):
-                places.setdefault((r.item_id, r.warehouse_id), []).append(
-                    {"location_id": r.location_id, "location_code": r.location_code, "qty": str(r.qty)})
-    return {"rows": [{**row_out(r), "erp_pending": bool(r.erp_pending),
-                      "suggested": places.get((r.item_id, r.warehouse_id), [])[:3]} for r in rows]}
+        sug, pos = {}, {}
+        for wh in sorted({r.warehouse_id for r in rows}):
+            got = putaway_mod.suggest(c, wh, [r.item_id for r in rows if r.warehouse_id == wh], exclude=location_id)
+            sug.update({(wh, k): v for k, v in got.items()})
+            pos.update(putaway_mod.route_order(c, wh, [v["location_id"] for v in got.values()]))
+    out = [{**row_out(r), "erp_pending": bool(r.erp_pending), "suggestion": sug[(r.warehouse_id, r.item_id)]}
+           for r in rows]
+    # the route of the suggested places; rows without a suggestion last (in the order of receiving)
+    out.sort(key=lambda x: (x["suggestion"]["location_id"] is None, pos.get(x["suggestion"]["location_id"], 0)))
+    return {"rows": out}
 
 
-@router.get("/putaway-carts", summary="Carts in putaway that carry goods (Z91), mine marked")
+@router.get("/putaway-carts", summary="Carts without a picking run that carry goods (goods on their way to places)")
 def putaway_carts(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
     with request.app.state.db.connect() as c:
         rows = putaway_mod.carts(c, warehouse_id)
-    return {"rows": [{**row_out(r), "mine": r.user_id == who.user_id} for r in rows]}
-
-
-@router.get("/putaway-route", summary="Stops of a cart in putaway in route order with the suggested place (Z91)")
-def putaway_route(request: Request, cart_location_id: int, who: Principal = Depends(user)):
-    with request.app.state.db.connect() as c:
-        kind = c.scalar(f"SELECT kind FROM {S}.location WHERE id = %(l)s", {"l": cart_location_id})
-        if kind != "cart":
-            raise ApiError(404, "not_found", "Cart {id} does not exist", id=cart_location_id)
-        return putaway_mod.route(c, cart_location_id)
+    return {"rows": [row_out(r) for r in rows]}
 
 
 LEAD_ROLES = frozenset(("supervisor", "office"))

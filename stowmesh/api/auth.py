@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core import LOCAL_DOCS, NOW, S, Ctx, insert
+from ..core import LOCAL_DOCS, NOW, S, Ctx, insert, receipt_location_id
 from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 
@@ -480,6 +480,14 @@ def me(request: Request, who: Principal = Depends(principal)):
             if "receive_free" in out["commands"] and not c.scalar(
                     f"SELECT COUNT(*) FROM {S}.erp_system e WHERE {LOCAL_DOCS}"):
                 out["commands"].remove("receive_free")
+            # Z92: where goods received without a scanned place go (the app preselects it; another place can be scanned)
+            out["receipt_locations"] = []
+            if "receive_free" in out["commands"]:
+                for wh in c.all(f"SELECT id FROM {S}.warehouse ORDER BY id"):
+                    loc = receipt_location_id(c, wh.id)
+                    if loc is not None:
+                        out["receipt_locations"].append({"warehouse_id": wh.id, "location_id": loc, "code": c.scalar(
+                            f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": loc})})
             # a run and a merge place make sense only in a warehouse that really builds runs; otherwise a run is just another
             # view of the same order and the tiles confuse (paper test 16.12.: "a run is just another way of picking")
             if not uses_runs(c):

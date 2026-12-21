@@ -298,7 +298,8 @@ def test_M2_pending_writeoff_not_used_for_pick_elsewhere(world):
 # ------------------------------------------------------------------ M3, M4
 
 def test_M3_goods_only_to_allowed_places(world, places):
-    """unpick, receipt, initial stock and move never put goods on the loan location or on a cart."""
+    """unpick, receipt, initial stock and move never put goods on the loan location (Z92: a cart without a run is an
+    ordinary location of a move)."""
     w = world
     iid = _item(w, "V6M3")
     L = _loc(w, "V6M3-01", 10)
@@ -306,7 +307,7 @@ def test_M3_goods_only_to_allowed_places(world, places):
     oid, (line,), pid = _order(w, [("1", "V6M3", 2)])
     w.do("pick", task_id=_task(w, line), qty=2, parcel_id=pid)
     assert w.do("cancel_order", ctx=w.clerk_ctx, order_id=oid, reason="storno")["status"] == "cancel_pending"
-    for where in (places["loan"], places["cart"]):
+    for where in (places["loan"],):
         with pytest.raises(DomainError) as e:
             w.do("unpick", parcel_id=pid, item_id=iid, qty=2, location_id=where)
         assert e.value.code == "bad_location"
@@ -315,17 +316,17 @@ def test_M3_goods_only_to_allowed_places(world, places):
     o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "V6M3", 1)])
     with pytest.raises(DomainError) as e:
-        w.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=1, location_id=places["cart"])
+        w.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=1, location_id=places["loan"])
     assert e.value.code == "bad_location"
     with pytest.raises(DomainError) as e:
-        w.do("opening", ctx=w.boss_ctx, location_id=places["cart"], item_id=iid, qty=1, migration_id="V6M3")
+        w.do("opening", ctx=w.boss_ctx, location_id=places["loan"], item_id=iid, qty=1, migration_id="V6M3")
     assert e.value.code == "bad_location"
     with pytest.raises(DomainError) as e:
-        w.do("putaway", stock_id=_stock_id(w, L, iid), to_location_id=places["cart"], qty=1, reason="x")
+        w.do("putaway", stock_id=_stock_id(w, L, iid), to_location_id=places["loan"], qty=1, reason="x")
     assert e.value.code == "bad_location"
     (tag,) = w.tags()
     w.received_stock("V6M3", 1, tag_code=tag, to=L)
-    for where in (places["loan"], places["cart"]):
+    for where in (places["loan"],):
         with pytest.raises(DomainError) as e:
             w.do("tag_move", tag_code=tag, to_location_id=where)
         assert e.value.code == "bad_location"
@@ -662,19 +663,6 @@ def test_M23_rejected_step_with_new_data_writes_signals(world):
     for o in (oid, other):
         w.do("cancel_order", order_id=o, reason="koniec testu")
     _clean(w)
-
-
-def test_M24_checker_sees_free_goods_on_cart_and_issue_without_message(own):
-    """New checks: unallocated goods on a cart without a run, ERP issue without a message, loan history."""
-    w = own
-    cart = _loc(w, "V6-VOZ-X", kind="cart")
-    with w.db.begin() as c:
-        lot = c.scalar(f"SELECT MIN(id) FROM {S}.lot")
-    w.received_stock("X100", 1, to=w.a1)
-    _x(w, f"UPDATE {S}.stock SET location_id = %(v)s WHERE location_id = %(l)s", v=cart, l=w.a1)
-    with w.db.connect() as c:
-        assert "15_cart_free_goods" in check(c)
-    assert lot is None or lot
 
 
 # ------------------------------------------------------------------ M19, M20

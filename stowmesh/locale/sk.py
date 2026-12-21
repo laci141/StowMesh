@@ -36,7 +36,6 @@ MESSAGES = {
     "Tag {code} is on an inactive location": "Nálepka {code} je na neaktívnej lokácii",
     "{code} is a loan location — goods go there only by lending":
         "{code} je lokácia výpožičiek — tovar na ňu ide iba požičaním",
-    "{code} is a cart — goods go there only by collecting a run": "{code} je vozík — tovar naň ide iba zberom jazdy",
     "The text contains a NUL character": "Text obsahuje znak NUL",
     "The text contains an invalid character (a lone half of a UTF-16 pair)":
         "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)",
@@ -1451,15 +1450,8 @@ MESSAGES = {
     'Carrier config is an object': 'Nastavenie prepravcu je objekt',
     # review v17 V3
     'warehouse_id {id} and warehouse_code {code} are not the same warehouse': 'warehouse_id {id} a warehouse_code {code} nie sú ten istý sklad',
-    # stowmesh/putaway.py (Z91)
-    "{code} is not a cart of this warehouse": "{code} nie je vozík tohto skladu",
+    # Z92: a cart without a run is an ordinary location of a move
     "Cart {code} has a picking run in progress": "Vozík {code} má rozbehnutú jazdu vychystávania",
-    "{code} is not the ramp — only goods from the ramp go onto a cart":
-        "{code} nie je rampa — na vozík ide iba tovar z rampy",
-    "Give the stock and the quantity, or a tag": "Zadaj zásobu a množstvo, alebo nálepku",
-    "Nothing of the receipt lies on the ramp": "Z príjemky na rampe nič neleží",
-    "Unknown reason {reason}": "Neznámy dôvod {reason}",
-    "The cart has {have}, not {q}": "Na vozíku je {have}, nie {q}",
-    "Cart {code} is in putaway": "Vozík {code} je v zaskladnení",
-    "Cart {id} does not exist": "Vozík {id} neexistuje",
+    "Scan the place of the goods — the warehouse has no receipt location (setting receipt_location)":
+        "Naskenuj miesto tovaru — sklad nemá miesto príjmu (nastavenie receipt_location)",
 }

@@ -42,7 +42,23 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     super.initState();
     _supplier.addListener(_fieldsChanged);
     _note.addListener(_fieldsChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => offerDraft());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final p = _receiptPlace();
+      if (p != null && _place == null) {
+        setState(() {
+          _place = p;
+          _stage = FreeStage.item;
+        });
+      }
+      offerDraft();
+    });
+  }
+
+  /// Z92: the receipt location of the warehouse (setting receipt_location) — goods go there without a scanned place;
+  /// another place can still be scanned. With more warehouses the place says which one, so it is scanned.
+  ({int id, String code, int warehouseId})? _receiptPlace() {
+    final all = App.of(context).session.receiptLocations;
+    return all.length == 1 ? all.single : null;
   }
 
   String _kept = '';
@@ -235,8 +251,8 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       } else {
         _supplier.clear();
         _note.clear();
-        _place = null;
-        _stage = FreeStage.place;
+        _place = _receiptPlace();
+        _stage = _place == null ? FreeStage.place : FreeStage.item;
       }
     });
     if (carry != null) keepDraft();

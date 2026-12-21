@@ -336,12 +336,16 @@ def upgrade_short_release(db):
 
 
 def upgrade_putaway(db):
-    """An existing database: directed putaway with a cart (Z91) — tables putaway_cart and putaway_full; the setting
-    receipt_location (Z92). Repeating changes nothing. Returns a list of changes."""
+    """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
+    and no table putaway_cart (Z92: a cart is an ordinary location of a move). Repeating changes nothing. Returns a
+    list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
-        for table in ("putaway_cart", "putaway_full"):
+        if c.scalar(HAS_TABLE[db.dialect], {"t": "putaway_cart"}):
+            c.execute("DROP TABLE stowmesh.putaway_cart")
+            done.append("-putaway_cart")
+        for table in ("putaway_full",):
             if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
                 continue
             c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))

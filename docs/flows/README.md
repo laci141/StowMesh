@@ -8,7 +8,7 @@ longer in the code.
 | Flow | Page | Screens |
 |---|---|---|
 | Receiving, receipt without a document | [receiving.md](receiving.md) | `receive.dart`, `receive_free.dart` |
-| Putaway, putaway with a cart | [putaway.md](putaway.md) | `putaway.dart`, `cart_putaway.dart` |
+| Move (putaway from the ramp, a place or a cart) | [putaway.md](putaway.md) | `putaway.dart` |
 | Picking with parcels | [picking.md](picking.md) | `pick_order.dart` |
 | Counting | [counting.md](counting.md) | `count.dart` |
 | Issue and loans | [issue-loans.md](issue-loans.md) | `issue.dart`, `loans.dart` |

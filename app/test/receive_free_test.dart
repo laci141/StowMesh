@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
 
+import 'fake_server.dart';
 import 'loans_test.dart' show open, scan, tap, message;
 import 'review_helpers.dart' show typeOnKeypad;
 
@@ -104,5 +107,38 @@ void main() {
   testWidgets('without the command there is no tile', (tester) async {
     await open(tester, ['issue_stock'], 'menu.issue');
     expect(find.byKey(const Key('menu.receive_free'), skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('Z92: the warehouse receives onto its receipt location without a scanned place; another place can be scanned',
+      (tester) async {
+    final server = FakeServer()
+      ..userCommands = ['receive_free']
+      ..receiptLocations = [{'warehouse_id': 1, 'location_id': 150, 'code': 'NEZARADENE'}];
+    final session = newSession(server);
+    final hub = ScanHub()..startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive_free');
+
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.place'))).data, 'NEZARADENE');
+    await scan(tester, hub, '8580000000001');                              // straight to the item
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.other_place');
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('receive_free').single['receipt_lines'], [
+      {'item_id': 40, 'qty': '2', 'location_id': 150},
+      {'item_id': 40, 'qty': '1', 'location_id': 102},
+    ]);
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.place'))).data, 'NEZARADENE');   // the next receipt too
   });
 }

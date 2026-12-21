@@ -219,6 +219,13 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
         _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];
         _quarantines = [for (final x in r['quarantine_places'] as List? ?? const []) '$x'];
+        // Z92: the warehouse receives without a scanned place onto its receipt location (another place can be scanned)
+        final rl = r['receipt_location'] as Map<String, dynamic>?;
+        if (_rampId == null && rl != null) {
+          _rampId = rl['location_id'] as int;
+          _rampCode = '${rl['code']}';
+          if (_stage == RecvStage.place) _stage = RecvStage.item;
+        }
       });
       return true;
     } catch (e) {

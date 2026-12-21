@@ -102,6 +102,9 @@ class Session extends ChangeNotifier {
   Set<String> roles = {};
   Set<String> commands = {};
 
+  /// Z92: where goods received without a scanned place go, per warehouse (setting receipt_location).
+  List<({int id, String code, int warehouseId})> receiptLocations = const [];
+
   /// The step on the way or waiting for "Retry" (set by the work screens) of the logged-in person. It is kept on the
   /// device too, for each server and person, so a restart of the app does not lose its id while its result is unknown
   /// (review v17 V5), and a colleague logging in meanwhile neither sees it nor drops it — it waits for its own person
@@ -440,6 +443,10 @@ class Session extends ChangeNotifier {
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
     uiLog.sessionId = me['session_id'] as int?;
+    receiptLocations = [
+      for (final l in (me['receipt_locations'] as List? ?? const []).cast<Map<String, dynamic>>())
+        (id: l['location_id'] as int, code: '${l['code']}', warehouseId: l['warehouse_id'] as int),
+    ];
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
@@ -450,6 +457,7 @@ class Session extends ChangeNotifier {
     user = null;
     roles = {};
     commands = {};
+    receiptLocations = const [];
     uiLog.sessionId = null;
     Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own
     await store.write('session_token', null);

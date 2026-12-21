@@ -2,7 +2,8 @@
 import json
 
 from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
-                   locked, move, new_status, no_erp, one, parse_tag, quantity, require_role, set_status, setting, take_stock, update)
+                   locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, require_role, set_status, setting,
+                   take_stock, update)
 
 CONDITIONS = ("sellable", "damaged")
 
@@ -49,11 +50,12 @@ def require_quarantine(c, location_id):
         raise DomainError("quarantine_required", "Damaged goods belong in quarantine, not on {code}", code=eff.code)
 
 
-def receive(c, ctx, *, inbound_line_id, qty, location_id, fifo_date=None, best_before=None, tag_code=None,
+def receive(c, ctx, *, inbound_line_id, qty, location_id=None, fifo_date=None, best_before=None, tag_code=None,
             condition="sellable"):
     """A receiving scan onto a location (or into a tag on it). Lot = line × open part (Z35); until the ERP
     confirms the part, the stock is not allocated. A hold only if the receipt asks for it (N21). Damaged goods (Z67)
-    are received only into quarantine, held, as their own lot; the ERP learns the number of damaged ones."""
+    are received only into quarantine, held, as their own lot; the ERP learns the number of damaged ones.
+    Without location_id onto the receipt location of the warehouse (Z92)."""
     q = quantity(qty)
     if condition not in CONDITIONS:
         raise DomainError("bad_condition", "The goods condition is {allowed}, not {condition}",
@@ -83,7 +85,7 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     """Receiving q onto a line (receipt and line locked by the caller) with the given hold. confirm=False: the part of
     a warehouse without an ERP is confirmed by the caller itself after the last line (Z70)."""
     check_receivable(order, line)
-    loc = loc or location(c, location_id)
+    loc = loc or location(c, receipt_place(c, order.warehouse_id, location_id))
     if loc.kind == "tag":
         raise DomainError("bad_location", "Location {code} is a tag — goods are received onto a location (with a tag)",
                           code=loc.code)

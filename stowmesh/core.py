@@ -419,11 +419,11 @@ def effective(c, location_id):
                Msg("Location {id}", id=location_id))
 
 
-def goods_target(c, loc, wh, *, cart_ok=False):
+def goods_target(c, loc, wh):
     """M3: may goods go here by an ordinary movement (receipt, putaway, move, return from a parcel, initial stock)?
-    An active location of the same warehouse; not a loan location (only lending goes there) nor a cart (only the
-    collection of a run or loading a cart for putaway, Z91: cart_ok), nor a tag on them. Returns the effective location
-    (for a tag its parent; U15: it must be active)."""
+    An active location of the same warehouse; not a loan location (only lending goes there) nor a cart of a live picking
+    run (only its collection), nor a tag on them. Z92: a cart without a run is an ordinary location of a move (goods on
+    the way to their places). Returns the effective location (for a tag its parent; U15: it must be active)."""
     if not loc.is_active or loc.warehouse_id != wh:
         raise DomainError("bad_location", "Location {code} is not an active location of this warehouse", code=loc.code)
     eff = effective(c, loc.id)
@@ -431,8 +431,11 @@ def goods_target(c, loc, wh, *, cart_ok=False):
         raise DomainError("bad_location", "Tag {code} is on an inactive location", code=loc.code)
     if eff.effective_kind == "loan":
         raise DomainError("bad_location", "{code} is a loan location — goods go there only by lending", code=loc.code)
-    if eff.effective_kind == "cart" and not cart_ok:
-        raise DomainError("bad_location", "{code} is a cart — goods go there only by collecting a run", code=loc.code)
+    if eff.effective_kind == "cart":
+        lock(c, "location", eff.effective_id, Msg("Cart"))       # start_run locks the cart too: one of them waits
+        if c.scalar(f"SELECT COUNT(*) FROM {S}.pick_run WHERE cart_location_id = %(l)s "
+                    "AND status IN ('open', 'assigned', 'in_progress')", {"l": eff.effective_id}):
+            raise DomainError("cart_busy", "Cart {code} has a picking run in progress", code=eff.effective_code)
     return eff
 
 
@@ -449,6 +452,17 @@ def receipt_location_id(c, wh):
     code = setting(c, wh, "receipt_location")
     return c.scalar(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
                     {"w": wh, "c": code}) if code else None
+
+
+def receipt_place(c, wh, location_id):
+    """Z92: the place of a receipt — the scanned one, or without a scan the receipt location of the warehouse."""
+    if location_id is not None:
+        return location_id
+    got = receipt_location_id(c, wh)
+    if got is None:
+        raise DomainError("place_required", "Scan the place of the goods — the warehouse has no receipt location "
+                          "(setting receipt_location)")
+    return got
 
 
 MAX_DEPTH = 64           # Y6: JSON nesting (recursive processing would crash at ~1 000 levels — 500)

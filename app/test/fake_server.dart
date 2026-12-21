@@ -22,6 +22,7 @@ class FakeServer {
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
+  List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
@@ -65,6 +66,7 @@ class FakeServer {
     'pick_later',
     'pick_short',
     'putaway',
+    'mark_full',
     'tag_move',
     'tag_return',
     'open_parcel',
@@ -325,7 +327,7 @@ class FakeServer {
       'tag_item_name': 'Brzdové platničky',
       'tag_uom': 'ks',
     },
-    'VOZ-01': {'location_id': 112, 'kind': 'cart'}, // a cart for putaway (Z91)
+    'VOZ-01': {'location_id': 112, 'kind': 'cart'}, // a cart: an ordinary location of a move (Z92)
     '1127D1LE': {
       'location_id': 111,
       'kind': 'tag',
@@ -339,36 +341,39 @@ class FakeServer {
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
 
-  /// Putaway with cart VOZ-01 (Z91): item id -> quantity on the cart; places marked full for an item (mark_full).
-  final cartLoad = <int, num>{};
+  /// Suggested places of a move (Z91): places of an item (best first); a place marked full for it is skipped.
   final fullPlaces = <(int, int)>{};
-  final cartPlaces = <int, List<int>>{40: [101, 102], 41: []};
+  final suggestPlaces = <int, List<int>>{40: [101, 102], 41: []};
 
-  /// Like putaway.route: brake pads go to A-01-02, B-05-01 next (a place marked full is skipped), filters have no
-  /// place; the stops in route order (here by the place code), stops without a place last.
-  List<Map<String, Object?>> _cartStops() {
-    final stops = [
-      for (final e in cartLoad.entries)
-        if (e.value > 0) () {
-          final pl = [for (final p in cartPlaces[e.key]!) if (!fullPlaces.contains((p, e.key))) p];
-          return {
-            'item_id': e.key,
-            'sku': e.key == 40 ? 'BRZ-100' : 'FIL-200',
-            'item_name': e.key == 40 ? 'Brzdové platničky' : 'Olejový filter',
-            'uom': 'ks',
-            'qty': '${e.value}',
-            'tag_code': null,
-            'location_id': pl.firstOrNull,
-            'location_code': pl.isEmpty ? null : _codeOf(pl.first),
-            'rule': pl.isEmpty ? null : 'same_item',
-            'others': [
-              for (final p in pl.skip(1)) {'location_id': p, 'location_code': _codeOf(p), 'qty': '3.000'},
-            ],
-          };
-        }(),
+  /// Like putaway.suggest: the first place of the item that is neither full nor the source; the others with it.
+  Map<String, Object?> _suggestion(int itemId, int? exclude) {
+    final pl = [
+      for (final p in suggestPlaces[itemId] ?? const <int>[])
+        if (p != exclude && !fullPlaces.contains((p, itemId))) p,
     ];
-    String key(Map<String, Object?> s) => '${s['location_code'] == null ? 1 : 0}${s['location_code'] ?? ''}';
-    return stops..sort((a, b) => key(a).compareTo(key(b)));
+    return {
+      'location_id': pl.firstOrNull,
+      'location_code': pl.isEmpty ? null : _codeOf(pl.first),
+      'rule': pl.isEmpty ? null : 'same_item',
+      'others': [for (final p in pl.skip(1)) {'location_id': p, 'location_code': _codeOf(p), 'qty': '3.000'}],
+    };
+  }
+
+  /// GET /v1/work/putaway: the ramp, or one source location (a place, a cart); rows by the route of the suggestions
+  /// (here by the code of the suggested place), rows without a suggestion last.
+  List<Map<String, Object?>> _moveRows(String? source) {
+    final rows = [
+      for (final s in _stockAt({}))
+        if (source == null ? s['place_code'] == 'RAMPA' : '${locations[s['place_code']]!['location_id']}' == source)
+          {
+            ...s,
+            'place_id': locations[s['place_code']]!['location_id'],
+            'place_kind': locations[s['place_code']]!['kind'],
+            'suggestion': _suggestion(s['item_id'] as int, source == null ? null : int.parse(source)),
+          },
+    ];
+    String key(Map<String, Object?> r) => '${(r['suggestion'] as Map)['location_code'] ?? '~'}';
+    return rows..sort((a, b) => key(a).compareTo(key(b)));
   }
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
@@ -634,7 +639,6 @@ class FakeServer {
     String placeCode,
     String qty, {
     String allocated = '0.000',
-    List<Map<String, Object?>>? suggested,
   }) => {
     'stock_id': stockId,
     'item_id': itemId,
@@ -649,21 +653,11 @@ class FakeServer {
     'allocated_qty': allocated,
     'hold_code': null,
     'erp_pending': false,
-    'suggested': ?suggested,
   };
 
   /// Stock in the warehouse: on the ramp 10 brake pads, a tag with 4 filters; at B-05-01 3 brake pads (1 reserved).
   late List<Map<String, Object?>> stock = [
-    stockRow(
-      201,
-      40,
-      'RAMPA',
-      'RAMPA',
-      '10.000',
-      suggested: [
-        {'location_id': 101, 'location_code': 'A-01-02', 'qty': '6.000'},
-      ],
-    ),
+    stockRow(201, 40, 'RAMPA', 'RAMPA', '10.000'),
     stockRow(202, 41, 'TG0000000034', 'RAMPA', '4.000'),
     stockRow(203, 40, 'B-05-01', 'B-05-01', '3.000', allocated: '1.000'),
   ];
@@ -1179,6 +1173,7 @@ class FakeServer {
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
                 'ui_events': ?uiEvents,
                 'prefs': prefs,
+                'receipt_locations': receiptLocations,
               });
       case '/v1/ui-events':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
@@ -1344,22 +1339,15 @@ class FakeServer {
           'issued': back == null ? issuedTags[code] : null,
         });
       case '/v1/work/putaway':
-        return _json(200, {
-          'rows': [
-            for (final s in _stockAt({}))
-              if (s['place_code'] == 'RAMPA') s,
-          ],
-        });
+        return _json(200, {'rows': _moveRows(r.url.queryParameters['location_id'])});
       case '/v1/work/putaway-carts':
+        final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};
         return _json(200, {
           'rows': [
-            if (cartLoad.values.any((q) => q > 0))
-              {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'user_name': 'Jano', 'items': cartLoad.length, 'mine': true},
+            if (onCart.isNotEmpty)
+              {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'warehouse_id': 1, 'item_count': onCart.length},
           ],
         });
-      case '/v1/work/putaway-route':
-        if (r.url.queryParameters['cart_location_id'] != '112') return _json(404, {'error': 'not_found', 'message': ''});
-        return _json(200, {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'stops': _cartStops()});
       case '/v1/stock':
         return _json(200, {'rows': _stockAt(r.url.queryParameters), 'next_after_id': null});
       case '/v1/items':
@@ -1656,21 +1644,6 @@ class FakeServer {
         final empty = ((p['units'] as num?) ?? 0) == 0;
         p['status'] = empty ? 'cancelled' : 'closed';
         result = {'parcel_id': b['parcel_id'], 'status': p['status']};
-      case 'load_cart':
-        final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
-        final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
-        if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na rampe je málo'});
-        s['qty'] = '$left';
-        final item = s['item_id'] as int;
-        cartLoad[item] = (cartLoad[item] ?? 0) + num.parse('${b['qty']}');
-        result = {'cart_location_id': b['cart_location_id'], 'stock_id': b['stock_id'], 'qty': b['qty']};
-      case 'unload_cart':
-        final item = b['item_id'] as int;
-        final left = (cartLoad[item] ?? 0) - num.parse('${b['qty']}');
-        if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na vozíku je málo'});
-        cartLoad[item] = left;
-        if (left == 0) cartLoad.remove(item);
-        result = {'cart_location_id': 112, 'item_id': item, 'qty': b['qty'], 'to_location_id': b['location_id']};
       case 'mark_full':
         fullPlaces.add((b['location_id'] as int, b['item_id'] as int));
         result = {'location_id': b['location_id'], 'item_id': b['item_id'], 'qty_at_mark': '6.000'};
@@ -1679,6 +1652,10 @@ class FakeServer {
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
         if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na lokácii je málo'});
         s['qty'] = '$left';
+        if (b['to_location_id'] == 112) {
+          // onto the cart (Z92): goods on it are a source of the next move
+          stock.add(stockRow(400 + stock.length, s['item_id'] as int, 'VOZ-01', 'VOZ-01', '${b['qty']}'));
+        }
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
         final cond = b['condition'] ?? 'sellable';

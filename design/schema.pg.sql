@@ -1033,17 +1033,7 @@ CREATE TABLE stowmesh.new_goods_photo (
     CONSTRAINT new_goods_photo_new_goods_id_fkey FOREIGN KEY(new_goods_id) REFERENCES stowmesh.new_goods (id)
 );
 
--- riadené zaskladnenie (Z91): vozík v zaskladnení a miesto plné pre artikel
-CREATE TABLE stowmesh.putaway_cart (
-    cart_location_id BIGINT NOT NULL,
-    warehouse_id SMALLINT NOT NULL,
-    user_id INTEGER NOT NULL,
-    started_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-    CONSTRAINT putaway_cart_pkey PRIMARY KEY (cart_location_id),
-    CONSTRAINT putaway_cart_cart_location_id_warehouse_id_fkey FOREIGN KEY(cart_location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
-    CONSTRAINT putaway_cart_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id)
-);
-
+-- riadené zaskladnenie (Z91): miesto plné pre artikel
 CREATE TABLE stowmesh.putaway_full (
     location_id BIGINT NOT NULL,
     item_id BIGINT NOT NULL,

@@ -43,7 +43,8 @@ void main() {
 
     await scan(tester, hub, '8580000000001');
     expect(find.byKey(const Key('put.sku')), findsOneWidget);
-    expect(find.text('A-01-02 (6 ks)'), findsOneWidget);                   // where the item already lies
+    expect(find.text('Choď na A-01-02'), findsOneWidget);                  // where the item already lies
+    expect(find.text('Leží aj na: B-05-01 (3 ks)'), findsOneWidget);
     expect(prompt(tester), 'Naskenuj, kam to ide');
 
     await scan(tester, hub, 'TG0000000099');
@@ -152,5 +153,47 @@ void main() {
     expect(server.sent('putaway'), isEmpty);
     expect(message(tester), 'Nálepka TG0000000034 presunutá na A-01-02');
     expect(find.byKey(const Key('put.row.202')), findsNothing);             // left the ramp
+  });
+
+  testWidgets('"it is full": the place is marked, the next suggestion comes', (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    expect(find.byKey(const Key('put.row_to.201')), findsOneWidget);       // the ramp shows where each row goes
+    expect(find.byKey(const Key('put.row_to.202')), findsNothing);          // filters lie nowhere yet
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('put.full')));
+    await tester.pumpAndSettle();
+    expect(server.sent('mark_full').single, allOf(containsPair('location_id', 101), containsPair('item_id', 40)));
+    expect(message(tester), 'A-01-02 je plné — ďalší návrh');
+    expect(find.text('Choď na B-05-01'), findsOneWidget);
+    expect(find.byKey(const Key('put.full')), findsOneWidget);
+    await scan(tester, hub, 'B-05-01');
+    expect(find.byKey(const Key('put.full')), findsNothing);                // the target is chosen
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway').single, containsPair('to_location_id', 102));
+  });
+
+  testWidgets('a cart is an ordinary place: ramp onto the cart, then from the cart to the suggested place', (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'VOZ-01');                                      // the target may be a cart
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway').single, containsPair('to_location_id', 112));
+    expect(find.byKey(const Key('put.cart.112')), findsOneWidget);          // goods on the cart are a source
+
+    await tester.tap(find.byKey(const Key('put.cart.112')));
+    await tester.pumpAndSettle();
+    expect(prompt(tester), 'Naskenuj artikel na mieste VOZ-01');
+    await scan(tester, hub, '8580000000001');
+    expect(find.text('Choď na A-01-02'), findsOneWidget);
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    final step = server.sent('putaway').last;
+    expect(step, containsPair('to_location_id', 101));
+    expect(step, containsPair('qty', '10'));
+    expect(prompt(tester), 'Naskenuj artikel z rampy alebo miesto, odkiaľ presúvaš');   // the cart is empty
+    expect(find.byKey(const Key('put.cart.112')), findsNothing);
   });
 }

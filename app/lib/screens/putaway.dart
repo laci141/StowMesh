@@ -4,13 +4,12 @@ import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
-import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
-import 'cart_putaway.dart';
 
-/// One row of stock that can be moved (GET /v1/work/putaway on the ramp, GET /v1/stock on a place).
+/// One row of stock that can be moved (GET /v1/work/putaway: the ramp or one source — a place, a cart; GET /v1/stock
+/// for a tag found elsewhere) with the suggested place where it should go (Z91).
 class PutRow {
   PutRow.fromJson(Map<String, dynamic> j)
       : stockId = j['stock_id'] as int,
@@ -27,9 +26,11 @@ class PutRow {
         erpPending = j['erp_pending'] == true,
         orderId = j['order_id'] as int?,
         docNo = j['erp_doc_no'] as String?,
-        suggested = [
-          for (final s in (j['suggested'] as List? ?? const []))
-            '${(s as Map<String, dynamic>)['location_code']} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})'
+        suggestId = (j['suggestion'] as Map?)?['location_id'] as int?,
+        suggestCode = (j['suggestion'] as Map?)?['location_code'] as String?,
+        others = [
+          for (final s in ((j['suggestion'] as Map?)?['others'] as List? ?? const []))
+            '${(s as Map)['location_code']} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})'
         ];
 
   final int stockId;
@@ -46,7 +47,9 @@ class PutRow {
   final bool erpPending;
   final int? orderId; // the receipt the goods came with (ramp only)
   final String? docNo;
-  final List<String> suggested; // places where the item already lies
+  final int? suggestId; // where it should go: where the item lies, or the nearest empty place (null = scan any)
+  final String? suggestCode;
+  final List<String> others; // other places where the item lies
 
   static num _free(Map<String, dynamic> j) {
     final q = num.tryParse('${j['qty']}') ?? 0;
@@ -57,8 +60,10 @@ class PutRow {
 
 enum PutStage { source, item, target, qty }
 
-/// Put away from the ramp, or move from any place: item (or the tag it lies in), where it goes, how much.
-/// The target can be a place, an existing tag of the same item, or a new tag scanned after the place.
+/// The one move (Z92): from the ramp, a place or a cart — item (or the tag it lies in), where it goes, how much.
+/// The server suggests the place (where the item lies; "full" = the next suggestion) and orders the rows by the route
+/// of the suggestions. The target can be a place, a cart, an existing tag of the same item, or a new tag scanned after
+/// the place.
 class PutawayScreen extends StatefulWidget {
   const PutawayScreen({super.key});
 
@@ -68,9 +73,9 @@ class PutawayScreen extends StatefulWidget {
 
 class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSteps {
   List<PutRow>? _ramp;
-  List<Map<String, dynamic>> _carts = const []; // carts in putaway with goods (Z91)
-  (int, String)? _openCart; // a scanned cart: opened after the lookup
-  String? _place; // moving from this place (not the ramp)
+  List<Map<String, dynamic>> _carts = const []; // carts with goods (on their way to places)
+  String? _place; // moving from this place or cart (not the ramp)
+  int? _placeId;
   List<PutRow> _placeRows = const [];
   PutStage _stage = PutStage.source;
   PutRow? _row;
@@ -120,8 +125,17 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         .toList();
   }
 
+  /// What lies on one source (a place, a cart) with suggestions, in the route order.
+  Future<List<PutRow>> _rowsAt(int placeId) async {
+    final r = await _get('/v1/work/putaway', {'location_id': placeId});
+    return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]
+        .where((p) => (num.tryParse(p.qty) ?? 0) > 0)
+        .toList();
+  }
+
   void _toSource() {
     _place = null;
+    _placeId = null;
     _placeRows = const [];
     _clearRow();
     _stage = PutStage.source;
@@ -152,7 +166,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final upper = code.toUpperCase();
     switch (_stage) {
       case PutStage.source:
-        guard(() => _scanSource(code, upper, scan.manual)).then((_) => _toCart());
+        guard(() => _scanSource(code, upper, scan.manual));
       case PutStage.item:
         guard(() => _scanItem(code, upper, scan.manual));
       case PutStage.target:
@@ -161,7 +175,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     }
   }
 
-  /// Ramp item, a tag (its content), or a place to move from.
+  /// Ramp item, a tag (its content), or a place or a cart to move from.
   Future<void> _scanSource(String code, String upper, bool manual) async {
     if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
     final ids = await _itemIds(code);
@@ -179,27 +193,19 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final loc = await _location(upper);
     if (loc == null) return fail(t('put.unknown_code', {'code': code}));
     if (loc['kind'] == 'tag') return _scanTag(upper, manual); // a code taken over from another system (Z72)
-    if (loc['kind'] == 'cart') {                              // putaway with a cart (Z91)
-      _openCart = (loc['location_id'] as int, upper);
-      return;
-    }
-    final rows = await _stock({'location_code': upper});
-    if (rows.isEmpty) return fail(t('put.place_empty', {'place': upper}));
+    await _fromPlace(loc['location_id'] as int, upper);
+  }
+
+  /// Moving from a place or a cart: what lies there, in the route order of the suggestions.
+  Future<void> _fromPlace(int id, String code) async {
+    final rows = await _rowsAt(id);
+    if (rows.isEmpty) return fail(t('put.place_empty', {'place': code}));
     _clearRow();
-    _place = upper;
+    _place = code;
+    _placeId = id;
     _placeRows = rows;
     _stage = PutStage.item;
     ok();
-  }
-
-  /// Opens the putaway with the cart scanned (or tapped) and loads the ramp again after it.
-  Future<void> _toCart([(int, String)? cart]) async {
-    final c = cart ?? _openCart;
-    _openCart = null;
-    if (c == null || !mounted) return;
-    setState(() => error = null);
-    await Navigator.push(context, stowRoute(context, (_) => CartPutawayScreen(cartId: c.$1, cartCode: c.$2)));
-    if (mounted) await guard(_loadRamp);
   }
 
   /// Item (or its tag) at the place chosen before.
@@ -214,7 +220,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   Future<void> _scanTag(String tag, bool manual) async {
-    final rows = await _stock({'tag_code': tag});
+    // a tag of the list has its suggestion; a tag found elsewhere is moved without one
+    final known = [..._placeRows, ...?_ramp].where((r) => r.isTag && r.locationCode == tag).toList();
+    final rows = known.isNotEmpty ? known : await _stock({'tag_code': tag});
     if (rows.isEmpty) return fail(t('put.unknown_tag', {'code': tag}));
     if (_place != null && rows.first.placeCode != _place) {
       return fail(t('put.not_here', {'code': tag, 'place': _place}));
@@ -280,6 +288,29 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _moveTag() =>
       _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}));
 
+  /// "It is full": the suggested place takes no more of the item — the next suggestion comes (Z91).
+  Future<void> _full() async {
+    final row = _row!;
+    final place = row.suggestCode;
+    await guard(() async {
+      if (await run(WorkStep('mark_full', {'location_id': row.suggestId, 'item_id': row.itemId})) == null) return;
+      final rows = _placeId != null ? await _rowsAt(_placeId!) : await _rampRows();
+      if (_placeId != null) {
+        _placeRows = rows;
+      } else {
+        _ramp = rows;
+      }
+      final again = rows.where((r) => r.stockId == row.stockId).firstOrNull;
+      if (again != null) _row = again;
+      if (mounted) warn(t('put.marked_full', {'place': place}));
+    });
+  }
+
+  Future<List<PutRow>> _rampRows() async {
+    final r = await _get('/v1/work/putaway', {});
+    return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+  }
+
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
     await guard(() async => r = await run(step));
@@ -289,7 +320,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) {
+    if (step != null && step.command == 'mark_full') {
+      await guard(() async {
+        if (await run(step) != null) await _reload();
+      });
+    } else if (step != null) {
       await _send(step);
     } else if (_ramp == null) {
       await guard(_loadRamp);
@@ -302,10 +337,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final text = step.command == 'tag_move'
         ? t('put.tag_done', {'tag': _sourceTag, 'place': place})
         : t('put.done', {'qty': step.args['qty'], 'uom': row.uom, 'place': place});
-    final from = _place;
+    final from = _placeId;
     await guard(() async {
       if (from != null) {
-        final rows = await _stock({'location_code': from});
+        final rows = await _rowsAt(from);
         _clearRow();
         if (rows.isEmpty) {
           _toSource();
@@ -316,10 +351,15 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       } else {
         _toSource();
       }
-      final r = await _get('/v1/work/putaway', {});
-      _ramp = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+      await _reload();
     });
     if (mounted && error == null) ok(text);
+  }
+
+  Future<void> _reload() async {
+    _ramp = await _rampRows();
+    _carts = ((await _get('/v1/work/putaway-carts', {}))['rows'] as List).cast<Map<String, dynamic>>();
+    if (_placeId != null && _stage == PutStage.item) _placeRows = await _rowsAt(_placeId!);
   }
 
   void _cancel() => setState(() {
@@ -384,6 +424,12 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
             icon: const Icon(Icons.close),
             label: Text(t('put.cancel')),
           ),
+        if (row != null && row.suggestId != null && _targetId == null && App.of(context).session.can('mark_full'))
+          OutlinedButton(
+            key: const Key('put.full'),
+            onPressed: blocked ? null : _full,
+            child: Text(t('put.full')),
+          ),
         if (row != null && _stage == PutStage.qty && _sourceTag != null && _newTag == null &&
             App.of(context).session.can('tag_move'))
           OutlinedButton(
@@ -417,11 +463,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         for (final k in _carts)
           ListCard(
             key: Key('put.cart.${k['cart_location_id']}'),
-            onTap: blocked ? null : () => _toCart((k['cart_location_id'] as int, '${k['cart_code']}')),
-            trailing: Icon(Icons.shopping_cart, size: 34, color: k['mine'] == true ? c.location : muted),
+            onTap: blocked ? null : () => guard(() => _fromPlace(k['cart_location_id'] as int, '${k['cart_code']}')),
+            trailing: Icon(Icons.shopping_cart, size: 34, color: c.location),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${k['cart_code']}', style: monoStyle(context, 20, c.locationText)),
-              Text(t('put.cart_row', {'user': k['user_name'], 'n': k['items']}), style: const TextStyle(fontSize: 16)),
+              Text(t('put.cart_row', {'n': k['item_count']}), style: const TextStyle(fontSize: 16)),
             ]),
           ),
       ],
@@ -438,6 +484,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
             Text(r.sku, style: monoStyle(context, 20, context.stowColors.articleText)),
             Text(r.itemName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
             if (r.isTag) Text(r.locationCode, style: TextStyle(fontSize: 14, color: muted)),
+            if (r.suggestCode != null)
+              Text('→ ${r.suggestCode}', key: Key('put.row_to.${r.stockId}'),
+                  style: monoStyle(context, 16, c.locationText)),
             if (r.holdCode != null)
               Row(children: [
                 Icon(Icons.block, size: 18, color: c.error),
@@ -479,21 +528,18 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         Expanded(child: Text(t('put.from', {'place': _sourceTag ?? row.locationCode}),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
       ]),
-      if (row.suggested.isNotEmpty) ...[
+      if (_targetId == null) ...[
         const SizedBox(height: 12),
-        FieldLabel(t('put.suggest_title')),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final s in row.suggested)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                border: Border.all(color: c.location, width: 2),
-                borderRadius: BorderRadius.circular(StowSizes.radiusButton),
-              ),
-              child: Text(s, style: monoStyle(context, 18, c.locationText)),
-            ),
-        ]),
+        Text(
+          row.suggestCode == null ? t('put.no_place') : t('put.go_to', {'place': row.suggestCode}),
+          key: const Key('put.suggestion'),
+          style: monoStyle(context, row.suggestCode == null ? 18 : 28, c.locationText),
+        ),
+        if (row.others.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(t('put.others', {'places': row.others.join(', ')}), style: const TextStyle(fontSize: 16)),
+          ),
       ],
       const SizedBox(height: 12),
       ScanFocus(
