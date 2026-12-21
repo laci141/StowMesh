@@ -2,50 +2,96 @@
 {% import '_ui.html' as ui %}
 {% block title %}{{ _("Labels") }} · {{ app_name }}{% endblock %}
 {% block crumb %}{{ _("Labels") }}{% endblock %}
+{% macro sheet_fields() %}
+{% call ui.field(_("Sheet")) %}
+<select name="sheet" class="input">
+    {% for k, s in sheets.items() %}<option value="{{ k }}" {% if form.sheet == k %}selected{% endif %}>{{ s[0] }}</option>{% endfor %}
+</select>
+{% endcall %}
+<label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1" {% if form.border == '1' %}checked{% endif %}> {{ _("frame (test print)") }}</label>
+{% endmacro %}
+{% macro warehouse_field(label) %}
+{% if whs|length > 1 %}
+{% call ui.field(label) %}
+<select name="warehouse" class="input">
+    {% for w in whs %}<option value="{{ w.id }}" {% if form.warehouse == w.id|string %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+</select>
+{% endcall %}
+{% endif %}
+{% endmacro %}
 {% block content %}
 {{ ui.header(_("Printing labels"), _("PDF for the printer: an A4 sheet of stickers or a label printer with a roll.")) }}
 {{ ui.errors(errors) }}
+{% if done %}
+<div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+    {{ _("Done — {n} new tags.", n=done_n or '') }}
+    <a href="/web/labels/pdf/{{ done }}" target="_blank" class="font-semibold text-primary hover:underline">{{ _("Open the PDF for printing") }}</a>
+</div>
+{% endif %}
+
+{% if can_new %}
+<form method="post" autocomplete="off" class="card flex flex-col gap-4 mb-6">
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="kind" value="new_tags">
+    <div>
+        <h2 class="text-lg font-semibold text-text">{{ _("New tags") }}</h2>
+        <p class="text-sm text-text-mute mt-1">{{ _("Blank tags to have ready at the receipt: stick one on the goods and scan it in the app.") }}</p>
+    </div>
+    <div class="flex flex-wrap items-end gap-3">
+        {{ warehouse_field(_("Warehouse")) }}
+        {% call ui.field(_("How many")) %}<input name="count" value="{{ form.count or '24' }}" inputmode="numeric" class="input">{% endcall %}
+        {{ sheet_fields() }}
+        <div class="flex-1"></div>
+        <button type="submit" class="btn btn-md btn-primary">{{ icon('printer', 'w-4 h-4') }}{{ _("Print new tags") }}</button>
+    </div>
+    <p class="text-xs text-text-mute">{{ _("Every number is given out by the system only once: TG, a serial number from one series of the database and a check digit. It never repeats — not even when two people print at the same moment — and every print is written below (numbers, who, when).") }}</p>
+</form>
+
+<h2 class="text-lg font-semibold text-text mb-2">{{ _("Printed series of new tags") }}</h2>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm mb-6">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Numbers")) }}{{ ui.th(_("Pieces"), True) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Time")) }}{{ ui.th('') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for s in series %}
+            <tr class="hover:bg-surface align-middle">
+                <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{{ tag_code(s.first_no) }} – {{ tag_code(s.last_no) }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.last_no - s.first_no + 1 }}</td>
+                <td class="px-3 py-2 text-xs">{{ s.display_name or '—' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ s.printed_at|when(tz) }}</td>
+                <td class="px-3 py-2 text-right"><a href="/web/labels?series={{ s.id }}#other" class="text-primary hover:underline">{{ _("Print again") }}</a></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5">{{ ui.empty(_("No new tags printed yet.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
 
 <style>
-/* only the fields of the chosen kind */
-.lbl-form:has(select[name=kind] option[value=new_tags]:checked) .lbl-codes,
-.lbl-form:not(:has(select[name=kind] option[value=new_tags]:checked)) .lbl-new,
+/* the place prefix only for locations */
 .lbl-form:not(:has(select[name=kind] option[value=locations]:checked)) .lbl-loc { display: none; }
 </style>
-<form method="post" target="_blank" class="lbl-form card flex flex-col gap-4">
+<form id="other" method="post" target="_blank" autocomplete="off" class="lbl-form card flex flex-col gap-4">
     {{ ui.step_fields(csrf, step) }}
+    {% if can_new %}<h2 class="text-lg font-semibold text-text">{{ _("Other labels") }}</h2>{% endif %}
     <div class="flex flex-wrap items-end gap-3">
         {% call ui.field(_("What to print")) %}
         <select name="kind" class="input">
-            {% for k, label in kinds.items() %}
-            {% if k != 'new_tags' or can_new %}<option value="{{ k }}" {% if form.kind == k %}selected{% endif %}>{{ label }}</option>{% endif %}
+            {% for k, label in kinds.items() if k != 'new_tags' %}
+            <option value="{{ k }}" {% if form.kind == k %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
         </select>
         {% endcall %}
-        {% if whs|length > 1 %}
-        {% call ui.field(_("Warehouse (new tags, locations)")) %}
-        <select name="warehouse" class="input">
-            {% for w in whs %}<option value="{{ w.id }}" {% if form.warehouse == w.id|string %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
-        </select>
-        {% endcall %}
-        {% endif %}
-        {% call ui.field(_("Sheet")) %}
-        <select name="sheet" class="input">
-            {% for k, s in sheets.items() %}<option value="{{ k }}" {% if form.sheet == k %}selected{% endif %}>{{ s[0] }}</option>{% endfor %}
-        </select>
-        {% endcall %}
-        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="border" value="1" {% if form.border == '1' %}checked{% endif %}> {{ _("frame (test print)") }}</label>
+        {{ warehouse_field(_("Warehouse (locations)")) }}
+        {{ sheet_fields() }}
     </div>
-    {% if can_new %}
-    <div class="lbl-new flex flex-wrap items-end gap-3">
-        {% call ui.field(_("New tags — count")) %}<input name="count" value="{{ form.count or '' }}" inputmode="numeric" class="input">{% endcall %}
-        <span class="text-sm text-text-mute">{{ _("The system gives out new TG… numbers. Sending this form again prints the same numbers — further new numbers only after reloading the page.") }}</span>
-    </div>
-    {% endif %}
     <div class="lbl-loc flex flex-wrap items-end gap-3">
         {% call ui.field(_("Locations — the code starts with (no codes = all)")) %}<input name="prefix" value="{{ form.prefix or '' }}" maxlength="20" class="input font-mono">{% endcall %}
     </div>
-    <label class="lbl-codes flex flex-col gap-1">
+    <label class="flex flex-col gap-1">
         <span class="eyebrow">{{ _("Codes — tags (TG…), item SKUs or location codes, one per line") }}</span>
         <textarea name="codes" rows="6" class="input font-mono" style="height:auto;padding-top:.5rem">{{ form.codes or '' }}</textarea>
         <span class="text-xs text-text-mute">{{ _("At most {n} labels in one go.", n=max_labels) }}</span>

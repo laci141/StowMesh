@@ -5,6 +5,7 @@ import re
 import pytest
 
 from stowmesh.api.auth import set_pin
+from stowmesh.core import tag_code
 from stowmesh.domain import _insert
 from tests.test_web import Web
 
@@ -263,20 +264,35 @@ def test_labels(wm):
 
 
 def test_new_tags_once_per_form(wm):
-    assert "Nálepky — nové čísla" not in wm.c.get("/web/labels").text            # the office does not give out tags
+    assert "Vytlačiť nové nálepky" not in wm.c.get("/web/labels").text            # the office does not give out tags
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "step": step_of(wm.c.get("/web/labels").text),
                                        "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)})
     assert r.status_code == 400 and "oprávnenie" in r.text
     c = logged(wm, "web_vedko", "112233")
     page = c.get("/web/labels")
-    assert '<option value="new_tags" selected>' in page.text and 'value="24"' in page.text   # the default there
+    assert "Vytlačiť nové nálepky" in page.text and 'value="24"' in page.text   # its own form, 24 by default
     form = {"csrf": csrf(c), "step": step_of(page.text), "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)}
 
     def printed():
         with wm.db.connect() as conn:
             return conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
-    assert is_pdf(c.post("/web/labels", data=form), c) and printed() == 3
-    assert is_pdf(c.post("/web/labels", data=form), c) and printed() == 3    # the same sending = the same numbers
+    r = c.post("/web/labels", data=form)          # back to a fresh form with the PDF and the series
+    assert r.status_code == 303 and r.headers["location"].startswith("/web/labels?pdf=") and printed() == 3
+    done = c.get(r.headers["location"])
+    pdf = re.search(r'href="(/web/labels/pdf/[^"]+)"', done.text).group(1)
+    assert is_pdf(c.get(pdf)) and "Hotovo — 3 nových nálepiek" in done.text
+    assert step_of(done.text) != form["step"]
+    with wm.db.connect() as conn:
+        last = conn.all(f"SELECT id, first_no FROM {S}.tag_print ORDER BY id")[-1]
+    first, sid = last.first_no, last.id
+    assert tag_code(first) in done.text
+    r = c.post("/web/labels", data=form)          # the same form again (Back): never the same numbers on a new sheet
+    assert r.status_code == 400 and "už vydal čísla" in r.text and printed() == 3
+    form["step"] = step_of(done.text)
+    r = c.post("/web/labels", data=form)
+    assert r.status_code == 303 and printed() == 6                           # a fresh form gives further numbers
+    again = c.get(f"/web/labels?series={sid}").text                          # the same sheet once more: known codes
+    assert '<option value="tags" selected>' in again and tag_code(first) in again.split("<textarea")[1]
 
 
 def test_pages_need_login(wm):

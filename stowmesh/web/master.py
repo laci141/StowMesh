@@ -6,6 +6,7 @@ create_locations — from a list of codes or a rack layout, with a preview befor
 (tags, items, locations) are PDFs from the same functions as /v1/labels; new tag numbers are given out by the command
 print_tags — sending the same form again prints the same numbers again and takes no new ones.
 """
+import json
 import os
 import re
 import tempfile
@@ -22,13 +23,13 @@ from .. import labels as LB
 from ..admin import KINDS as LOC_KINDS
 from ..admin import MAX_BULK
 from ..api.reads import LIMIT, TOP
-from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
+from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code, tag_code
 from ..i18n import Msg
 from ..items import code_key
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, can, do, posted
-from .reports import _int, _like, _text, item_view, warehouses
+from .reports import _int, _like, _text, item_view, warehouses, zone_of
 
 LIST_MAX = 500
 LOC_MAX = 1000
@@ -443,15 +444,52 @@ async def issue_reasons_submit(request: Request):
 
 # ------------------------------------------------------------------ labels
 
+SERIES_SHOWN = 10
+_KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.pdf")
+
+
+def _series(c):
+    """The last print runs of new tag numbers: every number is given out once (tag_code_seq) and written here."""
+    return c.all(f"""
+SELECT {TOP[c.dialect]} t.id, t.warehouse_id, t.first_no, t.last_no, t.printed_at, u.display_name
+  FROM {S}.tag_print t LEFT JOIN {S}.app_user u ON u.id = t.printed_by
+ ORDER BY t.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
+
+
 def _labels_form(request, me, status=200, errors=None, form=None):
+    q = request.query_params
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
+        series = _series(c)
+        if form is None and _int(q.get("series")):       # "Print again" of a series: its known codes
+            r = c.one(f"SELECT first_no, last_no FROM {S}.tag_print WHERE id = %(i)s", {"i": _int(q.get("series"))})
+            if r is not None:
+                last = min(r.last_no, r.first_no + MAX_LABELS - 1)
+                form = {"kind": "tags", "sheet": "a4_3x8",
+                        "codes": "\n".join(tag_code(n) for n in range(r.first_no, last + 1))}
     new_ok = can(me, "print_tags")
-    form = form or {"kind": request.query_params.get("kind") or ("new_tags" if new_ok else "tags"),
-                    "sheet": "a4_3x8", "count": "24"}
+    form = form or {"kind": "tags", "sheet": "a4_3x8"}
+    form.setdefault("count", "24")
+    done = q.get("pdf") if _KEPT_PDF.fullmatch(q.get("pdf") or "") else None
     return render(request, "labels.html", status, me=me, whs=whs, form=form, errors=errors or [], kinds=LABEL_KINDS,
                   sheets=SHEETS, step=form.get("step") or str(uuid.uuid4()), max_labels=MAX_LABELS,
-                  can_new=new_ok)
+                  can_new=new_ok, series=series, tz=zone_of(whs, None), done=done, done_n=_int(q.get("n")),
+                  tag_code=tag_code)
+
+
+def _tags_given(db, me, step):
+    """The numbers a new-tags form already gave out (the same form sent again — e.g. Back in the browser), or None."""
+    try:
+        step_id = uuid.UUID(step)
+    except (TypeError, ValueError):
+        return None
+    with db.connect() as c:
+        r = c.one(f"SELECT command, result FROM {S}.client_command WHERE step_scope = %(d)s "
+                  "AND client_step_id = %(s)s AND final = %(t)s", {"d": me.who.device_id, "s": step_id, "t": True})
+    if r is None or r.command != "print_tags":
+        return None
+    result = json.loads(r.result) if isinstance(r.result, str) else r.result
+    return (result or {}).get("codes") or None
 
 
 @router.get("/labels")
@@ -476,6 +514,12 @@ def _labels_pdf(request, me, form):
                     return None, [Msg("The number of new tags is 1 to {n}.", n=MAX_LABELS)]
                 if not any(w.id == wh for w in whs):
                     return None, [Msg("Choose the warehouse.")]
+                given = _tags_given(request.app.state.db, me, form.get("step"))
+                if given:       # never the same numbers on two sheets: they would be two tags with one code
+                    form.pop("step", None)
+                    return None, [Msg("This form already gave out the numbers {first} – {last} ({n} pcs). New numbers: "
+                                      "press Print new tags again now. The same sheet once more: Print again at the "
+                                      "series below.", first=given[0], last=given[-1], n=len(given))]
                 result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
                 if err:
                     return None, [err]
@@ -531,6 +575,8 @@ async def labels_submit(request: Request):
     # page — so the PDF is kept for a while and shown from its own address, which saves as the PDF.
     token = await run_in_threadpool(_keep_pdf, pdf)
     name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.pdf"
+    if kind == "new_tags":      # back to a fresh form (a new step): the next press gives out further numbers
+        return RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
     return RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
 
 
