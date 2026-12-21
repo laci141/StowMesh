@@ -18,7 +18,7 @@ from .. import web
 from ..i18n import DEFAULT_LANG, languages, pick_language
 from ..scheduler import Scheduler
 from . import (app_update, auth, commands, documents, erp, errors, history, labels, loans, mcp, new_goods, reads, reports,
-               users, waves, work)
+               scan, users, waves, work)
 from . import ui_events as ui_log
 
 log = logging.getLogger("stowmesh.api")
@@ -115,6 +115,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(auth.router)
     app.include_router(commands.router)
     app.include_router(reads.router)
+    app.include_router(scan.router)
     app.include_router(documents.router)
     app.include_router(loans.router)
     app.include_router(work.router)

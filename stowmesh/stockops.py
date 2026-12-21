@@ -190,7 +190,7 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
 
 def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
     """tag_move."""
-    code = parse_tag(c, tag_code)
+    code = parse_tag(c, tag_code, lookup=True)
     t0 = find_tag(c, code)
     if t0 is None:
         raise DomainError("not_found", "Tag {code} is not in the system", code=code)

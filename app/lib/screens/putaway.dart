@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
@@ -180,9 +181,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   /// Ramp item, a tag (its content), or a place or a cart to move from.
   Future<void> _scanSource(String code, String upper, bool manual) async {
-    if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
-    final ids = await _itemIds(code);
-    if (ids.isNotEmpty) {
+    final s = await _scan(code, 'item');
+    if (s.isTag) return _scanTag(s.code, manual);
+    final ids = s.itemIds;
+    if (s.kind == 'item') {
       // the ramp did not load (lost answer): load it now, or every ramp item reads as "not on the ramp"
       if (_ramp == null) {
         final r = await _get('/v1/work/putaway', {});
@@ -195,10 +197,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       _select(row, manual: manual);
       return ok();
     }
-    final loc = await _location(upper);
-    if (loc == null) return fail(t('put.unknown_code', {'code': code}));
-    if (loc['kind'] == 'tag') return _scanTag(upper, manual); // a code taken over from another system (Z72)
-    await _fromPlace(loc['location_id'] as int, upper);
+    if (s.kind != 'location') return fail(t('put.unknown_code', {'code': code}));
+    await _fromPlace(s.locationId!, s.code);
   }
 
   /// Moving from a place or a cart: what lies there, in the route order of the suggestions.
@@ -215,11 +215,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   /// Item (or its tag) at the place chosen before.
   Future<void> _scanItem(String code, String upper, bool manual) async {
-    if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
-    final ids = await _itemIds(code);
+    final s = await _scan(code, 'item');
+    if (s.isTag) return _scanTag(s.code, manual);
+    final ids = s.itemIds;
     final row = _placeRows.where((r) => ids.contains(r.itemId)).firstOrNull ??
         (ids.isEmpty ? null : (await _rowsOf({'location_id': _placeId, 'item_id': ids.toList()})).firstOrNull);
-    if (row == null && ids.isEmpty && (await _location(upper))?['kind'] == 'tag') return _scanTag(upper, manual);
     if (row == null) return fail(t('put.not_here', {'code': code, 'place': _place}));
     _select(row, manual: manual);
     ok();
@@ -240,15 +240,18 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   /// Where it goes: a place, an existing tag of the same item, or (after a place) a new tag.
   Future<void> _scanTarget(String code, bool manual) async {
     final row = _row!;
-    final loc = await _location(code);
+    final s = await _scan(code, 'place');
+    final loc = s.isPlace ? s.location! : null;
+    code = s.code;
     if (loc == null) {
-      if (!tagRe.hasMatch(code)) {
+      if (!s.isTag) {
         // a second piece of the same item (two buckets with one code): the count already holds all of it
-        if ((await _itemIds(code)).contains(row.itemId)) {
+        if (s.itemIds.contains(row.itemId)) {
           return warn(t('put.same_item', {'qty': _qty.text, 'uom': row.uom}));
         }
         return fail(t('pick.unknown_place', {'code': code}));
       }
+      if (s.kind == 'bad_tag') return fail(t('put.unknown_tag', {'code': code}));
       if (_targetId == null) return fail(t('put.tag_place_first', {'code': code}));
       _newTag = code;
       _manual = _manual || manual;
@@ -273,16 +276,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _confirm);
   }
 
-  Future<Set<int>> _itemIds(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    return {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id'] as int};
-  }
-
-  Future<Map<String, dynamic>?> _location(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final rows = r['rows'] as List;
-    return rows.isEmpty ? null : rows.first as Map<String, dynamic>;
-  }
+  /// One call per scan: the server says what the code is (review v19 H1, M7).
+  Future<Scanned> _scan(String code, String context) => scanCode(_get, code, context: context);
 
   Future<void> _confirm() async {
     final row = _row!;

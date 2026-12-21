@@ -471,7 +471,7 @@ def _scan_target(c, a0, tag_code, location_id):
     """The location the picker really takes from (Layer 1: a scan of a tag / location)."""
     alloc_loc = c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s", {"s": a0.stock_id})
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, wh=a0.warehouse_id, lookup=True)
         tag = find_tag(c, code)
         eff = effective(c, alloc_loc).effective_id
         if tag is None:

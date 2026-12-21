@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/tag_shape.dart';
 
 const deviceToken = 'dev-token';
 
@@ -1322,6 +1323,42 @@ class FakeServer {
           'rows': [
             if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'},
           ],
+        });
+      case '/v1/scan': // the rule of stowmesh/api/scan.py over the locations and items of the fake world
+        final q = r.url.queryParameters;
+        final code = q['code']!.trim();
+        Future<Map<String, dynamic>> sub(String p, String c) async =>
+            jsonDecode((await _handle(http.Request('GET', r.url.replace(path: p, queryParameters: {'code': c}))
+                      ..headers.addAll(r.headers)))
+                    .body)
+                as Map<String, dynamic>;
+        final locs = await sub('/v1/locations', code.toUpperCase());
+        final loc = (locs['rows'] as List).firstOrNull as Map<String, dynamic>?;
+        final found = '${locs['code']}';
+        final its = (await sub('/v1/items', code))['rows'] as List;
+        final shape = RegExp(r'^TG[0-9]{10}$').hasMatch(found) ||
+            (!gtinValid(found) && tagPatterns.any((p) => RegExp('^(?:$p)\$').hasMatch(found)));
+        final matches = [
+          if (loc != null) loc['kind'] == 'tag' ? 'tag' : 'location',
+          if (its.isNotEmpty) 'item',
+          if (loc == null && its.isEmpty && shape) 'new_tag',
+        ];
+        final order = switch (q['context'] ?? 'any') {
+          'place' => ['tag', 'location', 'new_tag', 'item'],
+          'item' => ['item', 'tag', 'new_tag', 'location'],
+          _ => ['tag', 'location', 'item', 'new_tag'],
+        };
+        return _json(200, {
+          'code': found,
+          'corrected_from': locs['corrected_from'],
+          'kind': order.firstWhere(matches.contains, orElse: () => 'unknown'),
+          'matches': matches,
+          'location': loc,
+          'other_warehouse': false,
+          'items': its,
+          'adopt': false,
+          'reason': null,
+          'issued': locs['issued'],
         });
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;

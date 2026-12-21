@@ -601,14 +601,16 @@ def adopt_foreign_tag(c, ctx, code, wh=None):
     return True
 
 
-def parse_tag(c, code, ctx=None, wh=None):
+def parse_tag(c, code, ctx=None, wh=None, lookup=False):
     """Checks the form, the check digit and that the code was printed (Z31); an adopted foreign code (Z72) must be in
     tag_import, a code of the shape of labels printed outside Stowmesh (of the warehouse wh) is adopted now (Z93, with
-    ctx). Returns the tag code."""
+    ctx). lookup = the caller only looks an existing tag up: a code of the foreign shape not adopted yet is returned too,
+    so the caller says "not in the system" like with any other tag (review v19 M6). Returns the tag code."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
         if code and (c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code})
-                     or adopt_foreign_tag(c, ctx, code, wh)):
+                     or adopt_foreign_tag(c, ctx, code, wh)
+                     or (lookup and _FOREIGN_CODE.fullmatch(code) and foreign_tag_shape(c, code, wh))):
             return code
         raise DomainError("bad_tag", "{code} is not a tag code", code=code)
     if tag_check_digit(code[2:11]) != code[11]:

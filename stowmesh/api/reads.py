@@ -104,15 +104,20 @@ def stock(request: Request, who: Principal = Depends(user),
 
 @router.get("/items", summary="An item by code or barcode (exact match)")
 def items(request: Request, code: str = Query(..., min_length=1), who: Principal = Depends(user)):
+    with request.app.state.db.connect() as c:
+        rows = find_items(c, code)
+    return {"rows": [row_out(r) for r in rows]}
+
+
+def find_items(c, code):
+    """Items of a scanned code: the SKU or a barcode (exact match, a GTIN also without leading zeros)."""
     p = {"c": raw_scan(code)}
     bcs = in_list("bc", barcode_candidates(code), p)
-    with request.app.state.db.connect() as c:
-        rows = c.all(f"""
+    return c.all(f"""
 SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_active
   FROM {S}.item i
  WHERE i.sku = %(c)s OR i.id IN (SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({bcs}))
  ORDER BY i.id""", p)
-    return {"rows": [row_out(r) for r in rows]}
 
 
 SEARCH_MAX = 50
@@ -182,28 +187,34 @@ def locations(request: Request, code: str = Query(..., min_length=1), warehouse_
     p, wh = {"c": asked}, ""
     if warehouse_id is not None:
         wh, p["wh"] = "AND l.warehouse_id = %(wh)s", warehouse_id
+    with request.app.state.db.connect() as c:
+        rows, found, corrected = find_locations(c, asked, p, wh)
+        issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
+    return {"rows": [row_out(r) for r in rows], "code": found, "corrected_from": corrected,
+            "issued": row_out(issued) if issued is not None else None}
+
+
+def find_locations(c, asked, p, wh=""):
+    """Locations and tags of the code asked (p["c"]), else of the only code with the confusion O/0 or I/1.
+    Returns (rows, the code found, the code asked if corrected)."""
     sql = f"""
 SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code AS parent_code, l.tag_item_id,
        l.walk_seq, l.is_active, ti.sku AS tag_sku, ti.name AS tag_item_name, ti.uom AS tag_uom
   FROM {S}.location l LEFT JOIN {S}.location p ON p.id = l.parent_id LEFT JOIN {S}.item ti ON ti.id = l.tag_item_id
  WHERE l.code = %(c)s {wh}
  ORDER BY l.warehouse_id, l.id"""
-    found, corrected = asked, None
-    with request.app.state.db.connect() as c:
-        rows = c.all(sql, p)
-        if not rows and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
-            alts = typo_variants(asked)
-            if alts:
-                q = {}
-                lst = in_list("a", alts, q)
-                hits = set(c.column(f"SELECT code FROM {S}.location WHERE code IN ({lst}) UNION "
-                                    f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", q))
-                if len(hits) == 1:
-                    found, corrected = hits.pop(), asked
-                    rows = c.all(sql, {**p, "c": found})
-        issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
-    return {"rows": [row_out(r) for r in rows], "code": found, "corrected_from": corrected,
-            "issued": row_out(issued) if issued is not None else None}
+    rows = c.all(sql, p)
+    if not rows and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
+        alts = typo_variants(asked)
+        if alts:
+            q = {}
+            lst = in_list("a", alts, q)
+            hits = set(c.column(f"SELECT code FROM {S}.location WHERE code IN ({lst}) UNION "
+                                f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", q))
+            if len(hits) == 1:
+                found = hits.pop()
+                return c.all(sql, {**p, "c": found}), found, asked
+    return rows, asked, None
 
 
 @router.get("/zones", summary="Zones of warehouses with the number of locations and the last created location (Z80)")
