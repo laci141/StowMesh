@@ -28,13 +28,14 @@ void main() {
 
     test('everything seen: clean; two codes of one item count once', () {
       final r = compareShelf(stock, {'8580000000001', 'BRZ-100', 'TG0000000018', 'TG0000000026', '8580000000003'},
-          {...items, '8580000000003': [const ItemRef(3, 'OLJ-300')]});
+          {...items, '8580000000003': [const ItemRef(3, 'OLJ-300')]}, tags: const {});
       expect(r.clean, isTrue);
       expect(s(r.ok), ['BRZ-100', 'OLJ-300', 'TG0000000018 (BRZ-100)', 'TG0000000026 (FIL-200)']);
     });
 
     test('missing loose item and tag, extra item and tag, unknown code', () {
-      final r = compareShelf(stock, {'8580000000001', '8580000000002', '8580000000009', 'TG0000000034', '1234'}, items);
+      final r = compareShelf(stock, {'8580000000001', '8580000000002', '8580000000009', 'TG0000000034', '1234'}, items,
+          tags: const {'TG0000000034'});
       expect(s(r.ok), ['BRZ-100', 'FIL-200']);                 // FIL-200 lies here (in its tag)
       expect(s(r.missing), ['OLJ-300', 'TG0000000018 (BRZ-100)', 'TG0000000026 (FIL-200)']);
       expect(s(r.extra), ['ZAM-900', 'TG0000000034']);
@@ -43,14 +44,22 @@ void main() {
     });
 
     test('item in a tag only: the tag is enough, the item is not missing', () {
-      final r = compareShelf(const [PlaceStock(2, 'FIL-200', 'TG0000000026')], {'TG0000000026'}, const {});
+      final r = compareShelf(const [PlaceStock(2, 'FIL-200', 'TG0000000026')], {'TG0000000026'}, const {},
+          tags: const {'TG0000000026'});
       expect(r.clean, isTrue);
     });
 
     test('empty place: everything seen is extra', () {
-      final r = compareShelf(const [], {'8580000000001'}, items);
+      final r = compareShelf(const [], {'8580000000001'}, items, tags: const {});
       expect(s(r.extra), ['BRZ-100']);
       expect(r.missing, isEmpty);
+    });
+
+    test('a sticker of another system is a tag when the server says so, not by its shape (review v19 H1)', () {
+      final r = compareShelf(const [PlaceStock(2, 'FIL-200', '12036U3I')], {'12036U3I', 'X77'},
+          const {'X77': <ItemRef>[]}, tags: const {'12036U3I'});
+      expect(s(r.ok), ['12036U3I (FIL-200)']);
+      expect(r.unknown, ['X77']);
     });
   });
 

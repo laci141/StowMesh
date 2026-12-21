@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../shelf_check.dart';
 import '../widgets/scan_bar.dart';
@@ -26,6 +27,8 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
   final _codes = <String>{};
   final _otherPlaces = <String>{};
   final _items = <String, List<ItemRef>>{};
+  final _tags = <String>{};
+  final _scanned = <String, Scanned>{}; // what the server said about a code read from the shelf (asked once)
   ShelfCheck? _result;
 
   Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) =>
@@ -39,16 +42,16 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
     if (busy) return;
     final code = scan.code.trim();
     if (_place == null) {
-      guard(() => _scanPlace(code.toUpperCase()));
+      guard(() => _scanPlace(code));
     } else {
       guard(() => _add({code}));
     }
   }
 
-  Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+  Future<void> _scanPlace(String scanned) async {
+    final p = await scanCode(_get, scanned, context: 'place');
+    if (p.kind != 'location') return fail(t('pick.unknown_place', {'code': scanned.toUpperCase()}));
+    final code = p.code;
     final s = await _get('/v1/stock', {'location_code': code, 'limit': 500});
     _stock = [
       for (final x in (s['rows'] as List).cast<Map<String, dynamic>>())
@@ -73,28 +76,26 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
 
   Future<void> _add(Set<String> raw) async {
     // the photo also catches the place's own label (and maybe a neighbour's) — those are not goods
-    final fresh = {
-      for (final c in raw)
-        if (c.toUpperCase() != _place) tagRe.hasMatch(c.toUpperCase()) ? c.toUpperCase() : c
-    }.difference(_codes).difference(_otherPlaces);
-    final lookup = fresh.where((c) => !tagRe.hasMatch(c) && !_items.containsKey(c)).toList();
-    final found = await Future.wait(lookup.map((c) => _get('/v1/items', {'code': c})));
-    for (var i = 0; i < lookup.length; i++) {
-      _items[lookup[i]] = [
-        for (final x in (found[i]['rows'] as List).cast<Map<String, dynamic>>())
-          ItemRef(x['item_id'] as int, '${x['sku']}'),
-      ];
+    // the server says what each code is (review v19 H1): one call per code, each code asked once
+    final codes = {for (final c in raw) if (c.toUpperCase() != _place) c};
+    final ask = codes.where((c) => !_scanned.containsKey(c)).toList();
+    final got = await Future.wait(ask.map((c) => scanCode(_get, c, context: 'item')));
+    for (var i = 0; i < ask.length; i++) {
+      _scanned[ask[i]] = got[i];
     }
-    final noItem = fresh.where((c) => !tagRe.hasMatch(c) && _items[c]!.isEmpty).toList();
-    final places = await Future.wait(noItem.map((c) => _get('/v1/locations', {'code': c.toUpperCase()})));
-    for (var i = 0; i < noItem.length; i++) {
-      if ((places[i]['rows'] as List).cast<Map<String, dynamic>>().any((l) => l['kind'] != 'tag')) {
-        fresh.remove(noItem[i]);
-        _otherPlaces.add(noItem[i]);
+    for (final c in codes) {
+      final s = _scanned[c]!;
+      if (s.kind == 'tag' || s.kind == 'new_tag') {
+        _tags.add(s.code);
+        _codes.add(s.code);
+      } else if (s.kind == 'location') {
+        _otherPlaces.add(c); // a neighbour's place label, not goods
+      } else {
+        _items[c] = [for (final x in s.items) ItemRef(x['item_id'] as int, '${x['sku']}')];
+        _codes.add(c);
       }
     }
-    _codes.addAll(fresh);
-    _result = compareShelf(_stock, _codes, _items);
+    _result = compareShelf(_stock, _codes, _items, tags: _tags);
     ok();
   }
 
