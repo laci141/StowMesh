@@ -1944,4 +1944,7 @@ MESSAGES = {
         "Bez pohybu",
     "No goods wait on a cart or ramp.":
         "Na vozíku ani rampe nečaká žiadny tovar.",
+    # review v19 T11: a lost receipt location
+    "The receipt location {code} (setting receipt_location) is no longer a location of the warehouse — fix the setting":
+        "Miesto príjmu {code} (nastavenie receipt_location) už nie je miestom skladu — oprav nastavenie",
 }

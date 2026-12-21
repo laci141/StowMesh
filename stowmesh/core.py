@@ -467,9 +467,19 @@ def receipt_place(c, wh, location_id):
         return location_id
     got = receipt_location_id(c, wh)
     if got is None:
+        lost_receipt_location(c, wh)
         raise DomainError("place_required", "Scan the place of the goods — the warehouse has no receipt location "
                           "(setting receipt_location)")
     return got
+
+
+def lost_receipt_location(c, wh):
+    """Review v19 T11: the setting names a location the warehouse no longer has (renamed or removed outside Stowmesh) —
+    refused with the reason instead of silently asking for a scanned place."""
+    code = setting(c, wh, "receipt_location")
+    if code:
+        raise DomainError("bad_setting", "The receipt location {code} (setting receipt_location) is no longer a location "
+                          "of the warehouse — fix the setting", code=code)
 
 
 MAX_DEPTH = 64           # Y6: JSON nesting (recursive processing would crash at ~1 000 levels — 500)

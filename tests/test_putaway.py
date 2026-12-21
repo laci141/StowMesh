@@ -9,6 +9,7 @@ from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.ddl import upgrade_putaway
 from stowmesh.domain import DomainError, _insert
+from stowmesh.invariants import check
 from stowmesh.pickrules import db_now
 from stowmesh.putaway import carts, suggest
 
@@ -163,6 +164,43 @@ def test_receipt_without_a_place_goes_to_the_receipt_location(cw):
         w.set("receipt_location", "")
     with w.db.connect() as c:
         assert c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s", {"s": r["stock_id"]}) == w.dock
+
+
+def test_a_lost_receipt_location_is_refused_with_its_reason(cw):
+    """Review v19 T11: the receipt location renamed or deactivated outside Stowmesh — a receipt without a place says why,
+    the nightly invariant reports the warehouse and the setting cannot be pointed at an inactive location."""
+    w = cw
+    doc = w.next_doc("PRL")
+    o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+             lines=[("1", "X100", 3)])
+    line = o["lines"][0]["line_id"]
+    w.set("receipt_location", "PRIJEM")
+    try:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.location SET code = 'PRIJEM-STARY' WHERE id = %(l)s", {"l": w.dock})
+        with pytest.raises(DomainError) as e:
+            w.do("receive", inbound_line_id=line, qty=1)
+        assert e.value.code == "bad_setting" and "PRIJEM" in str(e.value)
+        with w.db.connect() as c:
+            assert check(c)["24_receipt_location"] == [w.wh]
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.location SET code = 'PRIJEM', is_active = %(f)s WHERE id = %(l)s",
+                      {"f": False, "l": w.dock})
+        with w.db.connect() as c:
+            assert check(c)["24_receipt_location"] == [w.wh]
+        with pytest.raises(DomainError) as e:
+            w.do("receive", inbound_line_id=line, qty=1)
+        assert e.value.code == "bad_location"
+        with pytest.raises(DomainError) as e:
+            w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="receipt_location", value="PRIJEM")
+        assert e.value.code == "bad_setting"
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.location SET code = 'PRIJEM', is_active = %(t)s WHERE id = %(l)s",
+                      {"t": True, "l": w.dock})
+        w.set("receipt_location", "")
+    with w.db.connect() as c:
+        assert "24_receipt_location" not in check(c)
 
 
 def test_a_shelf_receipt_location_is_the_ramp_and_never_a_suggestion(cw):

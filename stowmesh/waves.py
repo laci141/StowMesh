@@ -140,7 +140,7 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
             raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "receipt_location" and v and not c.scalar(
             f"SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(v)s AND kind NOT IN "
-            f"('tag', 'cart', 'loan')", {"w": warehouse_id, "v": v}):
+            f"('tag', 'cart', 'loan') AND is_active = %(t)s", {"w": warehouse_id, "v": v, "t": True}):    # review v19 T11
         raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "label_printer" and v and not c.scalar(
             f"SELECT COUNT(*) FROM {S}.printer WHERE warehouse_id = %(w)s AND code = %(v)s", {"w": warehouse_id, "v": v}):

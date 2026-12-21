@@ -18,8 +18,7 @@ when it comes, the row is paired with its line (resolve_new_goods with inbound_l
 import json
 
 from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, foreign_tag_shape, goods_target,
-                   in_list, insert,
-                   location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
+                   in_list, insert, location, lost_receipt_location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
                    update)
 from .free_receipt import receive_free
 from .receipt import receive
@@ -269,6 +268,7 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
     # Z92: goods recorded without a place go to the receipt location (receipt_location) — never processed off the stock
     fallback = receipt_location_id(c, g.warehouse_id) if any(r.location_id is None for r in rows) else None
     if fallback is None and any(r.location_id is None for r in rows):
+        lost_receipt_location(c, g.warehouse_id)
         raise DomainError("place_required", "New goods {id} have no place — set the receipt location of the warehouse "
                           "(setting receipt_location)", id=next(r.id for r in rows if r.location_id is None))
     out = []

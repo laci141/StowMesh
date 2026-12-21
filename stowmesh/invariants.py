@@ -336,6 +336,14 @@ SELECT g.id FROM {S}.new_goods g
  WHERE g.status = 'done' AND (g.location_id IS NULL OR g.receipt_id IS NULL OR NOT EXISTS (
    SELECT 1 FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id
     WHERE l.order_id = g.receipt_id AND m.item_id = g.item_id AND m.kind = 'receipt'))""",
+    # review v19 T11: the receipt location of a warehouse is its active location (renamed, removed or deactivated outside
+    # Stowmesh = receiving would refuse goods without a scanned place)
+    "24_receipt_location": {d: f"""
+SELECT st.warehouse_id FROM {S}.setting st
+ WHERE st.name = 'receipt_location' AND st.value <> ''
+   AND NOT EXISTS (SELECT 1 FROM {S}.location l WHERE l.warehouse_id = st.warehouse_id AND l.code = st.value
+                     AND l.kind NOT IN ('tag', 'cart', 'loan') AND l.is_active = {true})"""
+        for d, true in (("postgresql", "true"), ("mssql", "1"), ("mariadb", "1"))},
     # Z32: a tag in a round belongs to the round of its parent in the same count
     "11_tag_round_parent": f"""
 SELECT cl.id FROM {S}.count_location cl JOIN {S}.count_location p ON p.id = cl.parent_id
