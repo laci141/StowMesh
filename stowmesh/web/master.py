@@ -42,7 +42,9 @@ SHEETS = {   # key: (text, sheet mm, columns, rows, margin mm)
     "a4_3x8": ("A4, 3 × 8 (70 × 37 mm)", A4, 3, 8, (0.0, 0.5)),
     "a4_2x7": ("A4, 2 × 7 (105 × 42 mm)", A4, 2, 7, (0.0, 1.5)),
     "a4_4x10": ("A4, 4 × 10 (52 × 29 mm)", A4, 4, 10, (1.0, 3.5)),
+    "roll_62x29": (Msg("Roll {size}", size="62 × 29 mm"), (62.0, 29.0), 1, 1, (1.0, 1.0)),
     "roll_62x40": (Msg("Roll {size}", size="62 × 40 mm"), (62.0, 40.0), 1, 1, (1.0, 1.0)),
+    "roll_62x60": (Msg("Roll {size}", size="62 × 60 mm"), (62.0, 60.0), 1, 1, (1.0, 1.0)),
     "roll_100x50": (Msg("Roll {size}", size="100 × 50 mm"), (100.0, 50.0), 1, 1, (2.0, 2.0)),
 }
 assert tuple(SHEETS) == LABEL_SHEETS

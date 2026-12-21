@@ -262,6 +262,14 @@ def test_labels(wm):
     try:                                            # the warehouse prints on a Brother roll: the roll is offered first
         page = wm.c.get("/web/labels").text
         assert '<option value="roll_62x40" selected>' in page and '<option value="a4_3x8" selected>' not in page
+        assert 'name="sheet" value="roll_62x40"' in wm.c.get(f"/web/item/{wm.x}").text
+        wm.set("label_sheet", "roll_62x29")         # the Brother driver offers 62 × 29, not 62 × 40: one label follows it
+        assert 'name="sheet" value="roll_62x29"' in wm.c.get(f"/web/item/{wm.x}").text
+        r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)],
+                                           "sheet": "roll_62x29"})
+        assert r.status_code == 303, r.text
+        pdf = wm.c.get(r.headers["location"]).content
+        assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (b"175.75", b"82.20")
     finally:
         wm.set("label_sheet", "a4_3x8")
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})

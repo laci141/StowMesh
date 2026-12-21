@@ -370,7 +370,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `release_labels` | 0 | parcel labels printed at release: `0` = none, `N` = N per order (1–20), `auto` = estimated from the volume and weight of the goods and the largest parcel type (Z88) |
 | `label_printer` | (none) | printer code for parcel labels printed at release; without it the only active printer of the warehouse (Z88) |
 | `receipt_location` | (none) | location code of goods received without a scanned place, e.g. `NEZARADENE`; a receipt (`receive`, `receive_free`) without a place and new goods recorded without a place are received there — without the setting the place must be scanned and such a row of new goods cannot be processed (Z92) |
-| `label_sheet` | a4_3x8 | format of label PDFs from the web the page Labels offers first: `a4_3x8`, `a4_2x7`, `a4_4x10`, `roll_62x40`, `roll_100x50` — the sheet or roll of the warehouse's printer (Z94) |
+| `label_sheet` | a4_3x8 | format of label PDFs from the web the page Labels offers first: `a4_3x8`, `a4_2x7`, `a4_4x10`, `roll_62x29`, `roll_62x40`, `roll_62x60`, `roll_100x50` — the sheet or roll of the warehouse's printer (Z94) |
 | `sscc_prefix` | 0000000 | extension digit + GS1 company prefix of parcel codes (SSCC) printed by the system; the rest of 17 digits is a serial number (Z88) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |

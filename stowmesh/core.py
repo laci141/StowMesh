@@ -26,7 +26,7 @@ SECONDS_AGO = {PG: "now() - make_interval(secs => %(age)s)", MS: "DATEADD(second
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
 LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 
-LABEL_SHEETS = ("a4_3x8", "a4_2x7", "a4_4x10", "roll_62x40", "roll_100x50")    # Z94: sheets of label PDFs (web)
+LABEL_SHEETS = ("a4_3x8", "a4_2x7", "a4_4x10", "roll_62x29", "roll_62x40", "roll_62x60", "roll_100x50")    # Z94: sheets of label PDFs (web)
 
 DEFAULTS = {          # warehouse settings (table setting) when the customer has not set them
     "pick_count_pct": "0",          # Z30: percentage of picks with a cycle count on the location where the picker stands

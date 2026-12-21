@@ -9,7 +9,7 @@
     <input type="hidden" name="kind" value="{{ 'tags' if is_tag else 'locations' }}">
     <input type="hidden" name="warehouse" value="{{ loc.warehouse_id }}">
     <input type="hidden" name="codes" value="{{ loc.code }}">
-    <input type="hidden" name="sheet" value="roll_62x40">
+    <input type="hidden" name="sheet" value="{{ roll }}">
     <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}{{ _("Print a label") }}</button>
 </form>
 
