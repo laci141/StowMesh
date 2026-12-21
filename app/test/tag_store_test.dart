@@ -217,7 +217,7 @@ void main() {
     await scan(tester, hub, 'B-05-01');
     await scan(tester, hub, '8580000000001');
     expect(message(tester),
-        '8580000000001 je artikel BRZ-100, nie nálepka — artikel bez nálepky presunieš v „Zaskladnenie z rampy“');
+        '8580000000001 je artikel BRZ-100, nie nálepka — artikel bez nálepky presunieš v „Presun“');
     expect(server.sent('tag_move'), isEmpty);
 
     await scan(tester, hub, '651285BE');                                 // a carton's own code nobody knows
