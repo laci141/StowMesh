@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
@@ -261,8 +262,8 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    final s = await scanCode(_get, code, context: 'item'); // the server says what the code is (review v19 H1)
+    final item = s.kind == 'item' ? s.items.first : null;
     if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     _item = item;
     _reason = null;
@@ -280,11 +281,11 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
+    final s = await scanCode(_get, code, context: 'place');
+    final loc = s.kind == 'location' ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     if (_condition == 'damaged' && loc['kind'] != 'quarantine') return fail(t('ret.need_quarantine', {'code': code}));
-    _places[_condition!] = (id: loc['location_id'] as int, code: code);
+    _places[_condition!] = (id: loc['location_id'] as int, code: s.code);
     await _receive();
   }
 

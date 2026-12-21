@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -97,15 +98,13 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
     }
   }
 
+  /// The server says what the code is (review v19 H1): a place (or a tag) of a stop, the items of a code.
   Future<Map<String, dynamic>?> _location(String code) async {
-    final rows = (await _get('/v1/locations', {'code': code}))['rows'] as List;
-    return rows.isEmpty ? null : rows.first as Map<String, dynamic>;
+    final s = await scanCode(_get, code, context: 'place');
+    return s.isPlace ? s.location : null;
   }
 
-  Future<Set<int>> _itemIds(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    return {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id'] as int};
-  }
+  Future<Set<int>> _itemIds(String code) async => (await scanCode(_get, code, context: 'item')).itemIds;
 
   Future<void> _scanStop(String code) async {
     final loc = await _location(code);

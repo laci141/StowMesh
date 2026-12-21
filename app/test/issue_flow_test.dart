@@ -129,6 +129,7 @@ void main() {
     states: states,
     actions: {
       ...Operator.commonFlowActions('/v1/issue-reasons'),
+      ...Operator.codeMatrix(place: 'B-05-01'),
       'Other place': (o) => tapIf(o, 'iss.other_place'),
       'Remove the line': (o) => tapIf(o, 'iss.remove.0'),
       'Issue without a reason': (o) async {

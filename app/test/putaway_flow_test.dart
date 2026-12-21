@@ -102,6 +102,7 @@ void main() {
     states: const ['source', 'target', 'qty', 'place', 'tag'],
     actions: {
       ...Operator.commonFlowActions('/v1/work/putaway'),
+      ...Operator.codeMatrix(),
       'Cancel': (o) => tapIf(o, 'put.cancel'),
       'Confirm': (o) => tapIf(o, 'put.confirm'),
       'Close the place': (o) => tapIf(o, 'put.back'),

@@ -82,6 +82,7 @@ void main() {
     states: const ['place', 'codes', 'result'],
     actions: {
       ...Operator.commonFlowActions('/v1/stock'),
+      ...Operator.codeMatrix(place: 'B-05-01'),
       'Clear': (o) => tapIf(o, 'shelf.clear'),
       'Other place': (o) => tapIf(o, 'shelf.other_place'),
       'scan an unknown code': (o) => scanIf(o, 'NIC-TAKE'),

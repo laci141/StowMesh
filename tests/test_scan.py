@@ -104,3 +104,21 @@ def test_lookup_of_a_label_not_adopted_says_not_in_the_system(sw):
             parse_tag(c, EAN8_KOD, wh=w.wh, lookup=True)
         assert e.value.code == "bad_tag"
         assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '6C21K8B7'")
+
+
+def test_pick_with_a_label_not_adopted_says_the_tag_is_not_in_the_system(sw):
+    """M6 (T2): the pick of a task with a code of the label shape not adopted yet — the same answer as tag_move."""
+    w = sw
+    oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("E"),
+               erp_doc_no="E", lines=[("1", "X100", 1)])["order_id"]
+    w.do("allocate", order_id=oid)
+    w.do("release", order_id=oid)
+    pid = w.do("open_parcel", order_id=oid, sscc="940000000000000191")["parcel_id"]
+    with w.db.connect() as c:
+        aid = c.scalar(f"SELECT MIN(id) FROM {S}.allocation WHERE order_id = %(o)s AND status = 'open'", {"o": oid})
+    for code, want in (("6C21K8C5", "unknown_tag"), (EAN8_KOD, "bad_tag")):
+        with pytest.raises(DomainError) as e:
+            w.do("pick", task_id=w.task(aid), qty=1, parcel_id=pid, tag_code=code)
+        assert e.value.code == want, code
+    with w.db.connect() as c:
+        assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '6C21K8C5'")

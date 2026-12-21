@@ -335,6 +335,7 @@ void main() {
     states: flowStates,
     actions: {
       ...Operator.commonFlowActions('/v1/inbound-orders/'),
+      ...Operator.codeMatrix(),
       'Cancel': (o) => tapIf(o, 'recv.cancel'),
       'Take back the last scan': (o) => tapIf(o, 'recv.undo'),
       'Close the receipt': (o) => tapIf(o, 'recv.close'),

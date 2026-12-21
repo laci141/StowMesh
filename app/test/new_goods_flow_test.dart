@@ -135,6 +135,7 @@ void main() {
     states: const ['empty', 'photo', 'barcode', 'filled', 'question'],
     actions: {
       ...Operator.commonFlowActions('/v1/new-goods'),
+      ...Operator.codeMatrix(),
       'Save': (o) => tapIf(o, 'ng.save'),
       'Take a photo': (o) => tapIf(o, 'ng.take'),
       'Remove the photo': (o) => tapIf(o, 'ng.photo.0.remove'),

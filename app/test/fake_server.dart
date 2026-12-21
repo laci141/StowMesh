@@ -1081,15 +1081,17 @@ class FakeServer {
     return res;
   }
 
-  Future<http.Response> _handle(http.Request r) async {
-    calls.add('${r.method} ${r.url.path}');
-    if (latency > Duration.zero) await Future<void>.delayed(latency);
-    final fail = failNext;
+  /// [inner]: a lookup the fake server makes for itself (/v1/scan over /v1/locations and /v1/items) — not a request
+  /// of the app: not in [calls], no latency, no fault of the network.
+  Future<http.Response> _handle(http.Request r, {bool inner = false}) async {
+    if (!inner) calls.add('${r.method} ${r.url.path}');
+    if (latency > Duration.zero && !inner) await Future<void>.delayed(latency);
+    final fail = inner ? null : failNext;
     if (fail != null) {
       failNext = null;
       return http.Response(fail.$2, fail.$1);
     }
-    if (loseNextRequest && r.url.path.startsWith('/v1/commands/')) {
+    if (loseNextRequest && !inner && r.url.path.startsWith('/v1/commands/')) {
       loseNextRequest = false;
       throw http.ClientException('connection reset');
     }
@@ -1329,7 +1331,7 @@ class FakeServer {
         final code = q['code']!.trim();
         Future<Map<String, dynamic>> sub(String p, String c) async =>
             jsonDecode((await _handle(http.Request('GET', r.url.replace(path: p, queryParameters: {'code': c}))
-                      ..headers.addAll(r.headers)))
+                      ..headers.addAll(r.headers), inner: true))
                     .body)
                 as Map<String, dynamic>;
         final locs = await sub('/v1/locations', code.toUpperCase());

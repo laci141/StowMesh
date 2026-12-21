@@ -141,6 +141,7 @@ void main() {
     states: const ['place', 'item', 'qty', 'lines', 'question'],
     actions: {
       ...Operator.commonFlowActions('/v1/locations'),
+      ...Operator.codeMatrix(),
       'Other place': (o) => tapIf(o, 'rcf.other_place'),
       'Add': (o) => tapIf(o, 'rcf.add'),
       'Remove the line': (o) => tapIf(o, 'rcf.remove.0'),
