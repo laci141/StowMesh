@@ -594,7 +594,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
           : ScanBar(
               prompt: damaged
                   ? t('ret.scan_quarantine')
-                  : tagRe.hasMatch('${l['from_location_code']}')
+                  : (l['from_location_kind'] ?? (tagRe.hasMatch('${l['from_location_code']}') ? 'tag' : null)) == 'tag'
                       ? t('loan.scan_back_tag', {'code': l['from_location_code']})
                       : t('loan.scan_back'),
               kind: ScanKind.location),
