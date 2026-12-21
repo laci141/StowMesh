@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -132,23 +133,23 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     // the work goes on from the scan: the keypad types the count again, not the supplier typed before
     FocusManager.instance.primaryFocus?.unfocus();
     final code = scan.code.trim();
-    final upper = code.toUpperCase();
-    switch (_stage) {
-      case FreeStage.place:
-        guard(() => _scanPlace(upper));
-      case FreeStage.item:
-        if (tagRe.hasMatch(upper)) return fail(t('rcf.item_first'));
-        guard(() => _scanItem(code));
-      case FreeStage.qty:
-        if (!tagRe.hasMatch(upper)) {
-          guard(() => _scanItem(code));
-        } else if (_perPiece) {
-          fail(t('rcf.pieces'));
-        } else {
-          setState(() => _tag = upper);
-          ok();
-        }
-    }
+    guard(() => _stage == FreeStage.place ? _scanPlace(code) : _scanGoods(code));
+  }
+
+  /// The server says what the code is (review v19 H1).
+  Future<Scanned> _scan(String code, String context) =>
+      scanCode(_get, code, context: context, warehouseId: _place?.warehouseId);
+
+  /// The goods step: an item; a tag only for the goods counted now (not before an item, not for a piece-tracked item).
+  Future<void> _scanGoods(String code) async {
+    final s = await _scan(code, 'item');
+    if (s.kind == 'item') return _setItem(s.items.first);
+    if (!s.isTag) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+    if (_stage != FreeStage.qty) return fail(t('rcf.item_first'));
+    if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+    if (_perPiece) return fail(t('rcf.pieces'));
+    setState(() => _tag = s.code);
+    ok();
   }
 
   /// Keypad: the quantity and Enter = add the line.
@@ -159,11 +160,11 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   }
 
   Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    final s = await _scan(code, 'place');
+    final loc = s.kind == 'location' ? s.location! : null;
+    if (loc == null) return fail(t('pick.unknown_place', {'code': code.toUpperCase()}));
     setState(() {
-      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
+      _place = (id: loc['location_id'] as int, code: s.code, warehouseId: loc['warehouse_id'] as int? ?? 1);
       _item = null;
       _stage = FreeStage.item;
       _newTags = const [];
@@ -171,10 +172,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     ok();
   }
 
-  Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+  void _setItem(Map<String, dynamic> item) {
     _qty.clear();
     setState(() {
       _item = item;
