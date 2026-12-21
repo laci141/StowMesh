@@ -676,7 +676,7 @@ def move_allocated(c, ctx, *, task_id, qty, location_id=None, tag_code=None, ent
 
 
 def own_run(c, ctx, task, wh):
-    """pick_assign=push (Peter 21.12.): the run is picked only by the picker the supervisor assigned it to
+    """pick_assign=push (review v19): the run is picked only by the picker the supervisor assigned it to
     (assign_run also hands it over); with pull the first scan takes a free run (runs.flush)."""
     if task.pick_run_id is None or setting(c, wh, "pick_assign") != "push":
         return

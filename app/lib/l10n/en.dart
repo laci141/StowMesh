@@ -356,6 +356,7 @@ const Map<String, String> en = {
   'err.bad_date': 'Wrong date',
   'err.loans_ambiguous': 'The warehouse has several loan locations — keep one active',
   'err.bad_tag': 'This is not a valid tag',
+  'err.not_your_run': 'This task is not in your run',
   'err.project_required': 'This issue needs a project',
   'err.bad_sscc': 'This is not a valid parcel label',
   'err.duplicate_sscc': 'This parcel label is already used',

@@ -355,6 +355,7 @@ const Map<String, String> de = {
   'err.bad_date': 'Falsches Datum',
   'err.loans_ambiguous': 'Das Lager hat mehrere Leihlagerplätze — nur einen aktiv lassen',
   'err.bad_tag': 'Das ist keine gültige LE',
+  'err.not_your_run': 'Diese Aufgabe gehört nicht zu deiner Tour',
   'err.project_required': 'Diese Ausgabe braucht ein Projekt',
   'err.bad_sscc': 'Das ist kein gültiges Packstück-Etikett',
   'err.duplicate_sscc': 'Dieses Packstück-Etikett ist bereits verwendet',

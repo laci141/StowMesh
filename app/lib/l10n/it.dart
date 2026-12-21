@@ -355,6 +355,7 @@ const Map<String, String> it = {
   'err.bad_date': 'Data errata',
   'err.loans_ambiguous': 'Il magazzino ha più ubicazioni di prestito — lasciarne attiva una',
   'err.bad_tag': 'Non è un’etichetta valida',
+  'err.not_your_run': 'Questo compito non è nel tuo giro',
   'err.project_required': 'Questa uscita richiede un progetto',
   'err.bad_sscc': 'Non è un’etichetta collo valida',
   'err.duplicate_sscc': 'Questa etichetta collo è già usata',

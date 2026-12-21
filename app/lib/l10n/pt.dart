@@ -355,6 +355,7 @@ const Map<String, String> pt = {
   'err.bad_date': 'Data errada',
   'err.loans_ambiguous': 'O armazém tem várias localizações de empréstimo — deixe uma ativa',
   'err.bad_tag': 'Não é uma etiqueta válida',
+  'err.not_your_run': 'Esta tarefa não está na tua ronda',
   'err.project_required': 'Esta saída requer um projeto',
   'err.bad_sscc': 'Não é uma etiqueta de volume válida',
   'err.duplicate_sscc': 'Esta etiqueta de volume já está em uso',

@@ -355,6 +355,7 @@ const Map<String, String> nl = {
   'err.bad_date': 'Verkeerde datum',
   'err.loans_ambiguous': 'Het magazijn heeft meerdere uitleenlocaties — laat er één actief',
   'err.bad_tag': 'Dit is geen geldig etiket',
+  'err.not_your_run': 'Deze taak zit niet in jouw ronde',
   'err.project_required': 'Deze uitgifte vereist een project',
   'err.bad_sscc': 'Dit is geen geldig colli-etiket',
   'err.duplicate_sscc': 'Dit colli-etiket is al gebruikt',

@@ -327,7 +327,7 @@ def _work_runs(w, user_id):
 
 @pytest.mark.parametrize("mode", ["pull", "push"])
 def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
-    """Setting pick_assign (Peter 21.12.): pull = whoever scans the run takes it; push = only the picker
+    """Setting pick_assign (review v19): pull = whoever scans the run takes it; push = only the picker
     the supervisor assigned the run to sees and picks it (pick, short, later); the others neither see nor pick it."""
     w = ww
     _rules(w, [])

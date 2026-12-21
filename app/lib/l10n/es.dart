@@ -355,6 +355,7 @@ const Map<String, String> es = {
   'err.bad_date': 'Fecha incorrecta',
   'err.loans_ambiguous': 'El almacén tiene varias ubicaciones de préstamo — deje una activa',
   'err.bad_tag': 'No es una etiqueta válida',
+  'err.not_your_run': 'Esta tarea no está en tu ronda',
   'err.project_required': 'Esta salida requiere un proyecto',
   'err.bad_sscc': 'No es una etiqueta de bulto válida',
   'err.duplicate_sscc': 'Esta etiqueta de bulto ya se usa',

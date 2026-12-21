@@ -355,6 +355,7 @@ const Map<String, String> hu = {
   'err.bad_date': 'Hibás dátum',
   'err.loans_ambiguous': 'A raktárnak több kölcsönzési helye van — csak egy maradjon aktív',
   'err.bad_tag': 'Ez nem érvényes címke',
+  'err.not_your_run': 'Ez a feladat nincs a te körödben',
   'err.project_required': 'Ehhez a kiadáshoz projekt kell',
   'err.bad_sscc': 'Ez nem érvényes csomagcímke',
   'err.duplicate_sscc': 'Ez a csomagcímke már használatban van',

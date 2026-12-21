@@ -355,6 +355,7 @@ const Map<String, String> cs = {
   'err.bad_date': 'Špatné datum',
   'err.loans_ambiguous': 'Sklad má více lokací výpůjček — nechte aktivní jednu',
   'err.bad_tag': 'Toto není platný štítek',
+  'err.not_your_run': 'Tato úloha není ve tvé jízdě',
   'err.project_required': 'Tento výdej vyžaduje projekt',
   'err.bad_sscc': 'Toto není platný štítek balíku',
   'err.duplicate_sscc': 'Tento štítek balíku už je použitý',
