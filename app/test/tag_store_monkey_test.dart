@@ -30,7 +30,7 @@ const _start = {'1127D1LD': 109, '1127D1LE': 109, 'TG0000000034': 103}; // NEZAR
 final _states = StateTable('tag store simulator', const ['place', 'tags', 'retry']);
 
 Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
-  final server = FakeServer()..userCommands = ['tag_move'];
+  final server = FakeServer()..userCommands = ['putaway', 'tag_move'];
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
   final session = newSession(server);
@@ -40,7 +40,9 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.tag_store')));
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (Peter 21.12.)
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);
@@ -80,7 +82,7 @@ class _Storekeeper extends Operator {
   String anyPlace() => const ['A-01-02', 'B-05-01', 'NEZARADENE', 'A-01-03'][rnd.nextInt(4)];
 
   List<(int, Future<void> Function())> moves() {
-    if (!onScreen) return [(1, () => tap('menu.tag_store'))];
+    if (!onScreen) return [(1, () => tap(has('put.batch') ? 'put.batch' : 'menu.putaway'))];
     final retry = [if (enabled('work.retry')) (5, () => tap('work.retry'))];
     final common = <(int, Future<void> Function())>[
       ...networkMoves('/v1/locations'),
@@ -133,7 +135,7 @@ class _Storekeeper extends Operator {
       if (has('work.retry')) {
         await tap('work.retry');
       } else if (!onScreen) {
-        await tap('menu.tag_store');
+        await tap(has('put.batch') ? 'put.batch' : 'menu.putaway');
       } else if (place != 'B-05-01') {
         await scan('B-05-01');
       } else {

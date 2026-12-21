@@ -91,6 +91,7 @@ const Map<String, String> en = {
   'pick.picked': 'Picked {qty} {uom}',
   'pick.list_not_loaded': 'The list did not load — carry on, the server checks the step',
   'put.title': 'Move goods',
+  'put.batch': 'Several pieces to one place',
   'put.scan_source': 'Scan an item from the ramp, or a place to move from',
   'put.scan_item': 'Scan the item at {place}',
   'put.scan_target': 'Scan where it goes',

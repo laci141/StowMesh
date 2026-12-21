@@ -28,7 +28,6 @@ import 'info.dart';
 import 'parcel_check.dart';
 import 'shelf_check.dart';
 import 'sound_settings.dart';
-import 'tag_store.dart';
 import 'users.dart';
 
 class _Entry {
@@ -95,8 +94,6 @@ final _entries = [
     (s) => _rows(s, '/v1/work/putaway'),
     'home.putaway',
   ),
-  _Entry('menu.tag_store', StowActivity.putaway, Icons.inventory_2_outlined, 'tag_move',
-      (_) => const TagStoreScreen()),
   _Entry(
     'menu.count',
     StowActivity.count,

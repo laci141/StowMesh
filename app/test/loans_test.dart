@@ -85,6 +85,21 @@ void main() {
     expect(message(tester), 'Vydané — VY31');
   });
 
+  testWidgets('Dielňa 21.12. 10:28: the place, then a taken-over sticker (12036U3I) at "scan the item" issues its piece',
+      (tester) async {
+    final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
+    await tap(tester, 'iss.reason.DAMAGED');
+    await scan(tester, hub, 'NEZARADENE');
+    await scan(tester, hub, '1127D1LD');                                   // not "Artikel … nie je v systéme"
+    expect(find.byKey(const Key('iss.sku')), findsOneWidget);
+    await tap(tester, 'iss.add');
+    await tap(tester, 'iss.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('issue_stock').last['issue_lines'], [
+      {'location_id': 110, 'item_id': 40, 'qty': '1'},
+    ]);
+  });
+
   testWidgets('a tagged piece is issued by its tag; the shelf alone asks for the tag', (tester) async {
     final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
     await tap(tester, 'iss.reason.DAMAGED');

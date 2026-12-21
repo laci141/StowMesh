@@ -90,6 +90,7 @@ const Map<String, String> nl = {
   'pick.picked': '{qty} {uom} gepickt',
   'pick.list_not_loaded': 'De lijst is niet geladen — ga door, de server controleert de stap',
   'put.title': 'Verplaatsen',
+  'put.batch': 'Meerdere stuks naar één plaats',
   'put.scan_source': 'Scan een artikel van het dock, of de locatie waarvandaan',
   'put.scan_item': 'Scan het artikel op {place}',
   'put.scan_target': 'Scan waar het heen gaat',

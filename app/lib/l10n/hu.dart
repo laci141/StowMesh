@@ -90,6 +90,7 @@ const Map<String, String> hu = {
   'pick.picked': 'Kiszedve {qty} {uom}',
   'pick.list_not_loaded': 'A lista nem töltődött be — folytasd, a szerver ellenőrzi a lépést',
   'put.title': 'Áthelyezés',
+  'put.batch': 'Több darab egy helyre',
   'put.scan_source': 'Olvass be egy cikket a rámpáról, vagy a forráshelyet',
   'put.scan_item': 'Olvasd be a cikket itt: {place}',
   'put.scan_target': 'Olvasd be, hová kerül',

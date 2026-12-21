@@ -90,6 +90,7 @@ const Map<String, String> uk = {
   'pick.picked': 'Взято {qty} {uom}',
   'pick.list_not_loaded': 'Список не завантажився — продовжуй, сервер перевірить крок',
   'put.title': 'Переміщення',
+  'put.batch': 'Кілька речей на одне місце',
   'put.scan_source': 'Відскануй товар з рампи або місце, звідки переміщуєш',
   'put.scan_item': 'Відскануй товар на {place}',
   'put.scan_target': 'Відскануй, куди він іде',

@@ -90,6 +90,7 @@ const Map<String, String> de = {
   'pick.picked': '{qty} {uom} entnommen',
   'pick.list_not_loaded': 'Die Liste wurde nicht geladen — weitermachen, der Server prüft den Schritt',
   'put.title': 'Umlagern',
+  'put.batch': 'Mehrere Stücke auf einen Platz',
   'put.scan_source': 'Artikel von der Rampe oder Quellplatz scannen',
   'put.scan_item': 'Artikel auf {place} scannen',
   'put.scan_target': 'Zielplatz scannen',

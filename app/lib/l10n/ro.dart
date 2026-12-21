@@ -90,6 +90,7 @@ const Map<String, String> ro = {
   'pick.picked': 'Cules {qty} {uom}',
   'pick.list_not_loaded': 'Lista nu s-a încărcat — continuă, serverul verifică pasul',
   'put.title': 'Mutare',
+  'put.batch': 'Mai multe bucăți pe un loc',
   'put.scan_source': 'Scanează un articol de pe rampă sau locația de unde muți',
   'put.scan_item': 'Scanează articolul de pe {place}',
   'put.scan_target': 'Scanează unde merge',

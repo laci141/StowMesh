@@ -90,6 +90,7 @@ const Map<String, String> sk = {
   'pick.picked': 'Vychystané {qty} {uom}',
   'pick.list_not_loaded': 'Zoznam sa nenačítal — pokračuj, server krok skontroluje',
   'put.title': 'Presun',
+  'put.batch': 'Viac vecí na jedno miesto',
   'put.scan_source': 'Naskenuj artikel z rampy alebo miesto, odkiaľ presúvaš',
   'put.scan_item': 'Naskenuj artikel na mieste {place}',
   'put.scan_target': 'Naskenuj, kam to ide',

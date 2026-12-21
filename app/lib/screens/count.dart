@@ -331,9 +331,17 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     });
   }
 
+  /// A sticker of another system (Dielňa KOD 12036U3I, 21.12.): no item has the code, a tag does.
+  Future<bool> _isOtherTag(String code, String upper) async {
+    if (_entries?.any((e) => e.tagCode == upper) ?? false) return true;
+    if (((await _get('/v1/items', {'code': code}))['rows'] as List).isNotEmpty) return false;
+    final r = await _get('/v1/locations', {'code': upper});
+    return (r['rows'] as List).any((l) => (l as Map)['kind'] == 'tag');
+  }
+
   Future<void> _scanItem(String code) async {
     final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper)) {
+    if (tagRe.hasMatch(upper) || await _isOtherTag(code, upper)) {
       final known = _entries?.where((e) => e.tagCode == upper).firstOrNull;
       if (known != null) return _select(_Target(known.itemId, known.sku, known.itemName, known.uom, upper));
       final r = await _get('/v1/locations', {'code': upper});

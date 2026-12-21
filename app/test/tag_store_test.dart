@@ -23,7 +23,9 @@ Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester, {List<String> ex
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.tag_store')));
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (Peter 21.12.)
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
   return (server, scanner);
 }

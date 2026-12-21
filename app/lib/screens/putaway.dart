@@ -7,6 +7,7 @@ import '../widgets/scan_bar.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
+import 'tag_store.dart';
 
 /// One row of stock that can be moved (GET /v1/work/putaway: the ramp or one source — a place, a cart; GET /v1/stock
 /// for a tag found elsewhere) with the suggested place where it should go (Z91).
@@ -376,6 +377,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (_placeId != null && _stage == PutStage.item) _placeRows = await _rowsAt(_placeId!);
   }
 
+  Future<void> _batch() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TagStoreScreen()));
+    if (mounted) await guard(_loadRamp);
+  }
+
   void _cancel() => setState(() {
         error = null;
         if (_place != null) {
@@ -431,6 +437,14 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         children: [if (row != null) _move(row) else ..._list()],
       ),
       secondary: [
+        // several pieces to one place: the place first, then each piece's sticker (the former tile, Peter 21.12.)
+        if (_stage == PutStage.source && App.of(context).session.can('tag_move'))
+          OutlinedButton.icon(
+            key: const Key('put.batch'),
+            onPressed: blocked ? null : _batch,
+            icon: const Icon(Icons.inventory_2_outlined),
+            label: Text(t('put.batch')),
+          ),
         if (row != null)
           OutlinedButton.icon(
             key: const Key('put.cancel'),

@@ -90,6 +90,7 @@ const Map<String, String> it = {
   'pick.picked': 'Prelevati {qty} {uom}',
   'pick.list_not_loaded': 'L\'elenco non è stato caricato — continua, il server controlla il passo',
   'put.title': 'Spostamento',
+  'put.batch': 'Più pezzi in un’ubicazione',
   'put.scan_source': 'Scansiona un articolo dalla baia, o l’ubicazione di partenza',
   'put.scan_item': 'Scansiona l’articolo in {place}',
   'put.scan_target': 'Scansiona la destinazione',
