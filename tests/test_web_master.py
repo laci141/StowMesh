@@ -255,6 +255,8 @@ def test_labels(wm):
     assert 'filename="stitky-items-' in wm.c.get(at).headers["content-disposition"]
     assert is_pdf(wm.c.get(at)) and wm.web.client().get(at).status_code == 303          # again (Save); not without login
     assert wm.c.get("/web/labels/pdf/" + "0" * 32 + "/x.pdf").headers["location"] == "/web/labels"     # gone → the form
+    page = wm.c.get("/web/labels").text            # this computer printed on the roll: the roll is offered first
+    assert '<option value="roll_62x40" selected>' in page and '<option value="a4_3x8" selected>' not in page
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})
     assert r.status_code == 400 and "NIC-TAKE" in r.text
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh), "codes": "ZZ-9"})
@@ -271,6 +273,7 @@ def test_new_tags_once_per_form(wm):
     c = logged(wm, "web_vedko", "112233")
     page = c.get("/web/labels")
     assert "Vytlačiť nové nálepky" in page.text and 'value="24"' in page.text   # its own form, 24 by default
+    assert '<option value="a4_3x8" selected>' in page.text                      # nothing printed here yet: A4
     form = {"csrf": csrf(c), "step": step_of(page.text), "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)}
 
     def printed():

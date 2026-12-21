@@ -1038,7 +1038,7 @@ MESSAGES = {
     "Showing the first {n} items — narrow the selection.": "Zobrazených je prvých {n} artiklov — zúžte výber.",
     # stowmesh/web/templates/labels.html
     "Printing labels": "Tlač štítkov",
-    "PDF for the printer: an A4 sheet of stickers or a label printer with a roll.": "PDF na tlačiareň: hárok samolepiek A4 alebo tlačiareň štítkov s rolkou.",
+    "PDF for the printer: an A4 sheet of stickers or a label printer with a roll (Brother 62 mm: Roll 62 × 40 mm). The sheet last printed on this computer is offered first.": "PDF na tlačiareň: hárok samolepiek A4 alebo tlačiareň štítkov s rolkou (Brother 62 mm: Rolka 62 × 40 mm). Ponúkne sa formát, ktorý sa naposledy tlačil na tomto počítači.",
     "What to print": "Čo tlačiť",
     "Warehouse (locations)": "Sklad (lokácie)",
     "Sheet": "Hárok",
