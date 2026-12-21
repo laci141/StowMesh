@@ -1,7 +1,7 @@
 """Loans (Z64, docs/behaviour.md 3.9) and equipment outside ERP (Z65): holder with name and ID, lending, returning in
 parts and damaged, loss = issue, the loan location is not allocated, moved or counted, nothing to ERP."""
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -95,8 +95,9 @@ def test_lend_return_part_lose_rest(ln):
     put(w, w.shelf[1], w.x, 5)
     before = outbox_count(w)
     r = lend(w, location_id=w.shelf[1], item_id=w.x, qty=3, ident="EXT-77", name="Technik Ext s.r.o.",
-             due_on=date(2026, 12, 20), note="servis lisu")
-    assert r["loan_no"] == f"VP{r['loan_id']}" and r["ident"] == "EXT-77" and r["due_on"] == "2026-12-20"
+             due_on=date.today() + timedelta(days=30), note="servis lisu")
+    due = (date.today() + timedelta(days=30)).isoformat()
+    assert r["loan_no"] == f"VP{r['loan_id']}" and r["ident"] == "EXT-77" and r["due_on"] == due
     assert w.stock(w.shelf[1], w.x) == (2, 0) and w.stock(w.loan_loc, w.x) == (3, 0)
     assert outbox_count(w) == before                             # a loan does not go to ERP
 
