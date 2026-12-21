@@ -152,6 +152,22 @@ def _qr_ops(data, x, y, side):
     return ops + ["f"] if ops else []
 
 
+def _stacked(enc, qr, ln, x0, y0, w, h, pad, ops):
+    """A label with a QR and one line of text (an unused tag: only its code) on a roll label: the QR at the top in the
+    middle, the text under it across the whole width and bigger. Only when the QR stays nearly as big as beside the text
+    (at least 90 %) — otherwise False and the label is laid out with the text beside the QR."""
+    beside = min(h - 2 * pad, w * 0.5)
+    text, size = _fit(enc, ln.text, max(ln.size, h * 0.14), ln.bold, w - 2 * pad)
+    side = min(h - 2 * pad - size * 1.2, w - 2 * pad)
+    if size < ln.size or side < 0.9 * beside:
+        return False
+    ops += _qr_ops(qr, x0 + (w - side) / 2, y0 + h - pad - side, side)
+    tw = sum(enc.width(ch, size, ln.bold) for ch in text)
+    ops.append(f"BT /F{2 if ln.bold else 1} {size:.1f} Tf {x0 + (w - tw) / 2:.3f} {y0 + pad + size * 0.25:.3f} Td "
+               + enc.pdf_string(text).decode("latin-1") + " Tj ET")
+    return True
+
+
 def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0), border=False):
     """A PDF (bytes) with labels by rows from left to right. Dimensions in mm: page = (width, height) of the sheet, margin =
     (left/right, top/bottom), gap = space between labels (horizontal, vertical). border = a thin frame of the label
@@ -177,6 +193,9 @@ def render(labels, *, cols=3, rows=8, page=A4, margin=(5.0, 5.0), gap=(0.0, 0.0)
             if border:
                 ops.append(f"0.3 w {x0:.3f} {y0:.3f} {w:.3f} {h:.3f} re S")
             tx = x0 + pad
+            texts = [ln for ln in lab.lines if str(ln.text).strip()]
+            if lab.qr and len(texts) == 1 and _stacked(enc, lab.qr, texts[0], x0, y0, w, h, pad, ops):
+                continue
             if lab.qr:
                 side = min(h - 2 * pad, w * 0.5)
                 ops += _qr_ops(lab.qr, x0 + pad, y0 + (h - side) / 2, side)

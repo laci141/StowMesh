@@ -67,6 +67,33 @@ def test_roll_label_one_per_page():
     assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (b"175.75", b"113.39")
 
 
+def _text_pos(stream):
+    m = re.search(rb"/F\d ([\d.]+) Tf ([\d.]+) ([\d.]+) Td", stream)
+    return float(m.group(1)), float(m.group(2)), float(m.group(3))
+
+
+def _qr_box(stream):
+    r = [[float(v) for v in m] for m in re.findall(rb"([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re", stream)]
+    return min(x for x, *_ in r), min(y for _, y, *_ in r), max(x + w for x, _, w, _ in r), max(y + h for _, y, _, h in r)
+
+
+def test_roll_tag_code_under_qr():
+    """An unused tag on a 62 × 40 roll (Peter 21.12.2026): the QR at the top in the middle, the code under it bigger and
+    across the width; a tag with goods (more lines) keeps the text beside the QR, and so does an A4 sheet."""
+    one = [Label("TG0000000018", [Line("TG0000000018", 11, True)])]
+    s = parse(render(one, cols=1, rows=1, page=(62, 40), margin=(1, 1)))[0][0]
+    size, tx, ty = _text_pos(s)
+    x1, y1, x2, y2 = _qr_box(s)
+    assert size >= 14 and ty < y1                                 # bigger, under the QR
+    assert abs((x1 + x2) / 2 - 175.75 / 2) < 3                    # QR in the middle of the label
+    assert x2 - x1 > 22 * 72 / 25.4                               # the QR stays big (dark modules > 22 mm)
+    more = [Label("TG0000000019", [Line("TG0000000019", 11, True), Line("SKU-1", 9)])]
+    s = parse(render(more, cols=1, rows=1, page=(62, 40), margin=(1, 1)))[0][0]
+    assert _text_pos(s)[1] > _qr_box(s)[2]                        # beside: the text right of the QR
+    s = parse(render(one, cols=3, rows=8))[0][0]
+    assert _text_pos(s)[1] > _qr_box(s)[2]
+
+
 def test_layout_limits():
     for kw in ({"cols": 0}, {"rows": 41}, {"cols": 20, "margin": (100, 5)}):
         with pytest.raises(ValueError):
