@@ -70,6 +70,19 @@ void main() {
     expect(find.text('6 ks'), findsOneWidget);                              // what is left on the ramp
   });
 
+  testWidgets('the second bucket with the same code: no error, the count already holds all of it (Dielňa 21.12.)',
+      (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, '8580000000001');
+    expect(message(tester), 'Ten istý artikel — počet 10 ks už je nastavený, naskenuj miesto');
+    expect(prompt(tester), 'Naskenuj, kam to ide');
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway').single, containsPair('qty', '10'));
+  });
+
   testWidgets('lost answer: retry sends the same step, stock moves once', (tester) async {
     final (server, hub) = await openPutaway(tester);
     await scan(tester, hub, '8580000000001');

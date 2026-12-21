@@ -574,6 +574,7 @@ const Map<String, String> pt = {
   'put.others': 'Também está em: {places}',
   'put.full': 'ESTÁ CHEIA',
   'put.marked_full': '{place} está cheia — próxima proposta',
+  'put.same_item': 'O mesmo artigo — a quantidade {qty} {uom} já está definida, lê a localização',
   'put.l.item_at': 'Artigo em {place}',
   'put.l.target': 'Destino',
   'put.hint_target': 'localização ou etiqueta nova',

@@ -574,6 +574,7 @@ const Map<String, String> de = {
   'put.others': 'Liegt auch auf: {places}',
   'put.full': 'IST VOLL',
   'put.marked_full': '{place} ist voll — nächster Vorschlag',
+  'put.same_item': 'Derselbe Artikel — die Menge {qty} {uom} ist schon gesetzt, scanne den Platz',
   'put.l.item_at': 'Artikel auf {place}',
   'put.l.target': 'Wohin',
   'put.hint_target': 'Platz oder neue LE',

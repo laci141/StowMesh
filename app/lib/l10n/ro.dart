@@ -584,6 +584,7 @@ const Map<String, String> ro = {
   'put.others': 'Se află și pe: {places}',
   'put.full': 'E PLINĂ',
   'put.marked_full': '{place} e plină — următoarea propunere',
+  'put.same_item': 'Același articol — cantitatea {qty} {uom} e deja setată, scanează locul',
   'put.l.item_at': 'Articol pe {place}',
   'put.l.target': 'Unde merge',
   'put.hint_target': 'locație sau etichetă nouă',

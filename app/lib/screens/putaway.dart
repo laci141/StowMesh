@@ -236,7 +236,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final row = _row!;
     final loc = await _location(code);
     if (loc == null) {
-      if (!tagRe.hasMatch(code)) return fail(t('pick.unknown_place', {'code': code}));
+      if (!tagRe.hasMatch(code)) {
+        // a second piece of the same item (two buckets with one code): the count already holds all of it
+        if ((await _itemIds(code)).contains(row.itemId)) {
+          return warn(t('put.same_item', {'qty': _qty.text, 'uom': row.uom}));
+        }
+        return fail(t('pick.unknown_place', {'code': code}));
+      }
       if (_targetId == null) return fail(t('put.tag_place_first', {'code': code}));
       _newTag = code;
       _manual = _manual || manual;

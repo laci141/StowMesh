@@ -575,6 +575,7 @@ const Map<String, String> en = {
   'put.others': 'Also lies at: {places}',
   'put.full': 'IT IS FULL',
   'put.marked_full': '{place} is full — next suggestion',
+  'put.same_item': 'The same item — the count {qty} {uom} is already set, scan the place',
   'put.l.item_at': 'Item at {place}',
   'put.l.target': 'Where it goes',
   'put.hint_target': 'place or a new tag',

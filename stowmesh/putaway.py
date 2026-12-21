@@ -11,7 +11,7 @@ common). The rows of a source are in the route order of their suggested places (
 model walk_seq).
 """
 from . import route as route_mod
-from .core import S, effective, in_list, insert, one, Msg
+from .core import S, effective, in_list, insert, one, receipt_location_id, Msg
 
 COMMANDS = ("mark_full",)
 
@@ -34,9 +34,9 @@ SELECT COALESCE(SUM(s.qty), 0) FROM {S}.stock s JOIN {S}.location_effective le O
 
 # ---- reads ----
 
-def places_of(c, wh, item_ids, exclude=None):
+def places_of(c, wh, item_ids, exclude=()):
     """({item: [places]} where the item lies on a shelf, best first — a place marked full (and not emptied since) and
-    the source (exclude) are left out; {item: [codes of all its places]} incl. the full ones, for finding an empty
+    the source and the receipt location (exclude) are left out; {item: [codes of all its places]} incl. the full ones, for finding an empty
     place near them; {(place, item): qty at the mark} of the marks)."""
     if not item_ids:
         return {}, {}, {}
@@ -57,7 +57,7 @@ SELECT s.item_id, le.effective_id AS location_id, le.effective_code AS location_
     for r in rows:
         near.setdefault(r.item_id, []).append(r.location_code)
         mark = full.get((r.location_id, r.item_id))
-        if not r.is_active or r.location_id == exclude or (mark is not None and r.qty >= mark):
+        if not r.is_active or r.location_id in exclude or (mark is not None and r.qty >= mark):
             continue
         out.setdefault(r.item_id, []).append(r)
     for v in out.values():
@@ -102,16 +102,18 @@ def nearest_empty(empty, near_codes, taken):
 def suggest(c, wh, item_ids, exclude=None):
     """{item: {location_id, location_code, rule, others}} — the suggested place of each item (rule same_item /
     empty_near; None = no suggestion, the worker scans a place) and other places where it lies. An empty place is
-    suggested to one item only. exclude = the source location (goods do not go back where they lie)."""
+    suggested to one item only. exclude = the source location (goods do not go back where they lie); the receipt
+    location (setting receipt_location) is a ramp, never a suggestion, even when it is a shelf place."""
     items = sorted(set(item_ids))
-    places, near, full = places_of(c, wh, items, exclude)
+    skip = {exclude, receipt_location_id(c, wh)} - {None}
+    places, near, full = places_of(c, wh, items, skip)
     empty, taken, out = None, set(), {}
     for item in items:
         pl = places.get(item, [])
         loc, rule = (pl[0], "same_item") if pl else (None, None)
         if loc is None and near.get(item):
             if empty is None:
-                empty = [e for e in empty_places(c, wh) if e.location_id != exclude]
+                empty = [e for e in empty_places(c, wh) if e.location_id not in skip]
             # an empty place marked full for the item (it does not fit there) is not suggested to it again
             skip = taken | {lo for (lo, it), q in full.items() if it == item and q == 0}
             loc = nearest_empty(empty, near[item], skip)

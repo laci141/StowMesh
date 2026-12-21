@@ -584,6 +584,7 @@ const Map<String, String> cs = {
   'put.others': 'Leží i na: {places}',
   'put.full': 'JE PLNÉ',
   'put.marked_full': '{place} je plné — další návrh',
+  'put.same_item': 'Tentýž artikl — počet {qty} {uom} už je nastavený, naskenuj místo',
   'put.l.item_at': 'Položka na {place}',
   'put.l.target': 'Kam to patří',
   'put.hint_target': 'místo nebo nový štítek',

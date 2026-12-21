@@ -574,6 +574,7 @@ const Map<String, String> nl = {
   'put.others': 'Ligt ook op: {places}',
   'put.full': 'IS VOL',
   'put.marked_full': '{place} is vol — volgend voorstel',
+  'put.same_item': 'Hetzelfde artikel — het aantal {qty} {uom} staat al ingesteld, scan de plaats',
   'put.l.item_at': 'Artikel op {place}',
   'put.l.target': 'Waarheen',
   'put.hint_target': 'locatie of nieuw etiket',

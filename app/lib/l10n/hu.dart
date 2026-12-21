@@ -574,6 +574,7 @@ const Map<String, String> hu = {
   'put.others': 'Itt is van: {places}',
   'put.full': 'TELE VAN',
   'put.marked_full': '{place} tele van — következő javaslat',
+  'put.same_item': 'Ugyanaz a cikk — a mennyiség {qty} {uom} már be van állítva, olvasd be a helyet',
   'put.l.item_at': 'Cikk itt: {place}',
   'put.l.target': 'Hová kerül',
   'put.hint_target': 'hely vagy új címke',

@@ -161,6 +161,33 @@ def test_receipt_without_a_place_goes_to_the_receipt_location(cw):
         assert c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s", {"s": r["stock_id"]}) == w.dock
 
 
+def test_a_shelf_receipt_location_is_the_ramp_and_never_a_suggestion(cw):
+    """Dielňa 21.12.: the receipt location NEZARADENE is an ordinary shelf place; what lies there is on the ramp list
+    of the move (scanning the item finds it without scanning the place) and it is never suggested as a target."""
+    w = cw
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        nz = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="NEZARADENE", kind="storage"))
+    w.received_stock("X100", 2, to=nz)
+    sx = _on(w, nz, w.x)
+    client, h = _client(w)
+    ramp = lambda: [r["stock_id"] for r in client.get("/v1/work/putaway", headers=h).json()["rows"]]  # noqa: E731
+    assert sx not in ramp()
+    w.set("receipt_location", "NEZARADENE")
+    try:
+        assert sx in ramp()
+        s = _sug(w, [w.x])[w.x]                    # from another place: NEZARADENE is not where X "lies"
+        assert s["location_code"] != "NEZARADENE" and "NEZARADENE" not in [o["location_code"] for o in s["others"]]
+        w.do("putaway", stock_id=sx, qty=2, to_location_id=w.a1)
+        for loc in (w.a1, w.a2, w.a3):             # all places full: the now empty NEZARADENE is not the empty place
+            w.do("mark_full", location_id=loc, item_id=w.x)
+        assert _on(w, nz, w.x) is None and _sug(w, [w.x])[w.x]["location_code"] not in ("NEZARADENE", None)
+    finally:
+        w.set("receipt_location", "")
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full")
+
+
 def test_upgrade_putaway(cw):
     w = cw
     with w.db.begin() as c:

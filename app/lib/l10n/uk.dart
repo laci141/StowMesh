@@ -594,6 +594,7 @@ const Map<String, String> uk = {
   'put.others': 'Лежить також на: {places}',
   'put.full': 'ЗАПОВНЕНЕ',
   'put.marked_full': '{place} заповнене — наступна пропозиція',
+  'put.same_item': 'Той самий артикул — кількість {qty} {uom} уже задана, скануй місце',
   'put.l.item_at': 'Товар на {place}',
   'put.l.target': 'Куди',
   'put.hint_target': 'місце або нова етикетка',

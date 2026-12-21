@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import putaway as putaway_mod
-from ..core import S, in_list, setting
+from ..core import S, in_list, receipt_location_id, setting
 from ..parts import help_places
 from .auth import Principal, staff, user
 from .errors import ApiError
@@ -442,14 +442,17 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
 def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
             location_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
     p = {"limit": limit}
-    if location_id is not None:
-        where, p["src"] = "le.effective_id = %(src)s", location_id
-    else:
-        where = "le.effective_kind = 'receiving'"
-    if warehouse_id is not None:
-        where += " AND s.warehouse_id = %(wh)s"
-        p["wh"] = warehouse_id
     with request.app.state.db.connect() as c:
+        if location_id is not None:
+            where, p["src"] = "le.effective_id = %(src)s", location_id
+        else:
+            # the ramp: receiving places and the receipt location of a warehouse (received without a scanned place)
+            rl = [x for x in (receipt_location_id(c, w) for w in c.column(f"SELECT id FROM {S}.warehouse")) if x]
+            where = f"(le.effective_kind = 'receiving' OR le.effective_id IN ({in_list('rl', rl, p)}))" if rl \
+                else "le.effective_kind = 'receiving'"
+        if warehouse_id is not None:
+            where += " AND s.warehouse_id = %(wh)s"
+            p["wh"] = warehouse_id
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
        s.location_id, le.code AS location_code, le.kind AS location_kind, le.effective_id AS place_id,
