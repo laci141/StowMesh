@@ -6,7 +6,12 @@ create_locations — from a list of codes or a rack layout, with a preview befor
 (tags, items, locations) are PDFs from the same functions as /v1/labels; new tag numbers are given out by the command
 print_tags — sending the same form again prints the same numbers again and takes no new ones.
 """
+import os
+import re
+import tempfile
+import time
 import uuid
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import Request
@@ -406,10 +411,12 @@ async def short_reasons_submit(request: Request):
 def _labels_form(request, me, status=200, errors=None, form=None):
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
-    form = form or {"kind": request.query_params.get("kind") or "tags", "sheet": "a4_3x8", "count": "24"}
+    new_ok = can(me, "print_tags")
+    form = form or {"kind": request.query_params.get("kind") or ("new_tags" if new_ok else "tags"),
+                    "sheet": "a4_3x8", "count": "24"}
     return render(request, "labels.html", status, me=me, whs=whs, form=form, errors=errors or [], kinds=LABEL_KINDS,
                   sheets=SHEETS, step=form.get("step") or str(uuid.uuid4()), max_labels=MAX_LABELS,
-                  can_new=can(me, "print_tags"))
+                  can_new=new_ok)
 
 
 @router.get("/labels")
@@ -485,5 +492,42 @@ async def labels_submit(request: Request):
     if errors:
         return await run_in_threadpool(_labels_form, request, me, 400, errors, form)
     kind = form.get("kind") if form.get("kind") in LABEL_KINDS else "labels"
+    # The browser's "Save" of a PDF that came from a POST fetches the address again with GET and would store the form
+    # page — so the PDF is kept for a while and shown from its own address, which saves as the PDF.
+    token = await run_in_threadpool(_keep_pdf, pdf)
+    name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.pdf"
+    return RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
+
+
+PDF_DIR = os.path.join(tempfile.gettempdir(), "stowmesh-labels")
+PDF_KEEP_S = 24 * 3600
+
+
+def _keep_pdf(pdf):
+    os.makedirs(PDF_DIR, exist_ok=True)
+    old = time.time() - PDF_KEEP_S
+    for f in os.listdir(PDF_DIR):
+        p = os.path.join(PDF_DIR, f)
+        try:
+            if os.path.getmtime(p) < old:
+                os.remove(p)
+        except OSError:
+            pass
+    token = uuid.uuid4().hex
+    with open(os.path.join(PDF_DIR, token + ".pdf"), "wb") as fh:
+        fh.write(pdf)
+    return token
+
+
+@router.get("/labels/pdf/{token}/{name}")
+def labels_pdf_file(request: Request, token: str, name: str):
+    if current_user(request) is None:
+        return to_login(request)
+    p = os.path.join(PDF_DIR, token + ".pdf")
+    if not re.fullmatch(r"[0-9a-f]{32}", token) or not re.fullmatch(r"[\w.-]{1,80}\.pdf", name) \
+            or not os.path.isfile(p):
+        return RedirectResponse("/web/labels", status_code=303)
+    with open(p, "rb") as fh:
+        pdf = fh.read()
     return Response(pdf, media_type="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="stitky-{kind}.pdf"', "Cache-Control": "no-store"})
+        "Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "private, max-age=86400"})

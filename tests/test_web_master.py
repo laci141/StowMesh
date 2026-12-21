@@ -212,17 +212,25 @@ def test_office_cannot_create_locations(wm):
         assert not conn.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE code = 'Z-1'")
 
 
-def is_pdf(r):
+def is_pdf(r, c=None):
+    if c is not None:       # the form sends to the PDF's own GET address (the browser's "Save" fetches that one again)
+        if r.status_code != 303 or not r.headers["location"].startswith("/web/labels/pdf/"):
+            return False
+        r = c.get(r.headers["location"])
     return r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:5] == b"%PDF-"
 
 
 def test_labels(wm):
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh),
                                        "codes": ["A-01", "A-02"], "sheet": "a4_3x8"})
-    assert is_pdf(r)
+    assert is_pdf(r, wm.c)
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)], "codes": "lano-12",
                                        "sheet": "roll_62x40", "border": "1"})
-    assert is_pdf(r)
+    at = r.headers["location"]
+    assert is_pdf(r, wm.c) and at.endswith(".pdf") and "/stitky-items-" in at
+    assert 'filename="stitky-items-' in wm.c.get(at).headers["content-disposition"]
+    assert is_pdf(wm.c.get(at)) and wm.web.client().get(at).status_code == 303          # again (Save); not without login
+    assert wm.c.get("/web/labels/pdf/" + "0" * 32 + "/x.pdf").headers["location"] == "/web/labels"     # gone → the form
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "items", "codes": "NIC-TAKE"})
     assert r.status_code == 400 and "NIC-TAKE" in r.text
     r = wm.c.post("/web/labels", data={"csrf": csrf(wm.c), "kind": "locations", "warehouse": str(wm.wh), "codes": "ZZ-9"})
@@ -238,14 +246,14 @@ def test_new_tags_once_per_form(wm):
     assert r.status_code == 400 and "oprávnenie" in r.text
     c = logged(wm, "web_vedko", "112233")
     page = c.get("/web/labels")
-    assert "Nálepky — nové čísla" in page.text
+    assert '<option value="new_tags" selected>' in page.text and 'value="24"' in page.text   # the default there
     form = {"csrf": csrf(c), "step": step_of(page.text), "kind": "new_tags", "count": "3", "warehouse": str(wm.wh)}
 
     def printed():
         with wm.db.connect() as conn:
             return conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
-    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3
-    assert is_pdf(c.post("/web/labels", data=form)) and printed() == 3    # the same sending = the same numbers
+    assert is_pdf(c.post("/web/labels", data=form), c) and printed() == 3
+    assert is_pdf(c.post("/web/labels", data=form), c) and printed() == 3    # the same sending = the same numbers
 
 
 def test_pages_need_login(wm):
