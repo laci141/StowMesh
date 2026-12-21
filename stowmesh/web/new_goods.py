@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from ..api import new_goods as NG
-from ..core import S
+from ..core import S, setting
 from ..i18n import Msg
 from ..new_goods import known_item
 from . import csrf_ok, current_user, render, router, to_login
@@ -38,11 +38,12 @@ def _page(request, me, status=200, error=None, form=None):
         tz = zone_of(warehouses(c), None)
         systems = own_systems(c)
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
+        receipt_places = {wh: setting(c, wh, "receipt_location") for wh in c.column(f"SELECT id FROM {S}.warehouse")}
     return render(request, "new_goods.html", status, me=me, rows=rows, view=view, views=STATUS, tz=tz, error=error,
                   form=form or {}, error_for=_int((form or {}).get("new_goods_id")), find_for=find_for,
                   find_q=find_q or "", similar=similar, systems=systems, cats=cats, uoms=UOMS,
                   steps={r["new_goods_id"]: str(uuid.uuid4()) for r in rows},
-                  done=DONE.get(q.get("done")), can_resolve=can(me, "resolve_new_goods"),
+                  receipt_places=receipt_places, done=DONE.get(q.get("done")), can_resolve=can(me, "resolve_new_goods"),
                   can_reject=can(me, "reject_new_goods"))
 
 

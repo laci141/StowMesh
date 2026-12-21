@@ -497,7 +497,8 @@ MESSAGES = {
     "Receipt {id}": "Príjemka {id}",
     "Item {sku} belongs to a warehouse with an ERP — choose the line of its receipt from the ERP":
         "Artikel {sku} patrí skladu s ERP — vyber riadok jeho príjemky z ERP",
-    "New goods {id} have no place — receive them on the scanner": "Nový tovar {id} nemá miesto — prijmi ho na čítačke",
+    "New goods {id} have no place — set the receipt location of the warehouse (setting receipt_location)":
+        "Nový tovar {id} nemá miesto — nastav skladu miesto príjmu (nastavenie receipt_location)",
     "Receipt {doc} is for another warehouse": "Príjemka {doc} je pre iný sklad",
     "Document {doc} is a customer return, not a receipt": "Doklad {doc} je vratka od zákazníka, nie príjemka",
     "Line {no} of receipt {doc} is for another item, not {sku}": "Riadok {no} príjemky {doc} je na iný artikel, nie {sku}",
@@ -1098,7 +1099,7 @@ MESSAGES = {
     "No movements for this selection.": "Žiadne pohyby pre tento výber.",
     "Older": "Staršie",
     # stowmesh/web/templates/new_goods.html
-    "Goods the warehouse does not know yet — the picker photographed and scanned them in the app. Assign an existing item or create a new one: the maker's code and the photos go to the item and goods with a place are received to that place at once. Without a place the picker stocks them later in Receipt without a document.": "Tovar, ktorý sklad ešte nepozná — skladník ho odfotil a naskenoval v aplikácii. Priraďte existujúci artikel alebo založte nový: kód výrobcu a fotky prejdú k artiklu a tovar s miestom sa hneď prijme na to miesto. Bez miesta ho skladník naskladní neskôr v Príjme bez dokladu.",
+    "Goods the warehouse does not know yet — the picker photographed and scanned them in the app. Assign an existing item or create a new one: the maker's code and the photos go to the item and goods with a place are received to that place at once. Goods without a place are received on the receipt location of the warehouse.": "Tovar, ktorý sklad ešte nepozná — skladník ho odfotil a naskenoval v aplikácii. Priraďte existujúci artikel alebo založte nový: kód výrobcu a fotky prejdú k artiklu a tovar s miestom sa hneď prijme na to miesto. Tovar bez miesta sa prijme na miesto príjmu skladu.",
     "Nothing is waiting in the queue.": "Vo fronte nič nečaká.",
     "Nothing here.": "Nič tu nie je.",
     "Photo": "Fotka",
@@ -1108,7 +1109,11 @@ MESSAGES = {
     "Our label": "Náš štítok",
     "Place": "Miesto",
     "it is received when processed": "pri spracovaní sa prijme",
-    "not given — after processing stock it in Receipt without a document": "nezadané — po spracovaní naskladniť v Príjme bez dokladu",
+    "not given": "nezadané",
+    "not given — it is received on the receipt location {code} when processed":
+        "nezadané — pri spracovaní sa prijme na miesto príjmu {code}",
+    "not given — set the receipt location of the warehouse to process it":
+        "nezadané — na spracovanie nastav skladu miesto príjmu",
     "Note:": "Poznámka:",
     "receipt": "príjem",
     "Existing item": "Existujúci artikel",

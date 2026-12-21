@@ -28,7 +28,8 @@ SLOVAK = re.compile("[áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔ
 NAMED_ROW = {"one": 3, "lock": 3, "cart_run": 3}
 # codes that the scanner app never meets (integration or web only)
 NOT_IN_APP = {"too_large", "bad_printer", "no_printer", "sscc_exhausted",   # Z88: printing is from the office
-              "no_carrier", "bad_carrier", "bad_tracking"}                    # Z89: carriers, the office for now
+              "no_carrier", "bad_carrier", "bad_tracking",                    # Z89: carriers, the office for now
+              "place_required"}                                               # Z92: new goods are processed by the office
 
 
 def _sources():

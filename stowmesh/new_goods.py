@@ -4,7 +4,8 @@ The warehouse worker records in the app what came: photos, the maker's barcode a
 adopted code), the count and optionally the place where they put the goods. Recording does not change the stock — the row waits in the queue.
 The office (a person, through MCP too) processes it: assigns an existing item or creates a new one (save_item). The maker's
 barcode is learned for the item (learn_barcode), the photos go to the item (item_image) and with a place the goods are received at once
-(receive_free) — without a place they are stocked later by the usual receiving without a document. Other waiting rows with the same
+(receive_free) — without a place onto the receipt location (setting receipt_location, Z92); without that setting such a
+row cannot be processed, so goods never leave the queue off the stock. Other waiting rows with the same
 barcode are processed with it. A row can be rejected with a reason (mistake, duplicate).
 
 Goods not on a receipt (20.12.2026): a known item came that no receipt from the ERP has (or more of it than the receipt allows to
@@ -17,7 +18,8 @@ when it comes, the row is paired with its line (resolve_new_goods with inbound_l
 import json
 
 from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, goods_target, in_list, insert,
-                   location, lock, normalize_code, one, parse_tag, quantity, raw_scan, update)
+                   location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
+                   update)
 from .free_receipt import receive_free
 from .receipt import receive
 from .items import _TAG_LIKE, IMAGE_SEQ_MAX, _barcode_ok, _code_text, image_bytes, learn_barcode, save_item
@@ -215,8 +217,6 @@ def _receipt_line(c, g, it, inbound_line_id):
                   f"FROM {S}.inbound_line l JOIN {S}.inbound_order o "
                   "ON o.id = l.order_id WHERE l.id = %(l)s", {"l": inbound_line_id},
                Msg("Receipt line {id}", id=inbound_line_id))
-    if g.location_id is None:
-        raise DomainError("location_required", "New goods {id} have no place — receive them on the scanner", id=g.id)
     if line.warehouse_id != g.warehouse_id:
         raise DomainError("wrong_warehouse", "Receipt {doc} is for another warehouse", doc=line.erp_doc_no)
     if line.kind == "customer_return":
@@ -258,40 +258,45 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
                   if g.barcode and line is None else [])
     local, erp = _erp_kinds(c, it.id)
     erp_only = line is None and (local, erp) == (False, True)
-    if erp_only and g.item_id is not None and g.location_id is not None:
+    if erp_only and g.item_id is not None:
         raise DomainError("receipt_line_required", "Item {sku} belongs to a warehouse with an ERP — choose the line of its "
                           "receipt from the ERP", sku=it.sku)
     # the codes of an item of an ERP come from the ERP (Z75): the office adds the maker's code there, nothing is learned
     learned = learn_barcode(c, ctx, item_id=it.id, barcode=g.barcode)["added"] if g.barcode and local else False
     n = _note(note)
+    # Z92: goods recorded without a place go to the receipt location (receipt_location) — never processed off the stock
+    fallback = receipt_location_id(c, g.warehouse_id) if any(r.location_id is None for r in rows) else None
+    if fallback is None and any(r.location_id is None for r in rows):
+        raise DomainError("place_required", "New goods {id} have no place — set the receipt location of the warehouse "
+                          "(setting receipt_location)", id=next(r.id for r in rows if r.location_id is None))
     out = []
     for r in rows:
         photos = _photos_to_item(c, r.id, it.id)
+        place = r.location_id or fallback
         receipt = None
-        if erp_only and r.location_id is not None:
+        if erp_only:
             # goods of an ERP item on a place: recognized, they wait for the receipt from the ERP as goods not on a receipt
-            update(c, "new_goods", r.id, {"item_id": it.id})
+            update(c, "new_goods", r.id, {"item_id": it.id, "location_id": place})
             _log(c, ctx, {"new_goods_id": r.id, "action": "identified", "item_id": it.id, "created": created})
-            out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": r.location_id, "photos_added": photos,
+            out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": place, "photos_added": photos,
                         "receipt_id": None, "receipt_no": None, "tags": [], "waiting": True})
             continue
         if line is not None:
-            receive(c, ctx, inbound_line_id=line.id, qty=r.qty, location_id=r.location_id, tag_code=r.tag_code)
+            receive(c, ctx, inbound_line_id=line.id, qty=r.qty, location_id=place, tag_code=r.tag_code)
             receipt = {"order_id": line.order_id, "erp_doc_no": line.erp_doc_no, "tags": []}
-        elif r.location_id is not None:
+        else:
             receipt = receive_free(c, ctx, warehouse_id=r.warehouse_id, note=f"New goods {r.id}",
-                                   receipt_lines=[{"item_id": it.id, "qty": r.qty, "location_id": r.location_id,
+                                   receipt_lines=[{"item_id": it.id, "qty": r.qty, "location_id": place,
                                                    **({"tag_code": r.tag_code, "per_piece": False}
                                                       if r.tag_code else {})}])
-        update(c, "new_goods", r.id, {"status": "done", "item_id": it.id,
-                                      "receipt_id": receipt["order_id"] if receipt else None,
+        update(c, "new_goods", r.id, {"status": "done", "item_id": it.id, "location_id": place,
+                                      "receipt_id": receipt["order_id"],
                                       "resolved_by": ctx.user_id, "resolved_at": DBNOW, "resolve_note": n})
         _log(c, ctx, {"new_goods_id": r.id, "action": "resolved", "item_id": it.id, "created": created,
-                      "receipt_id": receipt["order_id"] if receipt else None})
-        out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": r.location_id, "photos_added": photos,
-                    "receipt_id": receipt["order_id"] if receipt else None,
-                    "receipt_no": receipt["erp_doc_no"] if receipt else None,
-                    "tags": receipt["tags"] if receipt else [], "waiting": False})
+                      "receipt_id": receipt["order_id"]})
+        out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": place, "photos_added": photos,
+                    "receipt_id": receipt["order_id"], "receipt_no": receipt["erp_doc_no"],
+                    "tags": receipt["tags"], "waiting": False})
     return {"item_id": it.id, "sku": it.sku, "name": it.name, "created": created, "barcode": g.barcode,
             "barcode_added": learned, "barcode_to_erp": bool(g.barcode) and not local, "rows": out}
 

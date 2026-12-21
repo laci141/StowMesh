@@ -92,6 +92,7 @@ SETTINGS = {
     "sscc_prefix": _sscc_prefix,
     "release_labels": lambda v: v if v == "auto" else _int_range(0, 20)(v),
     "label_printer": lambda v: normalize_code(v) if v else "",
+    "receipt_location": lambda v: normalize_code(v) if v else "",
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
@@ -123,6 +124,10 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
             raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
+    if name == "receipt_location" and v and not c.scalar(
+            f"SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(v)s AND kind NOT IN "
+            f"('tag', 'cart', 'loan')", {"w": warehouse_id, "v": v}):
+        raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "label_printer" and v and not c.scalar(
             f"SELECT COUNT(*) FROM {S}.printer WHERE warehouse_id = %(w)s AND code = %(v)s", {"w": warehouse_id, "v": v}):
         raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)

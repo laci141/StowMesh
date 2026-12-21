@@ -51,6 +51,7 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "sscc_prefix": "0000000",       # Z88: extension digit + GS1 company prefix of parcel codes printed by the system
     "release_labels": "0",          # Z88: parcel labels printed at release: 0 = no, N per order, auto = estimate
     "label_printer": "",            # Z88: printer (code) of parcel labels printed at release
+    "receipt_location": "",         # Z92: location of goods received without a scanned place ("" = the place is scanned)
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
@@ -441,6 +442,13 @@ def setting(c, wh, name):
         return ov[(wh, name)]
     v = c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": wh, "n": name})
     return v if v is not None else DEFAULTS[name]
+
+
+def receipt_location_id(c, wh):
+    """Z92: the location of goods received without a scanned place (setting receipt_location), None = not set."""
+    code = setting(c, wh, "receipt_location")
+    return c.scalar(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s",
+                    {"w": wh, "c": code}) if code else None
 
 
 MAX_DEPTH = 64           # Y6: JSON nesting (recursive processing would crash at ~1 000 levels — 500)
