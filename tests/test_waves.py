@@ -325,6 +325,15 @@ def _work_runs(w, user_id):
     return {r.run_id for r in rows}
 
 
+def _work_tasks(w, user_id, run_id):
+    from types import SimpleNamespace
+
+    from stowmesh.api.work import _pick_rows
+    with w.db.connect() as c:
+        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), w.wh, None, run_id, 500)
+    return {r.task_id for r in rows}
+
+
 @pytest.mark.parametrize("mode", ["pull", "push"])
 def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
     """Setting pick_assign (review v19): pull = whoever scans the run takes it; push = only the picker
@@ -341,7 +350,12 @@ def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
             assert run_id in _work_runs(w, w.picker2)
             w.do("pick", w.ctx2, task_id=t1.id, qty=1, parcel_id=pid)            # the first scan takes the run
             assert (_run(w, run_id).status, _run(w, run_id).assigned_to) == ("in_progress", w.picker2)
-            w.do("pick", w.ctx2, task_id=t2.id, qty=1, parcel_id=pid)
+            with w.db.connect() as c:
+                later = c.scalar(f"SELECT {NOW[w.dialect]}") + timedelta(days=1)
+            assert run_id in w.do("wave_tick", w.office, warehouse_id=w.wh, now=later)["abandoned"]
+            assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_id     # Jano takes the left run
+            assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+            w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)
             assert _run(w, run_id).status == "done"
             return
         for who in (w.worker, w.picker2):
@@ -364,6 +378,11 @@ def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
         assert run_id in r["stale"] and run_id not in r["abandoned"]
         assert _run(w, run_id).assigned_to == w.picker2
         w.do("assign_run", Ctx(user_id=w.boss), run_id=run_id, user_id=w.worker)  # the supervisor hands it over
+        # the started order goes with the run: the new picker's list shows its rest, the old picker's does not
+        assert run_id in _work_runs(w, w.worker) and run_id not in _work_runs(w, w.picker2)
+        assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == w.worker
         with pytest.raises(DomainError):
             w.do("pick", w.ctx2, task_id=t2.id, qty=1, parcel_id=pid)
         w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)

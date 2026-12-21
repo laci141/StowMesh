@@ -20,6 +20,7 @@ from . import pickrules, route, shipments
 from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
                    new_status, normalize_code, one, quantity, sets, set_status, setting, update)
 from .db import Row
+from .parts import part_of
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
 
@@ -1089,7 +1090,43 @@ def _claim(c, ctx, run_id, user_id):
     if n != 1:
         return False
     _history(c, ctx, "pick_run", run_id, "open", "assigned")
+    _hand_over(c, run_id, user_id)              # a run back in the pool after its picker left it
     return True
+
+
+def _holds(c, order_id, user_id, run_id):
+    """The picker has another live run with tasks of the order — the order stays theirs."""
+    return c.scalar(f"""
+SELECT COUNT(*) FROM {S}.task t JOIN {S}.pick_run r ON r.id = t.pick_run_id
+ WHERE t.outbound_order_id = %(o)s AND t.status IN {_LIVE_SQL} AND r.id <> %(r)s AND r.assigned_to = %(u)s
+   AND r.status IN ('assigned', 'in_progress')""", {"o": order_id, "u": user_id, "r": run_id})
+
+
+def _hand_over(c, run_id, user_id):
+    """A run started by another picker goes to user_id (assign_run, or taken from the pool): the orders started in it and
+    their parts in the areas of the run go with it (the parcels of a part follow it), otherwise the scanner of the new picker
+    would not list them — the list goes by the picker of the order or part."""
+    areas = {}
+    for r in c.all(f"""
+SELECT DISTINCT o.id, o.picker_id, z.pick_area FROM {S}.task t
+  JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
+  JOIN {S}.allocation a ON a.task_id = t.id AND a.status <> 'cancelled'
+  JOIN {S}.stock s ON s.id = a.stock_id
+  JOIN {S}.location l ON l.id = s.location_id
+  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
+  LEFT JOIN {S}.zone z ON z.id = COALESCE(l.zone_id, pl.zone_id)
+ WHERE t.pick_run_id = %(r)s AND t.status IN {_LIVE_SQL} AND o.status = 'picking'""", {"r": run_id}):
+        areas.setdefault((r.id, r.picker_id), set()).add(r.pick_area)
+    for (oid, picker), run_areas in areas.items():
+        if picker not in (None, user_id) and not _holds(c, oid, picker, run_id):
+            update(c, "outbound_order", oid, {"picker_id": user_id})
+        for p in c.all(f"SELECT id, pick_area, picker_id FROM {S}.order_part WHERE outbound_order_id = %(o)s "
+                       "ORDER BY id", {"o": oid}):
+            if (p.pick_area in run_areas and p.picker_id != user_id and not _holds(c, oid, p.picker_id, run_id)
+                    and part_of(c, oid, p.pick_area, user_id) is None):
+                update(c, "order_part", p.id, {"picker_id": user_id})
+    c.execute(f"UPDATE {S}.task SET assigned_to = %(u)s WHERE pick_run_id = %(r)s AND status = 'in_progress'",
+              {"u": user_id, "r": run_id})
 
 
 def _view(c, run_id):
@@ -1196,6 +1233,7 @@ def assign_run(c, ctx, *, run_id, user_id):
                                                                          "last_seen_at": DBNOW})
     else:
         update(c, "pick_run", r.id, {"assigned_to": user_id, "last_seen_at": DBNOW})
+        _hand_over(c, r.id, user_id)
     return {"run_id": r.id, "assigned_to": user_id}
 
 
