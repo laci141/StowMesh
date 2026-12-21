@@ -859,7 +859,6 @@ MESSAGES = {
     # stowmesh/web/reports.py
     "kind\u0004Receipt": "Príjem",
     "Cancelled receipt": "Zrušený príjem",
-    "Putaway": "Zaskladnenie",
     "Move": "Presun",
     "kind\u0004Picking": "Vychystanie",
     "Return from picking": "Vrátenie z vychystania",

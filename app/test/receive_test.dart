@@ -106,7 +106,7 @@ void main() {
     expect(closes[0].containsKey('confirm_discrepancies'), isFalse);
     expect(closes[1], containsPair('confirm_discrepancies', true));
     expect(message(tester),
-        'Príjemka PR-7 je uzavretá. Tovar čaká na rampe — na police ho dáš v Zaskladnení z rampy.');  // what comes next
+        'Príjemka PR-7 je uzavretá. Tovar čaká na rampe — na police ho dáš v Presune.');  // what comes next
     expect(find.text('Nie sú očakávané príjemky'), findsOneWidget);
   });
 
@@ -270,7 +270,7 @@ void main() {
     await tap(tester, 'recv.order.7');
     await tap(tester, 'recv.help');
     expect(find.textContaining('Príjem = kontrola dodávky proti príjemke.'), findsOneWidget);
-    expect(find.textContaining('v Zaskladnení'), findsOneWidget);
+    expect(find.textContaining('v Presune'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('recv.help.text')), findsNothing);

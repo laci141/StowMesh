@@ -37,7 +37,7 @@ MOVES_PAGE = 200
 FOUND_MAX = 50
 
 KINDS = {
-    "receipt": Msg("kind\x04Receipt"), "unreceive": Msg("Cancelled receipt"), "putaway": Msg("Putaway"),
+    "receipt": Msg("kind\x04Receipt"), "unreceive": Msg("Cancelled receipt"), "putaway": Msg("Move"),
     "move": Msg("Move"), "tag": Msg("Tag"), "pick": Msg("kind\x04Picking"), "unpick": Msg("Return from picking"),
     "ship": Msg("Shipping"), "count": Msg("Stock count"), "hold": Msg("Hold"), "release": Msg("Release"),
     "return": Msg("kind\x04Return"), "opening": Msg("Opening stock"), "issue": Msg("Issue"), "lend": Msg("Loan"),
@@ -344,7 +344,13 @@ def _stock_moves(c, f, limit):
         inside = (f"(SELECT x.id FROM {S}.location x WHERE x.code = %(lc)s UNION ALL SELECT x.id FROM {S}.location x "
                   f"JOIN {S}.location px ON px.id = x.parent_id WHERE px.code = %(lc)s)")
         where.append(f"(m.from_location_id IN {inside} OR m.to_location_id IN {inside})")
-    for col, name in (("m.warehouse_id", "warehouse"), ("m.kind", "kind"), ("u.login", "user"),
+    if f.get("kind"):       # putaway is a move too (Peter 21.12.2026): the filter Move shows both
+        if f["kind"] == "move":
+            where.append("m.kind IN ('move', 'putaway')")
+        else:
+            where.append("m.kind = %(kind)s")
+            p["kind"] = f["kind"]
+    for col, name in (("m.warehouse_id", "warehouse"), ("u.login", "user"),
                       ("p.code", "project"), ("m.reason_code", "reason")):
         if f.get(name):
             where.append(f"{col} = %({name})s")
