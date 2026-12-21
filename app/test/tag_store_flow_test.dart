@@ -63,7 +63,7 @@ Future<_Storekeeper> _open(WidgetTester tester) async {
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (Peter 21.12.)
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (21.12.)
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();

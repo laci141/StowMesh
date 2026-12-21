@@ -40,7 +40,7 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (Peter 21.12.)
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (21.12.)
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
@@ -179,7 +179,7 @@ void main() {
       for (final t in _tags) {
         expect(run.serverPlace(t), 'B-05-01', reason: '$t at the end\n${run.report}');
       }
-      // all three tags listed; an item barcode scanned on the way moved the item too (bulk move, Peter 21.12.)
+      // all three tags listed; an item barcode scanned on the way moved the item too (bulk move, 21.12.)
       expect(run.listed.toSet(), _tags.toSet(), reason: run.report);
       final items = find
           .byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('ts.item.'),

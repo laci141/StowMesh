@@ -78,7 +78,7 @@ def _qr_box(stream):
 
 
 def test_roll_tag_code_under_qr():
-    """An unused tag on a 62 × 40 roll (Peter 21.12.2026): the QR at the top in the middle, the code under it bigger and
+    """An unused tag on a 62 × 40 roll (21.12.2026): the QR at the top in the middle, the code under it bigger and
     across the width; a tag with goods (more lines) keeps the text beside the QR, and so does an A4 sheet."""
     one = [Label("TG0000000018", [Line("TG0000000018", 11, True)])]
     s = parse(render(one, cols=1, rows=1, page=(62, 40), margin=(1, 1)))[0][0]

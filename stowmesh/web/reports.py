@@ -344,7 +344,7 @@ def _stock_moves(c, f, limit):
         inside = (f"(SELECT x.id FROM {S}.location x WHERE x.code = %(lc)s UNION ALL SELECT x.id FROM {S}.location x "
                   f"JOIN {S}.location px ON px.id = x.parent_id WHERE px.code = %(lc)s)")
         where.append(f"(m.from_location_id IN {inside} OR m.to_location_id IN {inside})")
-    if f.get("kind"):       # putaway is a move too (Peter 21.12.2026): the filter Move shows both
+    if f.get("kind"):       # putaway is a move too (21.12.2026): the filter Move shows both
         if f["kind"] == "move":
             where.append("m.kind IN ('move', 'putaway')")
         else:

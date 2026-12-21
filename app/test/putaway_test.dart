@@ -72,7 +72,7 @@ void main() {
     expect(find.text('6 ks'), findsOneWidget);                              // what is left on the ramp
   });
 
-  testWidgets('a label printed outside Stowmesh (the old workshop code) is a new tag like TG… (Peter 21.12.)',
+  testWidgets('a label printed outside Stowmesh (the old workshop code) is a new tag like TG… (21.12.)',
       (tester) async {
     const kod = r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}';
     final (server, hub) = await openPutaway(tester, tagPatterns: [kod]);
@@ -121,7 +121,7 @@ void main() {
     expect(server.sent('putaway').single, containsPair('stock_id', 201));
   });
 
-  testWidgets('the Move tile shows all rows waiting, not only the loaded list (Peter 21.12.)', (tester) async {
+  testWidgets('the Move tile shows all rows waiting, not only the loaded list (21.12.)', (tester) async {
     final server = FakeServer()..moveLimit = 1;
     final session = newSession(server);
     await session.start();

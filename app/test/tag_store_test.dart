@@ -23,7 +23,7 @@ Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester, {List<String> ex
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (Peter 21.12.)
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (21.12.)
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
@@ -214,7 +214,7 @@ void main() {
   });
 
   testWidgets('bulk move: the place once, then item codes too — a ramp row per scan, the second bucket is already here, '
-      'a tag row moves whole, several places are refused (Peter 21.12.)', (tester) async {
+      'a tag row moves whole, several places are refused (21.12.)', (tester) async {
     final (server, hub) = await openTagStore(tester);
     server.moveToPlaces = true;
     expect(find.text('Hromadný presun'), findsOneWidget);

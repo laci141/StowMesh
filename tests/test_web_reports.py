@@ -187,7 +187,7 @@ def test_movements_show_tag_moves_newest_first(rw):
 
 
 def test_putaway_is_shown_and_filtered_as_a_move(rw):
-    """Putaway is a move (Peter 21.12.2026): history names it Presun, the filter Move finds it, it has no own option."""
+    """Putaway is a move (21.12.2026): history names it Presun, the filter Move finds it, it has no own option."""
     with rw.db.connect() as c:
         stock = c.scalar(f"SELECT id FROM {S}.stock WHERE item_id = %(i)s AND location_id = %(l)s",
                          {"i": rw.lano, "l": rw.a2})

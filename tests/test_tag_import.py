@@ -115,7 +115,7 @@ KOD = r"[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}"     # the w
 
 
 def test_label_printed_outside_is_adopted_on_first_use(ti):
-    """Z93 (Peter 21.12.): the workers keep printing their own labels (the old code from the date and time) — a code of
+    """Z93 (21.12.): the workers keep printing their own labels (the old code from the date and time) — a code of
     that shape is a tag on its first use, no import needed; another shape, a location, SKU or barcode is not."""
     w = ti
     kabel = save(w, sku="KABEL-3", name="Kábel 3x1,5")

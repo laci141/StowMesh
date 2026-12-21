@@ -437,7 +437,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         children: [if (row != null) _move(row) else ..._list()],
       ),
       secondary: [
-        // several pieces to one place: the place first, then each piece's sticker (the former tile, Peter 21.12.)
+        // several pieces to one place: the place first, then each piece's sticker (the former tile, 21.12.)
         if (_stage == PutStage.source && App.of(context).session.can('tag_move'))
           OutlinedButton.icon(
             key: const Key('put.batch'),

@@ -83,7 +83,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
   }
 
-  /// Neither a place nor a tag: an item code (Peter 21.12.: the place once, then only codes) goes to the place, or a
+  /// Neither a place nor a tag: an item code (21.12.: the place once, then only codes) goes to the place, or a
   /// code the warehouse does not know is offered as new goods on this place.
   Future<void> _notTag(String code) async {
     if (isWebLink(code)) return fail(t('scan.web_link'));
