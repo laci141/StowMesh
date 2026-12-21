@@ -1239,7 +1239,7 @@ def assign_run(c, ctx, *, run_id, user_id):
                                                                          "last_seen_at": DBNOW})
     else:
         update(c, "pick_run", r.id, {"assigned_to": user_id, "last_seen_at": DBNOW})
-        _hand_over(c, r.id, user_id)
+    _hand_over(c, r.id, user_id)        # also an open run someone started and let go (leave, unassign, abandon)
     return {"run_id": r.id, "assigned_to": user_id}
 
 

@@ -391,6 +391,41 @@ def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
         w.set("pick_assign", "pull")
 
 
+@pytest.mark.parametrize("way", ["leave", "unassign", "abandon"])
+def test_started_run_back_in_the_pool_goes_with_its_order_to_the_assigned_picker(ww, way):
+    """Review v19 #287 (capability review 228): a started run that went back to 'open' (the picker left it, the
+    supervisor took it on the web, or pull abandoned it) and is then given by name — the started order goes with it."""
+    w = ww
+    _rules(w, [])
+    w.set("pick_assign", "pull" if way == "abandon" else "push")
+    try:
+        oid = _order(w, [("1", "W2", 1), ("2", "W3", 1)])
+        run_id = w.do("release", w.office, order_id=oid)["runs"][0]
+        t1, t2 = _run_tasks(w, run_id)
+        pid = _parcel(w, oid)
+        boss = Ctx(user_id=w.boss)
+        if way != "abandon":
+            w.do("assign_run", boss, run_id=run_id, user_id=w.picker2)
+        w.do("pick", w.ctx2, task_id=t1.id, qty=1, parcel_id=pid)
+        if way == "leave":
+            w.do("leave_run", w.ctx2, run_id=run_id)
+        elif way == "unassign":
+            w.do("unassign_run", boss, run_id=run_id)
+        else:
+            with w.db.connect() as c:
+                later = c.scalar(f"SELECT {NOW[w.dialect]}") + timedelta(days=1)
+            assert run_id in w.do("wave_tick", w.office, warehouse_id=w.wh, now=later)["abandoned"]
+        assert _run(w, run_id).status == "open"
+        w.do("assign_run", boss, run_id=run_id, user_id=w.worker)
+        assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == w.worker
+        w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)
+        assert _run(w, run_id).status == "done"
+    finally:
+        w.set("pick_assign", "pull")
+
+
 def test_tick_abandons_and_releases_scheduled_and_count(ww):
     w = ww
     office = w.office
