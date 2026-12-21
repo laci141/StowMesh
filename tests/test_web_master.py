@@ -329,6 +329,59 @@ def test_new_tags_once_per_form(wm):
         wm.set("label_sheet", "a4_3x8")
 
 
+def test_T15_rolls_series_and_print_again(wm):
+    """Review v19 T15: the page of a PDF and of an ODS is exactly the chosen roll (mm to pt), two print_tags at the same time
+    never get the same numbers, and Print again of a series gives the very codes of the series."""
+    import io
+    import threading
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from stowmesh.web.master import SHEETS
+    from tests.test_labels import parse, texts
+    fo = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+    for key, (_, (wmm, hmm), cols, rows, _) in SHEETS.items():
+        if (cols, rows) != (1, 1):
+            continue
+        base = {"csrf": csrf(wm.c), "kind": "items", "item_id": [str(wm.x)], "sheet": key}
+        pdf = wm.c.get(wm.c.post("/web/labels", data=base).headers["location"]).content
+        assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (
+            b"%.2f" % (wmm * 72 / 25.4), b"%.2f" % (hmm * 72 / 25.4)), key
+        ods = wm.c.get(wm.c.post("/web/labels", data={**base, "fmt": "ods"}).headers["location"]).content
+        page = ET.fromstring(zipfile.ZipFile(io.BytesIO(ods)).read("styles.xml")).find(
+            ".//{urn:oasis:names:tc:opendocument:xmlns:style:1.0}page-layout-properties")
+        assert (page.get(f"{fo}page-width"), page.get(f"{fo}page-height")) == (f"{wmm:.2f}mm", f"{hmm:.2f}mm"), key
+
+    got, errors, start = [], [], threading.Barrier(2)
+
+    def give():
+        try:
+            start.wait(10)
+            got.append(wm.do("print_tags", ctx=wm.boss_ctx, warehouse_id=wm.wh, count=40)["codes"])
+        except Exception as e:          # noqa: BLE001 - reported by the assert below
+            errors.append(e)
+    threads = [threading.Thread(target=give) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert not errors and len(got) == 2 and len(set(got[0]) | set(got[1])) == 80
+    with wm.db.connect() as conn:
+        spans = sorted((r.first_no, r.last_no) for r in conn.all(f"SELECT first_no, last_no FROM {S}.tag_print"))
+        sid = conn.scalar(f"SELECT MAX(id) FROM {S}.tag_print")
+        series = conn.one(f"SELECT first_no, last_no FROM {S}.tag_print WHERE id = %(i)s", {"i": sid})
+    assert all(a[1] < b[0] for a, b in zip(spans, spans[1:]))              # no number written in two series
+    c = logged(wm, "web_vedko", "112233")
+    again = c.get(f"/web/labels?series={sid}").text
+    codes = re.search(r"<textarea[^>]*>([^<]*)</textarea>", again).group(1).split()
+    assert codes == [tag_code(n) for n in range(series.first_no, series.last_no + 1)]
+    r = c.post("/web/labels", data={"csrf": csrf(c), "kind": "tags", "codes": "\n".join(codes), "sheet": "roll_62x40"})
+    streams, _ = parse(c.get(r.headers["location"]).content)
+    assert [texts(s)[0] for s in streams] == codes                         # one label per code, the same codes
+    with wm.db.connect() as conn:
+        assert conn.scalar(f"SELECT MAX(id) FROM {S}.tag_print") == sid        # printing again gives out no numbers
+
+
 def test_pages_need_login(wm):
     c = wm.web.client()
     for path in ("/web/items", "/web/items-new", f"/web/item/{wm.x}/edit", "/web/locations", "/web/locations-new",
