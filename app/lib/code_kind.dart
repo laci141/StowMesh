@@ -18,6 +18,8 @@ class Scanned {
   /// The code as the server found it (normalized; a typo O/0 or I/1 corrected).
   String get code => '${data['code']}';
   String get kind => '${data['kind']}';
+  /// The code as scanned when the server corrected a typo (then [code] is the corrected one).
+  String? get correctedFrom => data['corrected_from'] as String?;
   List<String> get matches => [for (final m in data['matches'] as List? ?? const []) '$m'];
   Map<String, dynamic>? get location => data['location'] as Map<String, dynamic>?;
   int? get locationId => location?['location_id'] as int?;

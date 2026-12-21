@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -98,12 +99,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (blocked) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final code = scan.code.trim();
-    final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper)) {
-      setState(() => _tag = upper);
-      return ok();
-    }
-    guard(() => _scanCode(code, upper));
+    guard(() => _scanCode(code));
   }
 
   @override
@@ -112,19 +108,21 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     qtyKey(key, _qty, () async => _save());
   }
 
-  Future<void> _scanCode(String code, String upper) async {
-    final locs = await _get('/v1/locations', {'code': upper});
-    final place = locs['corrected_from'] == null
-        ? (locs['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull
-        : null;
-    if (place != null) {
-      setState(() => _place = (id: place['location_id'] as int, code: upper));
+  /// The server says what the code is (review v19 H1): a tag for the goods, a place, a known item or a new barcode.
+  /// A place only as scanned — a barcode the server reads as a place after a typo correction stays a barcode.
+  Future<void> _scanCode(String code) async {
+    final s = await scanCode(_get, code);
+    if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+    if (s.isTag) {
+      setState(() => _tag = s.code);
+      return ok();
+    }
+    if (s.kind == 'location' && s.correctedFrom == null) {
+      setState(() => _place = (id: s.locationId!, code: s.code));
       return ok();
     }
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    final items = await _get('/v1/items', {'code': code});
-    final known = (items['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (known != null) return unawaited(_known(known)); // asked after the scan step, not under its busy bar
+    if (s.matches.contains('item')) return unawaited(_known(s.items.first)); // asked after the scan step, not under its busy bar
     final waiting = await _get('/v1/new-goods', {'barcode': code});
     setState(() {
       _barcode = code;
