@@ -547,6 +547,7 @@ def _split_at_location(c, task_id, q, location_id):
 
 def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_method, once=True):
     task, a0 = task_allocation(c, task_id, qty=q, location_id=location_id, tag_code=tag_code)
+    own_run(c, ctx, task, a0.warehouse_id)
     p0, stock_order = shipments.parcel_for(c, parcel_id, a0.order_id)
     if p0.status != "open":
         raise DomainError("bad_parcel", "The parcel is not an open parcel of this order")
@@ -672,6 +673,17 @@ def move_allocated(c, ctx, *, task_id, qty, location_id=None, tag_code=None, ent
         signal(c, ctx, a0.warehouse_id, effective(c, scan_loc).effective_id, a0.item_id, "manual_entry",
                note="move_allocated")
     return out
+
+
+def own_run(c, ctx, task, wh):
+    """pick_assign=push (Peter 21.12.): the run is picked only by the picker the supervisor assigned it to
+    (assign_run also hands it over); with pull the first scan takes a free run (runs.flush)."""
+    if task.pick_run_id is None or setting(c, wh, "pick_assign") != "push":
+        return
+    r = c.one(f"SELECT status, assigned_to FROM {S}.pick_run WHERE id = %(r)s", {"r": task.pick_run_id})
+    if r.status not in ("assigned", "in_progress") or r.assigned_to != ctx.user_id:
+        raise DomainError("not_your_run", "Task {id} is not in your run", id=task.id,
+                          data={"task_id": task.id, "run_id": task.pick_run_id})
 
 
 def cart_run(c, ctx, run_id, msg):
@@ -853,6 +865,7 @@ def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found", short_r
                         {"r": short_reason, "a": True}):
             raise DomainError("bad_reason", "Shortage reason {reason} is not in the code list", reason=short_reason)
     task, a0 = task_allocation(c, task_id, location_id=location_id, exact=True)
+    own_run(c, ctx, task, a0.warehouse_id)
     order = lock(c, "outbound_order", a0.order_id, Msg("Order"))
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", "Order {doc} is {status}", doc=order.erp_doc_no, status=order.status)
@@ -915,6 +928,7 @@ def pick_later(c, ctx, *, task_id, location_id=None):
     """"Later" at the place of the task: the task goes to the end of the list (later_at) without a flag; from N different people in 24 h
     = a signal and a recount (Z22)."""
     task, a = task_allocation(c, task_id, location_id=location_id, exact=True)
+    own_run(c, ctx, task, a.warehouse_id)
     eff = a.effective_id
     update(c, "task", task.id, {"later_at": DBNOW})
     if task.pick_run_id is not None:

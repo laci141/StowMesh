@@ -959,6 +959,8 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     res = part("tick_abandoned", warehouse_id=wh, now=now)
     if res:
         out["abandoned"] = res["abandoned"]
+        if "stale" in res:
+            out["stale"] = res["stale"]
     with db.connect() as c:
         templates = c.column(f"SELECT id FROM {S}.wave_template WHERE warehouse_id = %(w)s AND is_active = %(a)s "
                              "AND release_mode IN ('scheduled', 'count', 'carrier') ORDER BY id", {"w": wh, "a": True})
@@ -994,13 +996,19 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
     wh = warehouse_id
     now = now or db_now(c)
     out = {"abandoned": []}
+    if setting(c, wh, "pick_assign") == "push":     # the supervisor assigned it by name, he hands it over (assign_run)
+        out["stale"] = []
     limit = now - timedelta(minutes=int(setting(c, wh, "pick_abandon_min")))
     for r in c.all(f"SELECT id, status FROM {S}.pick_run WHERE warehouse_id = %(w)s "
                    "AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL "
                    "AND COALESCE(last_seen_at, created_at) < %(t)s ORDER BY id", {"w": wh, "t": limit}):
         run = lock(c, "pick_run", r.id, Msg("Run"))
         seen = run.last_seen_at or run.created_at
-        if run.status in ("assigned", "in_progress") and run.cart_dropped_at is None and seen < limit:   # U12
+        if run.status not in ("assigned", "in_progress") or run.cart_dropped_at is not None or seen >= limit:   # U12
+            continue
+        if "stale" in out:
+            out["stale"].append(run.id)
+        else:
             set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None})
             out["abandoned"].append(run.id)
     return out

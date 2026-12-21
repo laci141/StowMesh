@@ -74,6 +74,11 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
         OR EXISTS (SELECT 1 FROM {S}.order_part op WHERE op.outbound_order_id = o.id AND op.picker_id = %(me)s))
    AND a.qty > a.picked_qty + a.short_qty
    AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.allocation_id = a.id AND r.status = 'open')
+   AND (t.pick_run_id IS NULL
+        OR NOT EXISTS (SELECT 1 FROM {S}.setting st WHERE st.warehouse_id = o.warehouse_id
+                        AND st.name = 'pick_assign' AND st.value = 'push')
+        OR EXISTS (SELECT 1 FROM {S}.pick_run pr WHERE pr.id = t.pick_run_id AND pr.assigned_to = %(me)s
+                    AND pr.status IN ('assigned', 'in_progress')))
    {' '.join(where)}
  ORDER BY CASE WHEN o.picker_id = %(me)s THEN 0 ELSE 1 END, CASE WHEN t.later_at IS NULL THEN 0 ELSE 1 END,
           t.later_at, o.priority DESC, {_last('o.due_at')}, a.order_id, {_last('t.stop_seq')},
