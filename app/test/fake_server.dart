@@ -341,6 +341,7 @@ class FakeServer {
     },
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
+  bool moveToPlaces = false; // putaway also writes the stock at the target place (not only onto the cart)
 
   /// Suggested places of a move (Z91): places of an item (best first); a place marked full for it is skipped.
   final fullPlaces = <(int, int)>{};
@@ -1371,7 +1372,12 @@ class FakeServer {
           ],
         });
       case '/v1/stock':
-        return _json(200, {'rows': _stockAt(r.url.queryParameters), 'next_after_id': null});
+        return _json(200, {
+          'rows': [
+            for (final s in _stockAt(r.url.queryParameters)) {...s, 'place_id': locations[s['place_code']]!['location_id']},
+          ],
+          'next_after_id': null,
+        });
       case '/v1/items':
         final id = items[r.url.queryParameters['code']];
         return _json(200, {
@@ -1674,9 +1680,10 @@ class FakeServer {
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
         if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na lokácii je málo'});
         s['qty'] = '$left';
-        if (b['to_location_id'] == 112) {
+        if (b['to_location_id'] == 112 || moveToPlaces) {
           // onto the cart (Z92): goods on it are a source of the next move
-          stock.add(stockRow(400 + stock.length, s['item_id'] as int, 'VOZ-01', 'VOZ-01', '${b['qty']}'));
+          final to = _codeOf(b['to_location_id'] as int);
+          stock.add(stockRow(400 + stock.length, s['item_id'] as int, to, to, '${b['qty']}'));
         }
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':

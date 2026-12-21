@@ -89,7 +89,7 @@ class _Storekeeper extends Operator {
       (1, back),
       (1, () => scan('XYZ-${rnd.nextInt(99)}')),                       // unknown
       (1, () => scan('https://example.com/p')),                        // a web link
-      (1, () => scan('8580000000001')),                                // an item barcode, not a tag
+      (1, () => scan('8580000000001')),                                // an item barcode: the item goes there too
       (1, () => type('${rnd.nextInt(10)}')),
       (1, () => enter()),
       (1, () => key(LogicalKeyboardKey.escape)),
@@ -179,7 +179,15 @@ void main() {
       for (final t in _tags) {
         expect(run.serverPlace(t), 'B-05-01', reason: '$t at the end\n${run.report}');
       }
-      expect(find.text('Uložené na B-05-01: 3'), findsOneWidget, reason: run.report);
+      // all three tags listed; an item barcode scanned on the way moved the item too (bulk move, Peter 21.12.)
+      expect(run.listed.toSet(), _tags.toSet(), reason: run.report);
+      final items = find
+          .byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('ts.item.'),
+              skipOffstage: false)
+          .evaluate()
+          .length;
+      final head = find.textContaining('Uložené na B-05-01:').evaluate().map((e) => (e.widget as Text).data).toList();
+      expect(head, ['Uložené na B-05-01: ${3 + items}'], reason: run.report);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }

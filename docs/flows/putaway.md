@@ -24,7 +24,7 @@ stateDiagram-v2
     source --> item : scan a place or a cart to move from, or tap a cart (put.cart.#42;)
     item --> target : scan an item or a tag lying there, or tap a row
     item --> source : close the place (put.back)
-    source --> [*] : several pieces to one place (put.batch) — the place, then each piece's tag
+    source --> [*] : bulk move (put.batch) — the place once, then each piece: its tag, or its item code (one ramp row per scan)
     target --> target : FULL (put.full), the next suggestion
     target --> qty : scan the target place, a cart or a tag of the same item
     qty --> qty : scan a new tag after the place

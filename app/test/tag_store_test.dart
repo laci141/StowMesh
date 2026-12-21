@@ -36,12 +36,12 @@ void main() {
     expect(prompt(tester), 'Naskenuj miesto, kam tovar presúvaš');
 
     await scan(tester, hub, '1127D1LD');                                  // a tag before the place
-    expect(message(tester), 'Nálepka 1127D1LD: najprv naskenuj miesto');
+    expect(message(tester), '1127D1LD: najprv naskenuj miesto, kam to ide');
     expect(server.sent('tag_move'), isEmpty);
 
     await scan(tester, hub, 'b-05-01');
     expect(find.byKey(const Key('ts.place')), findsOneWidget);
-    expect(prompt(tester), 'Naskenuj nálepky na mieste B-05-01 (iné miesto = naskenuj ho)');
+    expect(prompt(tester), 'Naskenuj veci pre B-05-01 (iné miesto = naskenuj ho)');
 
     await scan(tester, hub, '1127d1ld');                                  // the reader may send lower case
     await scan(tester, hub, '1127D1LE');
@@ -68,13 +68,13 @@ void main() {
     expect(message(tester), '1127D1LD (BRZ-100) uložená na A-01-02');
 
     await scan(tester, hub, 'XYZ-1');
-    expect(message(tester), 'XYZ-1 nie je miesto ani nálepka');
+    expect(message(tester), 'XYZ-1 nie je miesto, nálepka ani artikel');
   });
 
   testWidgets('Z82: an issued tag found on a shelf is put back with a count up to what was issued', (tester) async {
     final (server, hub) = await openTagStore(tester);
     await scan(tester, hub, '1C22C8AK');                                  // before the place: says so, no question
-    expect(message(tester), 'Nálepka 1C22C8AK: najprv naskenuj miesto');
+    expect(message(tester), '1C22C8AK: najprv naskenuj miesto, kam to ide');
     expect(find.byKey(const Key('ts.issued')), findsNothing);
 
     await scan(tester, hub, 'B-05-01');
@@ -116,7 +116,7 @@ void main() {
     expect(server.sent('tag_return'), isEmpty);
 
     await scan(tester, hub, '1B18FPON');                                  // a scanner reads exactly: no guessing
-    expect(message(tester), '1B18FPON nie je miesto ani nálepka');
+    expect(message(tester), '1B18FPON nie je miesto, nálepka ani artikel');
     await scan(tester, hub, '1B18FPON', ScanSource.manual);
     expect(message(tester),
         'Kód 1B18FPON opravený na 1B18FP0N · Nálepka 1B18FP0N bola vyskladnená. Naskladniť späť na B-05-01?');
@@ -213,15 +213,41 @@ void main() {
     expect(message(tester), 'Na mieste NEZARADENE nič nie je');
   });
 
-  testWidgets('an item code is said to be an item; an unknown code is offered as new goods on the place (Dielňa 21.12.)',
-      (tester) async {
+  testWidgets('bulk move: the place once, then item codes too — a ramp row per scan, the second bucket is already here, '
+      'a tag row moves whole, several places are refused (Peter 21.12.)', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    server.moveToPlaces = true;
+    expect(find.text('Hromadný presun'), findsOneWidget);
+    await scan(tester, hub, '8580000000001');                            // an item before the place
+    expect(message(tester), 'BRZ-100: najprv naskenuj miesto, kam to ide');
+
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');                            // 10 brake pads lie on the ramp: all go
+    final put = server.sent('putaway').single;
+    expect(put, containsPair('stock_id', 201));
+    expect(put, containsPair('to_location_id', 101));
+    expect(num.parse('${put['qty']}'), 10);
+    expect(message(tester), 'BRZ-100: 10 ks z RAMPA uložené na A-01-02');
+    expect(find.text('Uložené na A-01-02: 1'), findsOneWidget);
+
+    await scan(tester, hub, '8580000000001');                            // the second piece: here already, not taken
+    expect(message(tester), 'BRZ-100 už leží na A-01-02');               // from B-05-01
+    expect(server.sent('putaway'), hasLength(1));
+
+    await scan(tester, hub, '8580000000099');                            // the filters lie in a tag on the ramp
+    expect(server.sent('tag_move').single, containsPair('tag_code', 'TG0000000034'));
+    expect(message(tester), 'TG0000000034 (FIL-200) uložená na A-01-02');
+    expect(find.text('Uložené na A-01-02: 2'), findsOneWidget);
+
+    await scan(tester, hub, 'A-01-03');                                  // nothing on the ramp, three other places
+    await scan(tester, hub, 'BRZ-100');
+    expect(message(tester), startsWith('BRZ-100 leží na viacerých miestach (B-05-01, NEZARADENE, A-01-02)'));
+    expect(server.sent('putaway'), hasLength(1));
+  });
+
+  testWidgets('an unknown code is offered as new goods on the place (Dielňa 21.12.)', (tester) async {
     final (server, hub) = await openTagStore(tester, extra: ['capture_new_goods']);
     await scan(tester, hub, 'B-05-01');
-    await scan(tester, hub, '8580000000001');
-    expect(message(tester),
-        '8580000000001 je artikel BRZ-100, nie nálepka — artikel bez nálepky presunieš v „Presun“');
-    expect(server.sent('tag_move'), isEmpty);
-
     await scan(tester, hub, '651285BE');                                 // a carton's own code nobody knows
     expect(find.text('Kód 651285BE sklad nepozná. Je to nový tovar?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('ask.yes')));

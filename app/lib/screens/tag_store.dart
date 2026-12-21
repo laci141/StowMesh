@@ -12,7 +12,8 @@ import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 import 'new_goods.dart';
 
-typedef StoredTag = ({String tag, String sku, String name, String place, bool moved});
+/// One stored piece: a tag, or (item = true) a row of an item without a tag — then [tag] is "qty uom · from".
+typedef StoredTag = ({String tag, String sku, String name, String place, bool moved, bool item});
 
 /// Storing tagged goods on a place: scan the place once, then every tag lying there — each scan moves the whole tag
 /// (its stock and reservations go with it). The place stays until another place is scanned. Tags are recognised by
@@ -82,17 +83,57 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
   }
 
-  /// Neither a place nor a tag (Dielňa 21.12.: a carton's own code, an EAN): an item is moved in the putaway screen;
-  /// a code the warehouse does not know is offered as new goods on this place.
+  /// Neither a place nor a tag: an item code (Peter 21.12.: the place once, then only codes) goes to the place, or a
+  /// code the warehouse does not know is offered as new goods on this place.
   Future<void> _notTag(String code) async {
     if (isWebLink(code)) return fail(t('scan.web_link'));
     final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item != null) return fail(t('ts.item', {'code': code, 'sku': '${item['sku']}', 'menu': t('menu.putaway')}));
+    final items = (r['rows'] as List).cast<Map<String, dynamic>>();
+    if (items.isNotEmpty) return _item(code, items);
     if (!mounted) return;
     if (!App.of(context).session.can('capture_new_goods')) return fail(t('ts.unknown', {'code': code}));
     unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
   }
+
+  /// An item scanned at the place: one row of it per scan goes there — from the ramp first (two rows on the ramp =
+  /// two scans), else from the only place it lies on. A tag row moves as the whole tag. Lying on several places, the
+  /// storeman picks the piece by its tag or in Presun.
+  Future<void> _item(String code, List<Map<String, dynamic>> items) async {
+    final place = _place;
+    final sku = '${items.first['sku']}';
+    if (place == null) return fail(t('ts.place_first', {'code': sku}));
+    final ids = [for (final i in items) i['item_id'] as int];
+    var away = [
+      for (final s in _free((await _get('/v1/work/putaway', {'item_id': ids}))['rows'] as List))
+        if (s['place_id'] != place.id) s
+    ];
+    if (away.isEmpty) {
+      // nothing left on the ramp: some of it here already = the second bucket of a row moved whole (Juraj 21.12.),
+      // not a reason to take the item from another shelf
+      final rows = [for (final id in ids) ..._free((await _get('/v1/stock', {'item_id': id, 'limit': 200}))['rows'] as List)];
+      if (rows.isEmpty) return fail(t('ts.item_nowhere', {'sku': sku}));
+      if (rows.any((s) => s['place_id'] == place.id)) return ok(t('ts.item_already', {'sku': sku, 'place': place.code}));
+      away = rows;
+    }
+    final places = {for (final s in away) '${s['place_code']}'};
+    if (places.length > 1) return fail(t('ts.item_places', {'sku': sku, 'places': places.take(5).join(', ')}));
+    final s = away.first;
+    if (s['location_kind'] == 'tag') {
+      _pendingTag = {'code': s['location_code'], 'tag_sku': s['sku'], 'tag_item_name': s['item_name']};
+      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id}));
+    }
+    _pendingTag = s;
+    await _send(WorkStep('putaway', {'stock_id': s['stock_id'], 'qty': qtyText(s['free'] as num),
+        'to_location_id': place.id, 'entry_method': 'scan'}));
+  }
+
+  /// Stock rows with something free to move, not packed in a parcel; 'free' = the quantity, 'place_id' = the place.
+  static List<Map<String, dynamic>> _free(List rows) => [
+        for (final s in rows.cast<Map<String, dynamic>>())
+          if (s['parcel_id'] == null)
+            if ((num.tryParse('${s['qty']}') ?? 0) - (num.tryParse('${s['allocated_qty'] ?? 0}') ?? 0) case final f when f > 0)
+              {...s, 'free': f, 'place_id': s['place_id'] ?? s['location_id']}
+      ];
 
   Future<void> _askNewGoods(String code) async {
     final yes = await askYesNo(t('recv.new_goods_q', {'code': code}), icon: Icons.add_a_photo_outlined,
@@ -120,6 +161,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final loc = _pendingTag;
     if (r == null || loc == null || !mounted) return;
     _pendingTag = null;
+    if (step.command == 'putaway') return _storedItem(loc, _codeOf(step), formatQty('${step.args['qty']}'));
     final back = step.command == 'tag_return';
     if (back) setState(() => _issued = null);
     _stored(loc, _codeOf(step), moved: back || r['moved'] != false, returned: back ? formatQty('${r['qty']}') : null);
@@ -132,12 +174,20 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void _stored(Map<String, dynamic> loc, String place, {required bool moved, String? returned}) {
     final tag = '${loc['code']}';
     setState(() {
-      _done.removeWhere((d) => d.tag == tag);
+      _done.removeWhere((d) => !d.item && d.tag == tag);
       _done.insert(0, (tag: tag, sku: '${loc['tag_sku'] ?? ''}', name: '${loc['tag_item_name'] ?? ''}',
-          place: place, moved: moved));
+          place: place, moved: moved, item: false));
     });
     final args = {'tag': tag, 'sku': '${loc['tag_sku'] ?? ''}', 'place': place, 'qty': returned ?? ''};
     ok(_withNote(t(returned != null ? 'ts.returned' : (moved ? 'ts.moved' : 'ts.already'), args)));
+  }
+
+  void _storedItem(Map<String, dynamic> s, String place, String qty) {
+    final args = {'sku': '${s['sku']}', 'qty': qty, 'uom': '${s['uom'] ?? ''}', 'from': '${s['location_code']}',
+        'place': place};
+    setState(() => _done.insert(0, (tag: '$qty ${args['uom']} · ${args['from']}'.trim(), sku: args['sku']!,
+        name: '${s['item_name'] ?? ''}', place: place, moved: true, item: true)));
+    ok(_withNote(t('ts.item_moved', args)));
   }
 
   /// "2022-01-20" -> "20. 1. 2022".
@@ -198,9 +248,9 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
           if (_issued != null) ...[_issuedCard(_issued!), const SizedBox(height: 12)],
           if (place == null) EmptyState(icon: Icons.shelves, title: t('ts.intro')),
           if (place != null) ListHeader(t('ts.here', {'place': place.code, 'n': '${here.length}'})),
-          for (final d in here)
+          for (final (i, d) in here.indexed)
             ListCard(
-              key: Key('ts.tag.${d.tag}'),
+              key: Key(d.item ? 'ts.item.${d.sku}.${here.length - i}' : 'ts.tag.${d.tag}'),
               trailing: Icon(d.moved ? Icons.check_circle : Icons.check_circle_outline,
                   color: d.moved ? context.stowColors.done : muted),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
