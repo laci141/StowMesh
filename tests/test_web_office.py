@@ -4,11 +4,14 @@ import uuid
 
 import pytest
 
-from stowmesh.api.auth import set_pin
+from stowmesh.api.auth import set_pin, verify_pin
 from stowmesh.core import DEFAULTS, Ctx, setting
 from stowmesh.domain import _insert
 from stowmesh.waves import SETTINGS
 from stowmesh.web import settings as WS
+from tests.dbs import shifted
+from tests.test_review_v6 import _item, _order, _status, _task
+from tests.test_review_v6 import _loc as _vloc
 from tests.test_web import Web
 
 S = "stowmesh"
@@ -252,3 +255,139 @@ def test_differences_batch_create_category_confirm_cancel(ow):
     assert f'id="diff-{d2}"' in page and "zle spočítané" in page
 
 
+def _form(cl, page, **kw):
+    return {"csrf": cl.cookies.get("sm_csrf"), "step": _step(page), **{k: str(v) for k, v in kw.items()}}
+
+
+def test_replans_page_lists_and_processes(ow):
+    """A request still open (a Not found on a place where another order has its goods) is on the web with its order;
+    the supervisor processes it with one click, the office only sees it."""
+    w = ow
+    sc = _supervisor(w)
+    _item(w, "WRP1")
+    here, there = _vloc(w, "WRP-01", 10), _vloc(w, "WRP-02", 20)
+    w.received_stock("WRP1", 4, to=here)
+    _, (la,), _ = _order(w, [("1", "WRP1", 2)])
+    ob, _, _ = _order(w, [("1", "WRP1", 2)], release=False)
+    w.received_stock("WRP1", 4, to=there)
+    with w.deferred_replans():
+        (rid,) = w.do("pick_short", task_id=_task(w, la), location_id=here)["replans"]
+    with w.db.connect() as c:
+        doc = c.scalar(f"SELECT erp_doc_no FROM {S}.outbound_order WHERE id = %(o)s", {"o": ob})
+    page = sc.get(f"/web/replans?warehouse={w.wh}").text
+    row = re.search(rf'<tr id="replan-{rid}".*?</tr>', page, re.S).group(0)
+    assert 'href="/web/replans"' in page and "Nenájdené na mieste" in row and "WRP-01" in row and doc in row
+    assert "Spracovať teraz" in row
+    office = w.c.get(f"/web/replans?warehouse={w.wh}").text
+    assert f'id="replan-{rid}"' in office and "Spracovať teraz" not in office
+
+    r = sc.post("/web/replans", data=_form(sc, page, warehouse=w.wh, request=rid))
+    assert (r.status_code, r.headers["location"]) == (303, f"/web/replans?warehouse={w.wh}&done=processed")
+    assert _status(w, "replan_request", rid) == "done"
+    assert f'id="replan-{rid}"' not in sc.get(f"/web/replans?warehouse={w.wh}").text
+    assert f'id="replan-{rid}"' in sc.get(f"/web/replans?warehouse={w.wh}&view=done").text
+
+
+def test_holds_page_hold_and_release(ow):
+    """The office finds free goods of a place, holds part of them with a code and releases them again."""
+    w = ow
+    _item(w, "WHL1")
+    loc = _vloc(w, "WHL-01")
+    w.received_stock("WHL1", 5, to=loc)
+    with w.db.connect() as c:
+        sid = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND qty > 0", {"l": loc})
+    r = w.c.get(f"/web/holds?warehouse={w.wh}&place=nic-tu")
+    assert r.status_code == 404 and "Neznáme miesto NIC-TU" in r.text
+    page = w.c.get(f"/web/holds?warehouse={w.wh}&place=whl-01").text
+    assert 'href="/web/holds"' in page and f'id="free-{sid}"' in page and 'value="QC"' in page
+    base = dict(warehouse=w.wh, place="WHL-01", stock=sid, action="hold", hold="QC", reason="reklamacia")
+    r = w.c.post("/web/holds", data=_form(w.c, page, **base, qty="9"))
+    assert r.status_code == 409 and f'id="free-{sid}"' in r.text                 # more than is free: refused
+    r = w.c.post("/web/holds", data=_form(w.c, page, **base, qty="2"))
+    assert (r.status_code, r.headers["location"]) == (303, f"/web/holds?warehouse={w.wh}&place=WHL-01&done=held")
+    with w.db.connect() as c:
+        held = c.one(f"SELECT id, qty, held_by FROM {S}.stock WHERE location_id = %(l)s AND hold_code = 'QC'",
+                     {"l": loc})
+    assert (float(held.qty), held.held_by) == (2.0, w.web.office)
+    page = w.c.get(f"/web/holds?warehouse={w.wh}&done=held").text
+    row = re.search(rf'<tr id="held-{held.id}".*?</tr>', page, re.S).group(0)
+    assert "Tovar je pozdržaný" in page and "WHL1" in row and "Kontrola kvality" in row and "Kancelária Webová" in row
+    r = w.c.post("/web/holds", data=_form(w.c, page, warehouse=w.wh, stock=held.id, action="release", qty="2"))
+    assert (r.status_code, r.headers["location"]) == (303, f"/web/holds?warehouse={w.wh}&done=released")
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT COALESCE(SUM(qty), 0) FROM {S}.stock WHERE location_id = %(l)s "
+                        "AND hold_code IS NOT NULL", {"l": loc}) == 0
+
+
+def test_users_page_admin_only_save_and_pin(ow):
+    """Only the admin sees users; a new user with roles, a change of roles, a PIN that works, no self-lockout."""
+    w = ow
+    assert w.c.get("/web/users").status_code == 403                              # the office is not admin
+    with w.db.begin() as c:
+        u = _insert(c, "app_user", dict(login="web_admin", display_name="Admin Web"))
+        _insert(c, "user_role", dict(user_id=u, role="admin"), returning=False)
+    set_pin(w.db, "web_admin", "864200")
+    ac = w.web.client()
+    assert w.web.login(ac, "web_admin", "864200").status_code == 303
+    page = ac.get("/web/users").text
+    assert 'href="/web/users"' in page and "web_kancel" in page and "Nový používateľ" in page
+    form = {"csrf": ac.cookies.get("sm_csrf"), "step": _step(page), "action": "save", "login": "novy.skladnik",
+            "name": "Nový Skladník", "roles": ["picker", "counter"], "active": "1"}
+    r = ac.post("/web/users", data=form)
+    assert (r.status_code, r.headers["location"]) == (303, "/web/users?edit=novy.skladnik&done=saved")
+    with w.db.connect() as c:
+        uid = c.scalar(f"SELECT id FROM {S}.app_user WHERE login = 'novy.skladnik'")
+        assert sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": uid})) == \
+            ["counter", "picker"]
+    page = ac.get("/web/users?edit=novy.skladnik").text
+    assert "Upraviť používateľa" in page and 'value="counter" checked' in page and 'id="pin"' in page
+    r = ac.post("/web/users", data={**form, "step": _step(page), "roles": ["picker"]})
+    assert r.status_code == 303
+    with w.db.connect() as c:
+        assert c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": uid}) == ["picker"]
+
+    pin = {"csrf": ac.cookies.get("sm_csrf"), "action": "pin", "login": "novy.skladnik"}
+    r = ac.post("/web/users", data={**pin, "pin": "12"})
+    assert r.status_code == 400 and "PIN má 6 až 32 číslic" in r.text
+    r = ac.post("/web/users", data={**pin, "pin": "975310"})
+    assert (r.status_code, r.headers["location"]) == (303, "/web/users?edit=novy.skladnik&done=pin")
+    with w.db.connect() as c:                                                   # a picker signs in on the scanner
+        assert verify_pin("975310", c.scalar(f"SELECT pin_hash FROM {S}.app_user WHERE id = %(u)s", {"u": uid}))
+
+    page = ac.get("/web/users?edit=web_admin").text                             # no self-lockout
+    r = ac.post("/web/users", data={"csrf": ac.cookies.get("sm_csrf"), "step": _step(page), "action": "save",
+                                    "login": "web_admin", "name": "Admin Web", "roles": ["admin"]})
+    assert r.status_code == 409
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT is_active FROM {S}.app_user WHERE login = 'web_admin'")
+
+
+def test_T6_goods_on_a_cart_without_a_run_are_a_problem_after_hours(ow):
+    """Review v19 M4, T6: goods left on a cart without a picking run are on the overview of carts and ramps at once
+    and in Problems of the board once nothing changed for longer than the chosen hours."""
+    w = ow
+    _item(w, "WCT1")
+    cart, loc = _vloc(w, "VOZ-T6", kind="cart"), _vloc(w, "WCT-01")
+    w.received_stock("WCT1", 3, to=loc)
+    with w.db.connect() as c:
+        sid = c.scalar(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND qty > 0", {"l": loc})
+    w.do("putaway", stock_id=sid, qty=3, to_location_id=cart)
+    over = w.c.get(f"/web/waiting-goods?warehouse={w.wh}").text
+    row = re.search(rf'<tr id="place-{cart}".*?</tr>', over, re.S).group(0)
+    assert 'href="/web/waiting-goods"' in over and "VOZ-T6" in row and "na vozíku" in row and "WCT1" in row
+    board = w.c.get(f"/web/picking?warehouse={w.wh}&hours=4").text
+    assert f'id="waiting-{cart}"' not in board                                  # fresh: not a problem yet
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.stock SET updated_at = {shifted(w.dialect, 'updated_at', '-%(m)s', 'minute')} "
+                  "WHERE location_id = %(l)s", {"m": 300, "l": cart})
+    board = w.c.get(f"/web/picking?warehouse={w.wh}&hours=4").text
+    item = re.search(rf'<li id="waiting-{cart}".*?</li>', board, re.S).group(0)
+    assert "Tovar na vozíku alebo rampe dlhšie ako 4 h" in board and "VOZ-T6" in item and "5 h" in item
+    assert f'id="waiting-{cart}"' not in w.c.get(f"/web/picking?warehouse={w.wh}&hours=8").text
+    w.do("putaway", stock_id=_cart_stock(w, cart), qty=3, to_location_id=loc)   # off the cart: gone from the list
+    assert f'id="place-{cart}"' not in w.c.get(f"/web/waiting-goods?warehouse={w.wh}").text
+
+
+def _cart_stock(w, cart):
+    with w.db.connect() as c:
+        return c.scalar(f"SELECT s.id FROM {S}.stock s WHERE s.location_id = %(l)s AND s.qty > 0", {"l": cart})

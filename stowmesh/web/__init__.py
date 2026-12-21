@@ -99,16 +99,20 @@ NAV = [   # (section, [(path, text, icon)])
                         ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
                         ("/web/new-goods", Msg("New goods"), "folder"),
                         ("/web/counts", Msg("Counts"), "file-text"),
-                        ("/web/differences", Msg("Count differences"), "alert-triangle")]),
+                        ("/web/differences", Msg("Count differences"), "alert-triangle"),
+                        ("/web/holds", Msg("Held stock"), "lock")]),
     (Msg("Picking"), [("/web/picking", Msg("Board"), "bar-chart"), ("/web/orders", Msg("Orders"), "inbox"),
                       ("/web/waves", Msg("Waves"), "truck"), ("/web/runs", Msg("Runs"), "clock"),
+                      ("/web/replans", Msg("Replans"), "rotate-ccw"),
+                      ("/web/waiting-goods", Msg("Carts and ramps"), "package"),
                       ("/web/pick-areas", Msg("Areas"), "map-pin")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/printers", Msg("Label printers"), "printer"),
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
-    (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key")]),
+    (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
+                             ("/web/users", Msg("Users"), "user")]),
 ]
 
 
@@ -327,8 +331,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, master, new_goods, orders, picking, printers, reports, runs, settings,  # noqa: F401
-                   sso, tag_returns)
+    from . import (counts, holds, master, new_goods, orders, picking, printers, replans, reports, runs,  # noqa: F401
+                   settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

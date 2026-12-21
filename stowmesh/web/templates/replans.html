@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Replans") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Replans") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Replans"), _("Goods of an order that must be taken from another place: a shortage from a count, Not found, a moved tag, an expired lot. A request is normally processed within minutes; one waiting longer holds its order.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, wh) }}
+    {% call ui.field(_("Show")) %}
+    <select name="view" class="input">
+        {% for k, t in views.items() %}<option value="{{ k }}" {% if view == k %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% if cut %}{{ ui.notice(_("Only the first {n} requests are shown.", n=cut)) }}{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Request")) }}{{ ui.th(_("Reason")) }}{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Quantity"), True) }}{{ ui.th(_("Order")) }}{{ ui.th(_("Waiting") if view == 'open' else _("Done")) }}{% if view == 'open' and can_process %}{{ ui.th("") }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            <tr id="replan-{{ r.id }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2 tabular-nums">{{ r.id }}</td>
+                <td class="px-3 py-2">{{ reasons.get(r.reason, r.reason) }}{% if r.cancel_reason %}<div class="text-xs text-text-mute">{{ r.cancel_reason }}</div>{% endif %}</td>
+                <td class="px-3 py-2">{{ ui.place(r.location_code, None, r.location_id) }}</td>
+                <td class="px-3 py-2"><a href="/web/item/{{ r.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.sku }}</a> {{ r.item_name }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{% set q = r.writeoff_qty if r.reason == 'count_shortage' else r.qty %}{% if q is none %}—{% else %}{{ q|num }} {{ r.uom or '' }}{% endif %}</td>
+                <td class="px-3 py-2">{% if r.order_id %}<a href="/web/orders/{{ r.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.erp_doc_no }}</a>{% elif r.count_id %}{{ _("count {id}", id=r.count_id) }}{% else %}—{% endif %}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{% if view == 'open' %}{{ duration(r.created_at, now) }}{% else %}{{ r.done_at|when(tz) }}{% endif %}</td>
+                {% if view == 'open' and can_process %}
+                <td class="px-3 py-2">
+                    <form method="post">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="request" value="{{ r.id }}">
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Process now") }}</button>
+                    </form>
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="8">{{ ui.empty(_("No request waits.") if view == 'open' else _("No request.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

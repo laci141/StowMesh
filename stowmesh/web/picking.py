@@ -16,12 +16,12 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
-from .. import parts
+from .. import parts, putaway
 from ..api.work import _customers
 from ..core import S, in_list, setting
 from ..db import Row
 from ..i18n import Msg
-from . import csrf_ok, current_user, render, router, to_login
+from . import csrf_ok, current_user, env, render, router, to_login
 from .orders import ACTIVE, EXPIRED, PRIORITIES, can, do, posted
 from .reports import _date, _int, query_url, warehouses, zone_of
 
@@ -38,6 +38,10 @@ STAGES = (                            # (key, column title, order states)
     ("done", Msg("Done (day)"), ("confirmed", "shipped")),
 )
 HIGH = max(PRIORITIES)                # from this priority an order is "PRIORITY" (as on the scanner, V-L4)
+WAITING_KIND = {"cart": Msg("on a cart"), "receiving": Msg("on a ramp"), "receipt": Msg("on the receipt location")}
+WAITING_MAX = 500
+
+env.globals.update(waiting_kind=WAITING_KIND)
 
 
 def _scope(p, f):
@@ -123,8 +127,9 @@ SELECT {TOP[c.dialect]} o.id AS order_id, o.erp_doc_no, l.line_no, l.erp_item_co
   FROM {S}.outbound_line l JOIN {S}.outbound_order o ON o.id = l.order_id
  WHERE l.status = 'error' AND {_scope(p, f)}
  ORDER BY o.id DESC, l.line_no {LIMIT[c.dialect]}""", p)
+    waiting = [r for r in putaway.waiting_goods(c, f.get("warehouse")) if _aware(r.since) < limit]   # review v19 M4
     return {"short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
-            "line_errors": line_errors}
+            "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX]}
 
 
 def _aware(v):
@@ -234,6 +239,36 @@ def picking_page(request: Request):
                   f=params, hours=HOURS, high=HIGH, priorities=PRIORITIES, duration=duration, inbox_days=INBOX_DAYS,
                   cut=BOARD_MAX if len(board) == BOARD_MAX else 0, today=day == now.astimezone(tz).date(),
                   self_url=query_url("/web/picking", params))
+
+
+@router.get("/waiting-goods")
+def waiting_goods_page(request: Request):
+    """Review v19 M4: goods on carts without a run, on ramps and on the receipt location, the oldest first, with what
+    lies there; the board marks them in Problems after the chosen hours."""
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    wh = _int(request.query_params.get("warehouse"))
+    now = datetime.now(timezone.utc)
+    with request.app.state.db.connect() as c:
+        whs = warehouses(c)
+        wh = wh if wh in {w.id for w in whs} else None
+        places = putaway.waiting_goods(c, wh)[:WAITING_MAX]
+        items = {}
+        for i in range(0, len(places), 500):
+            p = {}
+            ids = in_list("pl", [g.place_id for g in places[i:i + 500]], p)
+            for r in c.all(f"""
+SELECT le.effective_id AS place_id, s.item_id, i.sku, i.name AS item_name, i.uom, SUM(s.qty) AS qty
+  FROM {S}.location_effective le JOIN {S}.stock s ON s.location_id = le.id AND s.qty > 0
+  JOIN {S}.item i ON i.id = s.item_id
+ WHERE le.effective_id IN ({ids})
+ GROUP BY le.effective_id, s.item_id, i.sku, i.name, i.uom
+ ORDER BY i.sku""", p):
+                items.setdefault(r.place_id, []).append(r)
+        tz = zone_of(whs, wh)
+    return render(request, "waiting_goods.html", me=me, whs=whs, wh=wh, places=places, items=items, now=now, tz=tz,
+                  duration=duration, cut=WAITING_MAX if len(places) == WAITING_MAX else 0)
 
 
 # ------------------------------------------------------------------ picking areas (V-D1, V-D5, V-D6)

@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Held stock") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Held stock") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Held stock"), _("Goods held for a complaint, a quality check or damage stay on their place and are not picked. Released goods on a shelf go at once to orders missing them.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, wh) }}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+{% if cut %}{{ ui.notice(_("Only the first {n} rows are shown.", n=cut)) }}{% endif %}
+
+<section id="held" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Held") }}</h2>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Quantity"), True) }}{{ ui.th(_("Hold")) }}{{ ui.th(_("Held")) }}{% if can_release %}{{ ui.th("") }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for s in held %}
+            <tr id="held-{{ s.id }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2">{{ ui.place(s.location_code, None, s.location_id) }}</td>
+                <td class="px-3 py-2"><a href="/web/item/{{ s.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.sku }}</a> {{ s.item_name }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.qty|num }} {{ s.uom or '' }}</td>
+                <td class="px-3 py-2"><span class="font-mono text-xs">{{ s.hold_code }}</span> {{ s.hold_name or '' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ s.held_at|when(tz) }}{% if s.held_name %} · {{ s.held_name }}{% endif %}</td>
+                {% if can_release %}
+                <td class="px-3 py-2">
+                    <form method="post" class="flex flex-wrap items-center gap-2">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="stock" value="{{ s.id }}">
+                        <input type="hidden" name="action" value="release">
+                        <input type="text" name="qty" value="{{ s.qty|num }}" inputmode="decimal" class="input w-24" aria-label="{{ _("Quantity to release") }}">
+                        <input type="text" name="reason" maxlength="20" placeholder="{{ _("Note") }}" class="input w-32">
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Release") }}</button>
+                    </form>
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("Nothing is held.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+</section>
+
+{% if can_hold %}
+<section id="hold" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Hold goods of a place") }}</h2>
+<form method="get" class="card mb-3 flex flex-wrap items-end gap-3">
+    <input type="hidden" name="warehouse" value="{{ wh }}">
+    {% call ui.field(_("Place")) %}<input type="text" name="place" value="{{ asked }}" class="input font-mono" autocomplete="off">{% endcall %}
+    <button type="submit" class="btn btn-md btn-secondary">{{ _("Show") }}</button>
+</form>
+{% if place %}
+{% if not codes %}{{ ui.notice(_("There is no hold code yet — add one below.")) }}{% endif %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Free"), True) }}{{ ui.th("") }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for s in free %}
+            <tr id="free-{{ s.id }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2">{{ ui.place(s.location_code, None, s.location_id) }}</td>
+                <td class="px-3 py-2"><a href="/web/item/{{ s.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ s.sku }}</a> {{ s.item_name }}{% if s.best_before %} <span class="text-xs text-text-mute">{{ _("best before {d}", d=s.best_before) }}</span>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.free_qty|num }} {{ s.uom or '' }}{% if s.allocated_qty %} <div class="text-xs text-text-mute">{{ _("{q} reserved for orders", q=s.allocated_qty|num) }}</div>{% endif %}</td>
+                <td class="px-3 py-2">
+                    {% if codes %}
+                    <form method="post" class="flex flex-wrap items-center gap-2">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="place" value="{{ place.code }}">
+                        <input type="hidden" name="stock" value="{{ s.id }}">
+                        <input type="hidden" name="action" value="hold">
+                        <input type="text" name="qty" value="{{ s.free_qty|num }}" inputmode="decimal" class="input w-24" aria-label="{{ _("Quantity to hold") }}">
+                        <select name="hold" class="input" aria-label="{{ _("Hold") }}">
+                            {% for h in codes %}<option value="{{ h.code }}">{{ h.code }} — {{ h.name }}</option>{% endfor %}
+                        </select>
+                        <input type="text" name="reason" maxlength="20" placeholder="{{ _("Note") }}" class="input w-32">
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Hold") }}</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4">{{ ui.empty(_("No free goods on {code}.", code=place.code)) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+</section>
+{% endif %}
+
+{% if can_code %}
+<section id="codes" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Hold codes") }}</h2>
+{% if codes %}<p class="mb-2 text-sm text-text-mute">{% for h in codes %}<span class="font-mono">{{ h.code }}</span> {{ h.name }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+<form method="post" class="card flex flex-wrap items-end gap-3">
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="warehouse" value="{{ wh }}">
+    <input type="hidden" name="action" value="code">
+    {% call ui.field(_("Code")) %}<input type="text" name="code" maxlength="20" class="input font-mono w-32">{% endcall %}
+    {% call ui.field(_("Name")) %}<input type="text" name="name" maxlength="200" class="input">{% endcall %}
+    <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
+</form>
+</section>
+{% endif %}
+{% endblock %}

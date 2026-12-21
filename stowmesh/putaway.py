@@ -266,3 +266,26 @@ SELECT l.id AS cart_location_id, l.code AS cart_code, l.warehouse_id, COUNT(DIST
                     AND r.status IN ('open', 'assigned', 'in_progress'))
  GROUP BY l.id, l.code, l.warehouse_id
  ORDER BY l.code""", p)
+
+
+def waiting_goods(c, wh=None):
+    """Goods on their way (review v19 M4): on a cart without a live picking run, on a ramp (kind receiving) or on the
+    receipt location — each place with its items, quantity and since when nothing changed (the oldest stock row). A
+    cart forgotten with goods stops the next run (start_run refuses cart_not_empty); the office sees it here."""
+    p, where = {}, ""
+    if wh is not None:
+        where, p["w"] = "AND l.warehouse_id = %(w)s", wh
+    whs = [wh] if wh is not None else c.column(f"SELECT id FROM {S}.warehouse")
+    ramps = [x for x in (receipt_location_id(c, w) for w in whs) if x is not None]
+    ramp = f" OR l.id IN ({in_list('rl', ramps, p)})" if ramps else ""
+    return c.all(f"""
+SELECT l.id AS place_id, l.code AS place_code, l.kind AS place_kind, l.warehouse_id,
+       COUNT(DISTINCT s.item_id) AS item_count, SUM(s.qty) AS qty, MIN(s.updated_at) AS since
+  FROM {S}.location l
+  JOIN {S}.location_effective le ON le.effective_id = l.id
+  JOIN {S}.stock s ON s.location_id = le.id AND s.qty > 0
+ WHERE (l.kind IN ('cart', 'receiving'){ramp}) {where}
+   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id
+                    AND r.status IN ('open', 'assigned', 'in_progress'))
+ GROUP BY l.id, l.code, l.kind, l.warehouse_id
+ ORDER BY MIN(s.updated_at), l.code""", p)

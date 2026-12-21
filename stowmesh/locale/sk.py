@@ -1811,4 +1811,137 @@ MESSAGES = {
         "Dávka",
     "No batch yet.":
         "Zatiaľ žiadna dávka.",
+    # review v19 #287: replans, held stock, users, carts and ramps (M4)
+    "The goods are held — they are not picked until released.":
+        "Tovar je pozdržaný — nevychystáva sa, kým ho neuvoľníš.",
+    "The goods are released — orders missing them get them.":
+        "Tovar je uvoľnený — dostanú ho objednávky, ktorým chýba.",
+    "The hold code is saved.":
+        "Dôvod pozdržania je uložený.",
+    "Unknown place {code}":
+        "Neznáme miesto {code}",
+    "on a cart":
+        "na vozíku",
+    "on a ramp":
+        "na rampe",
+    "on the receipt location":
+        "na mieste príjmu",
+    "Shortage found by a count":
+        "Manko z inventúry",
+    "Goods reserved for another order":
+        "Tovar rezervovaný pre inú objednávku",
+    "Not found on the place":
+        "Nenájdené na mieste",
+    "Tag moved elsewhere":
+        "Štítok presunutý inam",
+    "Expired lot":
+        "Prešlá záruka",
+    "The request is processed — the order has its goods from another place, or the line is short.":
+        "Požiadavka je spracovaná — objednávka má tovar z iného miesta, alebo riadku chýba tovar.",
+    "Users are managed only by the role admin.":
+        "Používateľov spravuje iba rola admin.",
+    "Receiving":
+        "Príjem",
+    "Packing":
+        "Balenie",
+    "Supervisor":
+        "Vedúci",
+    "Office":
+        "Kancelária",
+    "Administrator":
+        "Správca",
+    "The user is saved.":
+        "Používateľ je uložený.",
+    "The PIN is set — the user is signed out of all devices.":
+        "PIN je nastavený — používateľ je odhlásený zo všetkých zariadení.",
+    "Users":
+        "Používatelia",
+    "A PIN has {n} to 32 digits":
+        "PIN má {n} až 32 číslic",
+    "Held stock":
+        "Pozdržaný tovar",
+    "Replans":
+        "Preplánovania",
+    "Carts and ramps":
+        "Vozíky a rampy",
+    "Goods held for a complaint, a quality check or damage stay on their place and are not picked. Released goods on a shelf go at once to orders missing them.":
+        "Tovar pozdržaný pre reklamáciu, kontrolu kvality alebo poškodenie ostáva na svojom mieste a nevychystáva sa. Uvoľnený tovar v regáli hneď dostanú objednávky, ktorým chýba.",
+    "Only the first {n} rows are shown.":
+        "Zobrazených je iba prvých {n} riadkov.",
+    "Quantity to release":
+        "Množstvo na uvoľnenie",
+    "Nothing is held.":
+        "Nič nie je pozdržané.",
+    "Hold goods of a place":
+        "Pozdržať tovar na mieste",
+    "There is no hold code yet — add one below.":
+        "Zatiaľ nie je žiadny dôvod pozdržania — pridaj ho nižšie.",
+    "best before {d}":
+        "spotrebovať do {d}",
+    "{q} reserved for orders":
+        "{q} rezervované pre objednávky",
+    "Quantity to hold":
+        "Množstvo na pozdržanie",
+    "No free goods on {code}.":
+        "Na {code} nie je voľný tovar.",
+    "Hold codes":
+        "Dôvody pozdržania",
+    "Goods on a cart or ramp longer than {h} h":
+        "Tovar na vozíku alebo rampe dlhšie ako {h} h",
+    "all":
+        "všetko",
+    "{n} items":
+        "{n} artiklov",
+    "untouched {d}":
+        "bez pohybu {d}",
+    "Goods of an order that must be taken from another place: a shortage from a count, Not found, a moved tag, an expired lot. A request is normally processed within minutes; one waiting longer holds its order.":
+        "Tovar objednávky, ktorý treba vziať z iného miesta: manko z inventúry, Nenájdené, presunutý štítok, prešlá záruka. Požiadavka sa bežne spracuje do pár minút; tá, ktorá čaká dlhšie, drží svoju objednávku.",
+    "Only the first {n} requests are shown.":
+        "Zobrazených je iba prvých {n} požiadaviek.",
+    "Request":
+        "Požiadavka",
+    "count {id}":
+        "inventúra {id}",
+    "Process now":
+        "Spracovať teraz",
+    "No request waits.":
+        "Žiadna požiadavka nečaká.",
+    "No request.":
+        "Žiadna požiadavka.",
+    "Who may work and what. A user without the role sees nothing of it; an inactive user cannot sign in and is signed out at once.":
+        "Kto smie pracovať a na čom. Používateľ bez roly z nej nič nevidí; neaktívny sa neprihlási a hneď je odhlásený.",
+    "Login":
+        "Prihlasovacie meno",
+    "Roles":
+        "Roly",
+    "PIN":
+        "PIN",
+    "Card":
+        "Karta",
+    "inactive":
+        "neaktívny",
+    "service account":
+        "servisný účet",
+    "Change the user":
+        "Upraviť používateľa",
+    "New user":
+        "Nový používateľ",
+    "May work (can sign in)":
+        "Smie pracovať (môže sa prihlásiť)",
+    "New PIN":
+        "Nový PIN",
+    "{n} to 32 digits. The user is signed out of all devices and signs in with the new PIN.":
+        "{n} až 32 číslic. Používateľ sa odhlási zo všetkých zariadení a prihlási sa novým PINom.",
+    "Set the PIN":
+        "Nastaviť PIN",
+    "Goods on carts and ramps":
+        "Tovar na vozíkoch a rampách",
+    "Goods on their way to places: on a cart without a picking run, on a ramp or on the receipt location. A forgotten cart stops the next run. The longest untouched first.":
+        "Tovar na ceste na miesta: na vozíku bez jazdy, na rampe alebo na mieste príjmu. Zabudnutý vozík zastaví ďalšiu jazdu. Najdlhšie bez pohybu ako prvé.",
+    "Only the first {n} places are shown.":
+        "Zobrazených je iba prvých {n} miest.",
+    "Untouched":
+        "Bez pohybu",
+    "No goods wait on a cart or ramp.":
+        "Na vozíku ani rampe nečaká žiadny tovar.",
 }
