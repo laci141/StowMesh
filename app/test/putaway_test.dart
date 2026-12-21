@@ -8,8 +8,8 @@ import 'fake_server.dart';
 import 'review_helpers.dart' show typeOnKeypad;
 
 /// Logged-in app on the put away screen.
-Future<(FakeServer, ScanHub)> openPutaway(WidgetTester tester) async {
-  final server = FakeServer();
+Future<(FakeServer, ScanHub)> openPutaway(WidgetTester tester, {int? moveLimit}) async {
+  final server = FakeServer()..moveLimit = moveLimit;
   final session = newSession(server);
   final scanner = ScanHub();
   scanner.startKeyboard();
@@ -81,6 +81,18 @@ void main() {
     await tester.tap(find.byKey(const Key('put.confirm')));
     await tester.pumpAndSettle();
     expect(server.sent('putaway').single, containsPair('qty', '10'));
+  });
+
+  testWidgets('an item beyond the loaded ramp list is still found (the receipt location holds old goods)',
+      (tester) async {
+    final (server, hub) = await openPutaway(tester, moveLimit: 0);
+    expect(find.byKey(const Key('put.row.201')), findsNothing);
+    await scan(tester, hub, '8580000000001');
+    expect(find.text('Choď na A-01-02'), findsOneWidget);
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway').single, containsPair('stock_id', 201));
   });
 
   testWidgets('lost answer: retry sends the same step, stock moves once', (tester) async {

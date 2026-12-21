@@ -176,6 +176,10 @@ def test_a_shelf_receipt_location_is_the_ramp_and_never_a_suggestion(cw):
     w.set("receipt_location", "NEZARADENE")
     try:
         assert sx in ramp()
+        only = client.get("/v1/work/putaway", headers=h, params={"item_id": [w.y, w.x]}).json()["rows"]
+        assert sx in [r["stock_id"] for r in only] and {r["item_id"] for r in only} <= {w.x, w.y}
+        at = client.get("/v1/work/putaway", headers=h, params={"location_id": nz, "item_id": [w.y]}).json()["rows"]
+        assert at == []                            # the item filter holds on one source too
         s = _sug(w, [w.x])[w.x]                    # from another place: NEZARADENE is not where X "lies"
         assert s["location_code"] != "NEZARADENE" and "NEZARADENE" not in [o["location_code"] for o in s["others"]]
         w.do("putaway", stock_id=sx, qty=2, to_location_id=w.a1)

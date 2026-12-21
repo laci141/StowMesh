@@ -361,10 +361,14 @@ class FakeServer {
 
   /// GET /v1/work/putaway: the ramp, or one source location (a place, a cart); rows by the route of the suggestions
   /// (here by the code of the suggested place), rows without a suggestion last.
-  List<Map<String, Object?>> _moveRows(String? source) {
+  /// moveLimit = the limit of the list (the server gives at most 200 rows); itemIds = only these items.
+  int? moveLimit;
+
+  List<Map<String, Object?>> _moveRows(String? source, [List<String> itemIds = const []]) {
     final rows = [
       for (final s in _stockAt({}))
-        if (source == null ? s['place_code'] == 'RAMPA' : '${locations[s['place_code']]!['location_id']}' == source)
+        if ((source == null ? s['place_code'] == 'RAMPA' : '${locations[s['place_code']]!['location_id']}' == source) &&
+            (itemIds.isEmpty || itemIds.contains('${s['item_id']}')))
           {
             ...s,
             'place_id': locations[s['place_code']]!['location_id'],
@@ -373,7 +377,8 @@ class FakeServer {
           },
     ];
     String key(Map<String, Object?> r) => '${(r['suggestion'] as Map)['location_code'] ?? '~'}';
-    return rows..sort((a, b) => key(a).compareTo(key(b)));
+    rows.sort((a, b) => key(a).compareTo(key(b)));
+    return moveLimit == null || itemIds.isNotEmpty ? rows : rows.take(moveLimit!).toList();
   }
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
@@ -1339,7 +1344,9 @@ class FakeServer {
           'issued': back == null ? issuedTags[code] : null,
         });
       case '/v1/work/putaway':
-        return _json(200, {'rows': _moveRows(r.url.queryParameters['location_id'])});
+        return _json(200, {
+          'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
+        });
       case '/v1/work/putaway-carts':
         final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};
         return _json(200, {

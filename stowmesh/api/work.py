@@ -440,7 +440,10 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
 @router.get("/putaway", summary="What to move: stock on the ramp (or on one source location — a cart, a place) with "
                                  "the suggested place, in the route order of the suggestions (Z91, Z92)")
 def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
-            location_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
+            location_id: int | None = None, item_id: list[int] | None = Query(None),
+            limit: int = Query(200, ge=1, le=MAX)):
+    """item_id = only these items: the scanned item is found also on a source with more rows than the limit (the
+    receipt location of Dielňa holds 1600 rows of the take-over)."""
     p = {"limit": limit}
     with request.app.state.db.connect() as c:
         if location_id is not None:
@@ -453,6 +456,8 @@ def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int 
         if warehouse_id is not None:
             where += " AND s.warehouse_id = %(wh)s"
             p["wh"] = warehouse_id
+        if item_id:
+            where += f" AND s.item_id IN ({in_list('it', item_id, p)})"
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
        s.location_id, le.code AS location_code, le.kind AS location_kind, le.effective_id AS place_id,

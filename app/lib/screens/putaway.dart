@@ -126,8 +126,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   /// What lies on one source (a place, a cart) with suggestions, in the route order.
-  Future<List<PutRow>> _rowsAt(int placeId) async {
-    final r = await _get('/v1/work/putaway', {'location_id': placeId});
+  Future<List<PutRow>> _rowsAt(int placeId) => _rowsOf({'location_id': placeId});
+
+  Future<List<PutRow>> _rowsOf(Map<String, Object?> query) async {
+    final r = await _get('/v1/work/putaway', query);
     return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]
         .where((p) => (num.tryParse(p.qty) ?? 0) > 0)
         .toList();
@@ -185,7 +187,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         final r = await _get('/v1/work/putaway', {});
         _ramp = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
       }
-      final row = _ramp?.where((r) => ids.contains(r.itemId)).firstOrNull;
+      // a ramp longer than the loaded list (the receipt location holds old goods): ask for the item itself
+      final row = _ramp?.where((r) => ids.contains(r.itemId)).firstOrNull ??
+          (await _rowsOf({'item_id': ids.toList()})).firstOrNull;
       if (row == null) return fail(t('put.not_on_ramp', {'code': code}));
       _select(row, manual: manual);
       return ok();
@@ -212,7 +216,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _scanItem(String code, String upper, bool manual) async {
     if (tagRe.hasMatch(upper)) return _scanTag(upper, manual);
     final ids = await _itemIds(code);
-    final row = _placeRows.where((r) => ids.contains(r.itemId)).firstOrNull;
+    final row = _placeRows.where((r) => ids.contains(r.itemId)).firstOrNull ??
+        (ids.isEmpty ? null : (await _rowsOf({'location_id': _placeId, 'item_id': ids.toList()})).firstOrNull);
     if (row == null && ids.isEmpty && (await _location(upper))?['kind'] == 'tag') return _scanTag(upper, manual);
     if (row == null) return fail(t('put.not_here', {'code': code, 'place': _place}));
     _select(row, manual: manual);
@@ -306,7 +311,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       } else {
         _ramp = rows;
       }
-      final again = rows.where((r) => r.stockId == row.stockId).firstOrNull;
+      final again = rows.where((r) => r.stockId == row.stockId).firstOrNull ??
+          (await _rowsOf({'location_id': ?_placeId, 'item_id': [row.itemId]}))
+              .where((r) => r.stockId == row.stockId)
+              .firstOrNull;
       if (again != null) _row = again;
       if (mounted) warn(t('put.marked_full', {'place': place}));
     });
