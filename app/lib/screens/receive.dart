@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
@@ -250,18 +251,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
     switch (_stage) {
       case RecvStage.place:
-        guard(() => _scanPlace(code.toUpperCase()));
-      case RecvStage.item:
-        guard(() => _scanItem(code));
-      case RecvStage.qty:
-        if (tagRe.hasMatch(code.toUpperCase())) {
-          setState(() => _tag = code.toUpperCase());
-          ok();
-        } else {
-          guard(() => _scanItem(code));
-        }
+        guard(() => _scanPlace(code));
+      case RecvStage.item || RecvStage.qty:
+        guard(() => _scanGoods(code));
       case RecvStage.quarantine:
-        guard(() => _scanQuarantine(code.toUpperCase()));
+        guard(() => _scanQuarantine(code));
     }
   }
 
@@ -274,52 +268,57 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   /// " (e.g. PRIJEM-1)" after a prompt, when the warehouse has such places.
   String _eg(List<String> codes) => codes.isEmpty ? '' : t('recv.eg', {'codes': codes.join(', ')});
 
-  Future<Map<String, dynamic>?> _findPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    return (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-  }
+  /// The server says what the code is (review v19 H1): one call per scan.
+  Future<Scanned> _scan(String code, String context) => scanCode(_get, code, context: context);
 
   /// Not a place: an item scanned first is said so (pilot test 20.12.: an EAN at "scan the ramp" got "place … is
   /// not in the system").
-  Future<void> _notAPlace(String code, String itemKey, List<String> places) async {
+  void _notAPlace(String code, Scanned s, String itemKey, List<String> places) {
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    final items = await _get('/v1/items', {'code': code});
-    if ((items['rows'] as List).isNotEmpty) return fail(t(itemKey, {'eg': _eg(places)}));
-    fail(t('pick.unknown_place', {'code': code}));
+    if (s.matches.contains('item')) return fail(t(itemKey, {'eg': _eg(places)}));
+    fail(t('pick.unknown_place', {'code': code.toUpperCase()}));
   }
 
   Future<void> _scanPlace(String code) async {
-    final loc = await _findPlace(code);
-    if (loc == null) return _notAPlace(code, 'recv.item_at_place', _ramps);
-    if (loc['kind'] == 'quarantine') return fail(t('recv.quarantine_at_place', {'eg': _eg(_ramps)}));
-    _rampId = loc['location_id'] as int;
-    _rampCode = code;
+    final s = await _scan(code, 'place');
+    if (s.kind != 'location') return _notAPlace(code, s, 'recv.item_at_place', _ramps);
+    if (s.location!['kind'] == 'quarantine') return fail(t('recv.quarantine_at_place', {'eg': _eg(_ramps)}));
+    _rampId = s.locationId;
+    _rampCode = s.code;
     _stage = RecvStage.item;
     ok();
   }
 
   Future<void> _scanQuarantine(String code) async {
-    final loc = await _findPlace(code);
-    if (loc == null) return _notAPlace(code, 'recv.item_at_quarantine', _quarantines);
-    if (loc['kind'] != 'quarantine') {
-      return fail('${t('ret.need_quarantine', {'code': code})}${_eg(_quarantines)}');
+    final s = await _scan(code, 'place');
+    if (s.kind != 'location') return _notAPlace(code, s, 'recv.item_at_quarantine', _quarantines);
+    if (s.location!['kind'] != 'quarantine') {
+      return fail('${t('ret.need_quarantine', {'code': s.code})}${_eg(_quarantines)}');
     }
-    _quarId = loc['location_id'] as int;
-    _quarCode = code;
+    _quarId = s.locationId;
+    _quarCode = s.code;
     setState(() => _stage = RecvStage.qty);
     if (!_confirmAfterPlace) return ok(); // only the place changed
     _confirmAfterPlace = false;
     await _confirm();
   }
 
-  Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final found = (r['rows'] as List).cast<Map<String, dynamic>>();
-    final ids = {for (final x in found) x['item_id']};
+  /// The goods step: an item of the receipt; a tag only for the goods counted now.
+  Future<void> _scanGoods(String code) async {
+    final s = await _scan(code, 'item');
+    if (!mounted) return;
+    if (s.isTag) {
+      if (_stage != RecvStage.qty) return fail(t('recv.tag_at_item'));
+      if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+      setState(() => _tag = s.code);
+      return ok();
+    }
+    final found = s.items; // the context "item": a code of an item is the item, not a place of the same code
+    final ids = s.itemIds;
     final lines = (_lines ?? const <RecvLine>[]).where((l) => l.usable && ids.contains(l.itemId)).toList()
       ..sort((a, b) => (a.received >= a.expected ? 1 : 0).compareTo(b.received >= b.expected ? 1 : 0));
     if (lines.isNotEmpty) return _select(lines.first);
-    if (found.isEmpty) return _unknownCode(code);
+    if (found.isEmpty) return _unknownCode(code, s);
     // a known item the receipt does not have (Z90): put it aside as goods not on a receipt, the office pairs it
     final item = found.where((x) => x['is_active'] != false).firstOrNull;
     if (item == null || !mounted || !App.of(context).session.can('receive_unexpected')) {
@@ -330,12 +329,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// A code no item has (pilot test 20.12.: "item … is not on this receipt" for a made-up EAN, and nothing next):
   /// a place or a tag is said so; other goods are offered as new goods with photos, lying on the ramp.
-  Future<void> _unknownCode(String code) async {
-    final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper)) return fail(t('recv.tag_at_item'));
+  void _unknownCode(String code, Scanned s) {
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    if (await _findPlace(upper) != null) return fail(t('recv.place_at_item', {'code': upper}));
-    if (!mounted) return;
+    if (s.kind == 'location') return fail(t('recv.place_at_item', {'code': s.code}));
     if (!App.of(context).session.can('capture_new_goods')) return fail(t('recv.unknown_code', {'code': code}));
     unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
   }
