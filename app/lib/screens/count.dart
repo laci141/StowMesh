@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../strings.dart';
@@ -331,26 +332,19 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     });
   }
 
-  /// A sticker of another system (Dielňa KOD 12036U3I, 21.12.): no item has the code, a tag does.
-  Future<bool> _isOtherTag(String code, String upper) async {
-    if (_entries?.any((e) => e.tagCode == upper) ?? false) return true;
-    if (((await _get('/v1/items', {'code': code}))['rows'] as List).isNotEmpty) return false;
-    final r = await _get('/v1/locations', {'code': upper});
-    return (r['rows'] as List).any((l) => (l as Map)['kind'] == 'tag');
-  }
-
+  /// The server says what the code is (review v19 H1): a tag (also a sticker of another system, Dielňa KOD 12036U3I,
+  /// 21.12.) or an item.
   Future<void> _scanItem(String code) async {
-    final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper) || await _isOtherTag(code, upper)) {
-      final known = _entries?.where((e) => e.tagCode == upper).firstOrNull;
-      if (known != null) return _select(_Target(known.itemId, known.sku, known.itemName, known.uom, upper));
-      final r = await _get('/v1/locations', {'code': upper});
-      final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] == 'tag').firstOrNull;
-      if (loc == null) return fail(t('count.unknown_tag', {'code': upper}));
-      return _select(_Target(loc['tag_item_id'] as int?, upper, '', '', upper)); // found here, the server moves it
+    final s = await scanCode(_get, code, context: 'item');
+    if (s.isTag) {
+      final tag = s.code;
+      final known = _entries?.where((e) => e.tagCode == tag).firstOrNull;
+      if (known != null) return _select(_Target(known.itemId, known.sku, known.itemName, known.uom, tag));
+      final loc = s.kind == 'tag' ? s.location : null;
+      if (loc == null) return fail(t('count.unknown_tag', {'code': tag}));
+      return _select(_Target(loc['tag_item_id'] as int?, tag, '', '', tag)); // found here, the server moves it
     }
-    final r = await _get('/v1/items', {'code': code});
-    final items = (r['rows'] as List).cast<Map<String, dynamic>>();
+    final items = s.kind == 'item' ? s.items : const <Map<String, dynamic>>[];
     if (items.isEmpty) return fail(isWebLink(code) ? t('scan.web_link') : t('count.unknown_item', {'code': code}));
     final it = items.firstWhere((i) => _entries?.any((e) => e.itemId == i['item_id']) ?? false,
         orElse: () => items.first); // one code, more owners: the one recorded here
