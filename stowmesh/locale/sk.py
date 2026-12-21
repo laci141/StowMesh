@@ -1271,6 +1271,12 @@ MESSAGES = {
     "Code (A–Z, 0–9, up to 20 characters)": "Kód (A–Z, 0–9, do 20 znakov)",
     "Add a reason": "Pridať dôvod",
     "Name of {code}": "Názov {code}",
+    # stowmesh/web/templates/issue_reasons.html
+    "Issue reasons": "Dôvody výdaja",
+    "The scanner offers them in an issue without a document (damaged and thrown away, own consumption, a sample …). Without a reason nothing can be issued. A reason that needs a project asks for the project too. A reason is not deleted — it stays in old issues; rename it instead.": "Čítačka ich ponúkne pri výdaji bez dokladu (zničené a vyhodené, vlastná spotreba, vzorka …). Bez dôvodu sa nedá nič vydať. Dôvod, ktorý potrebuje projekt, sa pýta aj na projekt. Dôvod sa nemaže — ostane v starých výdajoch; namiesto toho ho premenuj.",
+    "Needs a project": "Potrebuje projekt",
+    "needs a project": "potrebuje projekt",
+    "The list is empty — the scanner cannot issue anything without a document.": "Číselník je prázdny — čítačka nevydá nič bez dokladu.",
     # stowmesh/web/templates/waves.html
     "A wave = orders the pickers pick together. You build a new wave in the list of orders.": "Vlna = výdajky, ktoré skladníci vychystávajú spolu. Novú vlnu zostavíte v zozname výdajok.",
     "No waves yet.": "Zatiaľ žiadne vlny.",

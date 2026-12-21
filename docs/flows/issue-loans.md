@@ -9,7 +9,7 @@ whole, damaged (into quarantine) or lost (issued with a reason).
 
 ## Issue
 
-Code: [`app/lib/screens/issue.dart`](../../app/lib/screens/issue.dart) — `_scanPlace`, `_scanItem`, `_add`,
+Code: [`app/lib/screens/issue.dart`](../../app/lib/screens/issue.dart) — `_scanPlace`, `_itemFirst`, `_scanItem`, `_add`,
 `_issue`, `_send`, `_leave`, `retry`.
 
 <!-- code: app/lib/screens/issue.dart IssueStage -->
@@ -18,6 +18,8 @@ stateDiagram-v2
     [*] --> place
     place --> item : scan the place
     place --> qty : scan a tag, its item is known
+    place --> qty : scan the item, it lies free in one place
+    place --> qty : scan the item free in more places, tap one (iss.where.#42;)
     item --> qty : scan the item
     item --> place : another place (iss.other_place)
     qty --> place : another place

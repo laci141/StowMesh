@@ -147,9 +147,11 @@ def test_template_classes_exist_in_css():
     known = {re.sub(r"\\(.)", r"\1", s) for s in re.findall(r"\.((?:[\w-]|\\.)+)", css)}
     missing = set()
     for t in (web / "templates").glob("*.html"):
-        for attr in re.findall(r'class="([^"]*)"', t.read_text(encoding="utf-8")):
+        text = t.read_text(encoding="utf-8")
+        own = {s for block in re.findall(r"<style>(.*?)</style>", text, re.S) for s in re.findall(r"\.([\w-]+)", block)}
+        for attr in re.findall(r'class="([^"]*)"', text):
             attr = re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", attr)
-            missing |= {f"{t.name}: {k}" for k in attr.split() if k not in known}
+            missing |= {f"{t.name}: {k}" for k in attr.split() if k not in known | own}
     assert not missing, sorted(missing)
 
 
