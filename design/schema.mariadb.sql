@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -1136,6 +1136,21 @@ CREATE TABLE stowmesh.putaway_full (
     CONSTRAINT putaway_full_location_id_warehouse_id_fkey FOREIGN KEY(location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
     CONSTRAINT putaway_full_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
     CONSTRAINT putaway_full_marked_by_fkey FOREIGN KEY(marked_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- review v19 M3: an empty place suggested to an item is held for it a while (setting putaway_reserve_min) — another
+-- item does not get it meanwhile, so two workers putting away at once do not get the same empty place
+CREATE TABLE stowmesh.putaway_reserve (
+    location_id BIGINT NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    reserved_by INTEGER NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    CONSTRAINT putaway_reserve_pkey PRIMARY KEY (location_id),
+    CONSTRAINT putaway_reserve_warehouse_id_item_id_key UNIQUE (warehouse_id, item_id),
+    CONSTRAINT putaway_reserve_location_id_warehouse_id_fkey FOREIGN KEY(location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
+    CONSTRAINT putaway_reserve_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
+    CONSTRAINT putaway_reserve_reserved_by_fkey FOREIGN KEY(reserved_by) REFERENCES stowmesh.app_user (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Z88: label printers of a warehouse (ZPL over TCP, address host:port, port 9100 by default)

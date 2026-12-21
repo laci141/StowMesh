@@ -1,11 +1,15 @@
 """Suggested places of a move (Z91) and a cart as an ordinary location of a move, the receipt location (Z92)."""
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
+from stowmesh import putaway as putaway_mod
 from stowmesh.api import create_app
-from stowmesh.api.auth import issue_token, set_pin
+from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.ddl import upgrade_putaway
 from stowmesh.domain import DomainError, _insert
+from stowmesh.pickrules import db_now
 from stowmesh.putaway import carts, suggest
 
 S = "stowmesh"
@@ -219,10 +223,173 @@ def test_kind_of_a_move_follows_the_source(cw):
         w.set("receipt_location", "")
 
 
+def _login(w, login, device):
+    """A worker logged in on his own scanner (another user for the race of two workers)."""
+    with w.db.begin() as c:
+        if not c.scalar(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login}):
+            uid = _insert(c, "app_user", dict(login=login, display_name=login.title()))
+            _insert(c, "user_role", dict(user_id=uid, role="receiver"), returning=False)
+    if login != "jano":
+        register_device(w.db, device)
+    set_pin(w.db, login, "123456")
+    client = TestClient(create_app(w.db))
+    token = client.post("/v1/auth/login", json={"login": login, "pin": "123456"},
+                        headers={"Authorization": f"Bearer {issue_token(w.db, device)}"}).json()["token"]
+    return client, {"Authorization": f"Bearer {token}"}
+
+
+def _codes(w, *codes):
+    with w.db.connect() as c:
+        return {r.code: r.id for r in c.all(f"SELECT id, code FROM {S}.location WHERE warehouse_id = %(w)s", {"w": w.wh})
+                if r.code in codes}
+
+
+def _ramp_sug(client, h, w, item):
+    rows = client.get("/v1/work/putaway", headers=h, params={"warehouse_id": w.wh, "item_id": [item]}).json()["rows"]
+    return rows[0]["suggestion"]
+
+
+def test_T4_two_workers_do_not_get_the_same_empty_place(cw):
+    """Review v19 M3 (T4): all places of X and Y are full and the nearest empty place of both is A-09. Jano opens the
+    ramp with X and gets A-09; Fero opening it with Y meanwhile gets A-15, not A-09 again. The reservation keeps the
+    place of X when Jano opens the list again, it ends by the move onto the place and by its expiry."""
+    w = cw
+    jano, hj = _login(w, "jano", "RF-01")
+    fero, hf = _login(w, "fero", "RF-02")
+    e = _codes(w, "A-09", "A-15")
+    sx, sy = _ramp(w, "X100", 1), _ramp(w, "Y200", 1)
+    for loc in (w.a1, w.a2, w.a3):
+        for item in (w.x, w.y):
+            w.do("mark_full", location_id=loc, item_id=item)
+    try:
+        assert _sug(w, [w.x])[w.x]["location_code"] == _sug(w, [w.y])[w.y]["location_code"] == "A-09"
+        assert _ramp_sug(jano, hj, w, w.x)["location_code"] == "A-09"
+        assert _ramp_sug(fero, hf, w, w.y)["location_code"] == "A-15"          # not the place held for X
+        assert _ramp_sug(jano, hj, w, w.x)["location_code"] == "A-09"          # Jano again: the same place
+        assert _ramp_sug(fero, hf, w, w.x)["location_code"] == "A-09"          # the place is held for the item
+        w.do("putaway", stock_id=sx, qty=1, to_location_id=e["A-09"])          # the move ends the reservation
+        with w.db.connect() as c:
+            assert c.column(f"SELECT location_id FROM {S}.putaway_reserve WHERE item_id = %(i)s", {"i": w.x}) == []
+        with w.db.begin() as c:                                                # Y's reservation expired
+            c.execute(f"UPDATE {S}.putaway_reserve SET expires_at = %(t)s", {"t": db_now(c) - timedelta(minutes=1)})
+        w.do("putaway", stock_id=_on(w, e["A-09"], w.x), qty=1, to_location_id=w.a1)   # A-09 empty again
+        sx = _ramp(w, "X100", 1)
+        assert _ramp_sug(jano, hj, w, w.x)["location_code"] == "A-09"
+        w.set("putaway_reserve_min", "0")                                      # not held: Fero gets A-09 too
+        assert _ramp_sug(fero, hf, w, w.y)["location_code"] == "A-09"
+    finally:
+        w.set("putaway_reserve_min", "15")
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full")
+            c.execute(f"DELETE FROM {S}.putaway_reserve")
+    w.do("putaway", stock_id=sx, qty=1, to_location_id=w.a1)
+    w.do("putaway", stock_id=sy, qty=1, to_location_id=w.a3)
+
+
+def test_T4_a_concurrent_reservation_wins_and_the_list_suggests_again(cw, monkeypatch):
+    """Two requests read the reservations at once: the other one has just held A-09 for Y, so the insert of X onto
+    A-09 hits the unique key — nothing of X is written and the suggestion is computed again with A-09 taken."""
+    w = cw
+    e = _codes(w, "A-09")
+    for loc in (w.a1, w.a2, w.a3):
+        for item in (w.x, w.y):
+            w.do("mark_full", location_id=loc, item_id=item)
+    reads = []
+    real = putaway_mod._held
+
+    def stale(c, wh, now):                     # the first read does not see the reservation of the other request
+        reads.append(1)
+        return {} if len(reads) == 1 else real(c, wh, now)
+    try:
+        with w.db.begin() as c:
+            _insert(c, "putaway_reserve", dict(location_id=e["A-09"], warehouse_id=w.wh, item_id=w.y,
+                                               reserved_by=w.worker, expires_at=db_now(c) + timedelta(minutes=5)),
+                    returning=False)
+        monkeypatch.setattr(putaway_mod, "_held", stale)
+        with w.db.connect() as c:
+            got = suggest(c, w.wh, [w.x], reserve_by=w.worker)[w.x]
+        assert len(reads) == 2 and got["location_code"] not in ("A-09", None)
+        with w.db.connect() as c:
+            assert {r.item_id: r.location_id for r in c.all(f"SELECT item_id, location_id FROM {S}.putaway_reserve")} \
+                == {w.y: e["A-09"], w.x: got["location_id"]}
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full")
+            c.execute(f"DELETE FROM {S}.putaway_reserve")
+
+
+def test_M1_the_place_in_the_building_of_the_source_first(cw):
+    """Review v19 M1: X lies a little in hall A and much in hall 9. From the ramp of hall A the place in hall A is
+    suggested, from the ramp of hall 9 the one in hall 9 — the quantity decides only within the same distance."""
+    w = cw
+    with w.db.begin() as c:
+        za = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        z9 = _insert(c, "zone", dict(warehouse_id=w.wh, code="H9", name="Hala 9"))
+        ra = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=za, code="A-RAMPA", kind="receiving"))
+        r9 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=z9, code="H9-RAMPA", kind="receiving"))
+        h9 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=z9, code="H9-01", kind="storage"))
+    w.received_stock("X100", 50, to=h9)
+    with w.db.connect() as c:
+        near_a = suggest(c, w.wh, [w.x], sources={w.x: ra})[w.x]
+        near_9 = suggest(c, w.wh, [w.x], sources={w.x: r9})[w.x]
+        anywhere = suggest(c, w.wh, [w.x])[w.x]
+    assert near_a["location_code"].startswith("A-") and "H9-01" in [o["location_code"] for o in near_a["others"]]
+    assert near_9["location_code"] == anywhere["location_code"] == "H9-01"
+    w.do("putaway", stock_id=_on(w, h9, w.x), qty=50, to_location_id=w.a1)
+
+
+def test_M1_with_a_space_model_the_way_decides(cw):
+    """With a space model: the same building first, then the way. X lies 9 in building 2 and 1 at each of two places of
+    building 1; from the dock of building 1 the nearer of them (S1A, 10 m) — not building 2 with the most."""
+    w = cw
+    with w.db.begin() as c:
+        za = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        L = {code: _insert(c, "location", dict(warehouse_id=w.wh, zone_id=za, code=code, kind=kind))
+             for code, kind in (("S-DOCK", "receiving"), ("S2-DOCK", "receiving"), ("S1A", "storage"),
+                                ("S1B", "storage"), ("S2A", "storage"))}
+    w.do("import_space_model", w.boss_ctx, warehouse_id=w.wh, model=SITE)
+    for code, qty in (("S2A", 9), ("S1B", 1), ("S1A", 1)):
+        w.received_stock("X100", qty, to=L[code])
+    with w.db.connect() as c:
+        b1 = suggest(c, w.wh, [w.x], sources={w.x: L["S-DOCK"]})[w.x]
+        b2 = suggest(c, w.wh, [w.x], sources={w.x: L["S2-DOCK"]})[w.x]
+    assert b1["location_code"] == "S1A" and [o["location_code"] for o in b1["others"]][:1] == ["S1B"]
+    assert b2["location_code"] == "S2A"
+
+
+SITE = {
+    "travel_modes": [{"code": "walk", "name": "pešo", "speed_mps": 1}, {"code": "car", "name": "auto", "speed_mps": 5}],
+    "spaces": [
+        {"code": "AREAL", "name": "Areál", "level": "areál"},
+        {"code": "B1", "name": "Budova 1", "level": "budova", "parent": "AREAL", "inner_rule": "coords"},
+        {"code": "B2", "name": "Budova 2", "level": "budova", "parent": "AREAL", "inner_rule": "coords"},
+    ],
+    "nodes": [
+        {"code": "B1-DOOR", "space": "B1", "kind": "door", "entry": True, "x": 30, "y": 0},
+        {"code": "B2-DOOR", "space": "B2", "kind": "door", "entry": True, "x": 0, "y": 0},
+        {"code": "PARK1", "space": "AREAL", "kind": "parking", "transfer_s": 60},
+        {"code": "PARK2", "space": "AREAL", "kind": "parking", "transfer_s": 60},
+    ],
+    "edges": [
+        {"from": "B1-DOOR", "to": "PARK1", "meters": 20, "modes": ["walk"]},
+        {"from": "PARK1", "to": "PARK2", "meters": 1000, "modes": ["car"]},
+        {"from": "PARK2", "to": "B2-DOOR", "meters": 20, "modes": ["walk"]},
+    ],
+    "locations": [
+        {"code": "S-DOCK", "space": "B1", "x": 0, "y": 0},
+        {"code": "S1A", "space": "B1", "x": 10, "y": 0},
+        {"code": "S1B", "space": "B1", "x": 25, "y": 0},
+        {"code": "S2-DOCK", "space": "B2", "x": 2, "y": 0},
+        {"code": "S2A", "space": "B2", "x": 5, "y": 0},
+    ],
+}
+
+
 def test_upgrade_putaway(cw):
     w = cw
     with w.db.begin() as c:
         c.execute(f"DROP TABLE {S}.putaway_full")
+        c.execute(f"DROP TABLE {S}.putaway_reserve")
         c.execute(f"CREATE TABLE {S}.putaway_cart (cart_location_id BIGINT NOT NULL)")
-    assert upgrade_putaway(w.db) == ["-putaway_cart", "putaway_full"]
+    assert upgrade_putaway(w.db) == ["-putaway_cart", "putaway_full", "putaway_reserve"]
     assert upgrade_putaway(w.db) == []

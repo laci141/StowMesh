@@ -110,7 +110,7 @@ SETTINGS = {
     "pick_abandon_min": _int_range(1), "route_start": lambda v: v, "route_end": lambda v: v,
     "pick_alloc": _choice("fifo", "distance"), "pick_alloc_days": _int_range(0), "pick_min_life_days": _int_range(0),
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
-    "foreign_tag_pattern": _pattern, "live": _choice("0", "1"),
+    "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
 }
 INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 

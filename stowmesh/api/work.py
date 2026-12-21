@@ -483,15 +483,22 @@ SELECT COUNT(*) FROM {S}.stock s
   JOIN {S}.lot lt ON lt.id = s.lot_id
   JOIN {S}.location_effective le ON le.id = s.location_id
  WHERE s.qty > 0 AND {where}""", {k: v for k, v in p.items() if k != "limit"})
-        sug, pos = {}, {}
+        sug, walk = {}, {}
         for wh in sorted({r.warehouse_id for r in rows}):
-            got = putaway_mod.suggest(c, wh, [r.item_id for r in rows if r.warehouse_id == wh], exclude=location_id)
-            sug.update({(wh, k): v for k, v in got.items()})
-            pos.update(putaway_mod.route_order(c, wh, [v["location_id"] for v in got.values()]))
+            mine = [r for r in rows if r.warehouse_id == wh]
+            sources = {}
+            for r in mine:                      # M1: the item's place nearest to where its first row lies
+                sources.setdefault(r.item_id, r.place_id)
+            got = putaway_mod.suggest(c, wh, [r.item_id for r in mine], exclude=location_id, sources=sources,
+                                      reserve_by=who.user_id)
+            for k, v in got.items():
+                walk[(wh, k)] = v.pop("walk")
+                sug[(wh, k)] = v
     out = [{**row_out(r), "erp_pending": bool(r.erp_pending), "suggestion": sug[(r.warehouse_id, r.item_id)]}
            for r in rows]
-    # the route of the suggested places; rows without a suggestion last (in the order of receiving)
-    out.sort(key=lambda x: (x["suggestion"]["location_id"] is None, pos.get(x["suggestion"]["location_id"], 0)))
+    # the walk order of the suggested places; rows without a suggestion last (in the order of receiving)
+    out.sort(key=lambda x: (walk[(x["warehouse_id"], x["item_id"])] is None,
+                            walk[(x["warehouse_id"], x["item_id"])] or ()))
     return {"rows": out, "total": total}
 
 

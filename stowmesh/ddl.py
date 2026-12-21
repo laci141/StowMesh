@@ -337,7 +337,8 @@ def upgrade_short_release(db):
 
 def upgrade_putaway(db):
     """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
-    and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93); the setting label_sheet (Z94).
+    and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93); the setting label_sheet (Z94);
+    the table putaway_reserve and the setting putaway_reserve_min (review v19 M3).
     Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -345,7 +346,7 @@ def upgrade_putaway(db):
         if c.scalar(HAS_TABLE[db.dialect], {"t": "putaway_cart"}):
             c.execute("DROP TABLE stowmesh.putaway_cart")
             done.append("-putaway_cart")
-        for table in ("putaway_full",):
+        for table in ("putaway_full", "putaway_reserve"):                            # Z91, review v19 M3
             if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
                 continue
             c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
@@ -355,7 +356,7 @@ def upgrade_putaway(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
-        for name in ("receipt_location", "foreign_tag_pattern", "label_sheet"):         # Z92, Z93, Z94
+        for name in ("receipt_location", "foreign_tag_pattern", "label_sheet", "putaway_reserve_min"):  # Z92–Z94, M3
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
     return done

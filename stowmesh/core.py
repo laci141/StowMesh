@@ -57,6 +57,8 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "foreign_tag_pattern": "",      # Z93: regular expression (whole code) of labels printed outside Stowmesh — such a code
                                     # becomes a tag on its first use, like an adopted one (Z72); "" = only TG… and adopted
     "label_sheet": "a4_3x8",        # Z94: sheet of label PDFs from the web offered first (the printer of the warehouse)
+    "putaway_reserve_min": "15",    # review v19 M3: an empty place suggested to an item is held for it this many minutes
+                                    # (another item does not get it); 0 = not held
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)

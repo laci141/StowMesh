@@ -6,6 +6,7 @@ from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add
                    goods_target, in_list, insert, normalize_code, receipt_location_id,
                    lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
+from .putaway import release_reserve
 
 COMMANDS = ("putaway", "print_tags", "import_tags", "tag_move", "opening")
 
@@ -111,6 +112,8 @@ def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None
          entry_method=entry_method)
     if entry_method == "manual":
         signal(c, ctx, src.warehouse_id, tgt_eff.effective_id, src.item_id, "manual_entry", note="putaway")
+    if tgt_eff.effective_kind in ("storage", "pick"):              # review v19 M3: the held empty place is taken
+        release_reserve(c, src.warehouse_id, tgt_eff.effective_id, src.item_id)
     refilled = []
     if (src.hold_code is None and tgt_eff.effective_kind in ("storage", "pick")
             and src_eff.effective_kind not in ("storage", "pick")):        # P4: goods put away can be allocated
