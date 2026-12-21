@@ -330,6 +330,12 @@ SELECT l.id FROM {S}.loan l
                     SUM(CASE WHEN kind = 'issue' THEN qty ELSE 0 END) AS lost
                FROM {S}.stock_movement WHERE loan_id IS NOT NULL GROUP BY loan_id) m ON m.loan_id = l.id
  WHERE l.qty <> COALESCE(m.lent, 0) OR l.returned_qty <> COALESCE(m.back, 0) OR l.lost_qty <> COALESCE(m.lost, 0)""",
+    # Z86, review v19 T14: processed new goods have a place, a receipt and its receipt movement of the item
+    "23_new_goods_done_movement": f"""
+SELECT g.id FROM {S}.new_goods g
+ WHERE g.status = 'done' AND (g.location_id IS NULL OR g.receipt_id IS NULL OR NOT EXISTS (
+   SELECT 1 FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id
+    WHERE l.order_id = g.receipt_id AND m.item_id = g.item_id AND m.kind = 'receipt'))""",
     # Z32: a tag in a round belongs to the round of its parent in the same count
     "11_tag_round_parent": f"""
 SELECT cl.id FROM {S}.count_location cl JOIN {S}.count_location p ON p.id = cl.parent_id

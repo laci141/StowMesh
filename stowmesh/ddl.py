@@ -315,6 +315,15 @@ def upgrade_new_goods(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        # review v19 T14: a row processed by an older version without a place keeps none although its receipt put the goods
+        # on a place — the row gets the place of its receipt movement
+        fixed = c.execute("""UPDATE stowmesh.new_goods SET location_id = (
+    SELECT MIN(CASE WHEN x.kind = 'tag' THEN x.parent_id ELSE x.id END) FROM stowmesh.stock_movement m
+      JOIN stowmesh.inbound_line l ON l.id = m.inbound_line_id JOIN stowmesh.location x ON x.id = m.to_location_id
+     WHERE l.order_id = new_goods.receipt_id AND m.item_id = new_goods.item_id AND m.kind = 'receipt')
+ WHERE status = 'done' AND location_id IS NULL AND receipt_id IS NOT NULL""")
+        if fixed:
+            done.append(f"new_goods.location_id: {fixed}")
     return done
 
 

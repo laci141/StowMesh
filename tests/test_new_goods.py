@@ -11,6 +11,7 @@ from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.ddl import upgrade_new_goods
 from stowmesh.domain import DomainError, _insert
+from stowmesh.invariants import check
 from tests.test_web import SK
 
 S = "stowmesh"
@@ -318,3 +319,20 @@ def test_upgrade_new_goods(ng):
     assert upgrade_new_goods(w.db) == ["new_goods", "new_goods_photo"]
     assert upgrade_new_goods(w.db) == []
     assert capture(w, photos=[photo()])["status"] == "waiting"
+
+
+def test_upgrade_gives_an_old_processed_row_its_place(ng):
+    """Review v19 T14: a row processed by an older version without a place breaks the invariant „processed new goods have
+    a movement“; upgrade-new-goods gives it the place of its receipt movement, a rerun changes nothing."""
+    w = ng
+    g = capture(w, qty=2, location_id=w.a1, photos=[photo()])
+    resolve(w, g["new_goods_id"], item_id=w.kotva)
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.new_goods SET location_id = NULL WHERE id = %(g)s", {"g": g["new_goods_id"]})
+    with w.db.connect() as c:
+        assert check(c)["23_new_goods_done_movement"] == [g["new_goods_id"]]
+    assert upgrade_new_goods(w.db) == ["new_goods.location_id: 1"]
+    assert upgrade_new_goods(w.db) == []
+    assert row(w, g["new_goods_id"]).location_id == w.a1
+    with w.db.connect() as c:
+        assert "23_new_goods_done_movement" not in check(c)
