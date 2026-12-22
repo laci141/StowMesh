@@ -476,7 +476,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     final uom = _target?.uom ?? '';
     final kept = res['queued'] == true ? _keep(step, x) : null;
     if (kept == null) {
-      _answered(step, res, shown: x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom}); // the list says it even
+      _answered(step, res, shown: x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom, 'item_id': x.itemId}); // the list says it even
       // when the reload below is lost — also a new item, not on the list yet
       await guard(_load);
     }
@@ -515,14 +515,14 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   /// A count kept in the queue: the entry as the server will write it (the same sum, design 20, 4.1); returns the sum.
   String _keep(WorkStep step, _Target? x) {
     final list = [...?_entries];
-    final sum = _kept(list, step, x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom});
+    final sum = _kept(list, step, x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom, 'item_id': x.itemId});
     setState(() => _entries = list);
     return sum ?? '';
   }
 
   /// Puts the entry of a kept count into [list]; null when the item is not known here (no entry and no [shown]).
   static String? _kept(List<CountEntry> list, WorkStep step, Map<String, Object?>? shown) {
-    final a = step.args, tag = a['tag_code'] as String?, id = a['item_id'] as int?;
+    final a = step.args, tag = a['tag_code'] as String?, id = (a['item_id'] ?? shown?['item_id']) as int?;
     final i = list.indexWhere((e) => e.tagCode == tag && (tag != null || e.itemId == id));
     final before = i < 0 ? null : list[i];
     if (before == null && (shown == null || id == null)) return null;
@@ -536,7 +536,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   }
 
   /// The item of a count, kept with the step in the queue: a new item is shown again after a reload.
-  Map<String, Object?>? get _shown => _target == null ? null : {'sku': _target!.sku, 'name': _target!.name, 'uom': _target!.uom};
+  Map<String, Object?>? get _shown => _target == null ? null : {'sku': _target!.sku, 'name': _target!.name, 'uom': _target!.uom, 'item_id': _target!.itemId};
 
   /// After a step of the check: everything decided (step 1) or counted once more (step 2) — finish again.
   Future<void> _continue() async {

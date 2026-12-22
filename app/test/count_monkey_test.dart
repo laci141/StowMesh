@@ -38,6 +38,11 @@ const _regressionSeeds = <int>[
   994555, // 12.12.2026: S04 counting a round finished meanwhile: every entry refused
 ];
 
+/// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
+const _outageRegressionSeeds = <int>[
+  743153, 743167, 743299, 743384, // 22.12.2026: the simulator wanted "to count" from a count whose answer was lost
+];
+
 const _place = 'A-01-02', _locationId = 101;
 
 /// What lies at A-01-02: 7 brake pads loose, 3 in their tag, and 2 filters nobody recorded there.
@@ -176,13 +181,19 @@ class _Counter extends Operator {
       for (final e in server.entries)
         _keyOf(e): (e['entered'] == true && e['needs_recount'] != true, num.parse('${e['qty_counted'] ?? 0}')),
     };
+    // a count the server wrote whose answer was lost (flaky Wi-Fi) is still in the queue: the device does not know yet
+    // that the server wants the entry counted again (moved meanwhile) and may show the total it entered
+    final unanswered = <String>{};
     for (final q in session.queue.steps) {
       final a = q.step.args;
-      if (q.doc != 'count:${round?['count_location_id']}' || q.refused != null || q.step.command != 'count_scan' || a['qty'] == null ||
-          server.acceptedSteps.contains(q.step.id)) {
+      if (q.doc != 'count:${round?['count_location_id']}' || q.refused != null || q.step.command != 'count_scan' || a['qty'] == null) {
         continue;
       }
       final k = (a['tag_code'] as String?) ?? 'i${a['item_id']}';
+      if (server.acceptedSteps.contains(q.step.id)) {
+        unanswered.add(k);
+        continue;
+      }
       final (entered, now) = expected[k] ?? (false, 0);
       final n = num.parse('${a['qty']}');
       expected[k] = (true, a['mode'] == 'add' && entered ? now + n : n);
@@ -195,7 +206,9 @@ class _Counter extends Operator {
     for (final MapEntry(key: k, value: (entered, qty)) in expected.entries) {
       if (touched.contains(k)) continue;
       final rowKey = k.startsWith('i') ? k.substring(1) : k;
+      final late = !entered && unanswered.contains(k); // "to count" or the total the server wrote
       if (has('count.check.$rowKey')) {
+        if (late) continue;
         // Z81 step 2: entered, counted once more blind (no total shown)
         if (entered) continue;
         violation = 'entry $k is to count once more, the server with the queue has it "to count"';
@@ -208,10 +221,11 @@ class _Counter extends Operator {
               for (final t in tester.widgetList<Text>(find.descendant(of: done, matching: find.byType(Text))))
                 if (RegExp(r'^\d').hasMatch(t.data ?? '')) num.parse(t.data!.split(' ').first),
             ].firstOrNull;
-      if (entered ? shown != qty : shown != null) {
+      if (late ? shown != null && shown != qty : (entered ? shown != qty : shown != null)) {
         violation = 'entry $k shows ${shown ?? '"to count"'}, the server with the queue has ${entered ? qty : '"to count"'} '
             '(server ${[for (final e in server.entries) if (_keyOf(e) == k) e]}, refused: '
-            '${[for (final q in session.queue.refused) '${q.step.args} ${q.refused}']})';
+            '${[for (final q in session.queue.refused) '${q.step.args} ${q.refused}']}, queue: '
+            '${[for (final q in session.queue.steps) '${q.step.args} accepted=${server.acceptedSteps.contains(q.step.id)}']})';
         return;
       }
     }
@@ -644,7 +658,7 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
   }
 }
