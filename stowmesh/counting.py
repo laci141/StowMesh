@@ -1,6 +1,7 @@
 """Cycle counting (4.10, 4.12): authorisation instead of approval (Z1), the difference goes to stock at once (Z5),
 rounds with their own identity (Z4), a snapshot and content version with every entry (Z3, Z33), add/correct (Z18),
 a recount on a movement between entries (Z20), scope location/item (Z19), surplus threshold (Z21), tags (Z32)."""
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_replan, add_stock, effective, find_tag,
@@ -55,6 +56,26 @@ def create_count(c, ctx, *, warehouse_id, location_ids, kind="cyclic", scope="fu
             raise DomainError("bad_location", "A loan location is not counted — the loan overview is its check")
         rows.append(_new_count_location(c, ctx, cid, warehouse_id, loc, scope=scope, item_id=item_id))
     return {"count_id": cid, "count_location_ids": rows}
+
+
+LATE_S = 5      # B2 offline: a count step whose scan is older than this came from the queue of a device
+
+
+def _moved_since_scan(c, ctx, location_id, item_id):
+    """B2 offline (design 20, 4.3): a count that comes late (from the queue of a device without the network) is not
+    compared with the stock after movements that came meanwhile — a movement of the place × item between the scan and
+    now (other than of this step) = count the whole item again (as Z20)."""
+    t = ctx.client_time
+    if t is None or item_id is None:
+        return False
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - t < timedelta(seconds=LATE_S):
+        return False
+    p = {"i": item_id, "l": location_id, "t": t, "st": ctx.client_step_id}
+    own = "" if ctx.client_step_id is None else " AND (client_step_id IS NULL OR client_step_id <> %(st)s)"
+    return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement WHERE item_id = %(i)s AND occurred_at > %(t)s "
+                         f"AND (from_location_id = %(l)s OR to_location_id = %(l)s){own}", p))
 
 
 def _ensure_entry(c, clid, item_id):
@@ -185,13 +206,13 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
     if new - exp > QTY_MAX:                              # a surplus goes by one movement into one stock row
         raise DomainError("bad_qty", "Count {new} is more than {max} over the stock ({exp}) — check the entry",
                           new=new, max=QTY_MAX, exp=exp)
-    moved = (not first) and ver != entry.first_ver
+    moved = ((not first) and ver != entry.first_ver) or _moved_since_scan(c, ctx, target.location_id, item_id)
     vals = dict(qty_counted=new, entries=entry.entries + 1, expected_qty=exp, expected_ver=ver,
                 entered_by=ctx.user_id, entered_at=DBNOW,       # Z81: a new sum = check again; looked for = a check
                 check_qty=new if mode == "not_found" else None,
                 check_by=ctx.user_id if mode == "not_found" else None)
     if first:
-        vals.update(first_ver=ver, needs_recount=False)
+        vals.update(first_ver=ver, needs_recount=moved)
     elif moved:
         vals["needs_recount"] = True                     # Z20/Z33: a movement between entries -> recount the whole item
     if mode == "set" and entry.entries > 0:
@@ -211,7 +232,7 @@ def _check(c, ctx, target, entry, q, exp, ver, entered):
     if not entered:
         raise DomainError("bad_state", "The goods moved meanwhile — count the whole item again" if entry.needs_recount
                           else "The item is not counted yet — enter the count first")
-    moved = ver != entry.first_ver
+    moved = ver != entry.first_ver or _moved_since_scan(c, ctx, target.location_id, entry.item_id)
     vals = ({"needs_recount": True, "check_qty": None, "check_by": None} if moved
             else {"check_qty": q, "check_by": ctx.user_id})
     update(c, "count_entry", entry.id, vals)
