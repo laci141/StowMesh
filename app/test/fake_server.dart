@@ -31,6 +31,7 @@ class FakeServer {
   List<int>? warehouseIds; // the warehouses of the person (GET /v1/auth/me; null = not said)
   List<String>? syncCodes; // B2: the codes of the warehouse GET /v1/sync/codes answers (null = a server before it)
   final syncAsked = <List<int>>[]; // the parts each GET /v1/sync/codes asked ([] = the hashes)
+  int syncStepsAsked = 0; // calls of GET /v1/sync/steps
   static const _locationColumns = ['location_id', 'warehouse_id', 'code', 'kind', 'parent_id', 'parent_code',
       'tag_item_id', 'walk_seq', 'is_active', 'tag_sku', 'tag_item_name', 'tag_uom'];
   static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
@@ -70,6 +71,7 @@ class FakeServer {
   final acceptedSteps = <String>{}; // step ids the server wrote
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
+  Duration commandAnswerDelay = Duration.zero; // a command is written at once, its answer comes this late
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
   int userId = 5; // the logged-in person: jano (5) or fero (6)
@@ -1103,6 +1105,9 @@ class FakeServer {
       loseNextGet = null;
       throw http.ClientException('connection reset');
     }
+    if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
+      await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
+    }
     if (res.statusCode >= 400 && res.statusCode < 500 && r.url.path.startsWith('/v1/commands/')) {
       final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
       lastRefusal = b is Map ? '${b['message']}' : res.body;
@@ -1418,6 +1423,10 @@ class FakeServer {
           rows.add({'asked': c, ...jsonDecode(one.body) as Map<String, dynamic>});
         }
         return _json(200, {'rows': rows});
+      case '/v1/sync/steps': // review run 256: which steps the server has written (like api/scan.py sync_steps)
+        syncStepsAsked++;
+        final ids = r.url.queryParametersAll['step_id'] ?? const [];
+        return _json(200, {'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s]});
       case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
         final codes = syncCodes;
         if (codes == null) return _json(404, {'error': 'not_found', 'message': ''});

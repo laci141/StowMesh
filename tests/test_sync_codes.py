@@ -1,8 +1,11 @@
 """B2 (design 20 chapter 5): the codes of a warehouse the scanner keeps to read a scan without the network —
 GET /v1/sync/codes in parts with a hash each. Every kept answer must be what GET /v1/scan says in any context."""
+import uuid
+
 import pytest
 
 from stowmesh.api import scan
+from stowmesh.api.auth import issue_token
 from stowmesh.api.codes import BUCKETS, bucket_of
 from stowmesh.domain import _insert
 from tests.test_api_reads import st  # noqa: F401 (fixture)
@@ -113,3 +116,32 @@ def test_a_part_out_of_range_and_another_warehouse(edge):
     assert (r.status_code, r.json()["error"]) == (422, "bad_payload")
     rows = _all(rd, 999)
     assert rows and all(r["kind"] == "item" for r in rows)       # items belong to no warehouse; places to theirs
+
+
+def test_steps_written_for_this_device_only(edge):
+    """Review run 256: the device asks which of its queued steps are written (a late or lost answer) — a written step
+    is; a refused one, one never seen and one of another device are not."""
+    rd, _ = edge
+    w = rd.w
+    done, refused, unseen = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    auth = {"Authorization": f"Bearer {rd.token}"}
+    stock = w.received_stock("X100", 1)["stock_id"]
+    r = rd.client.post("/v1/commands/putaway", headers=auth,
+                       json={"step_id": str(done), "stock_id": stock, "qty": 1, "to_location_id": w.a2})
+    assert r.status_code == 200, r.text
+    r = rd.client.post("/v1/commands/putaway", headers=auth,
+                       json={"step_id": str(refused), "stock_id": stock, "qty": 99, "to_location_id": w.a2})
+    assert r.status_code >= 400, r.text
+    got = rd.get("/v1/sync/steps", step_id=[str(unseen), str(refused), str(done), str(done).upper()])
+    assert got.status_code == 200, got.text
+    assert got.json() == {"written": [str(done)]}
+
+    with w.db.begin() as c:
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.device WHERE code = 'RF-SYNC-2'"):
+            _insert(c, "device", dict(code="RF-SYNC-2", kind="scanner"))
+    other = issue_token(w.db, "RF-SYNC-2")
+    login = rd.client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
+                           headers={"Authorization": f"Bearer {other}"})
+    assert login.status_code == 200, login.text
+    assert rd.get("/v1/sync/steps", token=login.json()["token"], step_id=[str(done)]).json() == {"written": []}
+    assert rd.get("/v1/sync/steps", step_id=["no-uuid"]).status_code == 422

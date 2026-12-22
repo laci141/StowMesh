@@ -166,7 +166,7 @@ class StepQueue extends ChangeNotifier {
 
   Future<void> _flush(StepSender send) async {
     _retry?.cancel();
-    while (_key != null) {
+    while (_key != null && _held == 0) {
       final held = <String>{};
       QueuedStep? next;
       for (final q in _steps) {
@@ -207,6 +207,21 @@ class StepQueue extends ChangeNotifier {
       }
       await _save();
       notifyListeners();
+    }
+  }
+
+  int _held = 0;
+
+  /// Runs [read] while no step is on the way (review run 256): the step being sent ends first (its request is
+  /// bounded), no other one starts. A step written meanwhile would be in the answer of [read] and in the queue at
+  /// once. The caller sends the queue again after it.
+  Future<T> hold<T>(Future<T> Function() read) async {
+    _held++;
+    try {
+      await _flushing?.catchError((Object _) {}); // its error is the sender's, not the reading's
+      return await read();
+    } finally {
+      _held--;
     }
   }
 

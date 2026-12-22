@@ -270,9 +270,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      await settleQueue(_doc);
-      if (!mounted) return;
-      final r = await _get('/v1/work/count/${row.id}');
+      final r = await settled(_doc, () => _get('/v1/work/count/${row.id}'));
       if (!mounted) return;
       if (r['status'] != 'pending' && r['status'] != 'counting') {
         // the round was finished meanwhile (e.g. the answer to "finish" got lost and the list did not reload): every

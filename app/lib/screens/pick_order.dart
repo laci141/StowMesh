@@ -91,9 +91,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     busy = true; // no setState: also called from didChangeDependencies
     final first = _rows == null;
     try {
-      await settleQueue(_doc);
-      if (!mounted) return false;
-      final r = await withSession(
+      final r = await settled(_doc, () => withSession(
         context,
         (s) => s.api!.get(
           '/v1/work/pick',
@@ -104,14 +102,14 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             if (widget.pickArea != null) 'pick_area': widget.pickArea,
           },
         ),
-      );
+      ));
       if (!mounted) return false;
       learnCodes(_scanGet, r['codes']); // B2: the codes of the order read without a call
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
         // B2 offline: the steps of this order still in the queue are done here, though the server has not got them
-        for (final q in App.of(context).session.queue.steps) {
-          final row = q.doc == _doc && q.refused == null ? _rowOf(q.step) : null;
+        for (final q in waitingOf(_doc)) {
+          final row = _rowOf(q.step);
           if (row != null) _applyLocally(q.step, row);
         }
         final places = r['places'];

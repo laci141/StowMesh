@@ -30,6 +30,7 @@ import re
 import threading
 import time
 from datetime import date
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -180,6 +181,23 @@ def sync_codes(request: Request, warehouse_id: int,
     if "gzip" in request.headers.get("accept-encoding", "") and len(body) > 1000:
         return Response(gzip.compress(body, 5), media_type="application/json", headers={"Content-Encoding": "gzip"})
     return Response(body, media_type="application/json")
+
+
+@router.get("/sync/steps", summary="Which steps of this device the server has written (B2: a step whose answer is late "
+                                   "or lost is counted once after a reload)")
+def sync_steps(request: Request, step_id: list[UUID] = Query(..., min_length=1, max_length=200),
+               who: Principal = Depends(user)):
+    """Review run 256: a step of the queue of the device may be written though its answer has not come (slow or lost).
+    The screen loads a document while the queue sends nothing and asks which of its waiting steps are written: those
+    are in the totals of the server already, the rest it adds. Only the steps of the asking device; a refused step
+    (final = false) is not written."""
+    ids = list(dict.fromkeys(step_id))
+    p = {f"s{i}": x for i, x in enumerate(ids)}
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT client_step_id FROM {S}.client_command WHERE step_scope = %(d)s AND final = %(t)s "
+                     f"AND client_step_id IN ({', '.join(f'%({k})s' for k in p)})", {"d": who.device_id, "t": True, **p})
+    written = {str(r.client_step_id).lower() for r in rows}
+    return {"written": [str(x) for x in ids if str(x) in written]}
 
 
 SYNC_TTL = 60.0

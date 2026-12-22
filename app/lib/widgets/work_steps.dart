@@ -198,18 +198,45 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     return run(step, doc: doc, label: label, shown: shown);
   }
 
-  /// Before a document loads (review run 254): its steps in the queue go now instead of waiting for the pause of the
-  /// queue; the document loads after them (a few seconds at most), so the server answer and what still waits
-  /// ([waitingOf]) do not overlap. The screen adds what still waits, so nothing scanned looks not done.
-  Future<void> settleQueue(String doc) async {
-    final session = App.of(context).session;
-    if (!session.queue.hasDoc(doc)) return;
+  /// Loads a document ([load]) so that the screen can add what still waits in the queue ([waitingOf]) without
+  /// counting a step twice. Review run 254: the steps of [doc] go first (a few seconds at most). Review run 256: a
+  /// step may be written though its answer has not come (slow or lost) — the document loads while the queue sends
+  /// nothing, and the server says which of the waiting steps it has written: they are in its totals already. [doc]
+  /// null = every document of the queue (a list the moves of any document change).
+  Future<R> settled<R>(String? doc, Future<R> Function() load) async {
+    final session = App.of(context).session, queue = session.queue;
+    bool mine(QueuedStep q) => doc == null || q.doc == doc;
+    if (!queue.steps.any(mine)) return load();
     await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
+    try {
+      return await queue.hold(() async {
+        final ids = [for (final q in queue.steps) if (mine(q) && q.refused == null && !_written.contains(q.step.id)) q.step.id];
+        for (var k = 0; k < ids.length && mounted; k += 200) {
+          final part = ids.skip(k).take(200).toList();
+          try {
+            final r = await withSession(context, (s) => s.api!.get('/v1/sync/steps', token: s.token, query: {'step_id': part}));
+            _written.addAll([for (final x in r['written'] as List) '$x']);
+          } on ApiException catch (e) {
+            if (e.status != 404) rethrow; // a server before it: the steps it has not answered are not written
+          }
+        }
+        return load();
+      });
+    } finally {
+      unawaited(session.flushQueue());
+    }
   }
 
-  /// The steps of [doc] still waiting in the queue (not refused), in their order.
-  Iterable<QueuedStep> waitingOf(String doc) =>
-      App.of(context).session.queue.steps.where((q) => q.doc == doc && q.refused == null);
+  /// Steps of the queue the server has written though their answer has not come (review run 256): not added again.
+  final _written = <String>{};
+
+  /// The steps of [doc] (null = of every document) still waiting in the queue (not refused, not written by the
+  /// server), in their order.
+  Iterable<QueuedStep> waitingOf(String? doc) => App.of(context)
+      .session
+      .queue
+      .steps
+      .where((q) => (doc == null || q.doc == doc) && q.refused == null && !_written.contains(q.step.id));
 
   /// The answer of [runQueued] when the step went into the queue.
   static const queued = <String, dynamic>{'queued': true};

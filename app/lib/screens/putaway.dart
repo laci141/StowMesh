@@ -114,7 +114,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) async {
-    final r = await withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+    Future<Map<String, dynamic>> read() => withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+    // the lists of stock lose the moves of the queue (_lessQueued): read while none is on the way (review run 256)
+    final r = await (path == '/v1/work/putaway' || path == '/v1/stock' ? settled(null, read) : read());
     if (path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
     return r;
   }
@@ -123,10 +125,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     busy = true; // no setState: also called from didChangeDependencies
     try {
       final r = await _get('/v1/work/putaway', {});
+      if (!mounted) return;
+      // less the queue at once: a step sent after the reading and taken from the queue would not be subtracted
+      final ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
       final carts = await _get('/v1/work/putaway-carts', {});
       if (!mounted) return;
       setState(() {
-        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+        _ramp = ramp;
         _carts = (carts['rows'] as List).cast<Map<String, dynamic>>();
       });
     } catch (e) {
@@ -413,14 +418,16 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   /// The moves of the queue are done here, though the server has not got them: their stock shrinks or goes from the
   /// lists (a reload never offers the same move a second time).
-  List<PutRow> _lessQueued(List<PutRow> rows) {
+  List<PutRow> _lessQueued(List<PutRow> rows) => _less(rows, [for (final q in waitingOf(null)) q.step]);
+
+  /// [rows] without the moves [steps] (only once each: rows already less some moves lose only the new ones).
+  static List<PutRow> _less(List<PutRow> rows, Iterable<WorkStep> steps) {
     final moved = <int, num>{}, tags = <String>{};
-    for (final q in App.of(context).session.queue.steps) {
-      if (q.refused != null) continue;
-      final a = q.step.args;
-      if (q.step.command == 'putaway' && a['stock_id'] is int) {
+    for (final s in steps) {
+      final a = s.args;
+      if (s.command == 'putaway' && a['stock_id'] is int) {
         moved[a['stock_id'] as int] = (moved[a['stock_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
-      } else if (q.step.command == 'tag_move') {
+      } else if (s.command == 'tag_move') {
         tags.add('${a['tag_code']}');
       }
     }
@@ -464,13 +471,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       setState(() {
         if (_placeId != null) {
           _clearRow();
-          _placeRows = _lessQueued(_placeRows);
+          _placeRows = _less(_placeRows, [step]);
           _stage = PutStage.item;
           if (_placeRows.isEmpty) _toSource();
         } else {
           _toSource();
         }
-        _ramp = _lessQueued(_ramp ?? const []);
+        _ramp = _less(_ramp ?? const [], [step]);
       });
       return ok(text);
     }

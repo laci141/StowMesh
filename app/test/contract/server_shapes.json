@@ -138,6 +138,14 @@
    ]
   }
  },
+ "sync_steps": {
+  "path": "/v1/sync/steps",
+  "shape": {
+   "written": [
+    "string"
+   ]
+  }
+ },
  "work_putaway": {
   "path": "/v1/work/putaway",
   "shape": {

@@ -49,9 +49,8 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      await settleQueue(_doc);
+      final r = await settled(_doc, () => _get('/v1/runs/${widget.runId}'));
       if (!mounted) return;
-      final r = await _get('/v1/runs/${widget.runId}');
       learnCodes(_get, r['codes']); // B2: the codes of the run read without a call
       if (mounted) setState(() => _run = _withQueued(r));
     } catch (e) {

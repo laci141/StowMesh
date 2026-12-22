@@ -113,4 +113,63 @@ void main() {
     expect(server.sent('receive').map((s) => s['qty']), ['4', '3']);
     expect(shown(), '7');                                 // the server's 7, nothing added twice
   });
+
+  // review run 256: a step the server has written but whose answer has not come (slow, or lost) is both in the
+  // server's total and in the queue — a reload must count it once
+  for (final lost in [false, true]) {
+    testWidgets('a receipt reloaded while a written step ${lost ? 'lost its answer' : 'waits for a slow answer'} '
+        'counts it once', (tester) async {
+      final (server, hub, session) = await openReceiving(tester);
+      String shown() => tester.widget<CountOf>(
+          find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+      await tap(tester, 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      server.commandsDown = true;
+      for (final q in ['4', '3']) {
+        await scan(tester, hub, '8580000000001');
+        await typeOnKeypad(tester, q);
+        await tap(tester, 'recv.confirm');
+      }
+      expect(session.queue.waiting, 2);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      server.commandsDown = false;
+      if (lost) {
+        server.loseNextAnswer = true;                     // the 4 is written, its answer is lost
+        await session.flushQueue();                       // the queue tries it, then pauses
+        await tester.pump();
+        expect(server.sent('receive').map((s) => s['qty']), ['4']);
+        expect(session.queue.waiting, 2);
+        server.commandsDown = true;                       // its repeat gets no answer either, the reads do
+      } else {
+        server.commandAnswerDelay = const Duration(seconds: 7); // longer than the 5 s wait, shorter than 15 s
+      }
+      final seen = <String>[];
+      bool open() => find.byKey(const Key('recv.line.61')).evaluate().isNotEmpty;
+      await tester.tap(find.byKey(const Key('recv.order.7')));
+      for (var i = 0; i < 400 && (!open() || (!lost && session.queue.length > 0)); i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (open()) seen.add(shown());
+      }
+      await tester.pumpAndSettle();
+      seen.add(shown());
+      if (lost) {
+        expect(session.queue.waiting, 2);                 // the 4 still waits for its answer, the 3 for its turn
+        expect(seen.last, '7');                           // the server's 4 and the waiting 3, not 4 + 4 + 3
+        server.commandsDown = false;
+        await waitForQueue(tester);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tap(tester, 'recv.order.7');
+        seen.add(shown());
+      }
+      expect(session.queue.length, 0);
+      expect(server.sent('receive').map((s) => s['qty']).toSet(), {'4', '3'});
+      expect({for (final s in server.sent('receive')) s['step_id']}.length, 2);
+      expect(num.parse('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}'), 7);
+      expect(seen.where((v) => num.parse(v) > 7), isEmpty, reason: 'shown: $seen');
+      expect(seen.last, '7');
+    });
+  }
 }

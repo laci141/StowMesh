@@ -38,6 +38,15 @@ void main() {
     expect(server.sent('putaway'), isEmpty);
     expect(find.text('6 ks'), findsOneWidget);                // the ramp of the screen without the move
 
+    // a second move of the same row: the ramp loses only it, not the first one again (6 − 1 = 5, not 6 − 4 − 1)
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '1');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.waiting, 2);
+    expect(find.text('5 ks'), findsOneWidget);
+
     // the lists come back but the commands do not: the ramp read again must not offer the same 4 a second time
     server.down = false;
     server.commandsDown = true;
@@ -45,13 +54,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('menu.putaway')));
     await tester.pumpAndSettle();
-    expect(find.text('6 ks'), findsOneWidget);
+    expect(find.text('5 ks'), findsOneWidget);
     expect(find.text('10 ks'), findsNothing);
 
     server.commandsDown = false;
     await waitForQueue(tester);
-    expect(server.sent('putaway').length, 1);
-    expect(server.sent('putaway').single, containsPair('qty', '4'));
+    expect(server.sent('putaway').map((s) => s['qty']), ['4', '1']);
     expect(session.queue.waiting, 0);
   });
 }

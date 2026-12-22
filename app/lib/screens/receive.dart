@@ -209,9 +209,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      await settleQueue(_doc);
-      if (!mounted) return false;
-      final r = await _get('/v1/inbound-orders/${widget.orderId}');
+      final r = await settled(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'));
       if (!mounted) return false;
       if (r['status'] != 'expected' && r['status'] != 'receiving') {
         // closed (or cancelled) meanwhile, e.g. the answer to "close" got lost and the list did not reload: every
