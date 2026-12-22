@@ -33,10 +33,15 @@ class PutRow {
       docNo = j['erp_doc_no'] as String?,
       suggestId = (j['suggestion'] as Map?)?['location_id'] as int?,
       suggestCode = (j['suggestion'] as Map?)?['location_code'] as String?,
+      suggestPlace = _place((j['suggestion'] as Map?)?['building'], (j['suggestion'] as Map?)?['location_code']),
       others = [
         for (final s in ((j['suggestion'] as Map?)?['others'] as List? ?? const []))
-          '${(s as Map)['location_code']} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})',
+          '${_place((s as Map)['building'], s['location_code'])} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})',
       ];
+
+  /// "H1 · A-12-03" when the warehouse has more buildings (B1, AI review v19 #2), else the code alone.
+  static String? _place(Object? building, Object? code) =>
+      code == null ? null : (building == null ? '$code' : '$building · $code');
 
   final Map<String, dynamic> json;
   final int stockId;
@@ -55,6 +60,7 @@ class PutRow {
   final String? docNo;
   final int? suggestId; // where it should go: where the item lies, or the nearest empty place (null = scan any)
   final String? suggestCode;
+  final String? suggestPlace; // the code with its building when the warehouse has more
   final List<String> others; // other places where the item lies
 
   static num _free(Map<String, dynamic> j) {
@@ -583,7 +589,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
             Text(r.itemName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
             if (r.isTag) Text(r.locationCode, style: TextStyle(fontSize: 14, color: muted)),
             if (r.suggestCode != null)
-              Text('→ ${r.suggestCode}', key: Key('put.row_to.${r.stockId}'),
+              Text('→ ${r.suggestPlace}', key: Key('put.row_to.${r.stockId}'),
                   style: monoStyle(context, 16, c.locationText)),
             if (r.holdCode != null)
               Row(children: [
@@ -629,7 +635,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       if (_targetId == null) ...[
         const SizedBox(height: 12),
         Text(
-          row.suggestCode == null ? t('put.no_place') : t('put.go_to', {'place': row.suggestCode}),
+          row.suggestCode == null ? t('put.no_place') : t('put.go_to', {'place': row.suggestPlace}),
           key: const Key('put.suggestion'),
           style: monoStyle(context, row.suggestCode == null ? 18 : 28, c.locationText),
         ),

@@ -79,8 +79,12 @@ Each process: trigger → steps → result → rules.
 ### 3.2 Putaway and moves
 
 - The system suggests a location: where the item already lies (the place nearest to the source first — the same
-  building, then the way — then the most of it) → when all its places are full, the empty place nearest to them by the
-  location code. An item lying nowhere in the warehouse has no suggestion: the worker scans any place (there are no
+  building, then the way — then the most of it) → when all its places are full, an empty place near them in the
+  building of the source: with a space model in the smallest area holding one of its places (its parent area when that
+  has none free, up to the building), the one nearest to the source by the way; without a model, or for places outside
+  the model's areas, the one nearest by the location code. What is not mapped yet uses its zone and the code, so a
+  warehouse can go live as a whole before its map is complete. With more buildings the suggestion names its building
+  ("H1 · A-12-03"). An item lying nowhere in the warehouse has no suggestion: the worker scans any place (there are no
   putaway rules by location ranges or zones). The worker may choose another place and confirms it by scanning it.
   Reading the list writes nothing; taking a row holds its suggested empty place for the item a while
   (`putaway_reserve_min`).

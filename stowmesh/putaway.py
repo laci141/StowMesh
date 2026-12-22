@@ -6,14 +6,17 @@ chosen only when it is read (places change meanwhile): where the item already li
 first (the same building, then the way; review v19 M1), then the most of it, a tie by the route; a place the worker
 marked full for the item (mark_full) is skipped until goods of the item leave it. When all its places are full, an
 empty place in the building of the source first, then in the buildings of its places (review v19 #2 A7); among them the
-way of the space model decides, without a model the location code (the longest common prefix — warehouse, block, aisle,
-section are the code's own prefix in most warehouses; a tie by the route), each empty place to one item. Reading a list writes nothing
+way of the space model from the source decides among the empty places around the item's places (B1 variant 2), without
+a model the location code (the longest common prefix — warehouse, block, aisle,
+section are the code's own prefix in most warehouses; a tie by the route), each empty place to one item. A suggestion
+says its building when the warehouse has more ("H1 · A-12-03"). Reading a list writes nothing
 (review v19 V5); when the worker takes a row, hold() keeps its empty place for the item a while (putaway_reserve,
 review v19 M3), so another worker does not get it for another item.
 An item lying nowhere has no suggestion and the worker scans a place (also a place with other items: mixed places are
 common). The rows of a source are in the walk order of their suggested places (walk_seq, then the code — review v19
 M2: the list is read at every opening, a tour through 200 places would cost a second).
 """
+import bisect
 import threading
 import time
 from datetime import timedelta
@@ -108,7 +111,7 @@ class EmptyIndex:
 
     def __init__(self, empty):
         self.rows = {e.location_id: e for e in empty}
-        self.by_prefix = {}
+        self.by_prefix, self._keys = {}, None
         for e in sorted(empty, key=_walk):
             for n in range(len(e.location_code) + 1):
                 self.by_prefix.setdefault(e.location_code[:n], []).append(e)
@@ -142,8 +145,29 @@ class EmptyIndex:
                             return out
         return out
 
+    def beside(self, loc, taken, k):
+        """Up to k free empty places on each side of a route location in the walk order (where walk_seq follows the
+        aisles, the neighbours in it are near even when the codes do not say so)."""
+        walk = self.by_prefix.get("", [])
+        if not walk:
+            return []
+        if self._keys is None:
+            self._keys = [_walk(e) for e in walk]
+        at = bisect.bisect_left(self._keys, (loc["walk_seq"] is None, loc["walk_seq"] or 0, loc["code"]))
+        out = []
+        for rng in (range(at - 1, -1, -1), range(at, len(walk))):
+            n = 0
+            for i in rng:
+                if walk[i].location_id not in taken:
+                    out.append(walk[i])
+                    n += 1
+                    if n >= k:
+                        break
+        return out
+
 
 WAY_CANDIDATES = 30         # empty places of a building compared by the way of the space model (pre-chosen by the code)
+WAY_NEIGHBOURS = 15         # and the empty places next to an anchor in the walk order, on each side (B1 variant 2)
 
 
 def _route_loc(r):
@@ -158,15 +182,25 @@ class Empties:
     """Empty places of the warehouse by building (review v19 #2 A7): an item whose places are all full gets an empty
     place in the building of the source first (where the goods are now), then in the buildings of its places; among
     them the way of the space model decides (route.model), without a model the common prefix of the codes. The prefix
-    over the whole warehouse is only the last resort (no building known)."""
+    over the whole warehouse is only the last resort (no building known).
+
+    With a model (B1 variant 2, Peter 22.12.2026): the candidates are the empty places around the item's places — in
+    the smallest area of the model holding one of them, its parent when that has none free, up to the building (by
+    the code and by the walk order inside the area) — and the way from the source decides among them, so the item
+    stays by its places and the worker carries the goods the shortest way. A place outside the model's areas
+    (part of the warehouse not mapped yet) falls back to its building or zone; the model is used where it exists."""
 
     def __init__(self, empty, m, modes):
         self.m, self.modes = m, modes
         self.rows = {e.location_id: e for e in empty}
         self.loc = {e.location_id: _route_loc(e) for e in empty}
-        groups = {}
+        groups, self.by_space, self._spaces = {}, {}, {}
         for e in empty:
-            groups.setdefault(_building(m, self.loc[e.location_id]), []).append(e)
+            loc = self.loc[e.location_id]
+            groups.setdefault(_building(m, loc), []).append(e)
+            if m is not None and loc["space_id"] in m.spaces:
+                for s in m.ancestors(loc["space_id"]):
+                    self.by_space.setdefault(s, []).append(e)
         self.by_building = {b: EmptyIndex(v) for b, v in groups.items()}
         self._anywhere = None if len(groups) > 1 else next(iter(self.by_building.values()), EmptyIndex([]))
         self._lock = threading.Lock()
@@ -178,16 +212,50 @@ class Empties:
                 self._anywhere = EmptyIndex(list(self.rows.values()))
             return self._anywhere
 
-    def _best(self, anchors, cands):
+    def _space(self, sid):
+        with self._lock:
+            idx = self._spaces.get(sid)
+            if idx is None and sid in self.by_space:
+                idx = self._spaces[sid] = EmptyIndex(self.by_space[sid])
+            return idx
+
+    def _around(self, a, building, taken):
+        """(level, the empty places) around one anchor inside its building (B1 variant 2): the anchor's own area first
+        (level 0), its parent when it has none free, up to the building; the places of one area by the code and the
+        walk order."""
+        levels = []
+        if a["space_id"] in self.m.spaces:
+            for s in self.m.ancestors(a["space_id"]):
+                levels.append(self._space(s))
+                if building == ("space", s):
+                    break
+        levels.append(self.by_building.get(building))
+        for n, idx in enumerate(levels):
+            if idx is None:
+                continue
+            got = idx.candidates([a["code"]], taken, WAY_CANDIDATES) + idx.beside(a, taken, WAY_NEIGHBOURS)
+            if got:
+                return n, got
+        return None, []
+
+    def _way(self, a, e):
+        got = self.m.cost(a, self.loc[e.location_id], self.modes)
+        return INF if got is None else got[0]
+
+    def _best(self, src, anchors, cands, level=None):
+        """level = {place: how far up from the area of an anchor it was found} — the item's own area first."""
         codes = [a["code"] for a in anchors]
+        mapped = src is not None and self.m is not None and (src["node_id"] is not None or src["space_id"] in self.m.spaces)
+        level = level or {}
 
         def key(e):
             pre = -max(_common(x, e.location_code) for x in codes)
             if self.m is None:
                 return (pre, *_walk(e))
-            costs = [self.m.cost(a, self.loc[e.location_id], self.modes) for a in anchors]
-            way = min((x[0] for x in costs if x is not None), default=INF)
-            return (way, pre, *_walk(e))
+            up = level.get(e.location_id, 0)
+            if mapped:                                       # the way the goods are carried (B1 variant 2)
+                return (up, self._way(src, e), pre, *_walk(e))
+            return (up, min((self._way(a, e) for a in anchors), default=INF), pre, *_walk(e))
         return min(cands, key=key) if cands else None
 
     def nearest(self, src, places, taken):
@@ -195,15 +263,27 @@ class Empties:
         tiers = []
         if src is not None:
             b = _building(self.m, src)
-            tiers.append(([b], [p for p in places if _building(self.m, p) == b] or [src]))
+            same = [p for p in places if _building(self.m, p) == b]
+            # places outside the model's areas (not mapped yet) are in an unknown building, not in another one
+            if same or not places or any(_building(self.m, p)[0] == b[0] for p in places):
+                tiers.append(([b], same or [src]))
         tiers.append((list(dict.fromkeys(_building(self.m, p) for p in places)), places))
         for buildings, anchors in tiers:
             codes, idx = [a["code"] for a in anchors], [self.by_building[b] for b in buildings if b in self.by_building]
+            level = {}
             if self.m is None:                               # the nearest by the code in each building
                 cands = [e for e in (i.nearest(codes, taken) for i in idx) if e is not None]
-            else:                                            # pre-chosen by the code, then the way decides
-                cands = [e for i in idx for e in i.candidates(codes, taken, WAY_CANDIDATES)]
-            got = self._best(anchors, cands)
+            else:                                            # around the anchors by the model, then the way decides
+                cands = []
+                for a in anchors:
+                    b = _building(self.m, a)
+                    if b in buildings:
+                        n, got = self._around(a, b, taken)
+                        for e in got:
+                            if e.location_id not in level:
+                                cands.append(e)
+                            level[e.location_id] = min(n, level.get(e.location_id, n))
+            got = self._best(src, anchors, cands, level)
             if got is not None:
                 return got
         return self.anywhere.nearest([p["code"] for p in places], taken)
@@ -260,6 +340,28 @@ def _building(m, loc):
         a = m.ancestors(sid)
         return ("space", a[-2] if len(a) > 1 and len(m.children.get(None, ())) == 1 else a[-1])
     return ("zone", loc["zone_id"])
+
+
+def _labels(c, wh, m, ids):
+    """{place: its building} for the places of the suggestions when the warehouse has more than one ("H1 · A-12-03",
+    AI review v19 #2 B1): the area under the root of the space model, without a model the zone of the place."""
+    if not ids:
+        return {}
+    locs = route_mod.locations(c, ids)
+    if m is not None:
+        roots = m.children.get(None, ())
+        if len(roots) == 1 and len(m.children.get(roots[0], ())) > 1 or len(roots) > 1:
+            out = {}
+            for i, loc in locs.items():
+                kind, b = _building(m, loc)
+                out[i] = m.spaces[b]["code"] if kind == "space" else None
+            return out
+    zones = {r.id: r.code for r in c.all(f"""
+SELECT z.id, z.code FROM {S}.zone z WHERE z.warehouse_id = %(w)s
+   AND EXISTS (SELECT 1 FROM {S}.location l WHERE l.zone_id = z.id AND l.kind IN ('storage', 'pick'))""", {"w": wh})}
+    if len(zones) < 2:
+        return {}
+    return {i: zones.get(loc["zone_id"]) for i, loc in locs.items()}
 
 
 def _from_source(m, modes, src, loc):
@@ -371,6 +473,15 @@ def _suggest(c, wh, keys, skip, held):
                      "walk": _walk(loc) if loc else None,
                      "others": [{"location_id": x.location_id, "location_code": x.location_code, "qty": str(x.qty)}
                                 for x in pl[1:1 + ALTERNATIVES]]}
+    ids = {v["location_id"] for v in out.values() if v["location_id"]} | {
+        o["location_id"] for v in out.values() for o in v["others"]}
+    if ids and m is None and not (many or empty):
+        m = route_mod.model(c, wh)
+    labels = _labels(c, wh, m, ids)
+    for v in out.values():
+        v["building"] = labels.get(v["location_id"])
+        for o in v["others"]:
+            o["building"] = labels.get(o["location_id"])
     return out, chosen
 
 
@@ -420,7 +531,8 @@ def hold(c, wh, item_id, source, user_id, attempts=3):
             return {**got, "held": False}
         if _hold(c, wh, chosen, held, user_id, now, now + timedelta(minutes=minutes)) and _secured(c, chosen, user_id, now):
             return {**got, "held": True}
-    return {**got, "location_id": None, "location_code": None, "rule": None, "walk": None, "held": False}
+    return {**got, "location_id": None, "location_code": None, "building": None, "rule": None, "walk": None,
+            "held": False}
 
 
 def release_reserve(c, wh, location_id, item_id):

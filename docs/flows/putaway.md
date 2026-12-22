@@ -6,7 +6,9 @@ of the same item, or a new tag after a place) and confirms the count. A whole ta
 
 Every row shows where it should go (Z91): where the item already lies — of its places the one nearest to where this
 row lies (the same building, then the way; one item on two ramps keeps a place for each), then the most of it; when
-all its places are full, the empty place nearest to them by the location code; never the place it is moved from. The
+all its places are full, an empty place near them — with a space model in the item's own area first and the nearest
+to the source by the way, otherwise the nearest by the location code; never the place it is moved from. With more
+buildings the place is shown with its building ("H1 · A-12-03"). The
 rows are in the route order of their suggestions. The list only reads; taking a row (a scan or a tap) asks the server
 again (`POST /v1/work/putaway/hold`), which holds a suggested empty place for the item, so the place shown may differ
 from the list when another worker took it meanwhile. **FULL** marks the suggested place full for the item (not
