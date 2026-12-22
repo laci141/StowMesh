@@ -275,7 +275,7 @@ PARAMS = {
     "lead_min": INT,
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
     "travel_mode": str, "cart_code": str, "cart_location_id": INT,
-    "max_volume_l": QTY, "max_weight_kg": QTY,
+    "max_volume_l": QTY, "max_weight_kg": QTY, "max_qty": QTY, "set_capacity": bool,     # B1 variant 4: capacity
     "min_volume_l": QTY, "min_weight_kg": QTY, "abc": str, "rule_id": INT,     # B1 variant 3: putaway zones
     "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,

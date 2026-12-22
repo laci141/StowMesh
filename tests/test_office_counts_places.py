@@ -267,3 +267,29 @@ def test_web_change_a_place(world, sc):
     assert w.web.login(office, "web_kancel", "246810").status_code == 303
     assert 'name="code"' not in office.get(f"/web/location/{a}/edit").text      # the office does not change places
     assert sc.get("/web/location/999999/edit").status_code == 404
+
+
+def test_web_capacity_of_a_place(world, sc):
+    """B1 variant 4: the capacity of a shelf place on its page; empty = no limit, a ramp has no capacity fields."""
+    w = world
+    a, = _places(w, "A", ["WC-01"])
+    page = sc.get(f"/web/location/{a}/edit").text
+    assert 'name="max_qty" value=""' in page and 'name="max_weight_kg"' in page and "Kapacita: objem (l)" in page
+    base = dict(code="WC-01", zone="A", walk_seq="", is_active="1")
+    r = sc.post(f"/web/location/{a}/edit", data=_form(sc, page, **base, max_qty="x", max_volume_l="", max_weight_kg=""))
+    assert r.status_code == 400 and "Kapacita: množstvo" in r.text
+    r = sc.post(f"/web/location/{a}/edit", data=_form(sc, page, **base, max_qty="0", max_volume_l="", max_weight_kg=""))
+    assert r.status_code == 409 and "číslo väčšie ako 0" in r.text
+    r = sc.post(f"/web/location/{a}/edit", data=_form(sc, page, **base, max_qty="40", max_volume_l="120,5",
+                                                       max_weight_kg=""))
+    assert r.status_code == 303
+    with w.db.connect() as c:
+        loc = c.one(f"SELECT max_qty, max_volume_l, max_weight_kg FROM {S}.location WHERE id = %(l)s", {"l": a})
+    assert (loc.max_qty, loc.max_volume_l, loc.max_weight_kg) == (Decimal(40), Decimal("120.5"), None)
+    page = sc.get(f"/web/location/{a}/edit").text
+    assert 'name="max_qty" value="40"' in page and 'name="max_volume_l" value="120.5"' in page
+    r = sc.post(f"/web/location/{a}/edit", data=_form(sc, page, **base, max_qty="", max_volume_l="", max_weight_kg=""))
+    assert r.status_code == 303
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT max_volume_l FROM {S}.location WHERE id = %(l)s", {"l": a}) is None
+    assert 'name="max_qty"' not in sc.get(f"/web/location/{w.dock}/edit").text

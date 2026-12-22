@@ -2391,4 +2391,12 @@ MESSAGES = {
     'Warehouse {id} does not exist': 'Sklad {id} neexistuje',
     'You do not work in this warehouse': 'V tomto sklade nepracujete',
     'You do not work in this warehouse.': 'V tomto sklade nepracujete.',
+    # B1 variant 4: the capacity of a place
+    'Capacity: quantity': 'Kapacita: množstvo',
+    'Capacity: volume (l)': 'Kapacita: objem (l)',
+    'Capacity: weight (kg)': 'Kapacita: hmotnosť (kg)',
+    '{what}: a number above 0, at most {top}': '{what}: číslo väčšie ako 0, najviac {top}',
+    'Only a shelf place has a capacity': 'Kapacitu má iba miesto v regáli',
+    "The suggested place of a move skips this place when the goods do not fit — the quantity of all items together, the volume and the weight by the items' data. An empty field = no limit; an item without a volume or weight is not limited by it.":
+        'Návrh miesta pri presune toto miesto vynechá, keď sa tovar nezmestí — množstvo všetkých artiklov spolu, objem a hmotnosť podľa údajov artiklov. Prázdne pole = bez obmedzenia; artikel bez objemu alebo hmotnosti ním obmedzený nie je.',
 }

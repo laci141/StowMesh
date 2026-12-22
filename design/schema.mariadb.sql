@@ -479,6 +479,10 @@ CREATE TABLE stowmesh.location (
     y NUMERIC(10, 2),
     z NUMERIC(10, 2),
     cart_type_code VARCHAR(20),
+    -- B1 variant 4: what the place takes (sum of the quantities, litres, kg); NULL = no limit
+    max_qty NUMERIC(12, 3),
+    max_volume_l NUMERIC(10, 3),
+    max_weight_kg NUMERIC(10, 3),
     is_active BOOLEAN DEFAULT true NOT NULL,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     CONSTRAINT location_kind_check CHECK (kind IN ('storage', 'pick', 'receiving', 'shipping', 'cart', 'quarantine', 'tag', 'loan')),
@@ -498,6 +502,9 @@ CREATE TABLE stowmesh.location (
     CONSTRAINT location_ck5 CHECK (kind <> 'tag' OR (space_id IS NULL AND node_id IS NULL AND x IS NULL AND y IS NULL AND z IS NULL)),
     CONSTRAINT location_ck7 CHECK (node_id IS NULL OR space_id IS NOT NULL),
     CONSTRAINT location_ck6 CHECK (cart_type_code IS NULL OR kind = 'cart'),
+    CONSTRAINT location_max_qty_check CHECK (max_qty > 0 AND max_qty <= 1000000000),
+    CONSTRAINT location_max_volume_l_check CHECK (max_volume_l > 0),
+    CONSTRAINT location_max_weight_kg_check CHECK (max_weight_kg > 0),
     CONSTRAINT location_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT location_cart_type_code_fkey FOREIGN KEY(cart_type_code) REFERENCES stowmesh.cart_type (code),
     CONSTRAINT location_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)

@@ -7,6 +7,7 @@ rack layout — all or nothing.
 """
 import re
 from collections import Counter
+from decimal import Decimal, InvalidOperation
 
 from .core import NOW, S, DomainError, Msg, insert, in_list, lock, normalize_code, one, require_role, setting, update
 
@@ -99,11 +100,36 @@ WALK_MAX = 10**9
 PLACE_SETTINGS = ("receipt_location", "route_start", "route_end")   # settings naming a place by its code
 
 
+CAPACITY = (("max_qty", Decimal("1000000000"), Msg("Capacity: quantity")),
+            ("max_volume_l", Decimal("9999999.999"), Msg("Capacity: volume (l)")),
+            ("max_weight_kg", Decimal("9999999.999"), Msg("Capacity: weight (kg)")))
+
+
+def _capacity(vals):
+    """B1 variant 4: what a place takes — the sum of the quantities, litres, kg; None = no limit."""
+    out = {}
+    for col, top, what in CAPACITY:
+        v = vals.get(col)
+        if v is not None and str(v).strip() != "":
+            try:
+                v = Decimal(str(v).strip().replace(",", "."))
+            except InvalidOperation:
+                v = None
+            if v is None or not v.is_finite() or not 0 < v <= top:
+                raise DomainError("invalid_value", "{what}: a number above 0, at most {top}", what=what, top=top)
+            v = v.quantize(Decimal("0.001"))
+        else:
+            v = None
+        out[col] = v
+    return out
+
+
 def update_location(c, ctx, *, location_id, code=None, zone_code=None, walk_seq=None, clear_walk_seq=False,
-                    is_active=None):
+                    is_active=None, set_capacity=False, max_qty=None, max_volume_l=None, max_weight_kg=None):
     """B3.6: change a place — a new code (the same checks as a new place; the label has to be printed again), another
     zone (= building, created when the warehouse does not have it), its order on the walk (clear_walk_seq = none),
-    retired or active again. A place with stock, tags or an open count round cannot be retired. None = unchanged."""
+    retired or active again. A place with stock, tags or an open count round cannot be retired. None = unchanged.
+    set_capacity (B1 variant 4): max_qty, max_volume_l and max_weight_kg are written as given, None = no limit."""
     require_role(c, ctx, "locations", "supervisor", "admin")
     loc = lock(c, "location", location_id, Msg("Location {id}", id=location_id))
     if loc.kind == "tag":
@@ -138,6 +164,13 @@ def update_location(c, ctx, *, location_id, code=None, zone_code=None, walk_seq=
                 raise DomainError("bad_state", "Location {code} is the {name} of the warehouse (Settings) — choose another "
                                   "place there first", code=loc.code, name=named[0])
         vals["is_active"] = out["is_active"] = bool(is_active)
+    if set_capacity:
+        cap = _capacity({"max_qty": max_qty, "max_volume_l": max_volume_l, "max_weight_kg": max_weight_kg})
+        if loc.kind not in ("storage", "pick") and any(v is not None for v in cap.values()):
+            raise DomainError("bad_location", "Only a shelf place has a capacity")
+        for k, v in cap.items():
+            if v != getattr(loc, k):
+                vals[k] = out[k] = v
     if vals:
         update(c, "location", loc.id, vals)
     if "code" in vals and named:     # the settings name a place by its code: they follow it, with their history

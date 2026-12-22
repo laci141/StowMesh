@@ -66,7 +66,7 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 | `lender` | issues and takes back loans |
 | `supervisor` | everything on the floor, waves, settings, corrections of process |
 | `office` | ERP documents by hand, returns and issue reasons, releasing orders, outbox decisions |
-| `locations` | creates locations one by one or by a rack layout (`create_location`, `create_locations`, Z80) and changes them (`update_location`, Z96) |
+| `locations` | creates locations one by one or by a rack layout (`create_location`, `create_locations`, Z80) and changes them (`update_location`, Z96; the capacity of a place, Z100) |
 | `admin` | opening stock, local items, warehouse model, locations, people with their roles and warehouses (`save_user`, `GET /v1/users`, `POST /v1/users/{login}/pin`, Z80, Z95) |
 | `integration` | ERP adapters (service tokens) |
 

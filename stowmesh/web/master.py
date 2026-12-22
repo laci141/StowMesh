@@ -381,18 +381,25 @@ async def locations_new_submit(request: Request):
     return await run_in_threadpool(_locations_submit, request, me, form)
 
 
+CAPACITY = {"max_qty": Msg("Capacity: quantity"), "max_volume_l": Msg("Capacity: volume (l)"),
+            "max_weight_kg": Msg("Capacity: weight (kg)")}
+
+
 def _loc_edit(request, me, location_id, status=200, errors=None, form=None):
     """B3.6: change a place — code, zone (building), order on the walk, retired."""
     with request.app.state.db.connect() as c:
         loc = c.one(f"""
-SELECT l.id, l.code, l.kind, l.warehouse_id, l.walk_seq, l.is_active, z.code AS zone_code, w.code AS warehouse_code
+SELECT l.id, l.code, l.kind, l.warehouse_id, l.walk_seq, l.is_active, z.code AS zone_code, w.code AS warehouse_code,
+       l.max_qty, l.max_volume_l, l.max_weight_kg
   FROM {S}.location l JOIN {S}.warehouse w ON w.id = l.warehouse_id LEFT JOIN {S}.zone z ON z.id = l.zone_id
  WHERE l.id = %(l)s AND l.kind <> 'tag'""", {"l": location_id})
         if loc is None or not own(me, loc.warehouse_id):
             return render(request, "notfound.html", 404, me=me, what=Msg("Location {id} does not exist.", id=location_id))
         zones = c.all(f"SELECT code, name FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code", {"w": loc.warehouse_id})
     form = form or {"code": loc.code, "zone": loc.zone_code or "", "walk_seq": "" if loc.walk_seq is None else str(loc.walk_seq),
-                    "is_active": "1" if loc.is_active else ""}
+                    "is_active": "1" if loc.is_active else "",
+                    **{k: "" if getattr(loc, k) is None else format(Decimal(str(getattr(loc, k))).normalize(), "f")
+                       for k in CAPACITY}}
     return render(request, "location_form.html", status, me=me, loc=loc, zones=zones, form=form, errors=errors or [],
                   step=str(uuid.uuid4()), allowed=can(me, "update_location"), loc_kind=LOC_KIND)
 
@@ -403,9 +410,14 @@ def _loc_edit_submit(request, me, location_id, form):
     if walk and walk_seq is None:
         return _loc_edit(request, me, location_id, 400, [Msg("The order on the walk: a whole number.")], form)
     zone = (form.get("zone") or "").strip()
+    errors, cap = [], {}
+    if any(k in form for k in CAPACITY):                     # B1 variant 4: only a shelf place has the fields
+        cap = {k: _number(form.get(k), what, errors) for k, what in CAPACITY.items()}
+        if errors:
+            return _loc_edit(request, me, location_id, 400, errors, form)
     _, err = do(request, me, "update_location", form.get("step"), location_id=location_id,
                 code=(form.get("code") or "").strip() or None, zone_code=zone or None, walk_seq=walk_seq,
-                clear_walk_seq=not walk, is_active=form.get("is_active") == "1")
+                clear_walk_seq=not walk, is_active=form.get("is_active") == "1", set_capacity=bool(cap), **cap)
     if err:
         return _loc_edit(request, me, location_id, 409, [err], form)
     return RedirectResponse(f"/web/location/{location_id}?done=location_saved", status_code=303)

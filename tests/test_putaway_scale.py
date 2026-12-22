@@ -122,6 +122,36 @@ def test_T3_distribution_warehouse(db):
     assert took < LIMIT_S
 
 
+def test_B1v4_every_place_has_a_capacity(db):
+    """B1 variant 4 (Z100): 14 000 places, each with a capacity — the places of the items take 7, the goods on the ramp
+    (5) do not fit to them (5 + 5); of the 3 600 empty places every other one takes 4, too few. Each row gets its own
+    empty place that takes 10, within the time of a warehouse without capacities."""
+    site = Site(db, 5)
+    rnd = random.Random(3)
+    with db.begin() as c:
+        codes = [f"C{h}-{a:02d}-{r:02d}-{lv}" for h in range(1, 5) for a in range(1, 36) for r in range(1, 21)
+                 for lv in range(1, 6)]
+        shelf = list(codes)
+        rnd.shuffle(shelf)
+        homes = set(shelf[:10400])
+        empty = [x for x in codes if x not in homes]
+        room = {x: 7 for x in homes} | {x: 4 if i % 2 else 10 for i, x in enumerate(empty)}
+        _bulk(c, "location", ("warehouse_id", "zone_id", "code", "kind", "walk_seq", "max_qty"),
+              [(site.wh, site.zone, x, "storage", i, room[x]) for i, x in enumerate(codes)])
+        loc = _ids(c, f"SELECT id, code FROM {S}.location WHERE warehouse_id = %(w)s AND kind = 'storage'",
+                   {"w": site.wh})
+        ramp = site.places(c, ["RAMPA"], kind="receiving")["RAMPA"]
+        items, lots = site.items(c, 13000)
+        site.stock(c, lots, [(items[i], loc[shelf[i]]) for i in range(10400)])
+        site.stock(c, lots, [(items[i], ramp) for i in range(2000)])
+    body, took = _timed(site, limit=200)
+    got = [r["suggestion"] for r in body["rows"]]
+    assert len(got) == 200 and {s["rule"] for s in got} == {"empty_near"}
+    codes = [s["location_code"] for s in got]
+    assert len(set(codes)) == 200 and {room[x] for x in codes} == {10}
+    assert took < LIMIT_S, f"GET /work/putaway took {took:.2f} s"
+
+
 def test_T3_workshop(db):
     site = Site(db, 2)
     with db.begin() as c:
