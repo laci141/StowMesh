@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive_free.dart';
+import 'package:stowmesh_scanner/session.dart';
 
 import 'fake_server.dart';
 import 'sim_operator.dart';
@@ -40,8 +42,20 @@ const _careful = [
 
 final _states = StateTable('free receipt simulator', const ['place', 'item', 'qty', 'question', 'retry']);
 
-Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
+/// B2 offline: the runs with Wi-Fi outages (the queue of the device on) have their own table.
+final _outageStates = StateTable('free receipt simulator, Wi-Fi outages', const ['place', 'item', 'qty', 'offline']);
+var _keptTotal = 0;
+
+/// [outages]: a server with the queue of the device (B2) and the codes of the warehouse kept on the device, so the
+/// scans are read without network.
+Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool outages = false}) async {
   final server = FakeServer()..userCommands = ['receive_free'];
+  if (outages) {
+    server
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..warehouseIds = [1]
+      ..syncCodes = ['B-05-01', 'A-01-02', _brakes, _filters, 'TG0000000026', 'TG0000000034'];
+  }
   final session = newSession(server);
   final hub = ScanHub();
   await session.start();
@@ -53,11 +67,29 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);
-  return (server, hub);
+  return (server, hub, session);
 }
 
 class _Receiver extends Operator {
-  _Receiver(super.tester, super.server, super.hub, super.seed);
+  _Receiver(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false}) {
+    if (outages) session.queue.addListener(_noteQueued);
+  }
+
+  final Session session;
+
+  /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
+  final bool outages;
+
+  /// Receipts that were in the queue of the device: the queue writes them later, without a word on the screen.
+  final queued = <String>{};
+  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  @override
+  Set<String> get keptSteps => queued;
+
+  /// Kept receipts the server refused and the person dropped in "Not through".
+  final dropped = <String>{};
+
+  StateTable get table => outages ? _outageStates : _states;
 
   int _tag = 100;
 
@@ -72,7 +104,22 @@ class _Receiver extends Operator {
 
   String get state {
     if (!onScreen) return 'home';
-    return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry'].join('+');
+    return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry', if (offline) 'offline'].join('+');
+  }
+
+  /// "Not through" holds back a receipt: the person reads it and drops the steps.
+  Future<bool> resolveRefused() async {
+    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    log.add('open "Not through" and drop its steps');
+    dropped.addAll([for (final q in session.queue.refused) q.step.id]);
+    await tap('queue.badge');
+    for (var k = 0; k < 5 && has('queue.discard'); k++) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    }
+    await tester.binding.handlePopRoute();
+    await settle();
+    return true;
   }
 
   String? get place {
@@ -109,7 +156,9 @@ class _Receiver extends Operator {
       jsonEncode(c['receipt_lines']) == jsonEncode(_careful));
 
   String newTag() => 'TG${(_tag++).toString().padLeft(10, '0')}';
-  String randomItem() => rnd.nextBool() ? _brakes : _filters;
+  /// With outages mostly the brake pads: a receipt with the piece-tracked filters needs the server, one of brake pads
+  /// only goes into the queue of the device.
+  String randomItem() => outages ? (rnd.nextInt(5) > 0 ? _brakes : _filters) : (rnd.nextBool() ? _brakes : _filters);
 
   Future<void> typeIn(String key, String text) async {
     final f = find.byKey(Key(key));
@@ -121,7 +170,8 @@ class _Receiver extends Operator {
 
   List<(int, Future<void> Function())> moves() {
     final st = state;
-    if (st == 'home') return [(1, () => tap('menu.receive_free'))];
+    final outage = outages ? wifiOutages() : const <(int, Future<void> Function())>[];
+    if (st.startsWith('home')) return [(1, () => tap('menu.receive_free')), ...outage];
     if (has('ask.yes')) {
       return [
         (3, () => tap('ask.yes')),
@@ -132,6 +182,7 @@ class _Receiver extends Operator {
         (1, () => enter()),
         (1, back),
         (1, () => tap('work.retry')),
+        ...outage,
       ];
     }
     final common = <(int, Future<void> Function())>[
@@ -139,6 +190,8 @@ class _Receiver extends Operator {
       (1, back),
       if (enabled('rcf.send')) (10, () => tap('rcf.send')),
       if (enabled('rcf.remove.0')) (1, () => tap('rcf.remove.0')),
+      if (outages && session.queue.refused.isNotEmpty) (2, resolveRefused),
+      ...outage,
     ];
     final retry = [if (enabled('work.retry')) (5, () => tap('work.retry'))];
     switch (stage) {
@@ -206,14 +259,19 @@ class _Receiver extends Operator {
     await tester.tap(find.byKey(const Key('ask.yes')).first, warnIfMissed: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300)); // the question is gone
+    final kept = {...queued};
     await impatient('rcf.send', randomItem(), 'receive_free');
     server.latency = latency;
-    if (written('receive_free', before).length > 1) violation = 'yes and impatient presses wrote two receipts';
+    if (written('receive_free', before, kept).length > 1) violation = 'yes and impatient presses wrote two receipts';
   }
 
   /// Where the careless run starts.
   Future<void> startAt(int where) async {
     log.add('start at ${const ['place', 'item', 'qty', 'question', 'retry'][where]}');
+    if (outages && rnd.nextBool()) {
+      log.add('the Wi-Fi is gone');
+      server.down = true;
+    }
     if (where == 0) return;
     await scan('B-05-01');
     if (where == 1) return;
@@ -229,7 +287,7 @@ class _Receiver extends Operator {
 
   Future<void> mistake() async {
     compound = false;
-    _states.add(state);
+    table.add(state);
     await oneOf(moves());
   }
 
@@ -277,16 +335,22 @@ class _Receiver extends Operator {
   }
 
   /// After a move: one receipt at most; a receipt written is told and its lines are gone, or it waits for Retry.
-  void checkMove(int before) {
-    final got = written('receive_free', before);
-    if (got.length > 1) {
-      violation = 'one move wrote ${got.length} receipts';
+  /// B2 offline: a receipt the queue of the device keeps is told as kept and its lines are gone too; the queue may
+  /// write several kept receipts in one move (the Wi-Fi is back): they are not this move's.
+  void checkMove(int before, Set<String> keptBefore) {
+    final got = written('receive_free', before, keptBefore), kept = queued.difference(keptBefore);
+    if (got.union(kept).length > 1) {
+      violation = 'one move wrote or kept ${got.union(kept).length} receipts';
       return;
     }
-    if (got.isEmpty || !onScreen || has('work.retry') || compound) return;
+    if ((got.isEmpty && kept.isEmpty) || !onScreen || has('work.retry') || compound) return;
     final text = banner ?? '-';
-    if (text != 'Prijaté — PR60') violation = 'the server wrote a receipt, the screen says "$text"';
-    if (lines > 0 || has('rcf.send')) violation = 'the server wrote a receipt, its lines are still on the screen to be received again';
+    if (kept.isNotEmpty) {
+      if (!text.startsWith('Uložené bez siete')) violation = 'the device kept a receipt, the screen says "$text"';
+    } else if (text != 'Prijaté — PR60') {
+      violation = 'the server wrote a receipt, the screen says "$text"';
+    }
+    if (lines > 0 || has('rcf.send')) violation = 'a receipt went out, its lines are still on the screen to be received again';
   }
 
   /// The last receipt written is what the careful receiver received; its new tags are on the screen.
@@ -308,24 +372,33 @@ void main() {
   final env = SimEnv(_regressionSeeds);
   const steps = 25;
   if (env.zebra) setUpAll(loadRealFonts);
-  tearDownAll(() => _states.report(env));
+  tearDownAll(() {
+    _states.report(env);
+    _outageStates.report(env);
+    // ignore: avoid_print
+    if (env.stats) print('free receipts kept on the device in the outage runs: $_keptTotal');
+  });
 
-  for (final seed in env.seeds) {
-    testWidgets('careless free receiver, seed $seed${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+  // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
+  void careless(int seed, {bool outages = false}) {
+    testWidgets('careless free receiver${outages ? ' with Wi-Fi outages' : ''}, seed $seed'
+        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
-      final (server, hub) = await _open(tester);
-      final run = _Receiver(tester, server, hub, seed);
-      _states.runs++;
+      final (server, hub, session) = await _open(tester, outages: outages);
+      final run = _Receiver(tester, server, hub, seed, session, outages: outages);
+      run.table.runs++;
       await run.startAt(const [0, 1, 2, 3, 3, 3, 4, 4][run.rnd.nextInt(8)]);
 
       for (var i = 0; i < steps; i++) {
-        final refusedBefore = server.refused, before = server.commands.length;
+        final refusedBefore = server.refused, before = server.commands.length, keptBefore = {...run.queued};
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
-        run.checkMove(before);
+        run.checkMove(before, keptBefore);
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onScreen && !run.has('ask.yes') && !run.compound) {
+        // a refused step of the screen says so in red; one of the queue goes to "Not through"
+        final fromQueue = session.queue.length > 0 || run.queued.length != keptBefore.length;
+        if (server.refused > refusedBefore && run.onScreen && !run.has('ask.yes') && !run.compound && !fromQueue) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
@@ -333,6 +406,25 @@ void main() {
       run
         ..calmNetwork()
         ..log.add('--- careful receiver');
+      if (outages) {
+        // the network is back: the queue writes what it kept (it tries again after its pause)
+        for (var i = 0; i < 6 && session.queue.length > 0; i++) {
+          if (session.queue.refused.isNotEmpty) {
+            if (run.has('ask.no')) await run.tap('ask.no');
+            await run.resolveRefused();
+          }
+          await tester.pump(const Duration(seconds: 31));
+          await run.settle();
+        }
+        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+            reason: 'the queue did not empty when the network came back\n${run.report}');
+        _keptTotal += run.queued.length;
+        // every receipt the queue kept is written (a step sent again is one step), or was refused and dropped
+        for (final step in run.queued) {
+          expect(server.acceptedSteps.contains(step) || run.dropped.contains(step), isTrue,
+              reason: 'a kept receipt $step was never written\n${run.report}');
+        }
+      }
       for (var i = 0; i < 5 && run.has('work.retry'); i++) {
         await run.tap('work.retry');
       }
@@ -342,5 +434,12 @@ void main() {
       run.checkWritten();
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
+  }
+
+  for (final seed in env.seeds) {
+    careless(seed);
+  }
+  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+    careless(seed, outages: true);
   }
 }
