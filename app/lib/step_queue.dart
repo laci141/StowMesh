@@ -89,8 +89,9 @@ class StepQueue extends ChangeNotifier {
   /// The server logged the person out: the queue waits for the login of the same person.
   bool waitsForLogin = false;
 
-  /// Called after the server took a step (the screen may want its answer, e.g. the id of a new row).
-  void Function(QueuedStep q, Map<String, dynamic> result)? onSent;
+  /// Called after the server took a step: a screen of its document may want its answer (e.g. counting: "count
+  /// again", the goods moved before a late count, design 20 4.3).
+  final sentListeners = <void Function(QueuedStep q, Map<String, dynamic> result)>[];
 
   Future<void>? _flushing;
   Timer? _retry;
@@ -186,7 +187,9 @@ class StepQueue extends ChangeNotifier {
         online = true;
         waitsForLogin = false;
         _failures = 0;
-        onSent?.call(next, r);
+        for (final f in [...sentListeners]) {
+          f(next, r);
+        }
       } on ApiException catch (e) {
         if (_key != key) return;
         if (e.isUnanswered) {

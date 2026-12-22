@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../app_scope.dart';
 import '../scan.dart';
+import '../step_queue.dart';
 import '../steps.dart';
 import '../strings.dart';
 import '../widgets/scan_bar.dart';
@@ -181,6 +182,18 @@ class CountEntry {
         needsRecount = j['needs_recount'] == true,
         checked = j['checked'] == true;
 
+  /// What the server answered to a count of [e] (also when the reload after it is lost, count monkey with outages).
+  CountEntry.answered(CountEntry e, Map<String, dynamic> res, {bool check = false})
+      : itemId = e.itemId,
+        sku = e.sku,
+        itemName = e.itemName,
+        uom = e.uom,
+        tagCode = e.tagCode,
+        entered = true,
+        counted = res['qty_counted'] == null ? e.counted : formatQty('${res['qty_counted']}'),
+        needsRecount = res['needs_recount'] == true,
+        checked = e.checked || check;
+
   /// B2 offline: what the device foretells after a count kept in the queue (the server says the rest when it gets it).
   CountEntry.kept(this.itemId, this.sku, this.itemName, this.uom, this.tagCode, String this.counted, {this.checked = false})
       : entered = true,
@@ -256,11 +269,24 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   void didChangeDependencies() {
     super.didChangeDependencies();
     watchRefusals(_doc, _load);
+    if (_queue == null) (_queue = App.of(context).session.queue).sentListeners.add(_sentLater);
     if (_entries == null && !busy) _load();
+  }
+
+  StepQueue? _queue;
+
+  /// B2 offline: a count of this place the queue wrote later; the server wants it counted again (the goods moved
+  /// between the count and its arrival, design 20 4.3) — the entry goes back "to count" and the screen says so.
+  void _sentLater(QueuedStep q, Map<String, dynamic> res) {
+    if (!mounted || q.doc != _doc || res['needs_recount'] != true) return;
+    if (!_answered(q.step, res)) return;
+    final sku = _entries!.firstWhere((e) => e.key == countKey(q.step.args['tag_code'] as String?, q.step.args['item_id'] as int?));
+    fail(t('count.recount', {'sku': sku.label(t)}));
   }
 
   @override
   void dispose() {
+    _queue?.sentListeners.remove(_sentLater);
     _qty.dispose();
     super.dispose();
   }
@@ -314,6 +340,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         if (code.toUpperCase() != row.locationCode) return fail(t('count.wrong_place', {'place': row.locationCode}));
         setState(() => _stage = CountStage.item);
         ok();
+        if (_entries == null) guard(_load); // opened without network: its entries now, or the error stays shown
       case CountStage.item:
       case CountStage.qty:
         guard(() => _scanItem(code));
@@ -346,6 +373,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   /// The server says what the code is (review v19 H1): a tag (also a sticker of another system, Dielňa KOD 12036U3I,
   /// 21.12.) or an item.
   Future<void> _scanItem(String code) async {
+    // the place did not load (opened without network): its entries first, or a second entry would not ask "add or
+    // correct" (count monkey with Wi-Fi outages)
+    if (_entries == null) {
+      await _load();
+      if (!mounted || _entries == null) return;
+    }
     final s = await scanHere(_get, code, context: 'item');
     if (s.isTag) {
       final tag = s.code;
@@ -442,7 +475,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
     final uom = _target?.uom ?? '';
     final kept = res['queued'] == true ? _keep(step, x) : null;
-    if (kept == null) await guard(_load);
+    if (kept == null) {
+      _answered(step, res); // the list says it even when the reload below is lost
+      await guard(_load);
+    }
     if (!mounted) return;
     setState(() {
       _target = null;
@@ -459,6 +495,19 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       _ => t('count.entered', {'sku': _what, 'qty': kept ?? formatQty('${res['qty_counted']}'), 'uom': uom}),
     });
     if (mode == 'not_found' || mode == 'check') await _continue(); // a plain count does not finish by itself
+  }
+
+  /// The answer of the server to a count of an entry of the list: its total, and "count again" when the goods moved
+  /// meanwhile (also a late count from the queue, design 20 4.3). True when it asks to count again.
+  bool _answered(WorkStep step, Map<String, dynamic> res) {
+    if (step.command != 'count_scan' || res['qty_counted'] == null && res['needs_recount'] == null) return false;
+    final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
+    final list = [...?_entries];
+    final i = list.indexWhere((e) => e.key == key);
+    if (i < 0) return false;
+    list[i] = CountEntry.answered(list[i], res, check: step.args['mode'] == 'check');
+    setState(() => _entries = list);
+    return list[i].needsRecount;
   }
 
   /// A count kept in the queue: the entry as the server will write it (the same sum, design 20, 4.1); returns the sum.

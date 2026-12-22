@@ -578,16 +578,25 @@ class ListCard extends StatelessWidget {
                 ),
               ),
               padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
-              child: Row(children: [
-                if (leading != null) ...[
-                  IconTheme.merge(data: IconThemeData(color: Theme.of(context).colorScheme.primary), child: leading!),
-                  const SizedBox(width: 14),
-                ],
-                Expanded(child: child),
-                if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-                if (onTap != null)
-                  Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ]),
+              child: LayoutBuilder(
+                builder: (context, box) => Row(children: [
+                  if (leading != null) ...[
+                    IconTheme.merge(data: IconThemeData(color: Theme.of(context).colorScheme.primary), child: leading!),
+                    const SizedBox(width: 14),
+                  ],
+                  Expanded(child: child),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 8),
+                    // a long quantity (e.g. 11 128 111 typed by mistake) shrinks instead of overflowing the row
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth * 0.55),
+                      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: trailing),
+                    ),
+                  ],
+                  if (onTap != null)
+                    Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ]),
+              ),
             ),
           ),
         ),

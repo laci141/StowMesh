@@ -1,9 +1,12 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/count.dart';
+import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/widgets/work_steps.dart' show formatQty;
 
 import 'fake_server.dart';
@@ -46,6 +49,9 @@ String _code(String key) => _codeOf[key] ?? key;
 
 final _states = StateTable('count simulator', const ['place', 'item', 'qty', 'question', 'retry']);
 
+/// B2 offline: the runs with Wi-Fi outages (the queue of the device on) have their own table.
+final _outageStates = StateTable('count simulator, Wi-Fi outages', const ['place', 'item', 'qty', 'offline']);
+
 FakeServer _warehouse({bool check = false}) => FakeServer()
   ..countCheck = check
   ..userCommands = ['count_scan', 'finish_location']
@@ -54,8 +60,14 @@ FakeServer _warehouse({bool check = false}) => FakeServer()
      'status': 'pending', 'sku': null},
   ];
 
-Future<(FakeServer, ScanHub)> _open(WidgetTester tester, {bool check = false}) async {
+/// [outages]: a server with the queue of the device (B2) and the codes of the place, read without network.
+Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool check = false, bool outages = false}) async {
   final server = _warehouse(check: check);
+  if (outages) {
+    server
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..countCodes = [..._codeOf.values, 'TG0000000026'];
+  }
   final session = newSession(server);
   final hub = ScanHub();
   await session.start();
@@ -67,13 +79,30 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester, {bool check = false}) a
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);
-  return (server, hub);
+  return (server, hub, session);
 }
 
 class _Counter extends Operator {
-  _Counter(super.tester, super.server, super.hub, super.seed, {this.check = false});
+  _Counter(super.tester, super.server, super.hub, super.seed, this.session, {this.check = false, this.outages = false}) {
+    if (outages) session.queue.addListener(_noteQueued);
+  }
 
   final bool check; // counting with a check (Z81)
+  final Session session;
+
+  /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
+  final bool outages;
+
+  /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen (the
+  /// screen said "entered" when it kept them).
+  final queued = <String>{};
+  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+
+  StateTable get table => outages ? _outageStates : _states;
+  bool get offline => server.down || server.commandsDown || server.answersLost;
+
+  /// Entries another reader changed on the server since the place was last shown: the screen does not know them.
+  final touched = <String>{};
 
   /// The careful counter asked to finish the place (tapped "counted" or said yes to "finish anyway?").
   bool carefulFinished = false;
@@ -94,9 +123,109 @@ class _Counter extends Operator {
   /// The state of the screen, e.g. "qty+retry", "item+question", "list". With the check (Z81) the question
   /// "finish anyway?" does not exist: step 1 (not found / skip for each missing item) is the question at finish.
   String get state {
-    if (!onPlace) return onList ? 'list' : 'home';
     final question = has('ask.yes') || rows('count.not_found.').isNotEmpty;
-    return [stage, if (question) 'question', if (has('work.retry')) 'retry'].join('+');
+    final where = !onPlace
+        ? (onList ? 'list' : 'home')
+        : [stage, if (question) 'question', if (has('work.retry')) 'retry'].join('+');
+    return offline ? '$where+offline' : where;
+  }
+
+  /// B2 offline: the Wi-Fi goes away (or only the commands get no answer, or they are written and every answer is
+  /// lost) and comes back; time passes, so the queue tries again.
+  List<(int, Future<void> Function())> outageMoves() => [
+        if (outages && !offline)
+          (3, () async {
+            switch (rnd.nextInt(3)) {
+              case 0:
+                log.add('the Wi-Fi is gone');
+                server.down = true;
+              case 1:
+                log.add('the commands get no answer, the reads do');
+                server.commandsDown = true;
+              default:
+                log.add('flaky Wi-Fi: the commands are written, their answers lost');
+                server.answersLost = true;
+            }
+          })
+        else if (outages)
+          (3, () async {
+            log.add('the Wi-Fi is back');
+            server
+              ..down = false
+              ..commandsDown = false
+              ..answersLost = false;
+          }),
+        if (outages)
+          (1, () async {
+            log.add('time passes (40 s)');
+            await tester.pump(const Duration(seconds: 40));
+            await settle();
+          }),
+      ];
+
+  /// B2 offline: an entry of the place on the screen is what the server has with the counts still waiting in the
+  /// queue of the place (and not written by the server) put over it — never a count twice, never one lost, and an
+  /// entry the server wants counted again (moved meanwhile, also after a late count, design 20 4.3) is "to count".
+  /// Not while a step waits for Retry, the screen works or an entry was changed by another reader meanwhile.
+  void checkLines() {
+    if (!onPlace) touched.clear(); // a place opened again reads its entries
+    // the entries show once the place is scanned
+    if (!outages || !onPlace || stage == 'place' || busy || has('work.retry') || has('ask.yes')) return;
+    final expected = <String, (bool, num)>{
+      for (final e in server.entries)
+        _keyOf(e): (e['entered'] == true && e['needs_recount'] != true, num.parse('${e['qty_counted'] ?? 0}')),
+    };
+    for (final q in session.queue.steps) {
+      final a = q.step.args;
+      if (q.doc != 'count:${round?['count_location_id']}' || q.refused != null || q.step.command != 'count_scan' || a['qty'] == null ||
+          server.acceptedSteps.contains(q.step.id)) {
+        continue;
+      }
+      final k = (a['tag_code'] as String?) ?? 'i${a['item_id']}';
+      final (entered, now) = expected[k] ?? (false, 0);
+      final n = num.parse('${a['qty']}');
+      expected[k] = (true, a['mode'] == 'add' && entered ? now + n : n);
+    }
+    if (rows('count.done.').isEmpty && rows('count.todo.').isEmpty && rows('count.check.').isEmpty) {
+      // the place did not load (opened without network): the screen says so, it does not show an empty place
+      if (expected.isNotEmpty && !has('work.error')) violation = 'the place shows no entries and no error';
+      return;
+    }
+    for (final MapEntry(key: k, value: (entered, qty)) in expected.entries) {
+      if (touched.contains(k)) continue;
+      final rowKey = k.startsWith('i') ? k.substring(1) : k;
+      if (has('count.check.$rowKey')) {
+        // Z81 step 2: entered, counted once more blind (no total shown)
+        if (entered) continue;
+        violation = 'entry $k is to count once more, the server with the queue has it "to count"';
+        return;
+      }
+      final done = find.byKey(Key('count.done.$rowKey'));
+      final shown = done.evaluate().isEmpty
+          ? null
+          : [
+              for (final t in tester.widgetList<Text>(find.descendant(of: done, matching: find.byType(Text))))
+                if (RegExp(r'^\d').hasMatch(t.data ?? '')) num.parse(t.data!.split(' ').first),
+            ].firstOrNull;
+      if (entered ? shown != qty : shown != null) {
+        violation = 'entry $k shows ${shown ?? '"to count"'}, the server with the queue has ${entered ? qty : '"to count"'} '
+            '(server ${[for (final e in server.entries) if (_keyOf(e) == k) e]}, refused: '
+            '${[for (final q in session.queue.refused) '${q.step.args} ${q.refused}']})';
+        return;
+      }
+    }
+  }
+
+  /// "Not through" holds back the place: the person reads it and drops the steps; the steps it held back go then.
+  Future<bool> resolveRefused() async {
+    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    await tap('queue.badge');
+    for (var k = 0; k < 5 && has('queue.discard'); k++) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    }
+    await back();
+    return true;
   }
 
   /// Entries of the place the server still misses (not entered, to recount) — what "finish" would ask about.
@@ -132,6 +261,7 @@ class _Counter extends Operator {
     final e = server.entries[rnd.nextInt(server.entries.length)];
     final q = 1 + rnd.nextInt(9);
     log.add('another reader enters ${_keyOf(e)} = $q');
+    touched.add(_keyOf(e));
     e
       ..['qty_counted'] = '$q'
       ..['entered'] = true;
@@ -141,8 +271,8 @@ class _Counter extends Operator {
 
   List<(int, Future<void> Function())> moves() {
     final st = state;
-    if (st == 'home') return [(1, () => tap('menu.count'))];
-    if (st == 'list') {
+    if (st.startsWith('home')) return [(1, () => tap('menu.count')), ...outageMoves()];
+    if (st.startsWith('list')) {
       final id = round?['count_location_id'];
       return [
         if (id != null) (3, () => tap('count.row.$id')),
@@ -150,10 +280,13 @@ class _Counter extends Operator {
         (1, () => scan('B-05-01')),
         (1, () => scan('ZZ-99-99')),
         (1, () => scan(' ]C0${_place.toLowerCase()}\r')),
+        if (outages && enabled('work.retry')) (2, () => tap('work.retry')),
+        ...outageMoves(),
       ];
     }
     final common = <(int, Future<void> Function())>[
       ...operatorNetwork(),
+      ...outageMoves(),
       (1, secondReader),
       (1, () async {
         log.add('the goods move before the next entry');
@@ -262,7 +395,7 @@ class _Counter extends Operator {
   /// One random mistake (or a correct move — careless people also do things right).
   Future<void> mistake() async {
     compound = false;
-    _states.add(state);
+    table.add(state);
     await oneOf(moves());
   }
 
@@ -284,6 +417,7 @@ class _Counter extends Operator {
   Future<bool> finish() async {
     String? want;
     for (var i = 0; i < 120; i++) {
+      if (await resolveRefused()) continue;
       if (has('ask.yes')) {
         final yes = remaining().isEmpty;
         carefulFinished |= yes;
@@ -340,7 +474,8 @@ class _Counter extends Operator {
   /// After a move: one action writes one entry at most, and an entry the server wrote is told to the person or
   /// waits for Retry.
   void checkMove(int before) {
-    final steps = written('count_scan', before);
+    // the queue may write several kept counts in one move (the Wi-Fi is back): they are not this move's
+    final steps = written('count_scan', before).difference(queued);
     if (steps.length > 1) {
       violation = 'one move wrote ${steps.length} entries';
       return;
@@ -390,7 +525,10 @@ void main() {
   final env = SimEnv(_regressionSeeds);
   const steps = 25;
   if (env.zebra) setUpAll(loadRealFonts);
-  tearDownAll(() => _states.report(env));
+  tearDownAll(() {
+    _states.report(env);
+    _outageStates.report(env);
+  });
 
   const flowStates = ['list', 'place', 'item', 'qty', 'question'];
   flowMatrix<_Counter>(
@@ -427,8 +565,8 @@ void main() {
       },
     },
     start: (tester) async {
-      final (server, hub) = await _open(tester);
-      return _Counter(tester, server, hub, 0);
+      final (server, hub, session) = await _open(tester);
+      return _Counter(tester, server, hub, 0, session);
     },
     reach: (o, state) async {
       await o.startAt(flowStates.indexOf(state));
@@ -439,24 +577,31 @@ void main() {
     checkMove: (o, before) => o.checkMove(before),
   );
 
-  for (final seed in env.seeds) {
+  // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
+  void careless(int seed, {bool outages = false}) {
     final check = seed.isOdd;
-    testWidgets('careless counter, seed $seed${check ? ' (check)' : ''}${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+    testWidgets('careless counter${outages ? ' with Wi-Fi outages' : ''}, seed $seed${check ? ' (check)' : ''}'
+        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
-      final (server, hub) = await _open(tester, check: check);
-      final run = _Counter(tester, server, hub, seed, check: check);
-      _states.runs++;
+      final (server, hub, session) = await _open(tester, check: check, outages: outages);
+      final run = _Counter(tester, server, hub, seed, session, check: check, outages: outages);
+      run.table.runs++;
       await run.startAt(run.rnd.nextInt(6));
 
       for (var i = 0; i < steps; i++) {
-        final refusedBefore = server.refused, before = server.commands.length;
+        final refusedBefore = server.refused, before = server.commands.length, queuedBefore = run.queued.length;
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
-        run.checkMove(before);
+        run
+          ..checkMove(before)
+          ..checkLines();
         expect(run.violation, isNull, reason: run.report);
         final guided = RegExp(r'^(Nespočítané artikle|Počet nesedí so stavom):').hasMatch(server.lastRefusal ?? ''); // orange
-        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound && !guided) {
+        // a step of the queue the server refuses goes to "Not through", not into a red message of the screen
+        final fromQueue = session.queue.length > 0 || run.queued.length != queuedBefore;
+        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound && !guided &&
+            !fromQueue) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
@@ -465,13 +610,40 @@ void main() {
         ..calmNetwork()
         ..log.add('--- careful counter');
       server.moveBetweenEntries = false;
+      if (outages) {
+        // the network is back: the queue writes what it kept (it tries again after its pause)
+        for (var i = 0; i < 6 && session.queue.length > 0; i++) {
+          if (session.queue.refused.isNotEmpty) {
+            if (run.has('ask.yes')) await run.tap('ask.no');
+            await run.resolveRefused();
+          }
+          await tester.pump(const Duration(seconds: 31));
+          await run.settle();
+        }
+        final held = {for (final q in session.queue.refused) q.doc};
+        expect([for (final q in session.queue.steps) if (q.refused == null && !held.contains(q.doc)) q.step.command],
+            isEmpty, reason: 'the queue did not empty when the network came back\n${run.report}');
+        run.checkLines();
+        expect(run.violation, isNull, reason: run.report);
+      }
 
       expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       run.checkWritten();
-      _states.met(seed, run.knownMet);
+      if (outages) {
+        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+            reason: 'steps left in the queue\n${run.report}');
+      }
+      run.table.met(seed, run.knownMet);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
+  }
+
+  for (final seed in env.seeds) {
+    careless(seed);
+  }
+  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+    careless(seed, outages: true);
   }
 }

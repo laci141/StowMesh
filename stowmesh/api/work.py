@@ -450,27 +450,30 @@ PUTAWAY_PAGE = 30     # rows of a move list with suggestions (review v19 #2 A4: 
 
 
 def _waiting(c, p, warehouse_id, location_id, item_id):
-    """WHERE of the stock waiting to be moved: the ramp (receiving places and the receipt location of a warehouse —
-    received without a scanned place) or one source location; the parameters go into p."""
+    """The stock waiting to be moved — FROM and WHERE: the ramp (receiving places and the receipt location of a
+    warehouse — received without a scanned place) or one source location; the parameters go into p. The source
+    locations (the places without a parent and the tags on them) are found first and the stock joined to them by its
+    location, not filtered through the view location_effective: an OR over its columns read every stock row of the
+    database (A4 on SQL Server: 52 of 55 ms of the list)."""
     if location_id is not None:
-        where, p["src"] = "le.effective_id = %(src)s", location_id
+        place, p["src"] = "x.id = %(src)s", location_id
     else:
         rl = [x for x in (receipt_location_id(c, w) for w in c.column(f"SELECT id FROM {S}.warehouse")) if x]
-        where = f"(le.effective_kind = 'receiving' OR le.effective_id IN ({in_list('rl', rl, p)}))" if rl \
-            else "le.effective_kind = 'receiving'"
+        place = f"(x.kind = 'receiving' OR x.id IN ({in_list('rl', rl, p)}))" if rl else "x.kind = 'receiving'"
+    src = (f"{S}.stock s JOIN (SELECT x.id FROM {S}.location x WHERE x.parent_id IS NULL AND {place} UNION ALL "
+           f"SELECT t.id FROM {S}.location t JOIN {S}.location x ON x.id = t.parent_id WHERE {place}) src "
+           f"ON src.id = s.location_id")
+    where = "s.qty > 0"
     if warehouse_id is not None:
         where += " AND s.warehouse_id = %(wh)s"
         p["wh"] = warehouse_id
     if item_id:
         where += f" AND s.item_id IN ({in_list('it', item_id, p)})"
-    return where
+    return src, where
 
 
-def _count_waiting(c, where, p):
-    return c.scalar(f"""
-SELECT COUNT(*) FROM {S}.stock s
-  JOIN {S}.location_effective le ON le.id = s.location_id
- WHERE s.qty > 0 AND {where}""", p)
+def _count_waiting(c, waiting, p):
+    return c.scalar(f"SELECT COUNT(*) FROM {waiting[0]} WHERE {waiting[1]}", p)
 
 
 @router.get("/putaway/count", summary="How many stock rows wait to be moved (the home tile): one COUNT, no suggestions "
@@ -492,7 +495,7 @@ def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int 
     v19 #2 A4: 20 workers reading 200 rows each at once took 37 s on SQL Server); the count = GET putaway/count."""
     p = {}
     with request.app.state.db.connect() as c:
-        where = _waiting(c, p, warehouse_id, location_id, item_id)
+        waiting = _waiting(c, p, warehouse_id, location_id, item_id)
         p_rows = {**p, "limit": limit}
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
@@ -500,16 +503,16 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
        le.effective_code AS place_code, le.effective_kind AS place_kind, s.hold_code, s.qty, s.allocated_qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
        lt.received_at, il.order_id, io.erp_doc_no
-  FROM {S}.stock s
+  FROM {waiting[0]}
   JOIN {S}.item i ON i.id = s.item_id
   JOIN {S}.lot lt ON lt.id = s.lot_id
   LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
   LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
   JOIN {S}.location_effective le ON le.id = s.location_id
- WHERE s.qty > 0 AND {where}
+ WHERE {waiting[1]}
  ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p_rows)
         # all rows waiting, not only the listed ones (Dielňa: 1600 rows on the receipt location)
-        total = len(rows) if len(rows) < limit else _count_waiting(c, where, p)
+        total = len(rows) if len(rows) < limit else _count_waiting(c, waiting, p)
         # by the warehouse, the source and the item (review v19 S1: one item on two ramps keeps the place nearest to
         # each); only reads — the place is held when the worker takes the row (POST putaway/hold, review v19 V5)
         sug, walk = {}, {}

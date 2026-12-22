@@ -106,6 +106,40 @@ void main() {
     expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
   });
 
+  // design 20 4.3: a count that comes late after the goods moved is "count again" — the place that kept it says so
+  testWidgets('a kept count the server answers later with "count again" puts the item back to count, in red',
+      (tester) async {
+    final (server, hub, session) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await count(tester, '5', 'count.confirm');            // online: 5
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await count(tester, '3', 'count.add');                // kept: 8 foretold
+    expect(message(tester), 'BRZ-100: 8 ks');
+    expect(find.byKey(const Key('count.done.40')), findsOneWidget);
+
+    server
+      ..moveBetweenEntries = true                          // picked from the place before the count arrives
+      ..commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.length, 0);
+    expect(server.entries.firstWhere((e) => e['item_id'] == 40)['needs_recount'], true);
+    expect(find.byKey(const Key('count.done.40')), findsNothing);
+    expect(find.byKey(const Key('count.todo.40')), findsOneWidget);
+    expect(find.byKey(const Key('work.error')), findsOneWidget);
+  });
+
+  testWidgets('a counted item whose reload is lost shows the total the server answered', (tester) async {
+    final (server, hub, _) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server.loseNextGet = '/v1/work/count/';
+    await count(tester, '9', 'count.confirm');
+    expect(find.byKey(const Key('count.done.40')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('count.done.40')), matching: find.text('9 ks')), findsOneWidget);
+  });
+
   testWidgets('a count whose answer is lost goes into the queue with its own id — no "Retry", written once',
       (tester) async {
     final (server, hub, session) = await openCounting(tester);
