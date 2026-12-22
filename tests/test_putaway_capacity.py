@@ -6,7 +6,7 @@ import pytest
 
 from stowmesh.ddl import upgrade_web
 from stowmesh.domain import DomainError, _insert
-from stowmesh.putaway import suggest
+from stowmesh.putaway import suggest, suggest_from
 
 S = "stowmesh"
 
@@ -151,4 +151,49 @@ def test_upgrade_web_adds_the_capacity(cap):
             c.execute(f"UPDATE {S}.location SET max_volume_l = 0 WHERE id = %(l)s", {"l": w.a1})
     _limit(w, w.a1, max_qty=Decimal(12))                        # 5 X + 2 Y + 4 X on the ramp
     assert _to(w)["location_code"] == "A-01"
+    _clear(w)
+
+
+def _list(w, keys):
+    """The suggested place codes of the rows of one list (a cart, a ramp, two ramps)."""
+    with w.db.connect() as c:
+        got = suggest_from(c, w.wh, keys)
+    return [got[k]["location_code"] for k in keys]
+
+
+def test_two_items_of_one_list_do_not_fill_a_place_over_its_capacity(cap):
+    """Review run 274: X and Y from one ramp both lie at A-01; each fits alone, both together do not."""
+    w = cap
+    w.received_stock("Y200", 2)                                 # the ramp: 4 X and 2 Y
+    keys = [(w.x, w.ramp), (w.y, w.ramp)]
+    assert _list(w, keys) == ["A-01", "A-01"]                   # no capacity
+    _limit(w, w.a1, max_qty=Decimal(12))                        # 5 X + 2 Y + 4 X = 11 fits, + 2 Y = 13 does not
+    x, y = _list(w, keys)
+    assert x == "A-01" and y not in ("A-01", None)
+    _limit(w, w.a1, max_qty=Decimal(13))
+    assert _list(w, keys) == ["A-01", "A-01"]
+    _measures(w, w.x, weight_kg=Decimal(2))
+    _measures(w, w.y, weight_kg=Decimal(3))
+    _limit(w, w.a1, max_weight_kg=Decimal(24))                  # 10 + 6 kg there, + 8 kg of X = 24, + 6 kg of Y over
+    x, y = _list(w, keys)
+    assert x == "A-01" and y not in ("A-01", None)
+    _measures(w, w.y)
+    _clear(w)
+
+
+def test_one_item_from_two_sources_does_not_fill_one_empty_place_over_its_capacity(cap):
+    """Review run 274: X from two ramps gets one empty place only when the goods of both fit there."""
+    w = cap
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        ramp2 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="PRIJEM2", kind="receiving"))
+    w.received_stock("X100", 3, to=ramp2)                       # 4 X on the ramp, 3 X on the second ramp
+    _limit(w, w.a1, max_qty=Decimal(7))                         # the places of X are full: an empty place
+    _limit(w, w.a2, max_qty=Decimal(2))
+    keys = [(w.x, w.ramp), (w.x, ramp2)]
+    _limit(w, w.e1, max_qty=Decimal(7))                         # 4 + 3 fit to A-04
+    assert _list(w, keys) == ["A-04", "A-04"]
+    _limit(w, w.e1, max_qty=Decimal(5))                         # each fits alone, both do not
+    got = _list(w, keys)
+    assert got.count("A-04") == 1 and None not in got
     _clear(w)

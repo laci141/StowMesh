@@ -293,7 +293,7 @@ class Capacity:
     capacity, so a warehouse without capacities reads nothing more."""
 
     def __init__(self, c, keys):
-        self.c, self.keys, self._items, self._qty, self._have = c, keys, None, None, {}
+        self.c, self.keys, self._items, self._qty, self._have, self._plan = c, keys, None, None, {}, {}
 
     def _load(self):
         if self._items is not None:
@@ -335,7 +335,22 @@ SELECT le.effective_id AS location_id, SUM(s.qty) AS qty, SUM(s.qty * COALESCE(i
         self._load()
         qty = self._qty.get(key) or Decimal(1)
         have = NOTHING if empty else self._have.get(place.location_id, NOTHING)
+        plan = self._plan.get(place.location_id)
+        if plan:
+            have = tuple(a + b for a, b in zip(have, plan))
         return _room_for(place, have, self._items.get(key[0]), qty)
+
+    def plan(self, key, place):
+        """The goods of key are suggested to the place: the next rows of the same list see them there (review run 274 —
+        two rows of a cart or of two ramps do not get one place together too small for them)."""
+        if not _capped(place):
+            return
+        self._load()
+        qty, item = self._qty.get(key) or Decimal(1), self._items.get(key[0])
+        vol, kg = (qty * getattr(item, m) if item is not None and getattr(item, m) is not None else Decimal(0)
+                   for m in ("volume_l", "weight_kg"))
+        q0, v0, k0 = self._plan.get(place.location_id, NOTHING)
+        self._plan[place.location_id] = (q0 + qty, v0 + vol, k0 + kg)
 
 
 class _Unfit:
@@ -785,13 +800,14 @@ def _suggest(c, wh, keys, skip, held):
     index, taken, out, chosen = None, set(), {}, {}
     for key in keys:
         item = key[0]
-        pl = order.get(key) or own[key]
+        # with the goods of the rows before it on the places (review run 274): a place full by them is left
+        pl = [x for x in order.get(key) or own[key] if cap.fits(key, x)]
         loc, rule = (pl[0], "same_item") if pl else (None, None)
         z = zone.get(item)
-        if loc is None and item in chosen:
+        if loc is None and item in chosen and cap.fits(key, index.rows[chosen[item]], empty=True):
             loc = index.rows[chosen[item]]
             rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
-        elif loc is None and (near.get(item) or z is not None or (new_item == "nearest" and key[1] is not None)):
+        if loc is None and (near.get(item) or z is not None or (new_item == "nearest" and key[1] is not None)):
             if index is None:
                 index = empties(c, wh, m, modes)
             # an empty place marked full for the item (it does not fit there) is not suggested to it again; one held
@@ -811,6 +827,8 @@ def _suggest(c, wh, keys, skip, held):
                 rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
                 taken.add(loc.location_id)
                 chosen[item] = loc.location_id
+        if loc is not None:
+            cap.plan(key, loc)
         out[key] = {"location_id": loc.location_id if loc else None,
                      "location_code": loc.location_code if loc else None, "rule": rule,
                      "walk": _walk(loc) if loc else None,
