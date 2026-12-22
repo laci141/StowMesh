@@ -8,6 +8,7 @@ import '../code_kind.dart';
 import '../scan.dart';
 import '../session.dart';
 import '../sound.dart';
+import '../step_queue.dart';
 import '../steps.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
@@ -148,7 +149,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
   /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
-  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label}) async {
+  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
     pending = step;
     final session = _session = App.of(context).session;
     session.unsent = UnsentStep(step, session.user?.id);
@@ -159,7 +160,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       error = null; // e.g. the network error before "Retry"
       return r;
     } on ApiException catch (e) {
-      if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label)) {
+      if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
         // it keeps its own id in the queue, which sends it again when the network is back
         pending = null;
         session.unsent = null;
@@ -182,9 +183,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// network — or behind steps of the same document still in the queue — it goes into the queue of the person and the
   /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
-  Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label}) async {
+  Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
     final session = App.of(context).session, queue = session.queue;
-    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc, label: label)) {
+    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc, label: label, shown: shown)) {
       if (pending == step) {
         pending = null; // "Retry" of a step that went into the queue meanwhile
         session.unsent = null;
@@ -194,8 +195,21 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       return queued;
     }
     if (!mounted) return null;
-    return run(step, doc: doc, label: label);
+    return run(step, doc: doc, label: label, shown: shown);
   }
+
+  /// Before a document loads (review run 254): its steps in the queue go now instead of waiting for the pause of the
+  /// queue; the document loads after them (a few seconds at most), so the server answer and what still waits
+  /// ([waitingOf]) do not overlap. The screen adds what still waits, so nothing scanned looks not done.
+  Future<void> settleQueue(String doc) async {
+    final session = App.of(context).session;
+    if (!session.queue.hasDoc(doc)) return;
+    await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
+  }
+
+  /// The steps of [doc] still waiting in the queue (not refused), in their order.
+  Iterable<QueuedStep> waitingOf(String doc) =>
+      App.of(context).session.queue.steps.where((q) => q.doc == doc && q.refused == null);
 
   /// The answer of [runQueued] when the step went into the queue.
   static const queued = <String, dynamic>{'queued': true};

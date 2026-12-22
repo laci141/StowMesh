@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.refused});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused});
 
   final WorkStep step;
 
@@ -21,10 +21,13 @@ class QueuedStep {
   /// What the person did, in their words ("3 pcs · SKU-1 · A-01-02"): the list "Not through" names the step by it.
   final String? label;
 
+  /// What the screen needs to show the step again after a reload or a restart (e.g. the SKU of a new item counted).
+  final Map<String, Object?>? shown;
+
   /// {status, code, message, lang} of the refusal; null = waits to be sent.
   Map<String, Object?>? refused;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (refused != null) 'refused': refused};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -32,7 +35,9 @@ class QueuedStep {
     if (step == null) return null;
     final r = j['refused'];
     return QueuedStep(step, j['doc'] as String,
-        label: j['label'] is String ? j['label'] as String : null, refused: r is Map ? Map<String, Object?>.from(r) : null);
+        label: j['label'] is String ? j['label'] as String : null,
+        shown: j['shown'] is Map ? Map<String, Object?>.from(j['shown'] as Map) : null,
+        refused: r is Map ? Map<String, Object?>.from(r) : null);
   }
 }
 
@@ -147,9 +152,9 @@ class StepQueue extends ChangeNotifier {
 
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full or
   /// not open — the screen sends the step online as before.
-  Future<bool> add(WorkStep step, String doc, {String? label}) async {
+  Future<bool> add(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
     if (_key == null || full) return false;
-    _steps.add(QueuedStep(step, doc, label: label));
+    _steps.add(QueuedStep(step, doc, label: label, shown: shown));
     await _save();
     notifyListeners();
     return true;
@@ -217,7 +222,7 @@ class StepQueue extends ChangeNotifier {
   Future<void> resend(QueuedStep q, Map<String, Object?> args) async {
     final i = _steps.indexOf(q);
     if (i < 0) return;
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown);
     await _save();
     notifyListeners();
   }

@@ -209,6 +209,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
+      await settleQueue(_doc);
+      if (!mounted) return false;
       final r = await _get('/v1/inbound-orders/${widget.orderId}');
       if (!mounted) return false;
       if (r['status'] != 'expected' && r['status'] != 'receiving') {
@@ -219,7 +221,20 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       }
       learnCodes(_get, r['codes']); // B2: the codes of the receipt read without a call
       setState(() {
-        _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
+        // B2 offline: what this receipt still has in the queue of the device is received here, though the server has
+        // not got it — after a reopen, "Refresh" or a restart the goods must not look not yet received (review run 254)
+        final waiting = <int, num>{};
+        for (final q in waitingOf(_doc)) {
+          final a = q.step.args;
+          if (q.step.command == 'receive' && a['inbound_line_id'] is int) {
+            waiting[a['inbound_line_id'] as int] = (waiting[a['inbound_line_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
+          }
+        }
+        _lines = [
+          for (final x in r['lines'] as List)
+            for (final l in [RecvLine.fromJson(x as Map<String, dynamic>)])
+              waiting[l.id] == null ? l : l.withReceived(l.received + waiting[l.id]!),
+        ];
         _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];
         _quarantines = [for (final x in r['quarantine_places'] as List? ?? const []) '$x'];
         // Z92: the warehouse receives without a scanned place onto its receipt location (another place can be scanned)

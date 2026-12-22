@@ -91,6 +91,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     busy = true; // no setState: also called from didChangeDependencies
     final first = _rows == null;
     try {
+      await settleQueue(_doc);
+      if (!mounted) return false;
       final r = await withSession(
         context,
         (s) => s.api!.get(

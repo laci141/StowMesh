@@ -345,7 +345,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 ),
               ),
             ),
-            const QueueBadge(),
+            const Flexible(child: QueueBadge()), // a long "no network · 12" shortens, it never pushes the menu out
             const LanguageButton(),
             PopupMenuButton<String>(
               key: const Key('home.menu'),

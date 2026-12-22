@@ -80,6 +80,32 @@ void main() {
     expect(message(tester), 'Miesto A-01-02 je spočítané');
   });
 
+  // review run 254: the entries come from the server; the counts still in the queue must be in them after a reopen
+  testWidgets('a place opened again shows its counts still in the queue; back online they are written once',
+      (tester) async {
+    final (server, hub, session) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    server.commandsDown = true;                          // the place loads, the commands get no answer
+    await scan(tester, hub, '8580000000001');
+    await count(tester, '5', 'count.confirm');
+    await scan(tester, hub, '8580000000001');
+    await count(tester, '3', 'count.add');
+    expect(session.queue.waiting, 2);
+
+    await tester.tap(find.byType(BackButton));           // leave the place, the server has nothing counted
+    await tester.pumpAndSettle();
+    if (find.byKey(const Key('ask.yes')).evaluate().isNotEmpty) await tap(tester, 'ask.yes');
+    await scan(tester, hub, 'A-01-02');
+    expect(find.byKey(const Key('count.done.40')), findsOneWidget);
+    await scan(tester, hub, '8580000000001');
+    expect(find.text('Doteraz zadané: 8 ks'), findsOneWidget); // not "not counted yet": 5 + 3 wait on the device
+
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect([for (final s in server.sent('count_scan')) (s['mode'], s['qty'])], [('set', '5'), ('add', '3')]);
+    expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
+  });
+
   testWidgets('a count whose answer is lost goes into the queue with its own id — no "Retry", written once',
       (tester) async {
     final (server, hub, session) = await openCounting(tester);

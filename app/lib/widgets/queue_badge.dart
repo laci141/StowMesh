@@ -55,10 +55,14 @@ class QueueBadge extends StatelessWidget {
                 Icon(icon, size: text.isEmpty ? 12 : (small ? 16 : 20), color: text.isEmpty ? color : Colors.white),
                 if (text.isNotEmpty) ...[
                   const SizedBox(width: 4),
-                  Text(text,
-                      key: const Key('queue.badge.text'),
-                      style: TextStyle(
-                          color: Colors.white, fontSize: small ? 13 : 15, fontWeight: FontWeight.w800)),
+                  Flexible(
+                    child: Text(text,
+                        key: const Key('queue.badge.text'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: Colors.white, fontSize: small ? 13 : 15, fontWeight: FontWeight.w800)),
+                  ),
                 ],
               ]),
             ),

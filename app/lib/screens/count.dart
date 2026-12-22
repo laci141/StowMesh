@@ -270,6 +270,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
+      await settleQueue(_doc);
+      if (!mounted) return;
       final r = await _get('/v1/work/count/${row.id}');
       if (!mounted) return;
       if (r['status'] != 'pending' && r['status'] != 'counting') {
@@ -281,7 +283,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       learnCodes(_get, r['codes']); // B2: the codes of the place read without a call
       setState(() {
         _check = r['check'] == true;
-        _entries = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)];
+        final list = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)];
+        // B2 offline: the counts of this place still in the queue are entered here (review run 254)
+        for (final q in waitingOf(_doc)) {
+          if (q.step.command == 'count_scan' && q.step.args['qty'] != null) _kept(list, q.step, q.shown);
+        }
+        _entries = list;
       });
     } catch (e) {
       fail(e);
@@ -428,7 +435,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         ? '${t('count.not_found_done', {'sku': _what})} · ${row.locationCode}'
         : '${formatQty('${step.args['qty']}')} ${x?.uom ?? ''} · $_what · ${row.locationCode}';
     await guard(() async =>
-        r = _foretold(step) ? await runQueued(step, _doc, label: label) : await runAfterQueue(step, _doc));
+        r = _foretold(step) ? await runQueued(step, _doc, label: label, shown: _shown) : await runAfterQueue(step, _doc));
     if (r == null || !mounted) return;
     final res = r!;
     if (step.command == 'finish_location') return _finished(res);
@@ -457,18 +464,29 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   /// A count kept in the queue: the entry as the server will write it (the same sum, design 20, 4.1); returns the sum.
   String _keep(WorkStep step, _Target? x) {
+    final list = [...?_entries];
+    final sum = _kept(list, step, x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom});
+    setState(() => _entries = list);
+    return sum ?? '';
+  }
+
+  /// Puts the entry of a kept count into [list]; null when the item is not known here (no entry and no [shown]).
+  static String? _kept(List<CountEntry> list, WorkStep step, Map<String, Object?>? shown) {
     final a = step.args, tag = a['tag_code'] as String?, id = a['item_id'] as int?;
-    final list = _entries ?? <CountEntry>[];
     final i = list.indexWhere((e) => e.tagCode == tag && (tag != null || e.itemId == id));
     final before = i < 0 ? null : list[i];
+    if (before == null && (shown == null || id == null)) return null;
     final q = num.parse('${a['qty']}');
     final add = a['mode'] == 'add' && before != null && before.entered && !before.needsRecount;
     final sum = qtyText(add ? num.parse(before.counted ?? '0') + q : q);
-    final e = CountEntry.kept(before?.itemId ?? x?.itemId ?? id!, before?.sku ?? x!.sku, before?.itemName ?? x!.name,
-        before?.uom ?? x!.uom, tag, sum);
-    setState(() => i < 0 ? _entries = [...list, e] : list[i] = e);
+    final e = CountEntry.kept(before?.itemId ?? id!, before?.sku ?? '${shown!['sku']}', before?.itemName ?? '${shown!['name']}',
+        before?.uom ?? '${shown!['uom']}', tag, sum);
+    i < 0 ? list.add(e) : list[i] = e;
     return sum;
   }
+
+  /// The item of a count, kept with the step in the queue: a new item is shown again after a reload.
+  Map<String, Object?>? get _shown => _target == null ? null : {'sku': _target!.sku, 'name': _target!.name, 'uom': _target!.uom};
 
   /// After a step of the check: everything decided (step 1) or counted once more (step 2) — finish again.
   Future<void> _continue() async {
