@@ -113,6 +113,34 @@ def test_B1_2_a_part_not_mapped_yet_falls_back_to_its_zone_and_the_code(mw):
     assert got["building"] is None
 
 
+def test_B1_2_own_places_in_a_part_not_mapped_yet_keep_the_order_without_a_model(mw):
+    """U lies in the unmapped zone ZX at X-08-01 (1 pc) and X-02-01 (5 pcs) and arrives at the unmapped ramp X-08-00.
+    The model of hall 1 does not change it: the place nearest the ramp by the code (X-08-01), as in a warehouse without
+    a model — not the one with more stock (capability review 248)."""
+    w = mw
+    with w.db.begin() as c:
+        zx = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.L["X-01-01"]})
+        for code, kind in (("X-08-01", "storage"), ("X-02-01", "storage"), ("X-08-00", "receiving")):
+            w.L[code] = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zx, code=code, kind=kind))
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        w.it["U"] = _insert(c, "item", dict(owner_id=owner, sku="WAY-U", name="Artikel U"))
+        _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code="WAYU", item_id=w.it["U"]),
+                returning=False)
+    w.received_stock("WAYU", 1, to=w.L["X-08-01"])
+    w.received_stock("WAYU", 5, to=w.L["X-02-01"])
+    got = _one(w, w.it["U"], w.L["X-08-00"])
+    assert (got["location_code"], got["rule"]) == ("X-08-01", "same_item")
+    with w.db.connect() as c:
+        from stowmesh import route as route_mod
+        m = route_mod.model(c, w.wh)
+        modes = route_mod.modes_of(m, None)
+        locs = route_mod.locations(c, [w.L[k] for k in ("X-08-00", "X-08-01", "X-02-01")])
+    src = locs[w.L["X-08-00"]]
+    for model in (m, None):
+        near, far = (putaway_mod._from_source(model, modes, src, locs[w.L[k]]) for k in ("X-08-01", "X-02-01"))
+        assert near < far, (model is None, near, far)
+
+
 def test_B1_2_the_suggestion_says_its_building(mw):
     w = mw
     got = _one(w, w.it["Q"], w.L["W-DOCK"])

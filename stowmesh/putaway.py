@@ -544,11 +544,13 @@ def _from_source(m, modes, src, loc):
     """How far a place of the item is from where its goods come from (review v19 M1): the same building (zone) first,
     then the way by the space model — without it the common prefix of the codes and the distance in the walk order."""
     same = 0 if _building(m, src) == _building(m, loc) else 1
+    way = INF
     if m is not None:
         cost = m.cost(src, loc, modes)
-        return same, cost[0] if cost is not None else INF, 0
+        way = cost[0] if cost is not None else INF
+    # a place outside a partial model keeps the order of a warehouse without one (B1: use the layout only where known)
     walk = INF if src["walk_seq"] is None or loc["walk_seq"] is None else abs(src["walk_seq"] - loc["walk_seq"])
-    return same, -_common(src["code"], loc["code"]), walk
+    return same, way, -_common(src["code"], loc["code"]), walk
 
 
 def _held(c, wh, now):
