@@ -16,9 +16,19 @@ def task_codes(c, item_ids=(), location_ids=(), codes=()):
         ids = in_list("i", items[k:k + 500], p)
         found.update(c.column(f"SELECT sku FROM {S}.item WHERE id IN ({ids})", p))
         found.update(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id IN ({ids})", p))
+    # Three plain lookups, not one with OR: SQL Server plans "id IN (…) OR parent_id IN (…)" over 500 ids as a scan
+    # (the workshop move list of 1 600 rows: 7.7 s on one statement)
+    parents = set()
     for k in range(0, len(places), 500):
         p = {}
         ids = in_list("l", places[k:k + 500], p)
-        found.update(c.column(f"SELECT code FROM {S}.location WHERE id IN ({ids}) OR parent_id IN ({ids}) "
-                              f"OR id IN (SELECT parent_id FROM {S}.location WHERE id IN ({ids}))", p))
+        for r in c.all(f"SELECT code, parent_id FROM {S}.location WHERE id IN ({ids})", p):
+            found.add(r.code)
+            if r.parent_id is not None:
+                parents.add(r.parent_id)
+        found.update(c.column(f"SELECT code FROM {S}.location WHERE parent_id IN ({ids})", p))
+    parents = sorted(parents - set(places))
+    for k in range(0, len(parents), 500):
+        p = {}
+        found.update(c.column(f"SELECT code FROM {S}.location WHERE id IN ({in_list('l', parents[k:k + 500], p)})", p))
     return sorted(found)[:CODES_MAX]
