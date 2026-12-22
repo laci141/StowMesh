@@ -133,6 +133,24 @@ void main() {
     expect(left(), 'Riadky príjemky — zostáva 0 z 3');
   });
 
+  testWidgets('B2: the codes of the receipt are read without a call — Wi-Fi gone at the scan, the receipt goes on',
+      (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    server.inboundCodes = ['RAMPA', 'BRZ-100', '8580000000001', 'FIL-200', '8580000000099'];
+    await tap(tester, 'recv.order.7');
+    server.unreachable.add('/v1/scan');                                      // no scan reaches the server now
+    await scan(tester, hub, 'RAMPA');
+    expect(find.text('Príjem na RAMPA'), findsOneWidget);
+    await scan(tester, hub, '8580000000001');                                // BRZ-100, line 61
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    expect(server.sent('receive').single, containsPair('inbound_line_id', 61));
+    expect(message(tester), startsWith('Prijaté 4 ks BRZ-100'));
+    await scan(tester, hub, '8580000000077');                                // not a code of the receipt: asked
+    expect(find.byKey(const Key('work.error')), findsOneWidget);
+    expect(server.sent('receive'), hasLength(1));
+  });
+
   test('a hundred differences before closing: five lines and the rest as a count (pilot test 20.12.)', () {
     final diff = [for (var i = 1; i <= 100; i++) {'line_no': i, 'expected': '6.000', 'received': '5.000'}];
     final t = T('sk');

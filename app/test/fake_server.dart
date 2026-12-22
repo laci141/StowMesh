@@ -51,6 +51,8 @@ class FakeServer {
   String? loseNextGet; // the next GET whose path starts with this is answered, but the answer is lost (Wi-Fi)
   bool loseNextRequest = false; // the next command is lost on the way: the server never sees it
   (int, String)? failNext; // the next request gets this status and raw body (e.g. 500 with an HTML page)
+  final unreachable = <String>{}; // GETs of these paths never reach the server (no Wi-Fi at the shelf)
+  List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
@@ -1071,6 +1073,7 @@ class FakeServer {
 
   Future<http.Response> handle(http.Request r) async {
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
+    if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');
     inFlight++;
     final http.Response res;
     try {
@@ -1144,6 +1147,7 @@ class FakeServer {
       return _json(200, {
         ...order, 'lines': inboundLines, 'parts': [],
         'receiving_places': ['RAMPA'], 'quarantine_places': ['KARANTENA'],
+        if (inboundCodes != null) 'codes': inboundCodes,
       });
     }
     if (path == '/v1/return-reasons') return _json(200, {'rows': returnReasons});

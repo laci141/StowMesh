@@ -104,6 +104,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         ),
       );
       if (!mounted) return false;
+      learnCodes(_scanGet, r['codes']); // B2: the codes of the order read without a call
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
         final places = r['places'];
@@ -382,12 +383,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     });
   }
 
-  /// The server says what the code is (review v19 H1): one call per scan.
-  Future<Scanned> _scan(String code, String context) => scanHere(
-    (p, q) => withSession(this.context, (s) => s.api!.get(p, token: s.token, query: q)),
-    code,
-    context: context,
-  );
+  Future<Map<String, dynamic>> _scanGet(String p, Map<String, Object?> q) =>
+      withSession(context, (s) => s.api!.get(p, token: s.token, query: q));
+
+  /// The server says what the code is (review v19 H1): one call per scan, none for a code of the order (B2).
+  Future<Scanned> _scan(String code, String context) => scanHere(_scanGet, code, context: context);
 
   /// A tag (also a sticker of another system) or a place was scanned: the row goes on from it. False = neither.
   Future<bool> _tagOrPlace(Scanned s) async {

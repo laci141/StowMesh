@@ -62,13 +62,73 @@ Future<Scanned> scanCode(
   int? warehouseId,
   Future<bool> Function(String scanned, String suggested)? confirm,
   Map<String, Object?> extra = const {},
+  KnownCodes? known,
 }) async {
+  final local = extra.isEmpty ? known?.read(code, warehouseId) : null;
+  if (local != null) return local;
   final s = await _scanOnce(get, code, context, warehouseId, extra);
   final other = s.suggested;
   if (other == null || confirm == null || s.borrower != null || !(s.kind == 'unknown' || s.adoptable)) return s;
   if (!await confirm(s.code, other)) return s;
   final again = await _scanOnce(get, other, context, warehouseId, extra);
   return again.suggested == null ? again : s;
+}
+
+/// B2 (design 20 chapter 3): the server's answers for the codes a document expects (its `codes`), asked ahead with
+/// GET /v1/scan/batch — a scan of such a code is then read without a call and without the network. The answer is the
+/// server's own; the app has no rule of its own. Only a plain answer is kept: one kind (a tag, a place or an item),
+/// nothing suggested, nothing to adopt, no question (an SKU that is also a place), not of another warehouse. Any other
+/// code is asked when scanned, as before. The answers belong to one warehouse and live as long as the screen.
+class KnownCodes {
+  final _answers = <String, Map<String, dynamic>>{};
+  final _asked = <String>{};
+  int? _warehouseId;
+
+  int get length => _answers.length;
+
+  /// Asks the server for the [codes] not asked yet, 200 in a call (as GET /v1/scan/batch takes them). Never throws:
+  /// a lost answer leaves its codes to be asked when scanned. Codes of another warehouse than before start anew.
+  Future<void> learn(Getter get, Iterable<Object?> codes, {int? warehouseId}) async {
+    if (warehouseId != _warehouseId) {
+      _answers.clear();
+      _asked.clear();
+      _warehouseId = warehouseId;
+    }
+    final fresh = [for (final c in codes) if (c is String && c.trim().isNotEmpty && _asked.add(c.trim())) c.trim()];
+    for (var k = 0; k < fresh.length; k += 200) {
+      final part = fresh.sublist(k, k + 200 > fresh.length ? fresh.length : k + 200);
+      try {
+        final r = await get('/v1/scan/batch', {'code': part, 'context': 'any', 'warehouse_id': ?warehouseId});
+        if (warehouseId != _warehouseId) return; // another document meanwhile
+        for (final row in (r['rows'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+          if (_plain(row)) _answers['${row['asked']}'] = row;
+        }
+      } catch (_) {
+        _asked.removeAll(part);
+        return;
+      }
+    }
+  }
+
+  /// The kept answer for [code] in [warehouseId] (the warehouse the screen asks in), null = ask the server.
+  Scanned? read(String code, int? warehouseId) {
+    if (warehouseId != _warehouseId) return null;
+    final a = _answers[code.trim()];
+    return a == null ? null : Scanned({...a, 'known': true});
+  }
+
+  static bool _plain(Map<String, dynamic> r) {
+    final m = r['matches'] as List? ?? const [];
+    return m.length == 1 &&
+        const ['tag', 'location', 'item'].contains(m.first) &&
+        r['kind'] == m.first &&
+        r['suggested'] == null &&
+        r['corrected_from'] == null &&
+        r['adopt'] != true &&
+        r['reason'] == null &&
+        r['other_warehouse'] != true &&
+        r['gs1'] == null;
+  }
 }
 
 /// AI review v19 #2 A21: what each of more codes is in one call (Shelf check: the codes of one photo) — by the code as

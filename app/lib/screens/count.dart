@@ -273,6 +273,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
         return;
       }
+      learnCodes(_get, r['codes']); // B2: the codes of the place read without a call
       setState(() {
         _check = r['check'] == true;
         _entries = [for (final x in r['entries'] as List) CountEntry.fromJson(x as Map<String, dynamic>)];

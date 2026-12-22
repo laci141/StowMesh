@@ -137,6 +137,9 @@
  "work_putaway": {
   "path": "/v1/work/putaway",
   "shape": {
+   "codes": [
+    "string"
+   ],
    "rows": [
     {
      "allocated_qty": "string",
@@ -158,10 +161,12 @@
      "sku": "string",
      "stock_id": "number",
      "suggestion": {
+      "building": "null",
       "location_code": "string",
       "location_id": "number",
       "others": [
        {
+        "building": "null",
         "location_code": "string",
         "location_id": "number",
         "qty": "string"
@@ -181,11 +186,13 @@
   "shape": {
    "stock_id": "number",
    "suggestion": {
+    "building": "null",
     "held": "bool",
     "location_code": "string",
     "location_id": "number",
     "others": [
      {
+      "building": "null",
       "location_code": "string",
       "location_id": "number",
       "qty": "string"
@@ -198,6 +205,9 @@
  "work_putaway_item": {
   "path": "/v1/work/putaway",
   "shape": {
+   "codes": [
+    "string"
+   ],
    "rows": [
     {
      "allocated_qty": "string",
@@ -219,10 +229,12 @@
      "sku": "string",
      "stock_id": "number",
      "suggestion": {
+      "building": "null",
       "location_code": "string",
       "location_id": "number",
       "others": [
        {
+        "building": "null",
         "location_code": "string",
         "location_id": "number",
         "qty": "string"

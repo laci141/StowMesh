@@ -14,6 +14,7 @@ from ..core import DEFAULTS, S
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, TOP, row_out
+from .codes import task_codes
 from .work import _last
 
 router = APIRouter(prefix="/v1", tags=["vlny a jazdy"], dependencies=[Depends(staff)])
@@ -86,6 +87,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
     out["slots"] = [{**row_out(s), "parcels": parcels.get(s.order_id, []) + shared.get(s.shipment_id, [])}
                     for s in sorted(slots, key=lambda s: ((s.slot_no or 0), s.order_id))]
     out["stops"] = [row_out(s) for s in stops]
+    out["codes"] = task_codes(c, {s.item_id for s in stops}, {s.location_id for s in stops})   # B2
     if r.method == "batch" or r.merge_location_id is not None:
         # collecting onto a cart (docs/behaviour.md 3.5): stop = place × item with the sum over the orders of the run (collect_stop)
         groups = {}

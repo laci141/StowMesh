@@ -141,6 +141,8 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/work/putaway/count` | only `{total}` of the rows waiting to be moved (the ramp or `location_id`), one count without suggestions — the home tile (review v19 #2 A4) |
 | `POST /v1/work/putaway/hold` `{stock_id}` | the worker takes a row of a move: the suggestion of its item from where it lies; a suggested empty place is held for the item `putaway_reserve_min` minutes, `held` says whether it is (review v19 V5) |
 | `/v1/work/run`, `/v1/work/merge`, `/v1/runs`, `/v1/runs/{id}`, `/v1/runs/{id}/sort` | my run, merging, runs, sorting from a cart |
+| `/v1/scan?code=`, `/v1/scan/batch?code=…&code=…` | what a scanned code is (one rule for every screen); the batch answers up to 200 codes at once |
+| `codes` in `/v1/work/pick` (with `order_id` or `run_id`), `/v1/runs/{id}`, `/v1/work/count/{id}`, `/v1/inbound-orders/{id}`, `/v1/work/putaway` | the codes the document expects (SKUs and barcodes of its items, its places, the places they lie on and their tags; at most 2000): the scanner asks `/v1/scan/batch` for them ahead and reads a scan of a code with one plain kind without a call, also without the network (B2) |
 | `/v1/waves`, `/v1/waves/{id}`, `POST /v1/waves/preview` | waves; how the rules would split the pool into runs |
 | `/v1/pick-rules`, `/v1/wave-templates`, `/v1/settings` | configuration |
 | `/v1/space/model`, `/v1/space/check`, `/v1/space/route` | spatial model, its checks, a route between places |

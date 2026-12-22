@@ -239,6 +239,16 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     ];
   }
 
+  /// The codes of the document of the screen, read without a call ([KnownCodes], B2).
+  final knownCodes = KnownCodes();
+
+  /// Asks ahead, in the background, what the codes the document expects are (its `codes`) in the warehouse the
+  /// screen scans in ([scanHere]); a scan of them then needs no call and no network.
+  void learnCodes(Getter get, Object? codes, {int? warehouseId}) {
+    if (codes is! List || codes.isEmpty || !mounted) return;
+    unawaited(knownCodes.learn(get, codes, warehouseId: warehouseId ?? App.of(context).session.scanWarehouseId));
+  }
+
   /// AI review v19 #2 A3: a code of the shape of the warehouse's labels becomes a label only after this yes — a misread
   /// maker's code or a typo is not a tag for good. true = stick it as a new label.
   Future<bool> askAdopt(String code) async =>
@@ -254,7 +264,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       {String context = 'any', int? warehouseId, Map<String, Object?> extra = const {}}) async {
     final session = App.of(this.context).session;
     var s = await scanCode(get, code,
-        context: context, warehouseId: warehouseId ?? session.scanWarehouseId, confirm: askSuggested, extra: extra);
+        context: context,
+        warehouseId: warehouseId ?? session.scanWarehouseId,
+        confirm: askSuggested,
+        extra: extra,
+        known: knownCodes);
+    if (s.data['known'] == true) uiLog.add('msg', {'level': 'scan_known', 'code': s.code, 'kind': s.kind});
     final place = s.matches.contains('tag') ? 'tag' : (s.matches.contains('location') ? 'location' : null);
     if (place != null && s.matches.contains('item') && s.borrower == null && mounted) {
       final goods = await askYesNo(t('scan.both_q', {'code': s.code}),

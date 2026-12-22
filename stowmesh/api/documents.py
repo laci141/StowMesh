@@ -13,6 +13,7 @@ from ..parcel_checks import checks_of
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
+from .codes import task_codes
 from .work import _customers
 
 router = APIRouter(prefix="/v1", tags=["reading"])
@@ -105,10 +106,11 @@ SELECT rp.id AS part_id, rp.part_no, rp.status, rp.cancel_reason, rp.created_at,
                        f"'quarantine') AND is_active = %(a)s ORDER BY kind, code", {"w": head.warehouse_id, "a": True})
         rl = receipt_location_id(c, head.warehouse_id)     # Z92: received there without a scanned place
         rl_code = c.scalar(f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": rl}) if rl else None
+        codes = task_codes(c, {r.item_id for r in lines}, codes=[r.code for r in places] + [rl_code])   # B2
     named = {k: [r.code for r in places if r.kind == k][:PLACES_NAMED] for k in ("receiving", "quarantine")}
     return {**row_out(head), "lines": [row_out(r) for r in lines], "parts": [row_out(r) for r in parts],
             "receiving_places": named["receiving"], "quarantine_places": named["quarantine"],
-            "receipt_location": {"location_id": rl, "code": rl_code} if rl else None}
+            "receipt_location": {"location_id": rl, "code": rl_code} if rl else None, "codes": codes}
 
 
 @router.get("/return-reasons", summary="Reasons of goods returned by customers")

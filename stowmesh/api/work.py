@@ -18,6 +18,7 @@ from ..parts import help_places
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .reads import LIMIT, TOP, out, row_out
+from .codes import task_codes
 
 router = APIRouter(prefix="/v1/work", tags=["warehouse work"], dependencies=[Depends(staff)])
 MAX = 500
@@ -139,6 +140,8 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
         if one_order and rows and rows[0].picker_id not in (None, me):
             rows = rows[::-1]                     # V-D5: the helper goes from the end of the route, the original picker from the start
         out = {"rows": [row_out(r) for r in rows[:limit]]}
+        if order_id is not None or run_id is not None:      # B2: one document — its codes read without the network
+            out["codes"] = task_codes(c, {r.item_id for r in rows[:limit]}, {r.location_id for r in rows[:limit]})
         if order_id is not None:
             area = None if pick_area is None else (pick_area.strip() or None)
             mine = c.scalar(f"SELECT MIN(id) FROM {S}.order_part WHERE outbound_order_id = %(o)s AND picker_id = %(u)s "
@@ -516,13 +519,17 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
             for (item, src), v in got.items():
                 walk[(wh, item, src)] = v.pop("walk")
                 sug[(wh, item, src)] = v
+        places = {r.location_id for r in rows}
+        for v in sug.values():
+            places.update(x.get("location_id") for x in [v, *(v.get("others") or [])] if isinstance(x, dict))
+        codes = task_codes(c, {r.item_id for r in rows}, places)
     key = lambda r: (r["warehouse_id"], r["item_id"], r["place_id"])   # noqa: E731
     out = [{**row_out(r), "erp_pending": bool(r.erp_pending)} for r in rows]
     for x in out:
         x["suggestion"] = sug[key(x)]
     # the walk order of the suggested places; rows without a suggestion last (in the order of receiving)
     out.sort(key=lambda x: (walk[key(x)] is None, walk[key(x)] or ()))
-    return {"rows": out, "total": total}
+    return {"rows": out, "total": total, "codes": codes}
 
 
 class HoldRequest(BaseModel):
@@ -684,9 +691,10 @@ SELECT e.item_id, i.sku, i.name AS item_name, i.uom,
   JOIN {S}.item i ON i.id = e.item_id
  WHERE x.id = %(cl)s OR (x.parent_id = %(cl)s AND x.status <> 'cancelled')""", p)
         check = setting(c, cl.warehouse_id, "count_check") == "1"
+        codes = task_codes(c, {r.item_id for r in rows}, {cl.location_id})
     entries = sorted(({"item_id": r.item_id, "sku": r.sku, "item_name": r.item_name, "uom": r.uom,
                        "tag_code": r.tag_code, "entered": r.entries > 0,
                        "qty_counted": out(r.qty_counted) if r.entries > 0 else None,
                        "needs_recount": bool(r.needs_recount), "checked": bool(r.checked)} for r in rows),
                      key=lambda e: (e["tag_code"] is not None, e["tag_code"] or "", e["sku"]))
-    return {**row_out(cl), "check": check, "entries": entries}   # Z81: count with a check (setting count_check)
+    return {**row_out(cl), "check": check, "entries": entries, "codes": codes}   # Z81: count with a check (setting count_check)

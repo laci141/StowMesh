@@ -217,6 +217,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         Navigator.pop(context, GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
         return false;
       }
+      learnCodes(_get, r['codes']); // B2: the codes of the receipt read without a call
       setState(() {
         _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
         _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];

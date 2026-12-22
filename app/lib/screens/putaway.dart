@@ -112,8 +112,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) =>
-      withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) async {
+    final r = await withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+    if (path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
+    return r;
+  }
 
   Future<void> _loadRamp() async {
     busy = true; // no setState: also called from didChangeDependencies
