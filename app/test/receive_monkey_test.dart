@@ -156,7 +156,7 @@ class _Receiver extends Operator {
           (1, () => scan(newTag())),
           (5, () => tap('recv.undo')),                               // "take back the last scan?"
           (5, () => tap('recv.close')),                              // differences: "close anyway?"
-          (2, () => tapText('Zmeniť')),                              // another receiving place
+          (3, () => tapText('Zmeniť')),                              // another receiving place
           (1, () => type('${rnd.nextInt(10)}')),
           (1, () => enter()),
           (1, () => key(LogicalKeyboardKey.escape)),
