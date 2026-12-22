@@ -19,7 +19,7 @@ String newStepId() {
 class WorkStep {
   WorkStep(this.command, this.args)
       : id = newStepId(),
-        at = DateTime.now().toUtc();
+        at = serverNow(); // B2: on the server's clock (design 20, 4.3)
 
   WorkStep._(this.command, this.args, this.id, this.at);
 
