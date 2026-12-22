@@ -11,7 +11,7 @@ still in the original system) were found on a shelf again — the warehouse work
 None of this goes to the ERP automatically (Z69 — differences only by a batch a person checks).
 """
 from .core import (DBNOW, PICKABLE, S, DomainError, Msg, add_stock, find_tag, goods_target, in_list, insert, lock, lock_stock,
-                   move, normalize_code, one, parse_tag, quantity, require_role, take_stock, update)
+                   move, normalize_code, one, parse_tag, quantity, refuse_waiting_tag, require_role, take_stock, update)
 from .stockops import _LOC_CODE, _TAG_FORM, take_over_codes
 
 COMMANDS = ("import_issued_tags", "tag_return", "cancel_tag_return")
@@ -150,6 +150,7 @@ def tag_return(c, ctx, *, tag_code, to_location_id, qty):
     wh, item = dest.warehouse_id, got["item_id"]
     if tag is None:
         parse_tag(c, code)                                  # a foreign code is adopted (import_issued_tags)
+        refuse_waiting_tag(c, code)
         tid = insert(c, "location", dict(warehouse_id=wh, code=code, kind="tag", parent_id=dest.id,
                                          parent_kind=dest.kind, tag_item_id=item))
     else:

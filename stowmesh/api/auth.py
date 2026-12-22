@@ -163,7 +163,8 @@ def set_pin(db, login, pin):
         if not c.execute(f"UPDATE {S}.app_user SET pin_hash = %(h)s WHERE login = %(l)s",
                          {"h": hash_pin(pin), "l": login}):
             raise ValueError(f"User {login} does not exist")
-        c.execute(f"DELETE FROM {S}.pin_throttle WHERE subject = %(s)s", {"s": _login_subject(c, login)})
+        c.execute(f"DELETE FROM {S}.pin_throttle WHERE subject IN (%(s)s, %(w)s)",
+                  {"s": _login_subject(c, login), "w": _login_subject(c, login, "web")})
         # a new PIN logs the user out of all devices — whoever knew the old PIN does not work on (K24)
         now, p = NOW[c.dialect], {"l": login}
         mine = f"SELECT s.id FROM {S}.work_session s JOIN {S}.app_user u ON u.id = s.user_id " \
@@ -290,12 +291,13 @@ class LoginRequest(BaseModel):
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
 
-def _login_subject(c, login):
+def _login_subject(c, login, kind="login"):
     """PIN counter for a login, regardless of case (M22). U17: for an existing user their login
     from the database — it finds it by its collation (with a collation *_CI_AI "Jano", "JANO" and "Jáno" are the same),
-    so the spelling variants the database lets through to one user do not each have their own limit."""
+    so the spelling variants the database lets through to one user do not each have their own limit.
+    kind 'web' = the counter of the web sign-in: wrong PINs on the web do not lock the scanner."""
     found = c.scalar(f"SELECT login FROM {S}.app_user WHERE login = %(l)s", {"l": login})
-    return f"login:{(found or login).casefold()}"
+    return f"{kind}:{(found or login).casefold()}"
 
 
 def _device_subject(device_id):
@@ -332,7 +334,7 @@ def _ensure_throttle(db, subjects):
     return True
 
 
-def _take_attempt(db, login, device_id, subject=None, source=None):
+def _take_attempt(db, login, device_id, subject=None, source=None, kind="login"):
     """Takes a PIN attempt before it is checked — for the device and for the login (a non-existing one too, so that 429 does not reveal
     whether the login exists). Every conditional UPDATE locks its row, so even concurrent requests do not check more than
     PIN_MAX_FAILURES PINs per login and PIN_DEVICE_FAILURES per device; then logging in is blocked for
@@ -342,7 +344,7 @@ def _take_attempt(db, login, device_id, subject=None, source=None):
     A successful login resets the counter of its login, returns to the device only its own attempt — otherwise a warehouse worker
     would erase the limit of guessing other logins with their own PIN between attempts. Returns None (attempt taken), "device" or "login"."""
     with db.connect() as c:
-        subjects = (source or _device_subject(device_id), subject or _login_subject(c, login))
+        subjects = (source or _device_subject(device_id), subject or _login_subject(c, login, kind))
     if not _ensure_throttle(db, subjects):
         return "device"
     try:
@@ -366,19 +368,20 @@ def _take_attempt(db, login, device_id, subject=None, source=None):
     return None
 
 
-def forgive_attempt(c, login_name, source):
-    """A correct PIN: resets the counter of the login; returns to the source (device, IP) only this attempt, errors before it stay
-    (K13: an own PIN does not erase the limit of guessing other logins)."""
-    if login_name is not None:
+def forgive_attempt(c, login_name, source, kind="login", subject=None):
+    """A correct PIN: resets the counter of the login (or of an own subject); returns to the source (device, IP) only this
+    attempt, errors before it stay (K13: an own PIN does not erase the limit of guessing other logins)."""
+    if subject is None and login_name is not None:
+        subject = _login_subject(c, login_name, kind)
+    if subject is not None:
         c.execute(f"UPDATE {S}.pin_throttle SET failures = 0, locked_until = NULL, window_until = NULL "
-                  "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)",
-                  {"b": _login_subject(c, login_name)})
+                  "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)", {"b": subject})
     if source is not None:
         c.execute(f"UPDATE {S}.pin_throttle SET failures = failures - 1 "
                   "WHERE subject = %(a)s AND failures > 0 AND locked_until IS NULL", {"a": source})
 
 
-def open_session(c, *, user_id, login_name, device_id, hours, idle, source):
+def open_session(c, *, user_id, login_name, device_id, hours, idle, source, kind="login"):
     """After a checked PIN (or a web pass): ends the session of the device, resets the counter of the login, returns to the source
     (device, IP) only this attempt and opens a new session with a token. Returns (token, session_id)."""
     token = new_token()
@@ -387,7 +390,7 @@ def open_session(c, *, user_id, login_name, device_id, hours, idle, source):
               f"(SELECT id FROM {S}.work_session WHERE device_id = %(d)s AND ended_at IS NULL)", p)
     c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE device_id = %(d)s AND ended_at IS NULL", p)
     c.execute(f"UPDATE {S}.device SET last_seen = {now} WHERE id = %(d)s", p)
-    forgive_attempt(c, login_name, source)
+    forgive_attempt(c, login_name, source, kind)
     sid = insert(c, "work_session", dict(user_id=user_id, device_id=device_id))
     tid = insert(c, "api_token", dict(token_hash=token_hash(token), device_id=device_id, user_id=user_id,
                                       session_id=sid))
@@ -470,7 +473,8 @@ def me(request: Request, who: Principal = Depends(principal)):
     out = {"device_id": who.device_id, "user_id": who.user_id, "session_id": who.session_id,
            "erp_system_id": who.erp_system_id,
            "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
-           "ui_events": bool(getattr(request.app.state, "ui_events", False))}   # the app records its controls
+           "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
+           "server_commit": getattr(request.app.state, "commit", None)}         # review v19 #2 A15
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
             u = dict(c.one(f"SELECT login, display_name, lang, prefs FROM {S}.app_user WHERE id = %(u)s",
@@ -482,6 +486,8 @@ def me(request: Request, who: Principal = Depends(principal)):
                 out["commands"].remove("receive_free")
             # Z92: where goods received without a scanned place go (the app preselects it; another place can be scanned)
             out["receipt_locations"] = []
+            # review v19 V11: a receipt location is preselected only when it is the only warehouse
+            out["warehouse_ids"] = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
             if "receive_free" in out["commands"]:
                 for wh in c.all(f"SELECT id FROM {S}.warehouse ORDER BY id"):
                     loc = receipt_location_id(c, wh.id)

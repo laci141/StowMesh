@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
-import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -100,17 +99,22 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
 
   /// The server says what the code is (review v19 H1): a place (or a tag) of a stop, the items of a code.
   Future<Map<String, dynamic>?> _location(String code) async {
-    final s = await scanCode(_get, code, context: 'place');
+    final s = await scanHere(_get, code, context: 'place');
     return s.isPlace ? s.location : null;
   }
 
-  Future<Set<int>> _itemIds(String code) async => (await scanCode(_get, code, context: 'item')).itemIds;
+  Future<Set<int>> _itemIds(String code) async => (await scanHere(_get, code, context: 'item')).itemIds;
 
   Future<void> _scanStop(String code) async {
     final loc = await _location(code);
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final id = loc['location_id'] as int;
-    if (!_collect.any((g) => g['location_id'] == id)) return fail(t('cart.not_stop', {'code': code}));
+    if (!_collect.any((g) => g['location_id'] == id)) {
+      // V10: the shelf of goods on a tag — the stop is the tag on it, its scan is required
+      final onTag = _collect.where((g) => g['place_id'] == id && g['location_kind'] == 'tag').firstOrNull;
+      if (onTag != null) return fail(t('cart.scan_tag', {'place': code, 'tag': onTag['location_code']}));
+      return fail(t('cart.not_stop', {'code': code}));
+    }
     setState(() {
       _placeId = id;
       _placeCode = code;
@@ -128,10 +132,16 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
 
   Future<void> _collectNow() async {
     final g = _group!;
-    await _send(WorkStep('collect_stop', {
-      'run_id': widget.runId, 'item_id': g['item_id'], 'qty': formatQty('${g['qty']}'),
-      'location_id': g['location_id'],
-    }));
+    // V10: goods on a tag are collected by the scanned tag (the server checks the tag, its place and the item)
+    final tag = g['location_kind'] == 'tag';
+    await _send(
+      WorkStep('collect_stop', {
+        'run_id': widget.runId,
+        'item_id': g['item_id'],
+        'qty': formatQty('${g['qty']}'),
+        if (tag) 'tag_code': _placeCode else 'location_id': g['location_id'],
+      }),
+    );
   }
 
   Future<void> _scanDrop(String code) async {

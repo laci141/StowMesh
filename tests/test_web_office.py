@@ -1,13 +1,16 @@
 """Review v19 #287: the office on the web — warehouse settings with their meaning and history of changes."""
+import json
 import re
 import uuid
+from decimal import Decimal
 
 import pytest
 
 from stowmesh.api.auth import set_pin, verify_pin
-from stowmesh.core import DEFAULTS, Ctx, setting
+from stowmesh.core import DEFAULTS, Ctx, in_list, setting
 from stowmesh.domain import _insert
 from stowmesh.waves import SETTINGS
+from stowmesh.web import counts as WC
 from stowmesh.web import settings as WS
 from tests.dbs import shifted
 from tests.test_review_v6 import _item, _order, _status, _task
@@ -206,6 +209,23 @@ def _counted(w, loc, have, counted):
         return c.scalar(f"SELECT MAX(id) FROM {S}.stock_difference WHERE location_id = %(l)s", {"l": loc})
 
 
+def _version(page, batch):
+    section = page[page.index(f'id="batch-{batch}"'):]
+    return re.search(r'name="version" value="([0-9a-f]+)"', section).group(1)
+
+
+def _batch_of(w, diff):
+    with w.db.connect() as c:
+        return c.scalar(f"SELECT batch_id FROM {S}.difference_batch_line WHERE stock_difference_id = %(d)s", {"d": diff})
+
+
+def _sent(w, batch):
+    with w.db.connect() as c:
+        msg = c.scalar(f"SELECT payload FROM {S}.outbox_message WHERE message_type = 'stock.adjusted' "
+                       "AND aggregate_id = %(b)s", {"b": batch})
+    return json.loads(msg) if isinstance(msg, str) else msg
+
+
 def test_differences_batch_create_category_confirm_cancel(ow):
     """Z69 on the web: differences not in a batch → a batch → categories → confirm = one stock.adjusted; a cancelled
     batch gives its differences back."""
@@ -231,7 +251,8 @@ def test_differences_batch_create_category_confirm_cancel(ow):
         assert c.scalar(f"SELECT category FROM {S}.difference_batch_line WHERE stock_difference_id = %(d)s",
                         {"d": d1}) == "MANKO"
     page = w.c.get(f"/web/differences?warehouse={w.wh}").text
-    assert w.c.post("/web/differences", data={**base, "step": _step(page), "action": "confirm"}).status_code == 303
+    assert w.c.post("/web/differences", data={**base, "step": _step(page), "action": "confirm",
+                                              "version": _version(page, bid), f"cat_{d1}": "manko"}).status_code == 303
     with w.db.connect() as c:
         b = c.one(f"SELECT status, confirmed_by FROM {S}.difference_batch WHERE id = %(b)s", {"b": bid})
         sent = c.scalar(f"SELECT COUNT(*) FROM {S}.outbox_message WHERE message_type = 'stock.adjusted' "
@@ -253,6 +274,80 @@ def test_differences_batch_create_category_confirm_cancel(ow):
         assert c.scalar(f"SELECT status FROM {S}.difference_batch WHERE id = %(b)s", {"b": bid2}) == "cancelled"
     page = w.c.get(f"/web/differences?warehouse={w.wh}").text
     assert f'id="diff-{d2}"' in page and "zle spočítané" in page
+
+
+def _draft(w):
+    batch = w.do("create_difference_batch", w.clerk_ctx, warehouse_id=w.wh, erp_system_id=w.erp)["batch_id"]
+    page = w.c.get(f"/web/differences?warehouse={w.wh}").text
+    return batch, page, {"csrf": w.c.cookies.get("sm_csrf"), "step": _step(page), "warehouse": str(w.wh),
+                         "batch": str(batch), "action": "confirm"}
+
+
+def test_V7_confirm_saves_the_categories_filled_in_the_form(ow):
+    """AI review v19 V7: a category typed and then Confirm (without Save) goes to the ERP, in one transaction."""
+    w = ow
+    diff = _counted(w, _loc(w, "D19-CAT"), 5, 3)
+    batch, page, form = _draft(w)
+    r = w.c.post("/web/differences", data={**form, "version": _version(page, batch), f"cat_{diff}": "manko"})
+    assert r.status_code == 303
+    cat = [x for x in _sent(w, batch)["lines"] if x["category"]]
+    assert [(x["category"], Decimal(str(x["qty"]))) for x in cat] == [("MANKO", Decimal(-2))]
+
+
+def test_V6_a_batch_page_by_page_is_confirmed_only_in_the_version_shown(ow, monkeypatch):
+    """AI review v19 V6: every line of a big batch can be checked (pages, sums, export) and only the version shown is
+    confirmed — without it or after a change by someone else nothing goes to the ERP."""
+    w = ow
+    monkeypatch.setattr(WC, "LINES_PAGE", 2)
+    diffs = [_counted(w, _loc(w, f"D19-P{i}"), 5, 4) for i in range(3)]
+    batch, page, form = _draft(w)
+    with w.db.connect() as c:
+        total = c.scalar(f"SELECT COUNT(*) FROM {S}.difference_batch_line WHERE batch_id = %(b)s", {"b": batch})
+    first = page[page.index(f'id="batch-{batch}"'):]
+    shown = re.findall(r'name="cat_(\d+)"', first.split("</section>")[0])
+    after = re.search(rf'batch={batch}&(?:amp;)?after=(\d+)', first).group(1)
+    second = w.c.get(f"/web/differences?warehouse={w.wh}&batch={batch}&after={after}").text
+    second = second[second.index(f'id="batch-{batch}"'):].split("</section>")[0]
+    shown += re.findall(r'name="cat_(\d+)"', second)
+    assert len(shown) == len(set(shown)) == min(total, 4) and {str(d) for d in diffs} <= set(shown)
+    export = w.c.get(f"/web/differences/{batch}/export?format=csv")
+    assert export.status_code == 200 and export.text.count("\r\n") == total + 1
+
+    assert w.c.post("/web/differences", data=form).status_code == 409              # no version: an old page
+    seen = _version(page, batch)
+    w.do("set_difference_category", w.clerk_ctx, batch_id=batch,
+         categories=[{"stock_difference_id": diffs[0], "category": "INY"}])         # someone else meanwhile
+    page = w.c.get(f"/web/differences?warehouse={w.wh}").text
+    r = w.c.post("/web/differences", data={**form, "step": _step(page), "version": seen})
+    assert r.status_code == 409 and _sent(w, batch) is None
+    page = w.c.get(f"/web/differences?warehouse={w.wh}").text
+    r = w.c.post("/web/differences", data={**form, "step": _step(page), "version": _version(page, batch)})
+    assert r.status_code == 303 and "INY" in {x["category"] for x in _sent(w, batch)["lines"]}
+
+
+def test_V8_a_wave_over_the_limit_is_refused_whole(ow, monkeypatch):
+    """AI review v19 V8: more chosen orders than a wave takes are refused with the reason, none is cut off."""
+    from stowmesh.web import orders as WO
+    w = ow
+    monkeypatch.setattr(WO, "WAVE_MAX", 2)
+    w.received_stock("Y200", 3, to=w.a2)
+    ids = []
+    for _ in range(3):
+        doc = w.next_doc("W19")
+        ids.append(w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc,
+                        erp_doc_no=doc, lines=[("1", "Y200", 1)])["order_id"])
+        assert w.do("allocate", order_id=ids[-1])["status"] == "allocated"
+
+    def waved():
+        p = {}
+        with w.db.connect() as c:
+            return set(c.column(f"SELECT id FROM {S}.outbound_order WHERE wave_id IS NOT NULL "
+                                f"AND id IN ({in_list('o', ids, p)})", p))
+    form = {"csrf": w.c.cookies.get("sm_csrf"), "order_id": [str(i) for i in ids]}
+    r = w.c.post("/web/waves", data={**form, "step": str(uuid.uuid4())})
+    assert r.status_code == 409 and waved() == set()
+    r = w.c.post("/web/waves", data={**form, "step": str(uuid.uuid4()), "order_id": [str(i) for i in ids[:2]]})
+    assert r.status_code == 303 and waved() == set(ids[:2])
 
 
 def _form(cl, page, **kw):

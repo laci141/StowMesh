@@ -17,8 +17,9 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
-from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
-                   new_status, normalize_code, one, quantity, sets, set_status, setting, update)
+from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _FOREIGN_CODE, _history, in_list,
+                   insert, lock, lock_ids, new_status, normalize_code, one, quantity, sets, set_status, setting,
+                   simple_pattern, update)
 from .db import Row
 from .parts import part_of
 from .pickrules import GROUPING, chunks, db_now
@@ -83,10 +84,10 @@ def _group_key(v):
 
 def _pattern(v):
     """Z93 (review v19 H2): a regular expression of a whole code; it must compile, must not match an empty code and may
-    have at most 200 characters."""
+    have at most 200 characters; only a simple shape (core.simple_pattern)."""
     if not v:
         return ""
-    if len(v) > 200 or re.compile(v).fullmatch(""):
+    if len(v) > 200 or not simple_pattern(v) or re.compile(v).fullmatch(""):
         raise ValueError
     return v
 
@@ -157,6 +158,8 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
                 raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
                                   g=g)
     old = setting(c, warehouse_id, name)
+    if name == "live" and old == "1" and v == "0":      # the opening stock is written only before
+        raise DomainError("bad_setting", "Setting {name}: a warehouse in operation does not go back", name=name)
     _put_setting(c, warehouse_id, name, v)
     if old != v:                         # review v19 #287: who changed what, when and from what (web Settings)
         insert(c, "event_log", dict(event_type="setting", user_id=ctx.user_id, device_id=ctx.device_id,
@@ -173,7 +176,7 @@ def _pattern_matches(c, wh, rx):
     """Review v19 H2: what an existing code of the warehouse the pattern of foreign labels would take — adopted codes
     (expected) and codes of places, SKUs and barcodes (these stay what they are, but the office should see the overlap)."""
     def n(sql, p=None):
-        return sum(1 for x in c.column(sql, p or {}) if x and rx.fullmatch(str(x)))
+        return sum(1 for x in c.column(sql, p or {}) if x and _FOREIGN_CODE.fullmatch(str(x)) and rx.fullmatch(str(x)))
     return {"adopted": n(f"SELECT code FROM {S}.tag_import"),
             "locations": n(f"SELECT code FROM {S}.location WHERE warehouse_id = %(w)s AND kind <> 'tag'", {"w": wh}),
             "skus": n(f"SELECT sku FROM {S}.item"),
@@ -1234,6 +1237,9 @@ def assign_run(c, ctx, *, run_id, user_id):
         raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
     one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s AND is_active = %(a)s", {"u": user_id, "a": True},
         Msg("User {id}", id=user_id))
+    if not c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role IN ('picker', 'supervisor')",
+                    {"u": user_id}):            # a run goes to somebody who picks
+        raise DomainError("not_picker", "User {id} does not pick (role picker or supervisor)", id=user_id)
     if r.status == "open":
         set_status(c, ctx, "pick_run", r.id, "open", "assigned", extra={"assigned_to": user_id,
                                                                          "last_seen_at": DBNOW})

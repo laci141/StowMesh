@@ -1,0 +1,31 @@
+{
+  "about": "What a scanned code is (GET /v1/scan): one matrix for the server (tests/test_scan.py) and the fake server of the app (app/test/scan_matrix_test.dart). AI review v19 #2 A12. {full} = a printed tag with goods on A-01, {empty} = a printed tag not used yet, {bad_digit} = {empty} with a wrong check digit, {never_printed} = TG of a number never printed. gs1 = the GS1 data the server reads from the code (stowmesh/gs1.py); the fake server does not parse GS1, it knows the gs1 of these codes from here.",
+  "world": {
+    "pattern": "[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}",
+    "places": ["A-01", "A-03"],
+    "items": [{"sku": "X-100", "barcodes": ["8580000000024"]}, {"sku": "A-03", "barcodes": []}],
+    "imported": ["IMP-77", "6C21K8B0"],
+    "tags": [{"code": "{full}", "place": "A-01"}, {"code": "6C21K8B0", "place": "A-01"}],
+    "printed_empty": ["{empty}"]
+  },
+  "cases": [
+    {"code": "{full}", "any": "tag", "place": "tag", "item": "tag", "why": "a tag with goods: the goods in an item step"},
+    {"code": "{empty}", "any": "new_tag", "place": "new_tag", "item": "new_tag", "adopt": false, "why": "printed, not used yet"},
+    {"code": "IMP-77", "any": "new_tag", "place": "new_tag", "item": "new_tag", "adopt": false, "why": "taken over from the original system (Z72)"},
+    {"code": "6C21K8A3", "any": "new_tag", "place": "new_tag", "item": "new_tag", "adopt": true, "why": "the shape of the labels of the warehouse (Z93): a label only after a yes"},
+    {"code": "6C21K8BO", "any": "new_tag", "place": "new_tag", "item": "new_tag", "adopt": true, "why": "a new label next to an old one of the same batch: itself, never the old one (a code of the shape of a label is not corrected, #2 A2)"},
+    {"code": "21011238", "any": "unknown", "place": "unknown", "item": "unknown", "why": "a maker's EAN-8 is never a label (H2)"},
+    {"code": "8580000000024", "any": "item", "place": "item", "item": "item"},
+    {"code": "08580000000024", "any": "item", "place": "item", "item": "item", "why": "a GTIN-14 of the same number"},
+    {"code": "X-100", "any": "item", "place": "item", "item": "item"},
+    {"code": "a-01", "any": "location", "place": "location", "item": "location"},
+    {"code": "A-03", "any": "location", "place": "location", "item": "item", "matches": ["location", "item"], "why": "an SKU that is also a place: the screen asks (#2 A10)"},
+    {"code": "A-O1", "any": "unknown", "place": "unknown", "item": "unknown", "suggested": "A-01", "why": "O typed for 0: only a suggestion (#2 A2)"},
+    {"code": "{bad_digit}", "any": "bad_tag", "place": "bad_tag", "item": "bad_tag", "reason": "check_digit"},
+    {"code": "{never_printed}", "any": "bad_tag", "place": "bad_tag", "item": "bad_tag", "reason": "not_printed"},
+    {"code": "02085800000000241731113010LOT9\u001d3712", "any": "item", "place": "item", "item": "item", "gs1": {"gtin": "08580000000024", "lot": "LOT9", "expiry": "2031-11-30", "serial": null, "count": 12, "sscc": null}, "why": "a carton GS1-128 (02)+(17)+(10)+(37): the item by its GTIN, the expiry date not typed again (#2 A11)"},
+    {"code": "(17)311130(10)LOT9(01)08580000000024", "any": "item", "place": "item", "item": "item", "gs1": {"gtin": "08580000000024", "lot": "LOT9", "expiry": "2031-11-30", "serial": null, "count": null, "sscc": null}, "why": "the human-readable form, AI in any order"},
+    {"code": "010858000000000110LOT9\u001d17311130", "any": "unknown", "place": "unknown", "item": "unknown", "gs1": {"gtin": "08580000000001", "lot": "LOT9", "expiry": "2031-11-30", "serial": null, "count": null, "sscc": null}, "why": "the lot before the expiry: GS ends the lot, so the app keeps GS (no such item in this world; the app's receiving test has it)"},
+    {"code": "ZZZ-1", "any": "unknown", "place": "unknown", "item": "unknown", "gs1": null}
+  ]
+}

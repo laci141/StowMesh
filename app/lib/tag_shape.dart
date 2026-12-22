@@ -4,6 +4,8 @@ final tagRe = TagShape();
 
 class TagShape {
   static final _own = RegExp(r'^TG[0-9]{10}$');
+  /// Only a code that can be a label is compared with the patterns (the same as _FOREIGN_CODE on the server).
+  static final _label = RegExp(r'^[A-Z0-9-]{1,20}$');
   List<RegExp> _foreign = const [];
 
   /// Set at login from the server; an invalid pattern is left out.
@@ -24,7 +26,8 @@ class TagShape {
   /// A maker's EAN/GTIN with a correct check digit is never a foreign label (review v19 H2: the workshop shape matched
   /// every fourth EAN-8).
   bool hasMatch(String code) =>
-      _own.hasMatch(code) || (!gtinValid(code) && _foreign.any((r) => r.hasMatch(code)));
+      _own.hasMatch(code) ||
+      (_label.hasMatch(code) && !gtinValid(code) && _foreign.any((r) => r.hasMatch(code)));
 }
 
 /// EAN-8, UPC-A, EAN-13 or GTIN-14 with a correct GS1 check digit (the same rule as core.gtin_valid on the server).

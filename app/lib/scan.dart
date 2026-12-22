@@ -44,11 +44,16 @@ class PadKey {
 enum PadKind { char, enter, escape, backspace }
 
 final _aim = RegExp(r'^\][A-Za-z][0-9A-Za-z]');
-final _control = RegExp(r'[\x00-\x1f\x7f]');
+final _control = RegExp(r'[\x00-\x1c\x1e\x1f\x7f]');
+final _gsEnds = RegExp(r'^\x1d+|\x1d+$');
 
-/// A scanner may send a symbology identifier (]E0, ]C1, ]d2) and control characters (GS, CR, LF) around the
-/// code; the screens and the server compare only the code itself. The server cleans the same way.
-String cleanScan(String raw) => raw.replaceAll(_control, '').trim().replaceFirst(_aim, '').trim();
+/// A scanner may send a symbology identifier (]E0, ]C1, ]d2) and control characters (CR, LF) around the code; the
+/// screens and the server compare only the code itself. The server cleans the same way. GS (FNC1) inside the code
+/// stays (#2 A11): it ends a lot or a count in GS1 data, so the server can read the expiry date and the lot.
+String cleanScan(String raw) {
+  String ends(String s) => s.trim().replaceAll(_gsEnds, '').trim();
+  return ends(ends(raw.replaceAll(_control, '')).replaceFirst(_aim, ''));
+}
 
 /// One input for every scan: the built-in scanner (DataWedge intent), a scanner acting as a keyboard
 /// (bluetooth or keyboard wedge), the camera and a code typed by hand. Screens listen to [scans].

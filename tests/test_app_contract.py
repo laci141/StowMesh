@@ -93,6 +93,10 @@ def answers(world):
         r = client.get(path, params=params, headers=h)
         assert r.status_code == 200, (name, r.text)
         out[name] = {"path": path, "shape": shape(r.json())}
+    stock = client.get("/v1/work/putaway", headers=h).json()["rows"][0]["stock_id"]    # taking a row (review v19 V5)
+    r = client.post("/v1/work/putaway/hold", json={"stock_id": stock}, headers=h)
+    assert r.status_code == 200, r.text
+    out["work_putaway_hold"] = {"path": "/v1/work/putaway/hold", "shape": shape(r.json())}
     return out
 
 

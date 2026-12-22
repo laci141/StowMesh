@@ -39,8 +39,9 @@ def label(lay):
             if it.symbology == "qr":
                 out.append(f"^FO{p(it.x)},{p(it.y)}^BQN,2,{min(mod, 10)}^FH\\^FDMA,{_esc(it.data)}^FS")
             elif it.symbology == "gs1-datamatrix":
-                data = "_1" + "".join("_1" if x is None else x for x in gs1_flat(it.data))
-                out.append(f"^FO{p(it.x)},{p(it.y)}^BXN,{mod},200,,,,_^FD{data}^FS")
+                # '#' as the ^BX escape character: it is outside the GS1 character set, so no value can contain it
+                data = "#1" + "".join("#1" if x is None else x for x in gs1_flat(it.data))
+                out.append(f"^FO{p(it.x)},{p(it.y)}^BXN,{mod},200,,,,#^FH\\^FD{_esc(data)}^FS")
             else:
                 out.append(f"^FO{p(it.x)},{p(it.y)}^BXN,{mod},200^FH\\^FD{_esc(it.data)}^FS")
         elif isinstance(it, Rule):

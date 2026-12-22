@@ -46,7 +46,7 @@ def _erp_of(c, item_ids, erp_system_id):
 
 def receive_free(c, ctx, *, warehouse_id, receipt_lines, supplier=None, delivery_note=None, note=None,
                  erp_system_id=None):
-    """receipt_lines = [{item_id, qty, location_id?, per_piece?, tag_code?, best_before?}] (at most 100); without
+    """receipt_lines = [{item_id, qty, location_id?, per_piece?, tag_code?, adopt?, best_before?}] (at most 100); without
     location_id onto the receipt location of the warehouse (Z92).
     per_piece None = by the item (tracked by tags = by pieces); by pieces the quantity must be a whole number.
     tag_code = the whole line into one (printed) tag. Everything, or nothing."""
@@ -66,7 +66,7 @@ def receive_free(c, ctx, *, warehouse_id, receipt_lines, supplier=None, delivery
         if per_piece and ln.get("tag_code"):
             raise DomainError("bad_payload", "A line by pieces gets new tags — without tag_code")
         lines.append(dict(item_id=item.id, qty=q, location_id=ln.get("location_id"), per_piece=per_piece,
-                          tag_code=ln.get("tag_code"), best_before=ln.get("best_before")))
+                          tag_code=ln.get("tag_code"), best_before=ln.get("best_before"), adopt=bool(ln.get("adopt"))))
     pieces = sum(int(ln["qty"]) for ln in lines if ln["per_piece"])
     if pieces > MAX_PIECES:
         raise DomainError("bad_qty", "By pieces at most {max} pieces at once, not {n}", max=MAX_PIECES, n=pieces)
@@ -93,7 +93,7 @@ def receive_free(c, ctx, *, warehouse_id, receipt_lines, supplier=None, delivery
             order = lock(c, "inbound_order", oid, Msg("Receipt"))
             line = lock(c, "inbound_line", lid, Msg("Receipt line"))
             r = receive_line(c, ctx, order, line, quantity(q), loc.id, fifo_date=None, tag_code=tag, hold=None,
-                             loc=loc, best_before=ln["best_before"], confirm=False)
+                             loc=loc, best_before=ln["best_before"], confirm=False, adopt=ln["adopt"])
             part_id = r["part_id"]
             got.append({"stock_id": r["stock_id"], "tag_code": tag, "qty": quantity(q)})
         out.append({"line_id": lid, "item_id": ln["item_id"], "location_id": loc.id, "qty": ln["qty"],

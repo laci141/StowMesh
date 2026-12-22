@@ -34,7 +34,7 @@ void main() {
     final (server, hub) = await open(tester, FakeServer()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');
     await scan(tester, hub, 'A-01-02');
-    await scan(tester, hub, 'http://p.vikadpa.com/F6RD8O/A006ZD1E');
+    await scan(tester, hub, 'http://qr.example.com/F6RD8O/A006ZD1E');
     expect(message(tester), 'To je QR kód výrobcu s webovou adresou — naskenuj čiarový kód (EAN) alebo zadaj kód ručne');
     await scan(tester, hub, '8580000000001'); // then the EAN goes on as usual
     await tester.tap(find.byKey(const Key('pick.confirm')));

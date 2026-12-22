@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
-import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../strings.dart';
@@ -335,7 +334,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   /// The server says what the code is (review v19 H1): a tag (also a sticker of another system, Dielňa KOD 12036U3I,
   /// 21.12.) or an item.
   Future<void> _scanItem(String code) async {
-    final s = await scanCode(_get, code, context: 'item');
+    final s = await scanHere(_get, code, context: 'item');
     if (s.isTag) {
       final tag = s.code;
       final known = _entries?.where((e) => e.tagCode == tag).firstOrNull;

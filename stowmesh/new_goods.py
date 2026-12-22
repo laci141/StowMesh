@@ -21,7 +21,7 @@ from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, f
                    in_list, insert, location, lost_receipt_location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
                    update)
 from .free_receipt import receive_free
-from .receipt import receive
+from .receipt import _lock_order_line, receive
 from .items import _TAG_LIKE, IMAGE_SEQ_MAX, _barcode_ok, _code_text, image_bytes, learn_barcode, save_item
 
 COMMANDS = ("capture_new_goods", "receive_unexpected", "resolve_new_goods", "reject_new_goods")
@@ -53,12 +53,13 @@ def known_item(c, code):
     return rows[0] if rows else None
 
 
-def _is_tag(c, code, wh):
-    """Our label: the tag shape TG…, an adopted code (Z72) or the shape of labels printed outside Stowmesh (Z93)."""
+def _is_tag(c, code, wh, adopt=False):
+    """Our label: the tag shape TG…, an adopted code (Z72), or the shape of labels printed outside Stowmesh (Z93) when
+    the person confirmed it as a new label (adopt, A3 — otherwise it stays the maker's code)."""
     s = normalize_code(code)
     return bool(_TAG_LIKE.fullmatch(s)) or bool(
         c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": s})) or (
-        foreign_tag_shape(c, s, wh))
+        bool(adopt) and foreign_tag_shape(c, s, wh))
 
 
 def _waiting_same(c, warehouse_id, barcode, exclude=None):
@@ -67,11 +68,12 @@ def _waiting_same(c, warehouse_id, barcode, exclude=None):
                     {"w": warehouse_id, "b": barcode, "x": exclude})
 
 
-def _new_tag(c, ctx, tag_code, wh):
-    """Our label that is not in the warehouse yet and does not wait in the queue, or None."""
+def _new_tag(c, ctx, tag_code, wh, adopt=False):
+    """Our label that is not in the warehouse yet and does not wait in the queue, or None; adopt = a foreign code
+    confirmed as a new label (A3)."""
     if tag_code is None or not _code_text(tag_code):
         return None
-    tag = parse_tag(c, tag_code, ctx, wh)
+    tag = parse_tag(c, tag_code, ctx, wh, adopt=bool(adopt))
     if find_tag(c, tag) is not None:
         raise DomainError("tag_used", "Tag {tag} is already in the warehouse — stick a new one", tag=tag)
     if c.scalar(f"SELECT COUNT(*) FROM {S}.new_goods WHERE tag_code = %(t)s AND status = 'waiting'", {"t": tag}):
@@ -88,7 +90,7 @@ def _place(c, location_id, warehouse_id):
 
 
 def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=None, location_id=None, note=None,
-                      photos=None):
+                      photos=None, adopt=False):
     """The warehouse worker records new goods: photos = [{content_type, data_base64}] (at most 5), barcode = the maker's
     barcode, tag_code = our label, location_id = the place where they put the goods (processing receives them onto it).
     A photo is required, only if the same barcode already waits in the queue it is not needed. A code the warehouse knows is
@@ -104,8 +106,9 @@ def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
     q = quantity(qty, what=Msg("Count"))
     if barcode is not None and _code_text(barcode) and not (tag_code and _code_text(tag_code)) \
-            and _is_tag(c, raw_scan(_code_text(barcode)), warehouse_id):
-        barcode, tag_code = None, barcode           # our label scanned as the maker's code
+            and known_item(c, raw_scan(_code_text(barcode))) is None \
+            and _is_tag(c, raw_scan(_code_text(barcode)), warehouse_id, adopt):
+        barcode, tag_code = None, barcode           # our label scanned as the maker's code (a known SKU wins, v19 S4)
     code = None
     if barcode is not None and _code_text(barcode):
         code = raw_scan(_code_text(barcode))
@@ -118,7 +121,7 @@ def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=
                                              {"c": code.upper()}):
             raise DomainError("bad_payload", "{code} is not a maker's barcode (4 to 64 characters, not a code of a place "
                               "or a tag)", code=code)
-    tag = _new_tag(c, ctx, tag_code, warehouse_id)
+    tag = _new_tag(c, ctx, tag_code, warehouse_id, adopt)
     loc = _place(c, location_id, warehouse_id) if location_id is not None else None
     pics = list(photos or [])
     if len(pics) > PHOTOS_MAX:
@@ -150,7 +153,8 @@ def _erp_kinds(c, item_id):
     return 1 in kinds, 0 in kinds
 
 
-def receive_unexpected(c, ctx, *, item_id, qty, location_id, tag_code=None, inbound_order_id=None, note=None):
+def receive_unexpected(c, ctx, *, item_id, qty, location_id, tag_code=None, inbound_order_id=None, note=None,
+                       adopt=False):
     """Goods not on a receipt: a known item the worker put on location_id. tag_code = our label on the goods,
     inbound_order_id = the receipt the goods came with (a hint for the office). Without an ERP received at once
     (receive_free); with an ERP a row of the queue that waits for a receipt from the ERP — the stock does not change and
@@ -166,10 +170,11 @@ def receive_unexpected(c, ctx, *, item_id, qty, location_id, tag_code=None, inbo
     if local and not erp:
         r = receive_free(c, ctx, warehouse_id=loc.warehouse_id, note=_note(note),
                          receipt_lines=[{"item_id": it.id, "qty": q, "location_id": loc.id,
-                                         **({"tag_code": tag_code, "per_piece": False} if tag_code else {})}])
+                                         **({"tag_code": tag_code, "per_piece": False, "adopt": adopt}
+                                            if tag_code else {})}])
         return {"new_goods_id": None, "status": "received", "item_id": it.id, "qty": q, "location_id": loc.id,
                 "receipt_id": r["order_id"], "receipt_no": r["erp_doc_no"], "tags": r["tags"]}
-    tag = _new_tag(c, ctx, tag_code, loc.warehouse_id)
+    tag = _new_tag(c, ctx, tag_code, loc.warehouse_id, adopt)
     came_with = None
     if inbound_order_id is not None:
         o = one(c, f"SELECT id, warehouse_id FROM {S}.inbound_order WHERE id = %(o)s", {"o": inbound_order_id},
@@ -213,7 +218,10 @@ def _photos_to_item(c, gid, item_id):
 
 
 def _receipt_line(c, g, it, inbound_line_id):
-    """The receipt line the row is paired with: the same warehouse and item, a receipt (not a return) still receiving."""
+    """The receipt line the row is paired with: the same warehouse and item, a receipt (not a return) still receiving,
+    and its rest (expected − received, locked) takes the whole count of the row (#2 A17: the goods were not received
+    on the line from the ramp meanwhile — pairing would receive them a second time)."""
+    _, locked = _lock_order_line(c, inbound_line_id)
     line = one(c, f"SELECT l.id, l.item_id, l.line_no, o.id AS order_id, o.warehouse_id, o.kind, o.erp_doc_no "
                   f"FROM {S}.inbound_line l JOIN {S}.inbound_order o "
                   "ON o.id = l.order_id WHERE l.id = %(l)s", {"l": inbound_line_id},
@@ -225,6 +233,12 @@ def _receipt_line(c, g, it, inbound_line_id):
     if line.item_id != it.id:
         raise DomainError("wrong_item", "Line {no} of receipt {doc} is for another item, not {sku}", no=line.line_no,
                           doc=line.erp_doc_no, sku=it.sku)
+    rest = locked.qty_expected - locked.qty_received
+    if locked.qty_expected > 0 and g.qty > rest:
+        raise DomainError("receipt_line_full", "Line {no} of receipt {doc} still takes {rest}, the new goods are {qty} — "
+                          "the goods were perhaps received on it from the ramp; check the place and reject the row or "
+                          "choose another line", no=line.line_no, doc=line.erp_doc_no, rest=max(rest, 0), qty=g.qty,
+                          data={"remaining": max(rest, 0), "qty": g.qty})
     return line                 # receive() checks that the receipt and the line still take goods
 
 
@@ -243,6 +257,12 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
         raise DomainError("bad_state", "New goods {id} are already processed" if g.status == "done"
                           else "New goods {id} are already rejected", id=g.id)
     created = False
+    if g.item_id is not None and (sku or item_id not in (None, g.item_id)):
+        # review v19 V3: the item the row already has (scanned by the worker or recognized) is binding — another item
+        # is a correction of its own: reject the row with the reason and record the goods again
+        known = one(c, f"SELECT sku FROM {S}.item WHERE id = %(i)s", {"i": g.item_id}, Msg("Item"))
+        raise DomainError("wrong_item", "New goods {id} are item {sku} — to take another item reject the row with the "
+                          "reason and record the goods again", id=g.id, sku=known.sku)
     if item_id is None and not sku and g.item_id is not None:
         item_id = g.item_id                     # goods not on a receipt: the worker scanned a known item
     if item_id is None:
@@ -255,13 +275,23 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
     if not it.is_active:
         raise DomainError("bad_state", "Item {sku} is retired", sku=it.sku)
     line = _receipt_line(c, g, it, inbound_line_id) if inbound_line_id is not None else None
-    rows = [g] + ([lock(c, "new_goods", x, Msg("New goods")) for x in _waiting_same(c, g.warehouse_id, g.barcode, g.id)]
+    # review v19 V2: a companion rejected or processed by another transaction between the lookup and its lock is
+    # checked again under the lock and left out — never received after it was returned to the supplier
+    rows = [g] + ([x for x in (lock(c, "new_goods", i, Msg("New goods"))
+                               for i in _waiting_same(c, g.warehouse_id, g.barcode, g.id))
+                   if x.status == "waiting" and x.barcode == g.barcode and x.warehouse_id == g.warehouse_id
+                   and x.item_id in (None, it.id)]
                   if g.barcode and line is None else [])
     local, erp = _erp_kinds(c, it.id)
     erp_only = line is None and (local, erp) == (False, True)
     if erp_only and g.item_id is not None:
         raise DomainError("receipt_line_required", "Item {sku} belongs to a warehouse with an ERP — choose the line of its "
                           "receipt from the ERP", sku=it.sku)
+    for r in rows if not erp_only else []:
+        if r.tag_code and find_tag(c, r.tag_code) is not None:
+            # V1: the tag of the waiting goods got into the warehouse another way (before its claim existed)
+            raise DomainError("tag_used", "Tag {tag} of new goods {id} is already in the warehouse — reject the row with "
+                              "the reason or receive the goods onto a new tag", tag=r.tag_code, id=r.id)
     # the codes of an item of an ERP come from the ERP (Z75): the office adds the maker's code there, nothing is learned
     learned = learn_barcode(c, ctx, item_id=it.id, barcode=g.barcode)["added"] if g.barcode and local else False
     n = _note(note)
@@ -283,6 +313,9 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
             out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": place, "photos_added": photos,
                         "receipt_id": None, "receipt_no": None, "tags": [], "waiting": True})
             continue
+        # done first: the row's own tag claim (refuse_waiting_tag) goes over to the receipt of the row
+        update(c, "new_goods", r.id, {"status": "done", "item_id": it.id, "location_id": place,
+                                      "resolved_by": ctx.user_id, "resolved_at": DBNOW, "resolve_note": n})
         if line is not None:
             receive(c, ctx, inbound_line_id=line.id, qty=r.qty, location_id=place, tag_code=r.tag_code)
             receipt = {"order_id": line.order_id, "erp_doc_no": line.erp_doc_no, "tags": []}
@@ -291,9 +324,7 @@ def resolve_new_goods(c, ctx, *, new_goods_id, item_id=None, sku=None, name=None
                                    receipt_lines=[{"item_id": it.id, "qty": r.qty, "location_id": place,
                                                    **({"tag_code": r.tag_code, "per_piece": False}
                                                       if r.tag_code else {})}])
-        update(c, "new_goods", r.id, {"status": "done", "item_id": it.id, "location_id": place,
-                                      "receipt_id": receipt["order_id"],
-                                      "resolved_by": ctx.user_id, "resolved_at": DBNOW, "resolve_note": n})
+        update(c, "new_goods", r.id, {"receipt_id": receipt["order_id"]})
         _log(c, ctx, {"new_goods_id": r.id, "action": "resolved", "item_id": it.id, "created": created,
                       "receipt_id": receipt["order_id"]})
         out.append({"new_goods_id": r.id, "qty": r.qty, "location_id": place, "photos_added": photos,

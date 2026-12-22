@@ -308,6 +308,9 @@ def test_take_next_run_respects_scope_priority_and_leave(ww):
     w.do("leave_run", w.ctx2, run_id=run_of[a])
     assert _run(w, run_of[a]).status == "open"
     assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_of[b]        # higher priority
+    with pytest.raises(DomainError) as e:                                         # the office does not pick
+        w.do("assign_run", Ctx(user_id=w.boss), run_id=run_of[a], user_id=w.clerk)
+    assert e.value.code == "not_picker" and _run(w, run_of[a]).assigned_to is None
     w.do("assign_run", Ctx(user_id=w.boss), run_id=run_of[a], user_id=w.picker2)
     assert _run(w, run_of[a]).assigned_to == w.picker2
     pa, pb = _parcel(w, a), _parcel(w, b)

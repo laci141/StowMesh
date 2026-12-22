@@ -338,7 +338,7 @@ def _job(c, ctx, wh, printer, kind, rows, order_id=None, code=None):
     body = "".join(parts_)
     jid = insert(c, "print_job", dict(warehouse_id=wh, printer_id=printer.id if printer else None, kind=kind,
                                       template_code=used.pop() if len(used) == 1 else None,
-                                      outbound_order_id=order_id, label_count=len(rows), body=body,
+                                      outbound_order_id=order_id, label_count=len(rows), body=body, dpi=dpi,
                                       status="queued" if printer else "failed", created_by=ctx.user_id,
                                       error=None if printer else "No printer is set (setting label_printer)"))
     if printer is not None:
@@ -399,7 +399,7 @@ def print_parcel_labels(c, ctx, *, order_id, count=1, printer_code=None, templat
 
 def label_rows(c, wh, kind, codes=None, item_ids=None):
     """Data of item, location or tag labels — the same choice as the PDF labels (labels.py)."""
-    from .labels import _codes
+    from .labels import _codes, tag_codes
     p = {"w": wh}
     if kind == "item":
         ids = list(dict.fromkeys(int(x) for x in item_ids or ()))
@@ -412,7 +412,7 @@ def label_rows(c, wh, kind, codes=None, item_ids=None):
         if missing:
             raise DomainError("not_found", "The items do not exist: {ids}", ids=", ".join(map(str, missing[:20])))
         return [{"item": {"sku": rows[i].sku, "name": rows[i].name, "barcode": rows[i].barcode}} for i in ids]
-    codes = _codes(codes)
+    codes = tag_codes(c, codes) if kind == "tag" else _codes(codes)
     if kind == "location":
         rows = {r.code: r for r in c.all(f"SELECT l.code, z.name AS zone FROM {S}.location l LEFT JOIN {S}.zone z "
                                          f"ON z.id = l.zone_id WHERE l.warehouse_id = %(w)s AND l.kind <> 'tag' "
@@ -456,7 +456,10 @@ def reprint_job(c, ctx, *, job_id, printer_code=None):
     printer = _printer(c, job.warehouse_id, printer_code) if printer_code or old is None else old
     if printer is None or not printer.is_active:
         raise DomainError("no_printer", "Choose a printer (the warehouse has none or more of them)")
-    if printer.dpi != (old.dpi if old else 203):          # the ZPL is made in dots of the first printer
+    # the ZPL is made in dots of the resolution of the job (AI review v19 S8: also when the same printer was set to
+    # another resolution since); a job from before print_job.dpi has the resolution of its printer
+    made = job.dpi or (old.dpi if old else 203)
+    if printer.dpi != made:
         raise DomainError("bad_printer", "Printer {code} has another resolution — print the labels anew",
                           code=printer.code)
     c.execute(f"UPDATE {S}.print_job SET printer_id = %(p)s, status = 'queued', error = NULL WHERE id = %(id)s",

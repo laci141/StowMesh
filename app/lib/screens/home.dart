@@ -92,9 +92,9 @@ final _entries = [
     'putaway',
     (_) => const PutawayScreen(),
     (s) async {
-      // total = everything waiting, the list itself is cut at its limit (an older server sends no total)
-      final r = await s.api!.get('/v1/work/putaway', token: s.token);
-      return (r['total'] as int?) ?? (r['rows'] as List).length;
+      // everything waiting: one COUNT on the server, no list and no suggestions (review v19 V5, #2 A4)
+      final r = await s.api!.get('/v1/work/putaway/count', token: s.token);
+      return r['total'] as int;
     },
     'home.putaway',
   ),
@@ -281,7 +281,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
           // the kept step with its own id (review v17 V5); a new step would write it twice if the first one passed
-          if (code == 'unsent_unknown' && s.unsent != null)
+          if ((code == 'unsent_unknown' || code == 'unsent_left') && s.unsent != null)
             TextButton(
               key: const Key('home.notice_retry'),
               style: TextButton.styleFrom(foregroundColor: fg),

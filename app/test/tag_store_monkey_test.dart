@@ -83,7 +83,10 @@ class _Storekeeper extends Operator {
 
   List<(int, Future<void> Function())> moves() {
     if (!onScreen) return [(1, () => tap(has('put.batch') ? 'put.batch' : 'menu.putaway'))];
-    final retry = [if (enabled('work.retry')) (5, () => tap('work.retry'))];
+    final retry = [
+      if (enabled('work.retry')) (5, () => tap('work.retry')),
+      if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
+    ];
     final common = <(int, Future<void> Function())>[
       ...networkMoves('/v1/locations'),
       (1, back),
@@ -136,6 +139,8 @@ class _Storekeeper extends Operator {
         await tap('work.retry');
       } else if (!onScreen) {
         await tap(has('put.batch') ? 'put.batch' : 'menu.putaway');
+      } else if (has('ask.no')) {
+        await tap('ask.no'); // a question open (the Back question #2 A28): stay
       } else if (place != 'B-05-01') {
         await scan('B-05-01');
       } else {

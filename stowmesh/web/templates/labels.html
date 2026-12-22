@@ -56,19 +56,20 @@
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm mb-6">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th(_("Numbers")) }}{{ ui.th(_("Pieces"), True) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Time")) }}{{ ui.th('') }}</tr>
+            <tr>{{ ui.th(_("Numbers")) }}{{ ui.th(_("Pieces"), True) }}{{ ui.th(_("Warehouse")) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Time")) }}{{ ui.th('') }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for s in series %}
             <tr class="hover:bg-surface align-middle">
-                <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{{ tag_code(s.first_no) }} – {{ tag_code(s.last_no) }}</td>
-                <td class="px-3 py-2 text-right tabular-nums">{{ s.last_no - s.first_no + 1 }}</td>
+                <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{{ tag_code(s.first_no) }} – {{ tag_code(s.last_no) }}{% if s.runs > 1 %}<div class="font-sans text-text-mute">{{ _("in {n} parts — another print took numbers in between", n=s.runs) }}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ s.pieces }}</td>
+                <td class="px-3 py-2 text-xs">{{ s.warehouse }}</td>
                 <td class="px-3 py-2 text-xs">{{ s.display_name or '—' }}</td>
                 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ s.printed_at|when(tz) }}</td>
                 <td class="px-3 py-2 text-right"><a href="/web/labels?series={{ s.id }}#other" class="text-primary hover:underline">{{ _("Print again") }}</a></td>
             </tr>
             {% else %}
-            <tr><td colspan="5">{{ ui.empty(_("No new tags printed yet.")) }}</td></tr>
+            <tr><td colspan="6">{{ ui.empty(_("No new tags printed yet.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>

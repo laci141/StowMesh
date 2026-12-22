@@ -383,9 +383,11 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   /// The server says what the code is (review v19 H1): one call per scan.
-  Future<Scanned> _scan(String code, String context) =>
-      scanCode((p, q) => withSession(this.context, (s) => s.api!.get(p, token: s.token, query: q)), code,
-          context: context);
+  Future<Scanned> _scan(String code, String context) => scanHere(
+    (p, q) => withSession(this.context, (s) => s.api!.get(p, token: s.token, query: q)),
+    code,
+    context: context,
+  );
 
   /// A tag (also a sticker of another system) or a place was scanned: the row goes on from it. False = neither.
   Future<bool> _tagOrPlace(Scanned s) async {

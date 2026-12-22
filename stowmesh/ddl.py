@@ -430,7 +430,9 @@ def upgrade_erp_versions(db):
 
 def upgrade_dispatch_queue(db):
     """An existing database: who took a print job or a carrier request and when (claimed_at, claimed_by), and the
-    handover list a shipped parcel is on (parcel.handover_request_id, filled from the lists made so far) — review v18.
+    handover list a shipped parcel is on (parcel.handover_request_id, filled from the lists made so far) — review v18;
+    the resolution a print job was made in (print_job.dpi, AI review v19 S8; NULL = before, 203 dpi) and the one print
+    the number runs of new tags belong to (tag_print.batch_id, S10; NULL = a run before, a print of its own).
     Repeating changes nothing. Returns a list of changes."""
     ts = {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect]
     vc = "NVARCHAR(100) NULL" if db.dialect == MS else "VARCHAR(100)"
@@ -441,6 +443,11 @@ def upgrade_dispatch_queue(db):
                 if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": col}):
                     c.execute(f"ALTER TABLE stowmesh.{table} ADD {col} {kind}")
                     done.append(f"{table}.{col}")
+        for table, col, kind in (("print_job", "dpi", "INTEGER"),          # AI review v19 S8
+                                 ("tag_print", "batch_id", "BIGINT")):     # AI review v19 S10
+            if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": col}):
+                c.execute(f"ALTER TABLE stowmesh.{table} ADD {col} {kind}{' NULL' if db.dialect == MS else ''}")
+                done.append(f"{table}.{col}")
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "handover_request_id"}):
             c.execute(f"ALTER TABLE stowmesh.parcel ADD handover_request_id {'BIGINT NULL' if db.dialect == MS else 'BIGINT'}")
             done.append("parcel.handover_request_id")

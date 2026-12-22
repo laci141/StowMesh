@@ -1,4 +1,5 @@
-"""Web: returned tags (Z82) - what the pickers stocked back, with the original issue; a supervisor cancels the return."""
+"""Web: returned tags (Z82) - what the pickers stocked back, with the original issue; a supervisor cancels the return.
+Codes adopted as labels by a scan (AI review v19 #2 A3) — the office takes back one that is not used."""
 import uuid
 
 from fastapi import Request
@@ -62,3 +63,46 @@ async def tag_return_cancel(request: Request):
     if err:
         return await run_in_threadpool(_page, request, me, 409, err)
     return back("/web/tag-returns", "cancelled")
+
+
+def _adopted_page(request, me, status=200, error=None):
+    """AI review v19 #2 A3: codes a scan adopted as labels; one that holds nothing and has no movement can be taken back."""
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT {TOP[c.dialect]} t.code, t.imported_at, u.display_name AS user_name, l.id AS tag_id, i.sku,
+       (SELECT SUM(s.qty) FROM {S}.stock s WHERE s.location_id = l.id) AS on_tag,
+       CASE WHEN EXISTS (SELECT 1 FROM {S}.stock_movement m WHERE m.from_location_id = l.id OR m.to_location_id = l.id)
+              OR EXISTS (SELECT 1 FROM {S}.new_goods g WHERE g.tag_code = t.code AND g.status = 'waiting')
+            THEN 1 ELSE 0 END AS used
+  FROM {S}.tag_import t
+  LEFT JOIN {S}.app_user u ON u.id = t.imported_by
+  LEFT JOIN {S}.location l ON l.code = t.code AND l.kind = 'tag'
+  LEFT JOIN {S}.item i ON i.id = l.tag_item_id
+ WHERE t.source = 'scan'
+ ORDER BY t.imported_at DESC {LIMIT[c.dialect]}""", {"limit": LIST_MAX})
+        tz = zone_of(warehouses(c), None)
+    return render(request, "adopted_tags.html", status, me=me, rows=rows, tz=tz, error=error,
+                  steps={r.code: str(uuid.uuid4()) for r in rows}, can_undo=can(me, "undo_tag_adoption"),
+                  done={"undone": Msg("The code is no longer a label.")}.get(request.query_params.get("done")))
+
+
+@router.get("/adopted-tags")
+def adopted_tags_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _adopted_page(request, me)
+
+
+@router.post("/adopted-tags")
+async def adopted_tag_undo(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_adopted_page, request, me, 400, EXPIRED)
+    result, err = await run_in_threadpool(do, request, me, "undo_tag_adoption", form.get("step"),
+                                          code=str(form.get("code") or ""))
+    if err:
+        return await run_in_threadpool(_adopted_page, request, me, 409, err)
+    return back("/web/adopted-tags", "undone")

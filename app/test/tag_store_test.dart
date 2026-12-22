@@ -81,7 +81,7 @@ void main() {
     await scan(tester, hub, '1C22C8AK');
     expect(message(tester), 'Nálepka 1C22C8AK bola vyskladnená. Naskladniť späť na B-05-01?');
     expect(find.text('Vyskladnené 20. 1. 2022: 10 ks'), findsOneWidget);
-    expect(find.text('Bezemek P. – súkromná spotreba'), findsOneWidget);
+    expect(find.text('Zamestnanec 17 – súkromná spotreba'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('ts.qty'))).controller!.text, '10');
 
     await tester.enterText(find.byKey(const Key('ts.qty')), '12');       // more than was issued
@@ -124,6 +124,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(server.sent('tag_return').single, containsPair('tag_code', '1B18FP0N'));
     expect(message(tester), 'Kód 1B18FPON opravený na 1B18FP0N · 1B18FP0N (UHOLNIK-70) naskladnená späť na B-05-01: 25');
+  });
+
+  testWidgets('review v19 V4: a code the server corrected moves the whole tag only after a yes', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, 'TG000000O034', ScanSource.manual);         // O typed for 0
+    expect(find.text('Nálepka TG0000000034? Naskenoval si TG000000O034'), findsOneWidget);
+    expect(server.sent('tag_move'), isEmpty);                           // nothing moves before the answer
+    await tester.tap(find.byKey(const Key('ask.no')));
+    await tester.pumpAndSettle();
+    expect(server.sent('tag_move'), isEmpty);
+    expect(message(tester), 'TG000000O034 nie je miesto, nálepka ani artikel'); // #2 A2: "no" = the code as scanned
+
+    await scan(tester, hub, 'TG000000O034', ScanSource.manual);
+    await tester.tap(find.byKey(const Key('ask.yes')));                 // a careful question: too early is not taken
+    await tester.pumpAndSettle();
+    expect(server.sent('tag_move'), isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await tester.pumpAndSettle();
+    expect(server.sent('tag_move').single, containsPair('tag_code', 'TG0000000034'));
+  });
+
+  testWidgets('review v19 V4: a corrected place becomes the target only after a yes', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    await scan(tester, hub, 'B-O5-01', ScanSource.manual);              // O typed for 0
+    expect(find.text('Miesto B-05-01? Naskenoval si B-O5-01'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ask.no')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ts.place')), findsNothing);
+    expect(message(tester), 'B-O5-01 nie je miesto, nálepka ani artikel'); // #2 A2: "no" = the code as scanned
+    await scan(tester, hub, '1127D1LD');
+    expect(message(tester), '1127D1LD: najprv naskenuj miesto, kam to ide');
+    expect(server.sent('tag_move'), isEmpty);
+
+    await scan(tester, hub, 'B-O5-01', ScanSource.manual);
+    await tester.pump(const Duration(seconds: 1));                      // a careful question
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await tester.pumpAndSettle();
+    expect(prompt(tester), 'Naskenuj veci pre B-05-01 (iné miesto = naskenuj ho)');
+    await scan(tester, hub, '1127D1LD');
+    expect(server.sent('tag_move').single, containsPair('to_location_id', 102));
   });
 
   testWidgets('lost answer: retry sends the same step, the tag is listed once', (tester) async {
@@ -213,8 +255,8 @@ void main() {
     expect(message(tester), 'Na mieste NEZARADENE nič nie je');
   });
 
-  testWidgets('bulk move: the place once, then item codes too — a ramp row per scan, the second bucket is already here, '
-      'a tag row moves whole, several places are refused (21.12.)', (tester) async {
+  testWidgets('bulk move: the place once, then item codes too — a ramp row asks its count, the second bucket is already '
+      'here, a tag row moves whole, a shelf is never taken (21.12., AI review v19 #2 A1)', (tester) async {
     final (server, hub) = await openTagStore(tester);
     server.moveToPlaces = true;
     expect(find.text('Hromadný presun'), findsOneWidget);
@@ -222,7 +264,21 @@ void main() {
     expect(message(tester), 'BRZ-100: najprv naskenuj miesto, kam to ide');
 
     await scan(tester, hub, 'A-01-02');
-    await scan(tester, hub, '8580000000001');                            // 10 brake pads lie on the ramp: all go
+    await scan(tester, hub, '8580000000001');                            // 10 brake pads lie on the ramp: how many?
+    expect(message(tester), 'BRZ-100: na rampe 10 ks — koľko ide sem?');
+    expect(server.sent('putaway'), isEmpty);
+    await tester.enterText(find.byKey(const Key('ts.row_qty')), '11');
+    await tester.tap(find.byKey(const Key('ts.move')));
+    await tester.pumpAndSettle();
+    expect(message(tester), 'Najviac 10 ks — toľko leží na rampe');
+    expect(server.sent('putaway'), isEmpty);
+    await tester.tap(find.byKey(const Key('ts.not_move')));            // changed the mind: nothing moves
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ts.row')), findsNothing);
+    await scan(tester, hub, '8580000000001');
+    await tester.enterText(find.byKey(const Key('ts.row_qty')), '10');
+    await tester.tap(find.byKey(const Key('ts.move')));
+    await tester.pumpAndSettle();
     final put = server.sent('putaway').single;
     expect(put, containsPair('stock_id', 201));
     expect(put, containsPair('to_location_id', 101));
@@ -239,10 +295,19 @@ void main() {
     expect(message(tester), 'TG0000000034 (FIL-200) uložená na A-01-02');
     expect(find.text('Uložené na A-01-02: 2'), findsOneWidget);
 
-    await scan(tester, hub, 'A-01-03');                                  // nothing on the ramp, three other places
+    await scan(tester, hub, 'A-01-03');                                  // nothing on the ramp: shelves are Presun
     await scan(tester, hub, 'BRZ-100');
-    expect(message(tester), startsWith('BRZ-100 leží na viacerých miestach (B-05-01, NEZARADENE, A-01-02)'));
+    expect(message(tester), startsWith('BRZ-100 leží na regáli (B-05-01, NEZARADENE, A-01-02), nie na rampe'));
     expect(server.sent('putaway'), hasLength(1));
+  });
+
+  testWidgets('bulk move: one piece on the ramp moves at once (AI review v19 #2 A1)', (tester) async {
+    final (server, hub) = await openTagStore(tester);
+    server.stock.firstWhere((s) => s['stock_id'] == 201)['qty'] = '1.000';
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    expect(num.parse('${server.sent('putaway').single['qty']}'), 1);
+    expect(message(tester), 'BRZ-100: 1 ks z RAMPA uložené na A-01-02');
   });
 
   testWidgets('an unknown code is offered as new goods on the place (Dielňa 21.12.)', (tester) async {

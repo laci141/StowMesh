@@ -18,7 +18,7 @@
 </form>
 
 {% set pr = problems %}
-{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length %}
+{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length + pr.new_goods|length %}
 <section id="problems" class="mb-6 rounded-lg border {{ 'border-rose-300 bg-rose-50' if n_problems else 'border-border bg-white' }} p-4">
     <h2 class="text-lg font-semibold {{ 'text-rose-700' if n_problems else 'text-text' }} flex items-center gap-2">{{ icon('alert-triangle', 'w-5 h-5') }}{{ _("Problems") }}{% if n_problems %} ({{ n_problems }}){% endif %}</h2>
     {% if not n_problems %}<p class="mt-1 text-sm text-text-mute">{{ _("No problems.") }}</p>{% endif %}
@@ -34,6 +34,13 @@
     <h3 class="mt-3 text-sm font-semibold text-rose-700">{{ _("Goods on a cart or ramp longer than {h} h", h=f.hours) }} <a href="/web/waiting-goods{% if f.warehouse %}?warehouse={{ f.warehouse }}{% endif %}" class="font-normal text-primary hover:underline">{{ _("all") }}</a></h3>
     <ul class="mt-1 space-y-1 text-sm">
         {% for g in pr.waiting %}<li id="waiting-{{ g.place_id }}">{{ ui.place(g.place_code, None, g.place_id) }} {{ _(waiting_kind.get(g.place_kind, waiting_kind['receipt'])) }} — {{ _("{n} items", n=g.item_count) }}, {{ _("untouched {d}", d=duration(g.since, now)) }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.new_goods %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700">{{ _("New goods waiting longer than {h} h", h=f.hours) }} <a href="/web/new-goods" class="font-normal text-primary hover:underline">{{ _("all") }}</a></h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for g in pr.new_goods %}<li id="new-goods-{{ g.id }}"><a href="/web/new-goods#g{{ g.id }}" class="text-primary hover:underline">#{{ g.id }}</a> {% if g.sku %}<span class="font-mono">{{ g.sku }}</span> {{ g.item_name }}{% elif g.barcode %}<span class="font-mono">{{ g.barcode }}</span>{% endif %} — {{ _("{qty} pcs on {place}, waiting {d}", qty=g.qty|num, place=g.location_code or _("without a place"), d=duration(g.created_at, now)) }}</li>{% endfor %}
     </ul>
     {% endif %}
 

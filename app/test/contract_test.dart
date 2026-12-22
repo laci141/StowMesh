@@ -87,13 +87,25 @@ void main() {
       'scan_place': ('/v1/scan', {'code': 'A-01-02', 'context': 'place'}),
       'scan_item': ('/v1/scan', {'code': 'BRZ-100', 'context': 'item'}),
     };
-    expect(asked.keys.toSet(), contract.keys.toSet(), reason: 'every answer of the contract is asked');
+    final posted = <String, (String, Map<String, Object>)>{
+      'work_putaway_hold': ('/v1/work/putaway/hold', {'stock_id': 201}),   // taking a row (review v19 V5)
+    };
+    expect({...asked.keys, ...posted.keys}, contract.keys.toSet(), reason: 'every answer of the contract is asked');
     final wrong = <String>[];
     for (final MapEntry(key: name, value: (path, q)) in asked.entries) {
       expect(contract[name]['path'], path);
       final fake = await get(path, q);
-      expect(fake is Map && (fake as Map).isNotEmpty, isTrue, reason: name);
+      expect(fake is Map && fake.isNotEmpty, isTrue, reason: name);
       wrong.addAll(beyond(fake, contract[name]['shape'], name));
+    }
+    for (final MapEntry(key: name, value: (path, body)) in posted.entries) {
+      expect(contract[name]['path'], path);
+      final r = http.Request('POST', Uri.http('10.0.0.5:8080', path))
+        ..headers['Authorization'] = 'Bearer ${server.session}'
+        ..body = jsonEncode(body);
+      final res = await server.handle(r);
+      expect(res.statusCode, 200, reason: '$path: ${res.body}');
+      wrong.addAll(beyond(shape(jsonDecode(res.body)), contract[name]['shape'], name));
     }
     expect(wrong, isEmpty, reason: wrong.join('\n'));
   });

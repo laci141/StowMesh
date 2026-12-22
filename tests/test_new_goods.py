@@ -336,3 +336,57 @@ def test_upgrade_gives_an_old_processed_row_its_place(ng):
     assert row(w, g["new_goods_id"]).location_id == w.a1
     with w.db.connect() as c:
         assert "23_new_goods_done_movement" not in check(c)
+
+
+def test_V2_a_companion_rejected_meanwhile_is_not_received(ng, monkeypatch):
+    """AI review v19 V2: a row of the same code rejected by another transaction between finding and locking it stays
+    rejected and gives no stock."""
+    from stowmesh import new_goods
+    w = ng
+    g = capture(w, barcode="BOX-DUP-19", location_id=w.a1, photos=[photo()])
+    other = capture(w, barcode="BOX-DUP-19", location_id=w.a2, qty=4)["new_goods_id"]
+    before = w.stock(w.a2, w.kotva)[0]
+    found = new_goods._waiting_same
+
+    def rejected_meanwhile(*args, **kwargs):
+        ids = found(*args, **kwargs)
+        if other in ids:
+            w.do("reject_new_goods", ctx=w.boss_ctx, new_goods_id=other, note="Returned")
+        return ids
+
+    monkeypatch.setattr(new_goods, "_waiting_same", rejected_meanwhile)
+    try:
+        resolve(w, g["new_goods_id"], item_id=w.kotva)
+    except DomainError:
+        pass
+    assert (row(w, other).status, w.stock(w.a2, w.kotva)[0] - before) == ("rejected", 0)
+
+
+def test_S4_a_known_sku_beats_the_foreign_tag_pattern_in_scan_and_new_goods(ng):
+    from stowmesh.api.scan import classify
+    w = ng
+    item = w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, sku="TEST8AB1", name="Test")["item_id"]
+    w.set("foreign_tag_pattern", "[A-Z0-9]{8}")
+    try:
+        with w.db.connect() as c:
+            assert classify(c, "TEST8AB1", w.wh)["kind"] == "item"
+        with pytest.raises(DomainError) as e:
+            capture(w, barcode="TEST8AB1", photos=[photo()])
+        assert (e.value.code, e.value.data["item_id"]) == ("known_item", item)
+    finally:
+        w.set("foreign_tag_pattern", "")
+
+
+def test_S3_http_receipt_without_a_place_uses_the_receipt_location(ng):
+    from uuid import uuid4
+    from tests.test_putaway import _client
+    w = ng
+    w.set("receipt_location", "PRIJEM")
+    try:
+        client, headers = _client(w)
+        r = client.post("/v1/commands/receive_free", headers=headers, json={
+            "step_id": str(uuid4()), "warehouse_id": w.wh, "receipt_lines": [{"item_id": w.kotva, "qty": "1"}]})
+        assert r.status_code == 200, r.text
+        assert r.json()["lines"][0]["location_id"] == w.dock
+    finally:
+        w.set("receipt_location", "")

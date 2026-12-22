@@ -59,11 +59,18 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
     Map<String, dynamic>? who;
     List<Map<String, dynamic>>? mine;
     await guard(() async {
-      final b = await _get('/v1/borrowers', {'ident': code});
-      who = (b['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+      // #2 A21: one call — the borrower of a card comes with the answer of /v1/scan
+      final s = await scanHere(_get, code, context: 'item', extra: const {'borrower': true});
+      if (s.data.containsKey('borrower')) {
+        who = s.borrower;
+      } else {
+        // a server before 0.2.0+50 does not know `borrower`
+        final b = await _get('/v1/borrowers', {'ident': code});
+        who = (b['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+      }
       if (who != null) return;
-      final s = await scanCode(_get, code, context: 'item');
-      if (s.isTag) {                                            // the tag of a lent piece: exactly its loan
+      if (s.isTag) {
+        // the tag of a lent piece: exactly its loan
         mine = (_rows ?? const <Map<String, dynamic>>[]).where((l) => l['from_location_code'] == s.code).toList();
         if (mine!.isEmpty) fail(t('loan.not_lent', {'code': code}));
         return;
@@ -295,7 +302,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   }
 
   Future<void> _scanPlace(String code) async {
-    final s = await scanCode(_get, code, context: 'place');
+    final s = await scanHere(_get, code, context: 'place');
     if (!s.isPlace) return fail(t('pick.unknown_place', {'code': s.code}));
     _takePlace(s);
   }
@@ -316,7 +323,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   }
 
   Future<void> _scanItem(String code) async {
-    final s = await scanCode(_get, code, context: 'item');
+    final s = await scanHere(_get, code, context: 'item');
     final item = s.kind == 'item' ? s.items.first : null;
     if (item == null) {
       // a tag (also a sticker of another system, Dielňa KOD, 21.12.) or a place: the place names the goods
@@ -524,8 +531,11 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
 
   Future<void> _scanPlace(String code) async {
     if (parseQty(_qty.text) == null) return fail(t('pick.bad_qty'));
-    final s = await scanCode((p, q) => withSession(context, (s) => s.api!.get(p, token: s.token, query: q)), code,
-        context: 'place');
+    final s = await scanHere(
+      (p, q) => withSession(context, (s) => s.api!.get(p, token: s.token, query: q)),
+      code,
+      context: 'place',
+    );
     final loc = s.isPlace ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final tag = loc['kind'] == 'tag'; // back into its tag; where the tag lies, the server checks

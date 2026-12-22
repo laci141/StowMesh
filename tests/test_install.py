@@ -95,10 +95,10 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
         assert upgrade_web(db) == ["app_user.email", "sso_pass"]
         assert upgrade_web(db) == []
         with db.begin() as c:
-            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@x.sk')")
+            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@example.com')")
             c.execute("INSERT INTO stowmesh.sso_pass (jti, issuer) VALUES ('j' , 'i')")
         with pytest.raises(DatabaseError), db.begin() as c:
-            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@x.sk')")
+            c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@example.com')")
     finally:
         db.close()
 

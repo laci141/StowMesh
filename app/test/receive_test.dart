@@ -67,11 +67,11 @@ void main() {
     expect(find.byKey(const Key('recv.sku')), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('recv.qty'))).controller!.text, '');   // count, not copy
     await typeOnKeypad(tester, '6'); // the keypad of the reader, no tap into the field
-    await scan(tester, hub, 'TG0000000077');
-    expect(find.text('Do novej nálepky TG0000000077'), findsOneWidget);
+    await scan(tester, hub, 'TG0000000075');
+    expect(find.text('Do novej nálepky TG0000000075'), findsOneWidget);
     await tap(tester, 'recv.confirm');
     final rcv = server.sent('receive').single;
-    expect((rcv['inbound_line_id'], rcv['qty'], rcv['location_id'], rcv['tag_code']), (62, '6', 103, 'TG0000000077'));
+    expect((rcv['inbound_line_id'], rcv['qty'], rcv['location_id'], rcv['tag_code']), (62, '6', 103, 'TG0000000075'));
     expect(rcv.containsKey('fifo_date'), isFalse);
     expect(rcv.containsKey('best_before'), isFalse);                         // no date: goods without a shelf life
     expect(message(tester), 'Prijaté 6 ks FIL-200 — spolu 6 z 5 (1 navyše)');
@@ -151,7 +151,7 @@ void main() {
     expect(message(tester), 'Kód 8580000000077 sklad nepozná. Daj tovar bokom a povedz to kancelárii');
     await scan(tester, hub, 'A-01-02');                                     // a shelf instead of the item
     expect(message(tester), 'A-01-02 je miesto, nie tovar. Naskenuj tovar; rampu zmeníš tlačidlom Zmeniť');
-    await scan(tester, hub, 'TG0000000077');                                // a tag before the item
+    await scan(tester, hub, 'TG0000000075');                                // a tag before the item
     expect(message(tester), 'To je štítok. Najprv naskenuj tovar, štítok patrí k počtu');
     await scan(tester, hub, '8580000000001');
     await tap(tester, 'recv.cancel');
@@ -213,18 +213,18 @@ void main() {
     await scan(tester, hub, 'RAMPA');
     await scan(tester, hub, '8580000000099');
     await typeOnKeypad(tester, '1');
-    await scan(tester, hub, 'TG0000000077');                                 // a pallet on the ramp
+    await scan(tester, hub, 'TG0000000075');                                 // a pallet on the ramp
     await key(tester, LogicalKeyboardKey.enter);
     expect(server.sent('receive').single, containsPair('location_id', 103));
 
     await scan(tester, hub, '8580000000099');
     await typeOnKeypad(tester, '1');
-    await scan(tester, hub, 'TG0000000077');                                 // the same pallet, still on the ramp
+    await scan(tester, hub, 'TG0000000075');                                 // the same pallet, still on the ramp
     await tap(tester, 'recv.damaged');
     await key(tester, LogicalKeyboardKey.enter);
     await scan(tester, hub, 'KARANTENA');
     final dmg = server.sent('receive').last;
-    expect((dmg['location_id'], dmg['tag_code'], dmg['condition']), (106, 'TG0000000077', 'damaged'));
+    expect((dmg['location_id'], dmg['tag_code'], dmg['condition']), (106, 'TG0000000075', 'damaged'));
     expect(server.refused, 1);
     expect(message(tester), contains('Poškodený tovar patrí do karantény'));
   });
@@ -263,6 +263,31 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, 'ask.yes');                                           // drop the unsaved new goods
     expect(prompt(tester), 'Naskenuj artikel z príjemky');                 // back on the receipt
+  });
+
+  testWidgets('#2 A11: a GS1 carton gives the item and its expiry date, the date is not typed again', (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    // as the scanner sends it: the symbology identifier, the lot before the expiry ended by GS (tests/scan_matrix.json)
+    await scan(tester, hub, ']C1010858000000000110LOT9\x1d17311130\r');
+    expect(server.calls.where((c) => c == 'GET /v1/scan'), isNotEmpty);
+    expect(find.text('Spotrebujte do 2031-11-30'), findsOneWidget);          // shown before the confirmation
+    await typeOnKeypad(tester, '4'); // counted, not taken from the code
+    await tap(tester, 'recv.confirm');
+    final rcv = server.sent('receive').last;
+    expect((rcv['inbound_line_id'], rcv['qty'], rcv['best_before']), (61, '4', '2031-11-30'));
+
+    await scan(tester, hub, '8580000000001');                              // a plain EAN: no date carried over
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'recv.confirm');
+    expect(server.sent('receive').last.containsKey('best_before'), isFalse);
+  });
+
+  test('#2 A11: a scan keeps GS inside the code, the identifier and the line ends go', () {
+    expect(cleanScan(']C10108580000000001\x1d10LOT9\x1d\r\n'), '0108580000000001\x1d10LOT9');
+    expect(cleanScan('\x1d]E08580000000001\x04'), '8580000000001');
+    expect(cleanScan(']C1\x1d0108580000000001'), '0108580000000001');              // FNC1 right after the identifier
   });
 
   testWidgets('the help says what receiving is and what putaway is', (tester) async {

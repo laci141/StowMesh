@@ -3,13 +3,15 @@
     python -m tools.app_gate                # check + APK + build/app_gate.json (commit, SHA-256 of the APK)
     python -m tools.app_gate --no-apk       # check only (during development)
     python -m tools.app_gate --verify X.apk # may this APK go to the device? (stamp, hash, main)
+    python -m tools.app_gate --verify X.apk --server https://wms.example.com   # + the server runs main with the app's commit
 
 Order: Flutter exactly at the version from app/.flutter-version → pub get --enforce-lockfile → no skipped test (a
 systematic flow skips only the combinations declared in app/test/flow_skips.txt; any other action not offered fails
 its test on both screens, tools/flow_skips.py writes the list) →
 every action of the field-test records has a step in a model session (tools/session_coverage.py; where the private
 records are, STOWMESH_FIELD_RECORDS) → flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
-sessions) → the sample sessions again on the Zebra screen → operator error
+sessions) → the app against a real server on a fresh database (tests/test_app_live.py: receipt, Move, FULL — the
+fake server of the app tests cannot hide a difference) → the sample sessions again on the Zebra screen → operator error
 simulators (picking, count, receiving, receiving without a document) with MONKEY_SEEDS runs (default 1000) on the
 phone and again on Zebra, seeds shifted by commit → the app/ tree is still clean (tests must not change pubspec.lock) →
 flutter build apk --release with STOWMESH_COMMIT. The APK is built only from a clean app/ tree so that the app version
@@ -24,6 +26,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -63,10 +66,10 @@ def closed(why, code=1):
     sys.exit(code)
 
 
-def step(name, cmd, env=None):
+def step(name, cmd, env=None, cwd=APP):
     print(f"\n== {name}: {' '.join(cmd)}", flush=True)
     start = time.monotonic()
-    r = subprocess.run(cmd, cwd=APP, env={**os.environ, **(env or {})})
+    r = subprocess.run(cmd, cwd=cwd, env={**os.environ, **(env or {})})
     took = round(time.monotonic() - start)
     if r.returncode != 0:
         closed(f"{name} zlyhal (exit {r.returncode}, {took} s)")
@@ -98,8 +101,14 @@ def seed_base(commit):
     return int(commit[:7], 16) % 1_000_000
 
 
-def verify(apk):
-    """May the APK go to the device: hash is in the gate stamp, simulator ran fully on both screens, commit on main."""
+def is_ancestor(commit, of):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, of], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
+def verify(apk, server=None):
+    """May the APK go to the device: hash is in the gate stamp, simulator ran fully on both screens, commit on main;
+    with server also that the server runs main with the app's commit."""
     if not STAMP.exists():
         return "build/app_gate.json is missing — the APK did not pass the gate"
     stamp = json.loads(STAMP.read_text(encoding="utf-8"))
@@ -112,15 +121,44 @@ def verify(apk):
         problems.append(f"the simulator did not run on {', '.join(SCREENS)}")
     if missing := [f for _, f in SIMULATORS if f not in stamp.get("monkey_simulators", ())]:
         problems.append(f"simulators did not run: {', '.join(missing)}")
-    if subprocess.run(["git", "merge-base", "--is-ancestor", stamp.get("commit", "-"), "origin/main"],
-                      cwd=ROOT, capture_output=True).returncode != 0:
+    if not is_ancestor(stamp.get("commit", "-"), "origin/main"):
         problems.append(f"commit {stamp.get('commit')} is not on origin/main")
     # review v17 B1: the certificate of the very file, against the approved signer kept apart from the updates
     ident = apk_identity.identity(apk)
     problems += apk_identity.problems(ident, apk_identity.approved_signer(), stamp.get("version"))
     if ident.get("signer_sha256") != stamp.get("signer_sha256"):
         problems.append("the signer of the APK is not the one in the gate stamp")
+    if server:
+        problems += server_problems(server, stamp.get("commit", "-"))
     return "; ".join(problems) or None
+
+
+def server_commit(server):
+    """The commit the server says it runs (GET /v1/health, review v19 #2 A15)."""
+    url = server.rstrip("/") + "/v1/health"
+    try:
+        with urllib.request.urlopen(url, timeout=15) as r:
+            return json.load(r).get("commit")
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"{url}: {e}") from None
+
+
+def server_problems(server, app_commit):
+    """The APK may go to the devices of a server that runs a known commit of main which already has the app's commit
+    (the app calls the endpoints of its own commit — an older server would not know them)."""
+    try:
+        commit = server_commit(server)
+    except RuntimeError as e:
+        return [f"the server did not answer: {e}"]
+    if not commit:
+        return [f"the server {server} does not say which commit it runs"]
+    if commit.endswith("-dirty"):
+        return [f"the server {server} runs {commit}: code changed after the commit"]
+    if not is_ancestor(commit, "origin/main"):
+        return [f"the server runs {commit}, which is not on origin/main"]
+    if not is_ancestor(app_commit, commit):
+        return [f"the server runs {commit}, older than the app {app_commit} — update the server first"]
+    return []
 
 
 def main(argv=None):
@@ -128,10 +166,11 @@ def main(argv=None):
     ap.add_argument("--no-apk", action="store_true", help="check only, the APK is not built")
     ap.add_argument("--seeds", type=int, default=FULL_SEEDS, help="simulator runs per screen (default 1000)")
     ap.add_argument("--verify", metavar="APK", help="only verify whether the APK may go to the device")
+    ap.add_argument("--server", metavar="URL", help="with --verify: the server the APK goes to (its /v1/health commit)")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if a.verify:
-        why = verify(a.verify)
+        why = verify(a.verify, a.server)
         print(f"APK {a.verify}: {'MUST NOT go to a device — ' + why if why else 'may go to a device'}")
         sys.exit(1 if why else 0)
 
@@ -148,8 +187,10 @@ def main(argv=None):
     if not (APP / "test" / "flow_skips.txt").is_file():
         closed("app/test/flow_skips.txt is missing — the flows cannot tell a declared skip from a lost action "
                "(python -m tools.flow_skips)")
-    records = Path(os.environ.get("STOWMESH_FIELD_RECORDS", ROOT.parent / "Stowmesh-private/build/pilot/sessions"))
-    if records.is_dir():  # the field-test records are private: checked where they are
+    # the field-test records are private: checked where STOWMESH_FIELD_RECORDS points (the public tree names no
+    # private path), skipped with a note elsewhere
+    records = Path(os.environ.get("STOWMESH_FIELD_RECORDS") or ROOT / "build" / "no-field-records")
+    if records.is_dir():
         print(f"\n== every action of the field-test records has a model step ({records})", flush=True)
         if session_coverage.main([str(records)]):
             closed("actions of field-test records without a step in app/test/field_sessions (tools/session_coverage.py)")
@@ -161,6 +202,9 @@ def main(argv=None):
         step("dependencies from pubspec.lock", [FLUTTER, "pub", "get", "--enforce-lockfile"]),
         step("analyze", [FLUTTER, "analyze"]),
         step("app tests", [FLUTTER, "test"]),
+        step("the app against a real server (receipt, Move, FULL)",
+             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_app_live.py"],
+             {"STOWMESH_APP_LIVE": "1"}, cwd=ROOT),
         step("sample sessions from field tests and flows, zebra", [FLUTTER, "test", FIELD_SESSIONS, *FLOWS],
              {"MONKEY_SCREEN": "zebra"}),
     ]

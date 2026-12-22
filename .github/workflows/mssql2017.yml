@@ -4,8 +4,9 @@
 name: sql-server-2017
 
 on:
+  # review v19 #2 A16: the pilot runs on 2017 — a fault of 2017 shows on the branch and the pull request, not after the merge
   push:
-    branches: [main]
+  pull_request:
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -49,8 +50,8 @@ jobs:
       STOWMESH_MSSQL_EXPECT_MAJOR: "14"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
           cache: pip

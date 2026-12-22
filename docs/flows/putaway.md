@@ -4,10 +4,15 @@ Putaway and move are one screen (Z92). What came in lies on the ramp. The storem
 picks it from the list), a tag, or a place or a cart to move goods from; then the target place (a cart too, or a tag
 of the same item, or a new tag after a place) and confirms the count. A whole tag can be moved in one step.
 
-Every row shows where it should go (Z91): where the item already lies (most of it); when all its places are full, the
-empty place nearest to them by the location code; never the place it is moved from. The rows are in the route order
-of their suggestions. **FULL** marks the suggested place full for the item (not suggested again until goods of the
-item leave it) and the next suggestion comes. An item without a suggestion goes to any scanned place.
+Every row shows where it should go (Z91): where the item already lies — of its places the one nearest to where this
+row lies (the same building, then the way; one item on two ramps keeps a place for each), then the most of it; when
+all its places are full, the empty place nearest to them by the location code; never the place it is moved from. The
+rows are in the route order of their suggestions. The list only reads; taking a row (a scan or a tap) asks the server
+again (`POST /v1/work/putaway/hold`), which holds a suggested empty place for the item, so the place shown may differ
+from the list when another worker took it meanwhile. **FULL** marks the suggested place full for the item (not
+suggested again until goods of the item leave it; on an empty place it means "does not fit" and ends when goods of the
+item are put there anyway) and the next suggestion comes. An item lying nowhere has no suggestion and goes to any
+scanned place.
 
 A cart is an ordinary place of a move: goods from the ramp may go onto a cart and from it to their places later; carts
 carrying goods (without a picking run) are listed as sources. A cart of a live picking run takes no goods.
@@ -35,4 +40,8 @@ stateDiagram-v2
     target --> item : Cancel, from a place
     qty --> source : Cancel, from the ramp
     qty --> item : Cancel, from a place
+    state "Back with the source and the target not sent: discard? (put.leave_q)" as ask_leave
+    qty --> ask_leave : Back (also in the bulk move with a place and pieces not sent)
+    ask_leave --> qty : No, stays
+    ask_leave --> [*] : Yes, leaves, nothing written
 ```

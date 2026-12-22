@@ -106,6 +106,16 @@ class Session extends ChangeNotifier {
   /// Z92: where goods received without a scanned place go, per warehouse (setting receipt_location).
   List<({int id, String code, int warehouseId})> receiptLocations = const [];
 
+  /// How many warehouses the server has (null = a server before 0.2.0+49 did not say).
+  int? warehouses;
+  List<int> warehouseIds = const [];
+
+  /// AI review v19 #2 A9: the warehouse of the last place scanned on this device (a server of more warehouses).
+  int? lastWarehouse;
+
+  /// The warehouse a scan belongs to: the only one of the server, else the last place scanned here (null = not known).
+  int? get scanWarehouseId => warehouseIds.length == 1 ? warehouseIds.first : lastWarehouse;
+
   /// The step on the way or waiting for "Retry" (set by the work screens) of the logged-in person. It is kept on the
   /// device too, for each server and person, so a restart of the app does not lose its id while its result is unknown
   /// (review v17 V5), and a colleague logging in meanwhile neither sees it nor drops it — it waits for its own person
@@ -390,6 +400,14 @@ class Session extends ChangeNotifier {
     if (_unsent != null) notice = ('unsent_unknown', null);
   }
 
+  /// A work screen closed while its step had no answer (AI review v19 S6): the step stays kept with its own id and
+  /// the home screen offers to check it and send it again — never a new step.
+  void keptOnLeave() {
+    if (_unsent == null) return;
+    notice = ('unsent_left', null);
+    scheduleMicrotask(notifyListeners); // called from dispose: the tree is locked now
+  }
+
   /// Logout by the person ([why] null), or after the idle limit ('idle': an unsent step is kept).
   Future<void> logout({String? why}) async {
     final t = _sessionToken, client = api;
@@ -448,6 +466,9 @@ class Session extends ChangeNotifier {
       for (final l in (me['receipt_locations'] as List? ?? const []).cast<Map<String, dynamic>>())
         (id: l['location_id'] as int, code: '${l['code']}', warehouseId: l['warehouse_id'] as int),
     ];
+    warehouses = me['warehouse_ids'] is List ? (me['warehouse_ids'] as List).length : null;
+    warehouseIds = [for (final w in me['warehouse_ids'] as List? ?? const []) w as int];
+    if (!warehouseIds.contains(lastWarehouse)) lastWarehouse = null;
     tagRe.foreign = [for (final p in (me['tag_patterns'] as List? ?? const [])) '$p'];
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
@@ -460,6 +481,9 @@ class Session extends ChangeNotifier {
     roles = {};
     commands = {};
     receiptLocations = const [];
+    warehouses = null;
+    warehouseIds = const [];
+    lastWarehouse = null;
     tagRe.foreign = const [];
     uiLog.sessionId = null;
     Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own

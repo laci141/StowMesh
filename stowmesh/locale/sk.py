@@ -40,6 +40,15 @@ MESSAGES = {
     "The text contains an invalid character (a lone half of a UTF-16 pair)":
         "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)",
     "{code} is not a tag code": "{code} nie je kód nálepky",
+    "{code} is not a label of the warehouse yet — confirm it as a new label":
+        "{code} ešte nie je nálepka skladu — potvrď ju ako novú nálepku",
+    "Adopted label {code}": "Prevzatá nálepka {code}",
+    "Label {code} was imported ({source}), not adopted by a scan":
+        "Nálepka {code} bola importovaná ({source}), neprevzal ju sken",
+    "Label {code} already holds goods or has movements — it stays a label":
+        "Na nálepke {code} už je tovar alebo má pohyby — zostáva nálepkou",
+    "{codes} is a label adopted in the warehouse — the office takes it back first (Adopted labels)":
+        "{codes} je nálepka prevzatá v sklade — kancelária ju najprv vráti (Prevzaté nálepky)",
     "Tag {code} has a wrong check digit": "Nálepka {code} má zlú kontrolnú číslicu",
     "Tag {code} was not printed by this system": "Nálepka {code} nebola vytlačená týmto systémom",
     "Allocation {id} has {rest} open, not {q}": "Rezervácia {id} má otvorených {rest}, nie {q}",
@@ -501,6 +510,10 @@ MESSAGES = {
     "Receipt {doc} is for another warehouse": "Príjemka {doc} je pre iný sklad",
     "Document {doc} is a customer return, not a receipt": "Doklad {doc} je vratka od zákazníka, nie príjemka",
     "Line {no} of receipt {doc} is for another item, not {sku}": "Riadok {no} príjemky {doc} je na iný artikel, nie {sku}",
+    "Line {no} of receipt {doc} still takes {rest}, the new goods are {qty} — the goods were perhaps received on it from "
+    "the ramp; check the place and reject the row or choose another line":
+        "Riadok {no} príjemky {doc} ešte prijme {rest}, nového tovaru je {qty} — tovar možno prijali na riadok z rampy; "
+        "skontroluj miesto a riadok zamietni alebo vyber iný riadok",
     # stowmesh/issues.py
     "An issue reason needs a code (1–20 characters) and a name": "Dôvod výdaja potrebuje kód (1–20 znakov) a názov",
     "A project needs a code (1–20 characters) and a name": "Projekt potrebuje kód (1–20 znakov) a názov",
@@ -916,6 +929,8 @@ MESSAGES = {
     "Weight": "Hmotnosť",
     "Volume": "Objem",
     "Barcodes not saved (bad form or they belong to another code): {codes}": "Čiarové kódy sa neuložili (zlý tvar alebo patria inému kódu): {codes}",
+    "SKU {sku} is also the code of a label or a place — the scanner will ask which one is meant":
+        "SKU {sku} je zároveň kód nálepky alebo miesta — čítačka sa opýta, čo je myslené",
     "Pieces in a pack": "Kusov v balení",
     "Pieces in a pack: must be more than 0 (empty = the goods are not packed by more pieces)": "Kusov v balení: musí byť viac ako 0 (prázdne = tovar sa nebalí po viac kusoch)",
     "The locations are created.": "Lokácie sú založené.",
@@ -927,6 +942,9 @@ MESSAGES = {
     "The number of new tags is 1 to {n}.": "Počet nových nálepiek je 1 až {n}.",
     "At most {n} labels at once.": "Najviac {n} štítkov naraz.",
     "No items with these SKUs: {codes}": "Artikle s týmto SKU neexistujú: {codes}",
+    "in {n} parts — another print took numbers in between": "v {n} častiach — iná tlač medzitým vzala čísla",
+    "These SKUs belong to items of more owners: {codes} — tick the right item in Items and print its label from there.":
+        "Tieto SKU majú artikle viacerých vlastníkov: {codes} — označ správny artikel v Artikloch a štítok vytlač odtiaľ.",
     "Choose what to print.": "Vyberte, čo tlačiť.",
     # stowmesh/web/new_goods.py, picking.py, sso.py, tag_returns.py
     "Processed": "Spracované",
@@ -951,6 +969,10 @@ MESSAGES = {
     "Single sign-on is not switched on on this server. Sign in with your name and PIN.": "Jednotné prihlásenie nie je na tomto serveri zapnuté. Prihláste sa menom a PIN.",
     "Sign-in failed (the link is not valid or it expired). Try again.": "Prihlásenie sa nepodarilo (odkaz je neplatný alebo vypršal). Skúste to znova.",
     "This sign-in link was already used. Try again.": "Tento odkaz na prihlásenie už bol použitý. Skúste to znova.",
+    "Too many failed sign-ins — try again in {n} minutes.": "Priveľa neúspešných prihlásení — skúste o {n} minút.",
+    "Setting {name}: a warehouse in operation does not go back": "Nastavenie {name}: sklad v ostrej prevádzke sa nevracia späť",
+    "User {id} does not pick (role picker or supervisor)": "Používateľ {id} nevychystáva (rola skladník alebo vedúci)",
+    "A code has 1 to 200 characters": "Kód má 1 až 200 znakov",
     "There is no active user for {email} in the warehouse. Ask the warehouse administrator for access.": "Pre {email} nie je v sklade aktívny používateľ. Požiadajte správcu skladu o prístup.",
     "Putting back on stock is cancelled, the tag is issued again.": "Naskladnenie späť je zrušené, nálepka je znova vydaná.",
     # stowmesh/web/templates/base.html
@@ -1334,6 +1356,17 @@ MESSAGES = {
     "Cancel the put-back": "Zrušiť naskladnenie späť",
     "Cancel the put-back for tag {tag}? The goods disappear from the warehouse and the tag is issued again.": "Zrušiť naskladnenie späť pre nálepku {tag}? Tovar zmizne zo skladu a nálepka bude znova vydaná.",
     "Cancelled {t}": "Zrušené {t}",
+    # stowmesh/web/templates/adopted_tags.html
+    "Adopted labels": "Prevzaté nálepky",
+    "Codes of labels printed outside Stowmesh that a storekeeper confirmed as a new label. A code that was a maker's code or a typo can be taken back while nothing lies in it and no movement went through it.":
+        "Kódy nálepiek vytlačených mimo Stowmesh, ktoré skladník potvrdil ako novú nálepku. Kód, ktorý bol kódom výrobcu alebo preklepom, sa dá vrátiť, kým v ňom nič neleží a neprešiel ním žiadny pohyb.",
+    "No code has been adopted by a scan.": "Sken zatiaľ neprevzal žiadny kód.",
+    "Adopted": "Prevzaté",
+    "Take back {code}? It is no longer a label and may become a barcode of an item.":
+        "Vrátiť {code}? Prestane byť nálepkou a môže sa stať čiarovým kódom artikla.",
+    "Take back": "Vrátiť",
+    "in use": "používa sa",
+    "The code is no longer a label.": "Kód už nie je nálepkou.",
     # stowmesh/web/templates/wave.html
     " — the page refreshes every 30 s": " — stránka sa obnovuje každých 30 s",
     "Created by": "Založil",
@@ -1789,8 +1822,6 @@ MESSAGES = {
         "Dávka nemá žiadny riadok.",
     "Save categories":
         "Uložiť kategórie",
-    "Confirm and send to the ERP":
-        "Potvrdiť a poslať do ERP",
     "Reason of cancelling":
         "Dôvod zrušenia",
     "Cancel the batch":
@@ -1888,6 +1919,14 @@ MESSAGES = {
         "Dôvody pozdržania",
     "Goods on a cart or ramp longer than {h} h":
         "Tovar na vozíku alebo rampe dlhšie ako {h} h",
+    "New goods waiting longer than {h} h":
+        "Nový tovar čaká dlhšie ako {h} h",
+    "{qty} pcs on {place}, waiting {d}":
+        "{qty} ks na {place}, čaká {d}",
+    "without a place":
+        "bez miesta",
+    " · still takes {n}":
+        " · ešte prijme {n}",
     "all":
         "všetko",
     "{n} items":
@@ -1947,4 +1986,34 @@ MESSAGES = {
     # review v19 T11: a lost receipt location
     "The receipt location {code} (setting receipt_location) is no longer a location of the warehouse — fix the setting":
         "Miesto príjmu {code} (nastavenie receipt_location) už nie je miestom skladu — oprav nastavenie",
+    # review v19: new goods x count x receipt
+    "New goods {id} are item {sku} — to take another item reject the row with the reason and record the goods again":
+        "Nový tovar {id} je artikel {sku} — ak ide o iný artikel, zamietni riadok s dôvodom a zapíš tovar znova",
+    "Tag {tag} of new goods {id} is already in the warehouse — reject the row with the reason or receive the goods onto a new tag":
+        "Nálepka {tag} nového tovaru {id} už je v sklade — zamietni riadok s dôvodom alebo prijmi tovar na novú nálepku",
+    "Stock {id} not found":
+        "Zásoba {id} neexistuje",
+    # AI review v19 V6-V8: office
+    "Batch {id} changed since it was shown — check it again":
+        "Dávka {id} sa od zobrazenia zmenila — skontrolujte ju znova",
+    "SKU":
+        "SKU",
+    "batch-{id}":
+        "davka-{id}",
+    "The page is old — check the batch again and confirm it then.":
+        "Stránka je stará — skontrolujte dávku znova a potom ju potvrďte.",
+    "At most {max} orders in one wave — {n} are chosen. Make more waves.":
+        "Vo vlne môže byť najviac {max} objednávok — vybraných je {n}. Urobte viac vĺn.",
+    "{n} lines":
+        "riadkov: {n}",
+    "Only the first {n} items — the whole batch is in the export.":
+        "Iba prvých {n} artiklov — celá dávka je v exporte.",
+    "{shown} of {n} lines on this page":
+        "Na tejto strane {shown} z {n} riadkov",
+    "first page":
+        "prvá strana",
+    "next page":
+        "ďalšia strana",
+    "Save categories, confirm and send to the ERP":
+        "Uložiť kategórie, potvrdiť a poslať do ERP",
 }

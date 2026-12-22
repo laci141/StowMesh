@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
@@ -14,27 +16,29 @@ import 'tag_store.dart';
 /// for a tag found elsewhere) with the suggested place where it should go (Z91).
 class PutRow {
   PutRow.fromJson(Map<String, dynamic> j)
-      : stockId = j['stock_id'] as int,
-        itemId = j['item_id'] as int,
-        sku = '${j['sku']}',
-        itemName = '${j['item_name'] ?? ''}',
-        uom = '${j['uom'] ?? ''}',
-        locationId = j['location_id'] as int,
-        locationCode = '${j['location_code'] ?? ''}',
-        isTag = j['location_kind'] == 'tag',
-        placeCode = '${j['place_code'] ?? j['location_code'] ?? ''}',
-        qty = formatQty('${_free(j)}'),
-        holdCode = j['hold_code'] as String?,
-        erpPending = j['erp_pending'] == true,
-        orderId = j['order_id'] as int?,
-        docNo = j['erp_doc_no'] as String?,
-        suggestId = (j['suggestion'] as Map?)?['location_id'] as int?,
-        suggestCode = (j['suggestion'] as Map?)?['location_code'] as String?,
-        others = [
-          for (final s in ((j['suggestion'] as Map?)?['others'] as List? ?? const []))
-            '${(s as Map)['location_code']} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})'
-        ];
+    : json = j,
+      stockId = j['stock_id'] as int,
+      itemId = j['item_id'] as int,
+      sku = '${j['sku']}',
+      itemName = '${j['item_name'] ?? ''}',
+      uom = '${j['uom'] ?? ''}',
+      locationId = j['location_id'] as int,
+      locationCode = '${j['location_code'] ?? ''}',
+      isTag = j['location_kind'] == 'tag',
+      placeCode = '${j['place_code'] ?? j['location_code'] ?? ''}',
+      qty = formatQty('${_free(j)}'),
+      holdCode = j['hold_code'] as String?,
+      erpPending = j['erp_pending'] == true,
+      orderId = j['order_id'] as int?,
+      docNo = j['erp_doc_no'] as String?,
+      suggestId = (j['suggestion'] as Map?)?['location_id'] as int?,
+      suggestCode = (j['suggestion'] as Map?)?['location_code'] as String?,
+      others = [
+        for (final s in ((j['suggestion'] as Map?)?['others'] as List? ?? const []))
+          '${(s as Map)['location_code']} (${formatQty('${s['qty']}')} ${j['uom'] ?? ''})',
+      ];
 
+  final Map<String, dynamic> json;
   final int stockId;
   final int itemId;
   final String sku;
@@ -79,12 +83,14 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   String? _place; // moving from this place or cart (not the ramp)
   int? _placeId;
   List<PutRow> _placeRows = const [];
+  bool _stale = false; // a move was written, the lists are not read since (review v19 V9)
   PutStage _stage = PutStage.source;
   PutRow? _row;
   String? _sourceTag; // the item was picked up by scanning its tag
   int? _targetId;
   String? _targetCode;
   String? _newTag;
+  bool _adopt = false; // _newTag is a code of the label shape the person confirmed as a new label (A3)
   bool _manual = false;
   final _qty = TextEditingController();
 
@@ -151,8 +157,22 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _targetId = null;
     _targetCode = null;
     _newTag = null;
+    _adopt = false;
     _manual = false;
   }
+
+  /// Taking a row holds its suggested empty place for the item (review v19 V5): the list only reads, so the place of
+  /// the suggestion comes from the server now (another worker may have taken the one of the list meanwhile).
+  Future<PutRow> _hold(PutRow row) async {
+    final r = await withSession(
+      context,
+      (s) => s.api!.post('/v1/work/putaway/hold', token: s.token, body: {'stock_id': row.stockId}),
+    );
+    return PutRow.fromJson({...row.json, 'suggestion': r['suggestion']});
+  }
+
+  Future<void> _take(PutRow row, {String? tag, bool manual = false}) async =>
+      _select(await _hold(row), tag: tag, manual: manual);
 
   void _select(PutRow row, {String? tag, bool manual = false}) {
     _clearRow();
@@ -194,7 +214,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       final row = _ramp?.where((r) => ids.contains(r.itemId)).firstOrNull ??
           (await _rowsOf({'item_id': ids.toList()})).firstOrNull;
       if (row == null) return fail(t('put.not_on_ramp', {'code': code}));
-      _select(row, manual: manual);
+      await _take(row, manual: manual);
       return ok();
     }
     if (s.kind != 'location') return fail(t('put.unknown_code', {'code': code}));
@@ -221,7 +241,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final row = _placeRows.where((r) => ids.contains(r.itemId)).firstOrNull ??
         (ids.isEmpty ? null : (await _rowsOf({'location_id': _placeId, 'item_id': ids.toList()})).firstOrNull);
     if (row == null) return fail(t('put.not_here', {'code': code, 'place': _place}));
-    _select(row, manual: manual);
+    await _take(row, manual: manual);
     ok();
   }
 
@@ -233,7 +253,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (_place != null && rows.first.placeCode != _place) {
       return fail(t('put.not_here', {'code': tag, 'place': _place}));
     }
-    _select(rows.first, tag: tag, manual: manual);
+    await _take(rows.first, tag: tag, manual: manual);
     ok();
   }
 
@@ -244,6 +264,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final loc = s.isPlace ? s.location! : null;
     code = s.code;
     if (loc == null) {
+      if (s.adoptable) {
+        if (_targetId == null) return fail(t('put.tag_place_first', {'code': code}));
+        return unawaited(_adoptTag(code, manual)); // asked after the scan step, not under its busy bar
+      }
       if (!s.isTag) {
         // a second piece of the same item (two buckets with one code): the count already holds all of it
         if (s.itemIds.contains(row.itemId)) {
@@ -254,6 +278,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       if (s.kind == 'bad_tag') return fail(t('put.unknown_tag', {'code': code}));
       if (_targetId == null) return fail(t('put.tag_place_first', {'code': code}));
       _newTag = code;
+      _adopt = false;
       _manual = _manual || manual;
       _stage = PutStage.qty;
       return ok();
@@ -265,8 +290,22 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _targetId = loc['location_id'] as int;
     _targetCode = code;
     _newTag = null;
+    _adopt = false;
     _manual = _manual || manual;
     _stage = PutStage.qty;
+    ok();
+  }
+
+  /// A code of the warehouse's label shape after a place: a new label only after a yes (A3).
+  Future<void> _adoptTag(String code, bool manual) async {
+    final row = _row;
+    if (!await askAdopt(code) || !mounted || _row != row || _targetId == null) return;
+    setState(() {
+      _newTag = code;
+      _adopt = true;
+      _manual = _manual || manual;
+      _stage = PutStage.qty;
+    });
     ok();
   }
 
@@ -277,19 +316,22 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   /// One call per scan: the server says what the code is (review v19 H1, M7).
-  Future<Scanned> _scan(String code, String context) => scanCode(_get, code, context: context);
+  Future<Scanned> _scan(String code, String context) => scanHere(_get, code, context: context);
 
   Future<void> _confirm() async {
     final row = _row!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
-    await _send(WorkStep('putaway', {
-      'stock_id': row.stockId,
-      'qty': qtyText(q),
-      'to_location_id': _targetId,
-      'tag_code': ?_newTag,
-      'entry_method': _manual ? 'manual' : 'scan',
-    }));
+    await _send(
+      WorkStep('putaway', {
+        'stock_id': row.stockId,
+        'qty': qtyText(q),
+        'to_location_id': _targetId,
+        'tag_code': ?_newTag,
+        if (_newTag != null && _adopt) 'adopt': true,
+        'entry_method': _manual ? 'manual' : 'scan',
+      }),
+    );
   }
 
   Future<void> _moveTag() =>
@@ -298,22 +340,29 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   /// "It is full": the suggested place takes no more of the item — the next suggestion comes (Z91).
   Future<void> _full() async {
     final row = _row!;
-    final place = row.suggestCode;
     await guard(() async {
       if (await run(WorkStep('mark_full', {'location_id': row.suggestId, 'item_id': row.itemId})) == null) return;
-      final rows = _placeId != null ? await _rowsAt(_placeId!) : await _rampRows();
-      if (_placeId != null) {
-        _placeRows = rows;
-      } else {
-        _ramp = rows;
-      }
-      final again = rows.where((r) => r.stockId == row.stockId).firstOrNull ??
-          (await _rowsOf({'location_id': ?_placeId, 'item_id': [row.itemId]}))
-              .where((r) => r.stockId == row.stockId)
-              .firstOrNull;
-      if (again != null) _row = again;
-      if (mounted) warn(t('put.marked_full', {'place': place}));
+      await _afterFull(row);
     });
+  }
+
+  /// After "it is full" (also its retry, review v19 V9): the lists and the chosen row with its next suggestion.
+  Future<void> _afterFull(PutRow row) async {
+    final place = row.suggestCode;
+    final rows = _placeId != null ? await _rowsAt(_placeId!) : await _rampRows();
+    if (_placeId != null) {
+      _placeRows = rows;
+    } else {
+      _ramp = rows;
+    }
+    final again =
+        rows.where((r) => r.stockId == row.stockId).firstOrNull ??
+        (await _rowsOf({
+          'location_id': ?_placeId,
+          'item_id': [row.itemId],
+        })).where((r) => r.stockId == row.stockId).firstOrNull;
+    if (again != null) _row = await _hold(again);
+    if (mounted) warn(t('put.marked_full', {'place': place}));
   }
 
   Future<List<PutRow>> _rampRows() async {
@@ -331,11 +380,15 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> retry() async {
     final step = pending;
     if (step != null && step.command == 'mark_full') {
+      final row = _row;
       await guard(() async {
-        if (await run(step) != null) await _reload();
+        if (await run(step) == null) return;
+        row != null ? await _afterFull(row) : await _reload();
       });
     } else if (step != null) {
       await _send(step);
+    } else if (_stale) {
+      await guard(_readAgain);
     } else if (_ramp == null) {
       await guard(_loadRamp);
     }
@@ -347,23 +400,27 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final text = step.command == 'tag_move'
         ? t('put.tag_done', {'tag': _sourceTag, 'place': place})
         : t('put.done', {'qty': step.args['qty'], 'uom': row.uom, 'place': place});
-    final from = _placeId;
-    await guard(() async {
-      if (from != null) {
-        final rows = await _rowsAt(from);
+    // AI review v19 V9: the move is written — the form goes at once, the old lists with it; a failed read after
+    // it only offers reading again ("Retry"), never a second move of the same count
+    setState(() {
+      if (_placeId != null) {
         _clearRow();
-        if (rows.isEmpty) {
-          _toSource();
-        } else {
-          _placeRows = rows;
-          _stage = PutStage.item;
-        }
+        _placeRows = const [];
+        _stage = PutStage.item;
       } else {
         _toSource();
       }
-      await _reload();
+      _ramp = const [];
+      _stale = true;
     });
+    await guard(_readAgain);
     if (mounted && error == null) ok(text);
+  }
+
+  Future<void> _readAgain() async {
+    await _reload();
+    if (_placeId != null && _placeRows.isEmpty) _toSource();
+    _stale = false;
   }
 
   Future<void> _reload() async {
@@ -408,11 +465,28 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
             title: t('pick.and_confirm'), hint: t('recv.hint_qty')),
       };
 
+  /// Back with a scanned source (and target, count) asks before it drops them (#2 A28): nothing is written yet. A step
+  /// waiting for its answer is kept on leaving (S6), so it does not ask then.
+  bool get _unsaved => _row != null && pending == null;
+
+  Future<void> _leave() async {
+    final drop = await askYesNo(t('put.leave_q', {'sku': _row?.sku ?? ''}), icon: Icons.delete_outline, careful: true,
+        detail: t('put.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    if (drop != true || !mounted) return;
+    setState(_toSource);
+    Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final row = _row;
-    return WorkScaffold(
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy) _leave();
+      },
+      child: WorkScaffold(
       title: t('put.title'),
       busy: busy,
       error: error,
@@ -473,6 +547,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
               ),
             )
           : null,
+      ),
     );
   }
 
@@ -501,7 +576,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       for (final r in rows)
         ListCard(
           key: Key('put.row.${r.stockId}'),
-          onTap: blocked ? null : () => setState(() => _select(r, manual: true)),   // not scanned = typed by hand
+          onTap: blocked ? null : () => guard(() => _take(r, manual: true)), // not scanned = typed by hand
           trailing: QtyHero(r.qty, r.uom, size: 34),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(r.sku, style: monoStyle(context, 20, context.stowColors.articleText)),

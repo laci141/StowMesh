@@ -80,6 +80,7 @@ ROLES = {
     "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
+    "undo_tag_adoption": ("office", "supervisor"),              # AI review v19 #2 A3
     "opening": ("admin",),
     "import_issued_tags": ("integration", "office", "admin"),
     "tag_return": FLOOR,
@@ -175,13 +176,15 @@ class IssueLine(BaseModel):
 
 
 class FreeReceiptLine(BaseModel):
-    """A line of receiving without a document in a warehouse without an ERP (Z70); per_piece None = by the item."""
+    """A line of receiving without a document in a warehouse without an ERP (Z70); per_piece None = by the item;
+    location_id None = the receipt location of the warehouse (Z92, review v19 S3) — the answer says where it went."""
     model_config = ConfigDict(extra="forbid")
     item_id: INT
     qty: QTY
-    location_id: INT
+    location_id: INT | None = None
     per_piece: bool | None = None
     tag_code: str | None = None
+    adopt: bool = False
     best_before: date | None = None
 
 
@@ -242,7 +245,7 @@ PARAMS = {
     "weight_kg": QTY, "volume_l": QTY, "min_qty": QTY, "category": str,
     "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
-    "close_open": bool,
+    "close_open": bool, "adopt": bool,                         # AI review v19 #2 A3: a foreign code confirmed as a label
     # names in other languages and photos of an item (V-K6)
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,
@@ -276,6 +279,7 @@ PARAMS = {
     "step": INT,
     # count difference batch (Z69)
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
+    "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "pick_area": str,                                         # V-D1, V-D3: picking area

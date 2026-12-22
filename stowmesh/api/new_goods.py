@@ -9,7 +9,7 @@ from ..core import S, barcode_candidates, in_list, raw_scan
 from ..items import code_key
 from .auth import Principal, staff, user
 from .errors import ApiError
-from .reads import LIMIT, MAX_LIMIT, TOP, row_out
+from .reads import LIMIT, MAX_LIMIT, TOP, out as out_value, row_out
 
 router = APIRouter(prefix="/v1/new-goods", tags=["new goods"], dependencies=[Depends(staff)])
 
@@ -66,7 +66,9 @@ SELECT l.id AS inbound_line_id, l.line_no, l.item_id, l.qty_expected, l.qty_rece
    AND l.status IN ('open', 'partial', 'complete')
  ORDER BY o.id, l.line_no""", p):
         if (r.warehouse_id, r.item_id) in keys:
-            out.setdefault((r.warehouse_id, r.item_id), []).append(row_out(r))
+            # #2 A17: how much the line still takes — pairing refuses more (receipt_line_full); None = no expected count
+            rest = max(r.qty_expected - r.qty_received, 0) if r.qty_expected > 0 else None
+            out.setdefault((r.warehouse_id, r.item_id), []).append({**row_out(r), "remaining": out_value(rest)})
     return out
 
 

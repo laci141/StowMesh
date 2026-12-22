@@ -9,6 +9,7 @@ print_tags — sending the same form again prints the same numbers again and tak
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 import uuid
@@ -189,9 +190,12 @@ def _save(request, me, form, item_id):
     if err:
         return None, [err]
     skipped = result.get("skipped_barcodes")
-    return result["item_id"], ([Msg("Barcodes not saved (bad form or they belong to another code): {codes}",
-                                    codes=", ".join(skipped))]
-                               if skipped else [])
+    notes = ([Msg("Barcodes not saved (bad form or they belong to another code): {codes}", codes=", ".join(skipped))]
+             if skipped else [])
+    if result.get("sku_clash"):       # AI review v19 #2 A10: a scan of the SKU is also a label or a place
+        notes.append(Msg("SKU {sku} is also the code of a label or a place — the scanner will ask which one is meant",
+                         sku=result["sku"]))
+    return result["item_id"], notes
 
 
 @router.get("/items-new")
@@ -453,11 +457,26 @@ _KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.(pdf|ods)")
 
 
 def _series(c):
-    """The last print runs of new tag numbers: every number is given out once (tag_code_seq) and written here."""
+    """The last prints of new tag numbers: every number is given out once (tag_code_seq) and written here. One print is
+    one row (AI review v19 S10) even when another print at the same moment split its numbers into more runs."""
     return c.all(f"""
-SELECT {TOP[c.dialect]} t.id, t.warehouse_id, t.first_no, t.last_no, t.printed_at, u.display_name
-  FROM {S}.tag_print t LEFT JOIN {S}.app_user u ON u.id = t.printed_by
- ORDER BY t.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
+SELECT {TOP[c.dialect]} b.id, w.code AS warehouse, b.first_no, b.last_no, b.pieces, b.runs, t.printed_at, u.display_name
+  FROM (SELECT COALESCE(batch_id, id) AS id, MIN(first_no) AS first_no, MAX(last_no) AS last_no,
+               SUM(last_no - first_no + 1) AS pieces, COUNT(*) AS runs
+          FROM {S}.tag_print GROUP BY COALESCE(batch_id, id)) b
+  JOIN {S}.tag_print t ON t.id = b.id
+  JOIN {S}.warehouse w ON w.id = t.warehouse_id
+  LEFT JOIN {S}.app_user u ON u.id = t.printed_by
+ ORDER BY b.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
+
+
+def _batch_codes(c, batch):
+    """(warehouse, codes) of one print of new tags — all its runs in order of the numbers, or None."""
+    runs = c.all(f"SELECT first_no, last_no, warehouse_id FROM {S}.tag_print WHERE id = %(b)s OR batch_id = %(b)s "
+                 "ORDER BY first_no", {"b": batch})
+    if not runs:
+        return None
+    return runs[0].warehouse_id, [tag_code(n) for r in runs for n in range(r.first_no, r.last_no + 1)]
 
 
 def _wh_sheet(c, whs, wh):
@@ -474,12 +493,9 @@ def _labels_form(request, me, status=200, errors=None, form=None):
         series = _series(c)
         sheet = _wh_sheet(c, whs, _int((form or {}).get("warehouse")))
         if form is None and _int(q.get("series")):       # "Print again" of a series: its known codes
-            r = c.one(f"SELECT first_no, last_no, warehouse_id FROM {S}.tag_print WHERE id = %(i)s",
-                      {"i": _int(q.get("series"))})
-            if r is not None:
-                last = min(r.last_no, r.first_no + MAX_LABELS - 1)
-                form = {"kind": "tags", "sheet": _wh_sheet(c, whs, r.warehouse_id),
-                        "codes": "\n".join(tag_code(n) for n in range(r.first_no, last + 1))}
+            b = _batch_codes(c, _int(q.get("series")))
+            if b is not None:
+                form = {"kind": "tags", "sheet": _wh_sheet(c, whs, b[0]), "codes": "\n".join(b[1][:MAX_LABELS])}
     new_ok = can(me, "print_tags")
     form = form or {"kind": "tags", "sheet": sheet}
     form.setdefault("count", "24")
@@ -532,15 +548,19 @@ def _labels_pdf(request, me, form):
                 if not any(w.id == wh for w in whs):
                     return None, [Msg("Choose the warehouse.")]
                 given = _tags_given(request.app.state.db, me, form.get("step"))
-                if given:       # never the same numbers on two sheets: they would be two tags with one code
+                if given and _step_token(me, form.get("step")) is None:
                     form.pop("step", None)
                     return None, [Msg("This form already gave out the numbers {first} – {last} ({n} pcs). New numbers: "
                                       "press Print new tags again now. The same sheet once more: Print again at the "
                                       "series below.", first=given[0], last=given[-1], n=len(given))]
-                result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
-                if err:
-                    return None, [err]
-                items = LB.tag_labels(c, result["codes"])
+                if given:       # V14: the same step sent again later (lost answer, Back) — its batch, never new numbers
+                    form["count"] = str(len(given))
+                    items = LB.tag_labels(c, given)
+                else:
+                    result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
+                    if err:
+                        return None, [err]
+                    items = LB.tag_labels(c, result["codes"])
             elif kind == "locations":
                 if not any(w.id == wh for w in whs):
                     return None, [Msg("Choose the warehouse.")]
@@ -557,11 +577,19 @@ def _labels_pdf(request, me, form):
                     ids = [i for i in (_int(x) for x in form.get("item_id", [])) if i is not None]
                     if codes:
                         p = {}
-                        found = {r.sku.upper(): r.id for r in c.all(
-                            f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)})", p)}
+                        found, more = {}, []
+                        for r in c.all(f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)}) "
+                                       "ORDER BY id", p):
+                            if r.sku.upper() in found and r.sku.upper() not in more:
+                                more.append(r.sku.upper())
+                            found.setdefault(r.sku.upper(), r.id)
                         missing = [x for x in codes if x not in found]
                         if missing:
                             return None, [Msg("No items with these SKUs: {codes}", codes=", ".join(missing[:20]))]
+                        if more:        # AI review v19 S9: one SKU of two owners — never guess whose label it is
+                            return None, [Msg("These SKUs belong to items of more owners: {codes} — tick the right "
+                                              "item in Items and print its label from there.",
+                                              codes=", ".join(more[:20]))]
                         ids += [found[x] for x in codes]
                     items = LB.item_labels(c, ids)
             else:
@@ -593,7 +621,8 @@ async def labels_submit(request: Request):
     # The browser's "Save" of a PDF that came from a POST fetches the address again with GET and would store the form
     # page — so the PDF is kept for a while and shown from its own address, which saves as the PDF.
     ext = "ods" if form.get("fmt") == "ods" else "pdf"
-    token = await run_in_threadpool(_keep_pdf, pdf, ext)
+    token = await run_in_threadpool(_keep_pdf, pdf, ext,
+                                    _step_token(me, form.get("step")) if kind == "new_tags" else None)
     name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.{ext}"
     if kind == "new_tags":      # back to a fresh form (a new step): the next press gives out further numbers
         return RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
@@ -604,8 +633,28 @@ PDF_DIR = os.path.join(tempfile.gettempdir(), "stowmesh-labels")
 PDF_KEEP_S = 24 * 3600
 
 
-def _keep_pdf(pdf, ext="pdf"):
-    os.makedirs(PDF_DIR, exist_ok=True)
+def _step_token(me, step):
+    """The file of new tags is named after the form's step (AI review v19 V14): the same form sent twice at once gives
+    out its numbers once and both answers show that one file — never two sheets of one series."""
+    try:
+        return uuid.uuid5(uuid.NAMESPACE_URL, f"stowmesh-labels:{me.who.device_id}:{uuid.UUID(step)}").hex
+    except (TypeError, ValueError):
+        return None
+
+
+def _pdf_dir():
+    """The folder of kept label files: only the server's own user may read it (0700) — the temp folder is shared."""
+    os.makedirs(PDF_DIR, mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        st = os.lstat(PDF_DIR)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise RuntimeError(f"{PDF_DIR} is not a folder of this user")
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            os.chmod(PDF_DIR, 0o700)
+
+
+def _keep_pdf(pdf, ext="pdf", token=None):
+    _pdf_dir()
     old = time.time() - PDF_KEEP_S
     for f in os.listdir(PDF_DIR):
         p = os.path.join(PDF_DIR, f)
@@ -614,9 +663,19 @@ def _keep_pdf(pdf, ext="pdf"):
                 os.remove(p)
         except OSError:
             pass
-    token = uuid.uuid4().hex
-    with open(os.path.join(PDF_DIR, f"{token}.{ext}"), "wb") as fh:
+    token = token or uuid.uuid4().hex
+    path = os.path.join(PDF_DIR, f"{token}.{ext}")
+    if os.path.exists(path):       # the same step already kept its file (the same numbers)
+        return token
+    tmp = f"{path}.{uuid.uuid4().hex}.part"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as fh:
         fh.write(pdf)
+    try:
+        os.replace(tmp, path)      # a reader never gets half a file of the other answer
+    except OSError:                # Windows: the other answer of the same step is putting the same file there now
+        os.remove(tmp)
+        if not os.path.exists(path):
+            raise
     return token
 
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
 import 'loans_test.dart' show open;
 import 'receive_test.dart' show openReceiving, scan, tap, message, prompt;
@@ -91,6 +92,29 @@ void main() {
     await tap(tester, 'ng.save');
     expect(server.sent('receive_unexpected').single['qty'], '1');
     expect(message(tester), '1 × BRZ-100 prijaté na B-05-01 (PR60)');
+  });
+
+  testWidgets('review v19 V13: an unknown code after a known item replaces it only after a yes, never both',
+      (tester) async {
+    final (server, hub) = await open(tester, ['capture_new_goods', 'receive_unexpected'], 'menu.new_goods');
+    await scan(tester, hub, '8580000000001');                              // BRZ-100 off a receipt
+    await tap(tester, 'ask.yes');
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000077');                              // another, unknown code
+    expect(find.textContaining('8580000000077'), findsWidgets);
+    await tap(tester, 'ask.no');                                           // keeps BRZ-100, the code is not taken
+    expect(tester.widget<Text>(find.byKey(const Key('ng.item'))).data, 'BRZ-100');
+    expect(find.byKey(const Key('ng.barcode')), findsNothing);
+
+    await scan(tester, hub, '8580000000066');                              // (the same code again = a double read)
+    expect(find.byKey(const Key('ask.yes')), findsOneWidget, reason: message(tester));
+    await tester.pump(PadAnswer.armAfter);                                 // a careful question: read first
+    await tap(tester, 'ask.yes');                                          // now new goods with the new code
+    expect(find.byKey(const Key('ng.item')), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const Key('ng.barcode'))).data, '8580000000066');
+    await tap(tester, 'ng.save');
+    expect(server.sent('receive_unexpected'), isEmpty);                    // no stock of BRZ-100 by mistake
+    expect(message(tester), 'Odfoť tovar — bez fotky ho kancelária nespozná');
   });
 
   testWidgets('new goods: without the right a known code is refused as before', (tester) async {

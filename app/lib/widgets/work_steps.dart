@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../session.dart';
 import '../sound.dart';
@@ -59,12 +60,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     busyInputs.value++;
   }
 
-  Session? _session; // of the last step: the screen leaves while logged in = the person gave the step up
+  Session? _session; // of the last step
 
+  /// Leaving with a step without an answer keeps it (AI review v19 S6): it may have been written, so the home screen
+  /// offers to check it and send it again with its own id.
   @override
   void dispose() {
     final s = _session;
-    if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.unsent = null;
+    if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.keptOnLeave();
     busyInputs.dispose();
     super.dispose();
   }
@@ -235,6 +238,48 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
             : banner(c.doneBlock, Colors.white, Icons.check_circle, info!, kind: 'ok'),
     ];
   }
+
+  /// AI review v19 #2 A3: a code of the shape of the warehouse's labels becomes a label only after this yes — a misread
+  /// maker's code or a typo is not a tag for good. true = stick it as a new label.
+  Future<bool> askAdopt(String code) async =>
+      await askYesNo(t('tag.adopt_q', {'code': code}), icon: Icons.new_label_outlined, careful: true,
+          detail: t('tag.adopt_detail'), yes: t('tag.adopt_yes'), no: t('tag.adopt_no')) ==
+      true;
+
+  /// What a scanned code is ([scanCode]) in the warehouse of this device (AI review v19 #2 A9: the screen's own
+  /// [warehouseId], else the only warehouse of the server or that of the last place scanned here), asking before a
+  /// code that differs only by O/0 or I/1 is read as another (A2), and which one is meant when an SKU is also a label
+  /// or a place (A10).
+  Future<Scanned> scanHere(Getter get, String code,
+      {String context = 'any', int? warehouseId, Map<String, Object?> extra = const {}}) async {
+    final session = App.of(this.context).session;
+    var s = await scanCode(get, code,
+        context: context, warehouseId: warehouseId ?? session.scanWarehouseId, confirm: askSuggested, extra: extra);
+    final place = s.matches.contains('tag') ? 'tag' : (s.matches.contains('location') ? 'location' : null);
+    if (place != null && s.matches.contains('item') && s.borrower == null && mounted) {
+      final goods = await askYesNo(t('scan.both_q', {'code': s.code}),
+              careful: true, yes: t('scan.both_item'), no: t(place == 'tag' ? 'scan.both_tag' : 'scan.both_place')) ==
+          true;
+      s = Scanned({
+        ...s.data,
+        'kind': goods ? 'item' : place,
+        'matches': [goods ? 'item' : place],
+        'location': goods ? null : s.location,
+        'items': goods ? s.items : const <Map<String, dynamic>>[],
+      });
+    }
+    final wh = s.location?['warehouse_id'];
+    if (s.isPlace && wh is int) session.lastWarehouse = wh;
+    return s;
+  }
+
+  /// AI review v19 #2 A2: the scanned code differs from the only known code by O/0 or I/1 — the other code is read only
+  /// after this yes (old labels of one batch differ in the last character). true = the label is [suggested].
+  Future<bool> askSuggested(String scanned, String suggested) async =>
+      await askYesNo(t('scan.suggest_q', {'code': suggested, 'typed': scanned}), careful: true,
+          detail: t('scan.suggest_detail'), yes: t('scan.suggest_yes', {'code': suggested}),
+          no: t('scan.suggest_no', {'typed': scanned})) ==
+      true;
 
   /// Question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
   /// [yes] / [no] name what each answer does (paper test 16.12.: a bare Yes/No to "is it not there?" says nothing);
@@ -488,7 +533,7 @@ String? ssccOf(String code) => _ssccRe.firstMatch(code)?.group(1);
 final _webRe = RegExp(r'^(https?://|www\.)', caseSensitive: false);
 
 /// A maker's QR code with a web address, read instead of the EAN next to it (pilot video 11. 12.: "Wrong item:
-/// http://p.vikadpa.com/…" and the picker did not know why).
+/// http://qr.example.com/…" and the picker did not know why).
 bool isWebLink(String code) => _webRe.hasMatch(code.trim());
 
 /// A line with a check mark: done or still to do.

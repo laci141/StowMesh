@@ -19,6 +19,8 @@ START_B, START_C, CODE_B, CODE_C, FNC1, STOP = 104, 105, 100, 99, 102, 106
 _FIXED = {"00": 20, "01": 16, "02": 16, "03": 16, "04": 18, "11": 8, "12": 8, "13": 8, "14": 8, "15": 8, "16": 8,
           "17": 8, "18": 8, "19": 8, "20": 4, "31": 10, "32": 10, "33": 10, "34": 10, "35": 10, "36": 10, "41": 16}
 _AI = re.compile(r"\((\d{2,4})\)([^()]*)")
+# GS1 character set 82 (GS1 General Specifications 7.11) — the only characters allowed in an element value
+_CSET82 = re.compile(r"[!\"%&'()*+,\-./0-9:;<=>?A-Z_a-z]+")
 
 
 def gs1_parts(data):
@@ -30,6 +32,8 @@ def gs1_parts(data):
     for ai, value in parts:
         if not value or (ai[:2] in _FIXED and len(ai) + len(value) != _FIXED[ai[:2]]):
             raise ValueError(f"GS1 AI ({ai}) has a wrong length")
+        if not _CSET82.fullmatch(value):
+            raise ValueError(f"GS1 AI ({ai}) takes only the GS1 character set (letters, digits and !\"%&'*+,-./:;<=>?_)")
         if ai in ("00", "01", "02") and (not value.isdigit() or check_digit(value[:-1]) != value[-1]):
             raise ValueError(f"GS1 AI ({ai}) has a wrong check digit")      # the printer would print another number
     return parts

@@ -8,7 +8,7 @@ from . import parts, route, runs, shipments, waves
 from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Msg, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
-                   open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
+                   open_writeoff, parse_tag, quantity, receipt_location_id, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update, j)
 from .counting import _new_count_location, ensure_recount
 from .printing import label_order
@@ -34,6 +34,8 @@ def _candidates(c, wh, items, exclude_eff=(), extra_free=None):
     p = {"wh": wh}
     extra = {sid: q for sid, q in (extra_free or {}).items() if q > 0}
     own = f"OR st.id IN ({in_list('e', sorted(extra), p)})" if extra else ""
+    # review v19 #2 A5: goods on the receipt location (a shelf place too) wait for the move — not allocated
+    exclude_eff = set(exclude_eff) | ({receipt_location_id(c, wh)} - {None})
     excl = f"AND le.effective_id NOT IN ({in_list('x', sorted(exclude_eff), p)})" if exclude_eff else ""
     fresh = fresh_from(c, wh, setting(c, wh, "pick_min_life_days"))
     rows = c.all(f"""
@@ -559,7 +561,8 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
 
     swap_rows, others = [], []
     if scan_loc != alloc_loc:
-        if eff_scan.effective_kind not in PICKABLE or not eff_scan.is_active:          # K16
+        if (eff_scan.effective_kind not in PICKABLE or not eff_scan.is_active               # K16; #2 A5: not put away
+                or eff_scan.effective_id == receipt_location_id(c, a0.warehouse_id)):
             raise DomainError("not_pickable", "This place is not picked from (quarantine, returns or an inactive "
                               "place) — take the goods from the place in the task", data={"location_id": scan_loc})
         swap_rows = _usable_rows(c, a0.warehouse_id, scan_loc, a0.item_id)
@@ -1045,7 +1048,12 @@ def process_replan(c, ctx, *, request_id):
             c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s WHERE id = %(id)s",
                       {"q": x, "id": a.outbound_line_id})
             touched[a.outbound_line_id] = a.order_id
-    set_status(c, ctx, "replan_request", req.id, "open", "done", extra={"done_at": DBNOW})
+    if req.reason == "count_shortage" and need > 0:
+        # review v19 K1: a write-off with no stock left to take is not "done" — the part not written is said
+        set_status(c, ctx, "replan_request", req.id, "open", "cancelled", extra={"done_at": DBNOW},
+                   reason=f"Written off {written} of {req.writeoff_qty}: {need} had no stock on the place")
+    else:
+        set_status(c, ctx, "replan_request", req.id, "open", "done", extra={"done_at": DBNOW})
     result_lines = []
     for line_id, order_id in sorted(touched.items()):
         order = orders[order_id]
@@ -1055,7 +1063,8 @@ def process_replan(c, ctx, *, request_id):
                              "line_status": _settle_line(c, ctx, order, line_id)})
     for order in orders.values():
         _order_progress(c, ctx, lock(c, "outbound_order", order.id, Msg("Order")))
-    return {"request_id": req.id, "status": "done", "written_off": written, "lines": result_lines}
+    return {"request_id": req.id, "status": "cancelled" if req.reason == "count_shortage" and need > 0 else "done",
+            "written_off": written, "lines": result_lines}
 
 
 def _process_swap(c, ctx, r0):

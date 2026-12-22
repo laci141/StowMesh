@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
-import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -64,7 +63,7 @@ class _MergeScreenState extends State<MergeScreen> with ScanListener, WorkSteps 
   }
 
   Future<int?> _placeOf(String code) async {
-    final s = await scanCode(_get, code, context: 'place'); // the server says what the code is (review v19 H1)
+    final s = await scanHere(_get, code, context: 'place'); // the server says what the code is (review v19 H1)
     return s.isPlace ? s.locationId : null;
   }
 

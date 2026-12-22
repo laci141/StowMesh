@@ -41,5 +41,23 @@ def test_list_and_cancel(wt):
     assert wt.c.post("/web/tag-returns", data={**form, "csrf": "x"}).status_code == 400
 
 
+def test_adopted_code_taken_back(wt):
+    """AI review v19 #2 A3: the office sees codes adopted by a scan and takes back an unused one."""
+    with wt.db.begin() as c:
+        _insert(c, "tag_import", dict(code="6C21K9B5", source="scan", imported_by=wt.ctx.user_id), returning=False)
+    page = wt.c.get("/web/adopted-tags")
+    assert page.status_code == 200
+    assert "6C21K9B5" in page.text and "1C22C8AK" not in page.text      # an imported code is not adopted by a scan
+    step = re.search(r'name="step" value="([0-9a-f-]{36})"', page.text).group(1)
+    form = {"csrf": wt.c.cookies.get("sm_csrf"), "step": step, "code": "6C21K9B5"}
+    r = wt.c.post("/web/adopted-tags", data=form)
+    assert r.status_code == 303 and r.headers["location"].endswith("?done=undone")
+    with wt.db.connect() as c:
+        assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '6C21K9B5'")
+    assert "Kód už nie je nálepkou." in wt.c.get("/web/adopted-tags?done=undone").text
+    assert wt.c.post("/web/adopted-tags", data={**form, "csrf": "x"}).status_code == 400
+
+
 def test_needs_login(wt):
     assert wt.web.client().get("/web/tag-returns").status_code == 303
+    assert wt.web.client().get("/web/adopted-tags").status_code == 303

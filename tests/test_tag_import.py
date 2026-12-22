@@ -2,6 +2,7 @@
 TG… tags — initial stock, receipt, putaway into a tag, tag move and issue from it."""
 import base64
 import re
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -117,7 +118,9 @@ KOD = r"[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}"     # the w
 
 def test_label_printed_outside_is_adopted_on_first_use(ti):
     """Z93 (21.12.): the workers keep printing their own labels (the old code from the date and time) — a code of
-    that shape is a tag on its first use, no import needed; another shape, a location, SKU or barcode is not."""
+    that shape is a tag on its first use, no import needed; another shape, a location, SKU or barcode is not.
+    AI review v19 #2 A3: only when the person confirmed it as a new label stuck now (adopt) — a misread code is not a
+    tag of the warehouse for good."""
     w = ti
     kabel = save(w, sku="KABEL-3", name="Kábel 3x1,5")
     save(w, sku="6C21K000", name="Artikel s tvarom štítku")
@@ -125,21 +128,30 @@ def test_label_printed_outside_is_adopted_on_first_use(ti):
     try:
         client, h = _client(w)                      # the scanner takes such a code as a tag, like TG…
         assert client.get("/v1/auth/me", headers=h).json()["tag_patterns"] == [KOD]
-        got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[
-            {"item_id": kabel, "qty": 50, "location_id": w.a2, "tag_code": "6c21k8a3"}])    # printed 21.12.2026
+        lines = [{"item_id": kabel, "qty": 50, "location_id": w.a2, "tag_code": "6c21k8a3"}]   # printed 21.12.2026
+        with pytest.raises(DomainError) as e:       # not confirmed: refused, nothing adopted, the app asks
+            w.do("receive_free", warehouse_id=w.wh, receipt_lines=lines)
+        assert e.value.code == "adopt_needed"
+        with w.db.connect() as c:
+            assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '6C21K8A3'")
+        r = client.post("/v1/commands/receive_free", headers=h, json={"step_id": str(uuid.uuid4()),
+                                                                      "warehouse_id": w.wh, "receipt_lines": lines})
+        assert (r.status_code, r.json()["error"]) == (409, "adopt_needed"), r.text
+        got = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[{**lines[0], "adopt": True}])
         assert tag(w, "6C21K8A3").parent_id == w.a2 and got["lines"][0]["stock"]
         assert tag(w, "6C21K8A3").tag_item_id == kabel and w.stock(tag(w, "6C21K8A3").id, kabel) == (50, 0)
         with w.db.connect() as c:
             r = c.one(f"SELECT source, imported_by FROM {S}.tag_import WHERE code = '6C21K8A3'")
             assert (r.source, r.imported_by) == ("scan", w.ctx.user_id)
         free = w.do("receive_free", warehouse_id=w.wh, receipt_lines=[{"item_id": kabel, "qty": 5, "location_id": w.a2}])
-        w.do("putaway", stock_id=free["lines"][0]["stock"][0]["stock_id"], qty=5, tag_code="6C21K8A4")  # marking
+        w.do("putaway", stock_id=free["lines"][0]["stock"][0]["stock_id"], qty=5, tag_code="6C21K8A4",  # marking
+             adopt=True)
         assert w.stock(tag(w, "6C21K8A4").id, kabel) == (5, 0)
         for code in ("6C21K8A3",                    # already a tag of these goods: the second piece needs a new label
                      "6C41K8A5",                    # day 41 — not the shape
                      "6C21K000"):                   # an SKU
             with pytest.raises(DomainError) as e:
-                w.do("capture_new_goods", qty=1, warehouse_id=w.wh, barcode="8580000009991", tag_code=code,
+                w.do("capture_new_goods", qty=1, warehouse_id=w.wh, barcode="8580000009991", tag_code=code, adopt=True,
                      photos=[{"content_type": "image/png",
                               "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}])
             assert e.value.code == ("tag_used" if code == "6C21K8A3" else "bad_tag"), code
@@ -153,10 +165,45 @@ def test_label_printed_outside_is_adopted_on_first_use(ti):
     assert e.value.code == "bad_tag"
 
 
-def _new_goods(w, barcode, tag_code=None):
+def _new_goods(w, barcode, tag_code=None, **kw):
     return w.do("capture_new_goods", qty=1, warehouse_id=w.wh, barcode=barcode, tag_code=tag_code,
                 photos=[{"content_type": "image/png",
-                         "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}])
+                         "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40).decode()}], **kw)
+
+
+def test_the_office_takes_back_an_unused_adopted_code(ti):
+    """AI review v19 #2 A3: a code adopted by a scan (a maker's code taken for a new label) is taken back by the office
+    while nothing lies in it, no movement went through it and no new goods wait with it; then the ERP may give it to an
+    item as a barcode. An adopted code says so to the ERP instead of a misleading "looks like a tag"."""
+    w = ti
+    ean = save(w, sku="SKRUTKA-6", name="Skrutka M6")
+    w.set("foreign_tag_pattern", KOD)
+    try:
+        got = _new_goods(w, "8580000009984", tag_code="6C21K9B1", adopt=True)
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT source FROM {S}.tag_import WHERE code = '6C21K9B1'") == "scan"
+        for code, ctx, err in (("6C21K9B1", w.clerk_ctx, "bad_state"),     # new goods wait with it
+                               ("6C21K8A3", w.clerk_ctx, "bad_state"),     # goods were received into it
+                               ("2208D3J8", w.clerk_ctx, "bad_state"),     # imported from the old system
+                               ("6C21K9B2", w.clerk_ctx, "not_found"),
+                               ("6C21K9B1", w.ctx, "forbidden")):          # not the floor worker
+            with pytest.raises(DomainError) as e:
+                w.do("undo_tag_adoption", ctx=ctx, code=code)
+            assert e.value.code == err, code
+        with pytest.raises(DomainError) as e:       # the ERP learns why the code cannot be a barcode
+            w.do("add_item_barcodes", ctx=w.clerk_ctx, erp_system_id=w.none, erp_code="SKRUTKA-6", barcodes=["6C21K9B1"])
+        assert (e.value.code, e.value.data) == ("code_taken", {"codes": ["6C21K9B1"]})
+        w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=got["new_goods_id"], note="kód výrobcu, nie nálepka")
+        assert w.do("undo_tag_adoption", ctx=w.clerk_ctx, code="6c21k9b1") == {"code": "6C21K9B1", "undone": True}
+        with w.db.connect() as c:
+            assert not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '6C21K9B1'")
+        assert w.do("add_item_barcodes", ctx=w.clerk_ctx, erp_system_id=w.none, erp_code="SKRUTKA-6",
+                    barcodes=["6C21K9B1"])["added"] == ["6C21K9B1"]
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT item_id FROM {S}.item_barcode WHERE barcode = '6C21K9B1'") == ean
+            assert check(c) == {}
+    finally:
+        w.set("foreign_tag_pattern", "")
 
 
 def test_ean8_of_the_label_shape_stays_a_barcode(ti):
@@ -213,6 +260,37 @@ def test_foreign_pattern_is_a_setting_of_one_warehouse(ti):
             c.execute(f"DELETE FROM {S}.warehouse WHERE id = %(w)s", {"w": wh2})
 
 
+def test_foreign_pattern_is_a_simple_shape(ti):
+    """The pattern of foreign labels is only a simple shape and long codes are never compared with it."""
+    import time
+    from stowmesh.core import foreign_tag_shape, simple_pattern
+    w = ti
+    for ok in (KOD, "[A-Z0-9]{8}", r"\d{6}[A-Z]{2}", "AB-[0-9]{4}|CD-[0-9]{5}", "^X[0-9]+$"):
+        assert simple_pattern(ok), ok
+    for bad in ("(a+)+", "(a|aa)*", "([A-Z]{2})+", r"(\d+)*X", r"(a)\1", "(?=A)A", "(?i)a", "a**", "a{1,2}{3}",
+                "a*" * 3, "(" * 7 + "a" + ")" * 7):
+        assert not simple_pattern(bad), bad
+        with pytest.raises(DomainError) as e:
+            w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="foreign_tag_pattern", value=bad)
+        assert e.value.code == "bad_setting"
+    with w.db.begin() as c:                          # a slow pattern written before the check is ignored
+        c.execute(f"DELETE FROM {S}.setting WHERE warehouse_id = %(w)s AND name = 'foreign_tag_pattern'", {"w": w.wh})
+        _insert(c, "setting", dict(warehouse_id=w.wh, name="foreign_tag_pattern", value="(A+)+B"), returning=False)
+    try:
+        with w.db.connect() as c:
+            t0 = time.perf_counter()
+            assert not foreign_tag_shape(c, "A" * 40 + "C", w.wh)
+            assert time.perf_counter() - t0 < 1
+    finally:
+        w.set("foreign_tag_pattern", "")
+    try:
+        w.set("foreign_tag_pattern", "[A-Z]+")
+        with w.db.connect() as c:
+            assert foreign_tag_shape(c, "A" * 20, w.wh) and not foreign_tag_shape(c, "A" * 21, w.wh)
+    finally:
+        w.set("foreign_tag_pattern", "")
+
+
 def test_live_is_a_setting(ti):
     """Review v19 M5: live is switched by set_setting (not by SQL); then the opening balance is refused."""
     w = ti
@@ -225,6 +303,12 @@ def test_live_is_a_setting(ti):
         with pytest.raises(DomainError) as e:
             w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="live", value="2")
         assert e.value.code == "bad_setting"
+        with pytest.raises(DomainError) as e:       # a warehouse in operation does not go back
+            w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="live", value="0")
+        assert e.value.code == "bad_setting"
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = 'live'",
+                            {"w": w.wh}) == "1"
     finally:
         w.set("live", "0")
 

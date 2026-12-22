@@ -23,6 +23,7 @@ class ShelfCheckScreen extends StatefulWidget {
 
 class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, WorkSteps {
   String? _place;
+  int? _warehouse; // of the place: the codes of a photo are read in that warehouse (#2 A9)
   List<PlaceStock> _stock = const [];
   final _codes = <String>{};
   final _otherPlaces = <String>{};
@@ -49,7 +50,7 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
   }
 
   Future<void> _scanPlace(String scanned) async {
-    final p = await scanCode(_get, scanned, context: 'place');
+    final p = await scanHere(_get, scanned, context: 'place');
     if (p.kind != 'location') return fail(t('pick.unknown_place', {'code': scanned.toUpperCase()}));
     final code = p.code;
     final s = await _get('/v1/stock', {'location_code': code, 'limit': 500});
@@ -58,6 +59,7 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
         PlaceStock(x['item_id'] as int, '${x['sku']}', x['location_kind'] == 'tag' ? x['location_code'] as String : null),
     ];
     _place = code;
+    _warehouse = p.location?['warehouse_id'] as int?;
     _clear();
     ok();
   }
@@ -76,16 +78,14 @@ class _ShelfCheckScreenState extends State<ShelfCheckScreen> with ScanListener, 
 
   Future<void> _add(Set<String> raw) async {
     // the photo also catches the place's own label (and maybe a neighbour's) — those are not goods
-    // the server says what each code is (review v19 H1): one call per code, each code asked once
+    // the server says what each code is (review v19 H1): all new codes of a photo in one call (#2 A21), each asked once
     final codes = {for (final c in raw) if (c.toUpperCase() != _place) c};
     final ask = codes.where((c) => !_scanned.containsKey(c)).toList();
-    final got = await Future.wait(ask.map((c) => scanCode(_get, c, context: 'item')));
-    for (var i = 0; i < ask.length; i++) {
-      _scanned[ask[i]] = got[i];
-    }
+    _scanned.addAll(await scanCodes(_get, ask, context: 'item', warehouseId: _warehouse));
     for (final c in codes) {
       final s = _scanned[c]!;
-      if (s.kind == 'tag' || s.kind == 'new_tag') {
+      if (s.kind == 'tag' || (s.kind == 'new_tag' && !s.adoptable)) {
+        // A20: a code of the label shape is no tag yet
         _tags.add(s.code);
         _codes.add(s.code);
       } else if (s.kind == 'location') {

@@ -12,6 +12,7 @@
    "roles": [
     "string"
    ],
+   "server_commit": "string",
    "session_id": "number",
    "tag_patterns": [],
    "ui_events": "bool",
@@ -20,7 +21,10 @@
     "lang": "null",
     "login": "string"
    },
-   "user_id": "number"
+   "user_id": "number",
+   "warehouse_ids": [
+    "number"
+   ]
   }
  },
  "items_by_code": {
@@ -69,6 +73,7 @@
    "adopt": "bool",
    "code": "string",
    "corrected_from": "null",
+   "gs1": "null",
    "issued": "null",
    "items": [
     {
@@ -87,7 +92,10 @@
     "string"
    ],
    "other_warehouse": "bool",
-   "reason": "null"
+   "reason": "null",
+   "suggested": "null",
+   "suggestion": "null",
+   "warehouses": []
   }
  },
  "scan_place": {
@@ -96,6 +104,7 @@
    "adopt": "bool",
    "code": "string",
    "corrected_from": "null",
+   "gs1": "null",
    "issued": "null",
    "items": [],
    "kind": "string",
@@ -117,7 +126,12 @@
     "string"
    ],
    "other_warehouse": "bool",
-   "reason": "null"
+   "reason": "null",
+   "suggested": "null",
+   "suggestion": "null",
+   "warehouses": [
+    "number"
+   ]
   }
  },
  "work_putaway": {
@@ -160,6 +174,25 @@
     }
    ],
    "total": "number"
+  }
+ },
+ "work_putaway_hold": {
+  "path": "/v1/work/putaway/hold",
+  "shape": {
+   "stock_id": "number",
+   "suggestion": {
+    "held": "bool",
+    "location_code": "string",
+    "location_id": "number",
+    "others": [
+     {
+      "location_code": "string",
+      "location_id": "number",
+      "qty": "string"
+     }
+    ],
+    "rule": "string"
+   }
   }
  },
  "work_putaway_item": {

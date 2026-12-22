@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from stowmesh import putaway as putaway_mod
 from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
+from stowmesh.core import receipt_location_id
 from stowmesh.ddl import upgrade_putaway
 from stowmesh.domain import DomainError, _insert
 from stowmesh.invariants import check
@@ -188,9 +189,11 @@ def test_a_lost_receipt_location_is_refused_with_its_reason(cw):
                       {"f": False, "l": w.dock})
         with w.db.connect() as c:
             assert check(c)["24_receipt_location"] == [w.wh]
-        with pytest.raises(DomainError) as e:
+        with pytest.raises(DomainError) as e:                           # #2 A27: deactivated = no receipt location
             w.do("receive", inbound_line_id=line, qty=1)
-        assert e.value.code == "bad_location"
+        assert e.value.code == "bad_setting" and "PRIJEM" in str(e.value)
+        with w.db.connect() as c:
+            assert receipt_location_id(c, w.wh) is None
         with pytest.raises(DomainError) as e:
             w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="receipt_location", value="PRIJEM")
         assert e.value.code == "bad_setting"
@@ -283,8 +286,11 @@ def _codes(w, *codes):
 
 
 def _ramp_sug(client, h, w, item):
+    """The worker takes the ramp row of the item (review v19 V5: the list only reads, taking the row holds the place)."""
     rows = client.get("/v1/work/putaway", headers=h, params={"warehouse_id": w.wh, "item_id": [item]}).json()["rows"]
-    return rows[0]["suggestion"]
+    r = client.post("/v1/work/putaway/hold", headers=h, json={"stock_id": rows[0]["stock_id"]})
+    assert r.status_code == 200, r.text
+    return r.json()["suggestion"]
 
 
 def test_T4_two_workers_do_not_get_the_same_empty_place(cw):
@@ -345,8 +351,8 @@ def test_T4_a_concurrent_reservation_wins_and_the_list_suggests_again(cw, monkey
                     returning=False)
         monkeypatch.setattr(putaway_mod, "_held", stale)
         with w.db.connect() as c:
-            got = suggest(c, w.wh, [w.x], reserve_by=w.worker)[w.x]
-        assert len(reads) == 2 and got["location_code"] not in ("A-09", None)
+            got = putaway_mod.hold(c, w.wh, w.x, None, w.worker)
+        assert len(reads) == 2 and got["location_code"] not in ("A-09", None) and got["held"]
         with w.db.connect() as c:
             assert {r.item_id: r.location_id for r in c.all(f"SELECT item_id, location_id FROM {S}.putaway_reserve")} \
                 == {w.y: e["A-09"], w.x: got["location_id"]}
@@ -423,6 +429,107 @@ SITE = {
 }
 
 
+def test_V5_the_list_holds_nothing_taking_a_row_holds_the_place(world):
+    """Review v19 V5: the counter of the home tile and the list only read — no reservation before the worker takes a
+    row; taking it holds the empty place for the item (read back: holder, item, expiry)."""
+    from tests.test_fefo import _item
+    w = world
+    code, item = _item(w)
+    w.received_stock(code, 1, to=w.a1)
+    stock = w.received_stock(code, 1)["stock_id"]
+    w.do("mark_full", location_id=w.a1, item_id=item)
+    client, headers = _client(w)
+    held = f"SELECT location_id, reserved_by FROM {S}.putaway_reserve WHERE item_id = %(i)s"
+    try:
+        r = client.get("/v1/work/putaway", headers=headers)
+        assert r.status_code == 200 and r.json()["total"] >= 1
+        listed = next(x for x in r.json()["rows"] if x["stock_id"] == stock)["suggestion"]
+        with w.db.connect() as c:
+            assert c.all(held, {"i": item}) == []
+        r = client.post("/v1/work/putaway/hold", headers=headers, json={"stock_id": stock})
+        got = r.json()["suggestion"]
+        assert r.status_code == 200 and got["held"] and got["rule"] == "empty_near"
+        assert got["location_id"] == listed["location_id"]
+        with w.db.connect() as c:
+            jano = c.scalar(f"SELECT id FROM {S}.app_user WHERE login = 'jano'")
+            assert [(x.location_id, x.reserved_by) for x in c.all(held, {"i": item})] == [(got["location_id"], jano)]
+        assert client.post("/v1/work/putaway/hold", headers=headers, json={"stock_id": 10 ** 9}).status_code == 404
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_reserve")
+            c.execute(f"DELETE FROM {S}.putaway_full WHERE item_id = %(i)s", {"i": item})
+
+
+def test_V5_a_place_not_secured_is_not_suggested(world, monkeypatch):
+    """Review v19 V5: every attempt of the short write lost (a concurrent reservation, a deadlock) — the last place is
+    not given as held; no empty place is suggested and the worker scans one."""
+    from tests.test_fefo import _item
+    w = world
+    code, item = _item(w)
+    w.received_stock(code, 1, to=w.a1)
+    w.do("mark_full", location_id=w.a1, item_id=item)
+    tries = []
+    monkeypatch.setattr(putaway_mod, "_hold", lambda *a: tries.append(1) and False)
+    try:
+        with w.db.connect() as c:
+            assert putaway_mod.suggest(c, w.wh, [item])[item]["rule"] == "empty_near"
+            got = putaway_mod.hold(c, w.wh, item, None, w.worker)
+        assert len(tries) == 3 and (got["location_id"], got["rule"], got["held"]) == (None, None, False)
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full WHERE item_id = %(i)s", {"i": item})
+
+
+def test_S1_one_item_on_two_ramps_keeps_both_routes(world):
+    """Review v19 S1: the suggestion is by the warehouse, the source and the item — the same item on the ramp of hall A
+    and of hall S1 goes to A-01 from the first and to S1H-01 from the second, in one list as in two."""
+    from tests.conftest import ins
+    from tests.test_fefo import _item
+    w = world
+    code, item = _item(w)
+    with w.db.begin() as c:
+        z = ins(c, "zone", warehouse_id=w.wh, code="S1H", name="Hall S1")
+        other = ins(c, "location", warehouse_id=w.wh, zone_id=z, code="S1H-RAMP", kind="receiving")
+        shelf = ins(c, "location", warehouse_id=w.wh, zone_id=z, code="S1H-01", kind="storage")
+    for to in (w.a1, shelf, other, None):
+        w.received_stock(code, 1, to=to)
+    client, headers = _client(w)
+
+    def suggestions(**params):
+        r = client.get("/v1/work/putaway", params={"item_id": item, **params}, headers=headers)
+        assert r.status_code == 200
+        return {x["place_code"]: x["suggestion"]["location_code"] for x in r.json()["rows"]}
+    by_source = {**suggestions(location_id=w.dock), **suggestions(location_id=other)}
+    assert by_source == {"PRIJEM": "A-01", "S1H-RAMP": "S1H-01"}
+    assert suggestions() == by_source
+
+
+def test_S2_does_not_fit_ends_when_the_item_was_put_there(world):
+    """Review v19 S2: "it does not fit" marked on an empty place is disproved when goods of the item are put there;
+    after they leave, the nearer empty place is suggested again (not the farther A-03)."""
+    from tests.conftest import ins
+    from tests.test_fefo import _item
+    w = world
+    code, item = _item(w)
+    original = w.received_stock(code, 1, to=w.a2)
+    w.do("mark_full", location_id=w.a2, item_id=item)
+    with w.db.begin() as c:
+        z = c.scalar(f"SELECT zone_id FROM {S}.location WHERE code = 'A-01'")
+        loc = ins(c, "location", warehouse_id=w.wh, zone_id=z, code="A-020", kind="storage", walk_seq=1)
+    w.do("mark_full", location_id=loc, item_id=item)
+    try:
+        with w.db.connect() as c:
+            assert suggest(c, w.wh, [item])[item]["location_id"] != loc
+        mid = w.do("putaway", stock_id=original["to_stock_id"], qty=1, to_location_id=loc)
+        w.do("putaway", stock_id=mid["to_stock_id"], qty=1, to_location_id=w.a2)
+        with w.db.connect() as c:
+            assert suggest(c, w.wh, [item])[item]["location_id"] == loc
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full WHERE item_id = %(i)s", {"i": item})
+            c.execute(f"UPDATE {S}.location SET is_active = %(f)s WHERE id = %(l)s", {"f": False, "l": loc})
+
+
 def test_upgrade_putaway(cw):
     w = cw
     with w.db.begin() as c:
@@ -431,3 +538,91 @@ def test_upgrade_putaway(cw):
         c.execute(f"CREATE TABLE {S}.putaway_cart (cart_location_id BIGINT NOT NULL)")
     assert upgrade_putaway(w.db) == ["-putaway_cart", "putaway_full", "putaway_reserve"]
     assert upgrade_putaway(w.db) == []
+
+
+def test_A4_the_home_tile_is_one_count(cw):
+    """AI review v19 #2 A4: the home tile asks GET /v1/work/putaway/count — the same total as the list, nothing held;
+    the list gives suggestions only for its page."""
+    w = cw
+    sx = _ramp(w, "X100", 1)
+    client, h = _client(w)
+    try:
+        n = client.get("/v1/work/putaway/count", headers=h).json()
+        listed = client.get("/v1/work/putaway", headers=h).json()
+        assert n == {"total": listed["total"]} and n["total"] >= 1
+        assert client.get("/v1/work/putaway/count", headers=h, params={"location_id": w.a1}).json()["total"] == \
+            client.get("/v1/work/putaway", headers=h, params={"location_id": w.a1}).json()["total"]
+        with w.db.connect() as c:
+            assert not c.scalar(f"SELECT COUNT(*) FROM {S}.putaway_reserve")
+    finally:
+        w.do("putaway", stock_id=sx, qty=1, to_location_id=w.a1)
+
+
+def test_A5_goods_on_the_receipt_location_wait_for_the_move(cw):
+    """AI review v19 #2 A5: the receipt location may be a shelf place (Dielňa NEZARADENE). Its goods are not allocated;
+    an allocation made there before (an ordinary shelf then) goes with the goods to their place, and leaving it is a
+    putaway — a short order of the item is allocated on the goods put away (refill_short)."""
+    w = cw
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        nz = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="NEZ-A5", kind="storage"))
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        z = _insert(c, "item", dict(owner_id=owner, sku="Z-500", name="Ventil Z"))
+        _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code="Z500", item_id=z),
+                returning=False)
+    sz = w.received_stock("Z500", 4, to=nz)["to_stock_id"]
+    orders = []
+
+    def order(qty):
+        doc = w.next_doc("A5O")
+        o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+                 lines=[("1", "Z500", qty)])
+        orders.append(o["order_id"])
+        w.do("allocate", order_id=o["order_id"])
+        with w.db.connect() as c:
+            return c.scalar(f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", {"o": o["order_id"]})
+
+    try:
+        assert order(1) == "allocated" and w.stock(nz, z) == (4, 1)     # an ordinary shelf yet
+        w.set("receipt_location", "NEZ-A5")
+        assert order(2) == "short" and w.stock(nz, z) == (4, 1)         # not allocated on the receipt location
+        r = w.do("putaway", stock_id=sz, qty=4, to_location_id=w.a1)    # all four, the allocated piece too
+        assert len(r["moved_allocations"]) == 1 and r["refilled"]
+        assert _last_kind(w) == "putaway"
+        assert w.stock(nz, z) == (0, 0) and w.stock(w.a1, z) == (4, 3)
+    finally:
+        w.set("receipt_location", "")
+        for o in orders:
+            w.do("cancel_order", ctx=w.boss_ctx, order_id=o, reason="test")
+
+
+def test_A7_an_empty_place_in_the_building_of_the_source_first(cw):
+    """AI review v19 #2 A7: Q lies full in hall H1 (by the ramp) and in hall H6 (250 m further). Empty are H1-05-01 and
+    H6-01-02. From the ramp of H1 the empty place of H1, from the ramp of H6 the one of H6; without a source the
+    buildings of its places (the code decides between them), never another building."""
+    w = cw
+    with w.db.begin() as c:
+        z1 = _insert(c, "zone", dict(warehouse_id=w.wh, code="H1", name="Hala 1"))
+        z6 = _insert(c, "zone", dict(warehouse_id=w.wh, code="H6", name="Hala 6"))
+        L = {code: _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code=code, kind=kind))
+             for code, zone, kind in (("H1-RAMPA", z1, "receiving"), ("H6-RAMPA", z6, "receiving"),
+                                      ("H1-01-01", z1, "storage"), ("H1-05-01", z1, "storage"),
+                                      ("H6-01-01", z6, "storage"), ("H6-01-02", z6, "storage"))}
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        q = _insert(c, "item", dict(owner_id=owner, sku="Q-700", name="Hadica Q"))
+        _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code="Q700", item_id=q),
+                returning=False)
+    for code in ("H1-01-01", "H6-01-01"):
+        w.received_stock("Q700", 1, to=L[code])
+        w.do("mark_full", location_id=L[code], item_id=q)
+    try:
+        with w.db.connect() as c:
+            from_h1 = suggest(c, w.wh, [q], sources={q: L["H1-RAMPA"]})[q]
+            from_h6 = suggest(c, w.wh, [q], sources={q: L["H6-RAMPA"]})[q]
+            anywhere = suggest(c, w.wh, [q])[q]
+        assert (from_h1["location_code"], from_h1["rule"]) == ("H1-05-01", "empty_near")
+        assert from_h6["location_code"] == "H6-01-02"
+        assert anywhere["location_code"] == "H6-01-02"                  # the longest prefix of its places
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_full WHERE item_id = %(i)s", {"i": q})

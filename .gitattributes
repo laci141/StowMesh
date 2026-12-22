@@ -1,0 +1,2 @@
+# git archive writes the commit into the installed tree (stowmesh/server_commit.py)
+stowmesh/COMMIT export-subst

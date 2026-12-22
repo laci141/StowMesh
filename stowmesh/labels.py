@@ -17,9 +17,9 @@ def _codes(codes):
     return out
 
 
-def tag_labels(c, codes):
-    """Tags by codes (TG… from printing or adopted, Z72) in the given order: QR + code, and if the tag already carries
-    goods, the SKU, name and date of the first receipt. An unused tag (without goods yet) has only the QR and code."""
+def tag_codes(c, codes):
+    """The codes of tag labels, every one a tag code of this system (issued or adopted) — the same check for the PDF
+    and the ZPL of a printer (AI review v19 S7), so no label comes out that a scan then refuses."""
     codes = _codes(codes)
     bad = []
     for code in codes:
@@ -29,6 +29,13 @@ def tag_labels(c, codes):
             bad.append(code)
     if bad:
         raise DomainError("bad_tag", "These are not tag codes of this system: {codes}", codes=", ".join(bad[:20]), data={"codes": bad})
+    return codes
+
+
+def tag_labels(c, codes):
+    """Tags by codes (TG… from printing or adopted, Z72) in the given order: QR + code, and if the tag already carries
+    goods, the SKU, name and date of the first receipt. An unused tag (without goods yet) has only the QR and code."""
+    codes = tag_codes(c, codes)
     p = {}
     rows = {r.code: r for r in c.all(f"""
 SELECT l.code, i.sku, i.name,

@@ -2,8 +2,8 @@
 import json
 
 from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
-                   locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, require_role, set_status, setting,
-                   take_stock, update)
+                   locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, refuse_waiting_tag, require_role,
+                   set_status, setting, take_stock, update)
 
 CONDITIONS = ("sellable", "damaged")
 
@@ -51,7 +51,7 @@ def require_quarantine(c, location_id):
 
 
 def receive(c, ctx, *, inbound_line_id, qty, location_id=None, fifo_date=None, best_before=None, tag_code=None,
-            condition="sellable"):
+            condition="sellable", adopt=False):
     """A receiving scan onto a location (or into a tag on it). Lot = line × open part (Z35); until the ERP
     confirms the part, the stock is not allocated. A hold only if the receipt asks for it (N21). Damaged goods (Z67)
     are received only into quarantine, held, as their own lot; the ERP learns the number of damaged ones.
@@ -68,7 +68,7 @@ def receive(c, ctx, *, inbound_line_id, qty, location_id=None, fifo_date=None, b
     if damaged:
         hold = damaged_hold(c, order.warehouse_id, "receipt_damaged_hold", "Damaged goods at receipt")
     r = receive_line(c, ctx, order, line, q, location_id, fifo_date=fifo_date, best_before=best_before,
-                     tag_code=tag_code, hold=hold, damaged=damaged)
+                     tag_code=tag_code, hold=hold, damaged=damaged, adopt=bool(adopt))
     return {**r, "condition": condition}
 
 
@@ -81,9 +81,10 @@ def check_receivable(order, line=None):
 
 
 def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, hold, loc=None, best_before=None,
-                 damaged=False, confirm=True):
+                 damaged=False, confirm=True, adopt=False):
     """Receiving q onto a line (receipt and line locked by the caller) with the given hold. confirm=False: the part of
-    a warehouse without an ERP is confirmed by the caller itself after the last line (Z70)."""
+    a warehouse without an ERP is confirmed by the caller itself after the last line (Z70). adopt = a foreign code
+    confirmed as a new label (A3)."""
     check_receivable(order, line)
     loc = loc or location(c, receipt_place(c, order.warehouse_id, location_id))
     if loc.kind == "tag":
@@ -94,12 +95,13 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     tag_id = None
     tag = None
     if tag_code:
-        code = parse_tag(c, tag_code, ctx, order.warehouse_id)
+        code = parse_tag(c, tag_code, ctx, order.warehouse_id, adopt=adopt)
         tag = find_tag(c, code)
     if damaged:     # Z67: quarantine where the goods really end up — an existing tag may lie on the ramp
         require_quarantine(c, tag.id if tag is not None else loc.id)
     if tag_code:
         if tag is None:
+            refuse_waiting_tag(c, code)
             tag_id = insert(c, "location", dict(warehouse_id=order.warehouse_id, code=code, kind="tag",
                                                 parent_id=loc.id, parent_kind=loc.kind, tag_item_id=line.item_id))
         else:

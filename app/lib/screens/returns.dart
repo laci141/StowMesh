@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
-import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
@@ -262,13 +261,13 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _scanItem(String code) async {
-    final s = await scanCode(_get, code, context: 'item'); // the server says what the code is (review v19 H1)
+    final s = await scanHere(_get, code, context: 'item'); // the server says what the code is (review v19 H1)
     final item = s.kind == 'item' ? s.items.first : null;
     if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     _item = item;
     _reason = null;
     _condition = null;
-    _bestBefore = null;
+    _bestBefore = s.bestBefore; // from the GS1 code of the package (#2 A11), the person may change it
     _qty.clear();
     _stage = RetStage.details;
     ok();
@@ -281,7 +280,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _scanPlace(String code) async {
-    final s = await scanCode(_get, code, context: 'place');
+    final s = await scanHere(_get, code, context: 'place');
     final loc = s.kind == 'location' ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     if (_condition == 'damaged' && loc['kind'] != 'quarantine') return fail(t('ret.need_quarantine', {'code': code}));

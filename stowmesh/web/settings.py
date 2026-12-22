@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
-from ..core import DEFAULTS, S, in_list
+from ..core import DEFAULTS, S, in_list, receipt_location_id
 from ..i18n import Msg
 from ..waves import SETTINGS
 from . import csrf_ok, current_user, render, router, to_login
@@ -144,6 +144,11 @@ def _page(request, me, status=200, errors=None, wh=None, form=None):
                 f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s "
                 f"AND name IN ({in_list('n', sorted(SETTINGS), p)})", p)}
             hist = history(c, wh)
+            # review v19 #2 A27: a receipt location deactivated or renamed outside Stowmesh is not shown as set
+            if stored.get("receipt_location") and receipt_location_id(c, wh) is None:
+                errors = [*(errors or []), Msg("The receipt location {code} (setting receipt_location) is no longer a "
+                                               "location of the warehouse — fix the setting",
+                                               code=stored["receipt_location"])]
     last = {}
     for h in hist:
         last.setdefault(h["name"], h)

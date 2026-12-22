@@ -65,7 +65,7 @@
             <li class="flex flex-wrap items-center gap-2 py-1">
                 <span class="font-mono">{{ ln.erp_doc_no }}</span>
                 <span>{{ _("line {no}", no=ln.line_no) }}</span>
-                <span class="flex-1 text-text-mute">{{ _("expected {e}, received {r}", e=ln.qty_expected|num, r=ln.qty_received|num) }}{% if ln.supplier_ref %} · {{ ln.supplier_ref }}{% endif %}{% if ln.order_id == r.receipt_id %} · {{ _("the goods came with it") }}{% endif %}</span>
+                <span class="flex-1 text-text-mute">{{ _("expected {e}, received {r}", e=ln.qty_expected|num, r=ln.qty_received|num) }}{% if ln.remaining is not none %}<span class="{{ 'text-rose-700' if ln.remaining|float < r.qty|float else '' }}">{{ _(" · still takes {n}", n=ln.remaining|num) }}</span>{% endif %}{% if ln.supplier_ref %} · {{ ln.supplier_ref }}{% endif %}{% if ln.order_id == r.receipt_id %} · {{ _("the goods came with it") }}{% endif %}</span>
                 <form method="post" action="/web/new-goods#g{{ gid }}">
                     {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="pair"><input type="hidden" name="inbound_line_id" value="{{ ln.inbound_line_id }}">
                     <button class="btn btn-secondary text-xs">{{ _("Pair and receive") }}</button>

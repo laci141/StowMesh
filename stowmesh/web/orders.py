@@ -39,6 +39,7 @@ from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, ap
 
 LIST_MAX = 2000           # P6.4: a big day (today 1 200 lines at once) without paging
 LINES_MAX = 200
+WAVE_MAX = 1000          # orders of one wave (the list of a command over HTTP)
 
 ORDER_STATUS = {
     "new": Msg("New"), "allocated": Msg("Allocated"), "short": Msg("Goods missing"), "released": Msg("Released"),
@@ -594,11 +595,13 @@ async def wave_create(request: Request):
     nxt = _back_url(form)
     if not csrf_ok(request, form):
         return render(request, "message.html", 400, me=me, title=Msg("Wave"), errors=[EXPIRED], back=nxt)
-    ids = sorted({i for i in (_int(x) for x in form.get("order_id", [])) if i is not None})[:1000]
+    ids = sorted({i for i in (_int(x) for x in form.get("order_id", [])) if i is not None})
 
     def make():
         if not ids:
             return None, Msg("Choose at least one order.")
+        if len(ids) > WAVE_MAX:          # AI review v19 V8: never cut the choice silently — the last one may be urgent
+            return None, Msg("At most {max} orders in one wave — {n} are chosen. Make more waves.", max=WAVE_MAX, n=len(ids))
         with request.app.state.db.connect() as c:
             p = {}
             whs = c.column(f"SELECT DISTINCT warehouse_id FROM {S}.outbound_order WHERE id IN ({in_list('o', ids, p)})",

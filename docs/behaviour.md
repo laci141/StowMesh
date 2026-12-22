@@ -78,8 +78,12 @@ Each process: trigger → steps → result → rules.
 
 ### 3.2 Putaway and moves
 
-- The system suggests a location: where the item already lies → putaway rules (location ranges) → a free location.
-  The worker may choose another one and confirms it by scanning it.
+- The system suggests a location: where the item already lies (the place nearest to the source first — the same
+  building, then the way — then the most of it) → when all its places are full, the empty place nearest to them by the
+  location code. An item lying nowhere in the warehouse has no suggestion: the worker scans any place (there are no
+  putaway rules by location ranges or zones). The worker may choose another place and confirms it by scanning it.
+  Reading the list writes nothing; taking a row holds its suggested empty place for the item a while
+  (`putaway_reserve_min`).
 - Every putaway and move is a movement; the lot (FIFO) travels with the stock.
 - A move needs no reason (the worker may decide to move goods); when it belongs to a task it refers to it.
 - One-step move (scan source and target) and two-step move through a cart (a cart is a mobile location).
@@ -251,7 +255,10 @@ goods**.
   one** (Z69). A supervisor or the office creates a **difference batch** from the differences not yet in a batch
   (`create_difference_batch`, one ERP system, optionally up to a time), checks it, assigns each line a category
   (`set_difference_category`, e.g. the kind of correction document in the ERP) and confirms it
-  (`confirm_difference_batch`). Only the confirmation writes one message `stock.adjusted` with the sum per item and
+  (`confirm_difference_batch`; `version` = the version of the batch the person checked, another one is refused with
+  `batch_changed`; `categories` filled in the same form are saved in the same transaction). The web shows a batch
+  page by page with sums per category and item and an export of every line, and confirms only the version it showed.
+  Only the confirmation writes one message `stock.adjusted` with the sum per item and
   category; a batch whose differences cancel out sends nothing. A cancelled batch (`cancel_difference_batch`) frees
   its differences for the next batch; a difference in a confirmed batch never goes into another. Only one batch per
   warehouse and ERP system is open at a time. The full count difference goes into the batch, also the part that
@@ -338,7 +345,7 @@ Barcodes are kept as they are (EAN: digits only).
 | Performance | scanner step p95 < 150 ms on the server; order list < 1 s; allocation of 100 lines < 2 s |
 | Concurrency | no deadlocks and no lock wait > 1 s when replaying real traffic with parallel workers, also at 10× speed |
 | Availability | backup and restore of the database is the operator's job, not part of the design |
-| Scanner resilience | scanners write online and see a failed write at once; a lost answer breaks nothing (B2) |
+| Scanner resilience | scanners write online and see a failed write at once; a lost answer breaks nothing (B2): after a written move only reading is repeated, never the move; the line over the 100-line limit waits apart from the sent step; a started line (item with a typed count) is never dropped by the next scan or Back without a question; leaving a screen with an unanswered step keeps it and the home screen offers to send it again with its own id |
 | Integrity | every stock balance is explained by movements; an invariant checker verifies the rules the database cannot |
 | Operability | open source; PostgreSQL or MariaDB (no licences) or SQL Server; installation and updates without a vendor; built-in diagnostics of slow queries, locks and scanner errors |
 | Security | roles and permissions per command; login on the device with name + PIN; audit of every change |

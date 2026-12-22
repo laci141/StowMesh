@@ -2,11 +2,12 @@
 nothing, stock.issued message, owner without ERP, switch, role, step retry."""
 import json
 import uuid
-from datetime import date
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 
+from stowmesh import core
 from stowmesh.domain import Ctx, DomainError, _insert, run
 
 S = "stowmesh"
@@ -35,6 +36,12 @@ def put(w, loc, item, qty, best_before=None):
     w.mig += 1
     return w.do("opening", ctx=w.boss_ctx, location_id=loc, item_id=item, qty=qty, migration_id=w.mig,
                 best_before=best_before)
+
+
+def day(w, n):
+    """A use-by date n days after today of the warehouse — a fixed date would expire one day (AI review v19 N1)."""
+    with w.db.connect() as c:
+        return core.local_today(c, w.wh) + timedelta(days=n)
 
 
 def issue(w, lines, ctx=None, **kw):
@@ -66,8 +73,8 @@ def test_reason_codes(iss):
 
 def test_issue_oldest_lot_first_and_message(iss):
     w = iss
-    late = put(w, w.b[1], w.x, 3, best_before=date(2031, 1, 1))
-    early = put(w, w.b[1], w.x, 2, best_before=date(2030, 1, 1))
+    late = put(w, w.b[1], w.x, 3, best_before=day(w, 90))
+    early = put(w, w.b[1], w.x, 2, best_before=day(w, 60))
     ylot = put(w, w.b[2], w.y, 4)["lot_id"]
     r = issue(w, [{"location_id": w.b[1], "item_id": w.x, "qty": 3}, {"location_id": w.b[2], "item_id": w.y, "qty": 1},
                   {"location_id": w.b[1], "item_id": w.x, "qty": "1"}], recipient=" Autoservis Novák ", note="výstava")
@@ -90,7 +97,7 @@ def test_issue_oldest_lot_first_and_message(iss):
 
 def test_reserved_stock_is_not_issued(iss):
     w = iss
-    put(w, w.a3, w.y, 5, best_before=date(2029, 1, 1))          # FEFO: the allocation takes exactly this lot
+    put(w, w.a3, w.y, 5, best_before=day(w, 30))          # FEFO: the allocation takes exactly this lot
     doc = w.next_doc("OBJ")
     o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "Y200", 3)])

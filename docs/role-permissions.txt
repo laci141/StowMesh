@@ -116,6 +116,7 @@ set_order_priority
 set_parcel_tracking
 set_pick_rules
 set_setting
+undo_tag_adoption
 unrelease_wave
 upsert_borrower
 upsert_carrier
@@ -291,6 +292,7 @@ tag_move
 tag_return
 take_next_run
 unassign_run
+undo_tag_adoption
 unpick
 unrelease_wave
 upsert_borrower

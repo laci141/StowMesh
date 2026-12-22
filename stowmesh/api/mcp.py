@@ -145,6 +145,11 @@ def _preview(request, args):
                 raise ToolError(f"Receipt line {line_id} is for another item")
             if ln.warehouse_id != g.warehouse_id:
                 raise ToolError(f"Receipt {ln.erp_doc_no} is for another warehouse")
+            rest = ln.qty_expected - ln.qty_received
+            if ln.qty_expected > 0 and g.qty > rest:          # #2 A17, as resolve_new_goods (receipt_line_full)
+                raise ToolError(f"Line {ln.line_no} of receipt {ln.erp_doc_no} still takes {max(rest, 0).normalize():f}, the "
+                                f"new goods are {g.qty.normalize():f} — perhaps received on it from the ramp; check the place, reject the "
+                                "row or choose another line")
             item_id = ln.item_id
         if item_id is not None:
             it = c.one(f"SELECT id, sku, name, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id})

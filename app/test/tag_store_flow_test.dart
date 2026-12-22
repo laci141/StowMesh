@@ -34,6 +34,8 @@ class _Storekeeper extends Operator {
         return true;
       } else if (!onScreen) {
         await tap(has('put.batch') ? 'put.batch' : 'menu.putaway');
+      } else if (has('ask.no')) {
+        await tap('ask.no'); // the Back question (#2 A28): stay and finish the work
       } else if (has('ts.issued')) {
         await tap('ts.not_return');
       } else if (place != 'B-05-01') {

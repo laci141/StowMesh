@@ -8,6 +8,7 @@ M3/M4: goods to the loan location or cart outside lending/collection; recount of
 M5–M8, M17, M18: races and states in the ERP integration.
 M9–M11, M19, M20, M23: waves, cart runs, allocation swaps, domain details.
 """
+import os
 import re
 import subprocess
 import uuid
@@ -900,6 +901,36 @@ def _tracked():
     return [f for f in out.splitlines() if f.endswith((".py", ".sql", ".md", ".dart", ".yml", ".kts", ".xml", ".cmd"))]
 
 
+def _text_files():
+    """Every tracked text file (html, txt, json, sh, arb … too — AI review v19 A23): a file that is UTF-8 without a
+    zero byte; binaries (images, fonts, APK) are left out."""
+    try:
+        out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
+                             capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("bez gitu")
+    files = {}
+    for f in out.splitlines():
+        try:
+            raw = (ROOT / f).read_bytes()
+        except OSError:          # listed but deleted in the working tree
+            continue
+        if b"\0" in raw:
+            continue
+        try:
+            files[f] = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+    return files
+
+
+def _private_names():
+    """Names of real people that must not be in the public tree: the author's first name (composed so it is not in the
+    text) and the list in STOWMESH_PRIVATE_NAMES (comma separated, kept outside the public repository)."""
+    names = ["Pe" + "ter"] + [n.strip() for n in os.environ.get("STOWMESH_PRIVATE_NAMES", "").split(",") if n.strip()]
+    return re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b", re.I)
+
+
 def _defined_codes():
     text = (ROOT / "docs" / "decisions.md").read_text(encoding="utf-8")
     codes = {m.group(0) for m in CODE.finditer(text)}
@@ -911,13 +942,15 @@ def _defined_codes():
 def test_public_tree_has_no_dead_references():
     """Ch. 5: no references to unpublished documents, no author name outside NOTICE; every decision or finding
     code in the code, schema and tools has an explanation in docs/decisions.md."""
-    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b|\b" + "Pe" + r"ter\b", re.I)   # Y14: name is composed so it does not appear in the text
+    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b", re.I)
+    names = _private_names()                      # Y14, AI review v19 A23: in every text file, the list kept privately
     defined, bad, unknown = _defined_codes(), [], set()
-    for f in _tracked():
-        for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
-            if dead.search(line) and f != "tests/test_review_v6.py":
+    for f, text in _text_files().items():
+        for i, line in enumerate(text.splitlines(), 1):
+            if f != "tests/test_review_v6.py" and (dead.search(line) or (names.search(line) and f != "NOTICE")):
                 bad.append(f"{f}:{i}: {line.strip()[:100]}")
-            if f.startswith(("stowmesh/", "design/", "tools/")):
+            if f.startswith(("stowmesh/", "design/", "tools/")) and f.endswith(
+                    (".py", ".sql", ".md", ".dart", ".yml", ".kts", ".xml", ".cmd")):
                 unknown |= {m.group(0) for m in CODE.finditer(line)
                             if m.group(1) in FAMILIES and m.group(0) not in defined | NOT_CODES}
     assert bad == []
@@ -928,10 +961,24 @@ def test_public_tree_has_no_private_paths():
     """Review v19 T9: no imports from the private repository, no 'do not commit' scratch files, no absolute
     sys.path entries - CI cannot collect such a file and it leaks local paths."""
     private = re.compile(r"Stowmesh-" + "private|necommit|do not " + "commit|sys\\.path\\.insert\\([^)]*['\"][A-Za-z]:", re.I)
-    allowed = {"tests/test_review_v6.py", "tools/app_gate.py"}   # app_gate: optional local records, skipped when absent
-    bad = [f"{f}:{i}: {line.strip()[:100]}" for f in _tracked() if f not in allowed
-           for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1) if private.search(line)]
+    # AI review v19 A23: every text file, and no exception — a private place comes only from an environment variable
+    bad = [f"{f}:{i}: {line.strip()[:100]}" for f, text in _text_files().items() if f != "tests/test_review_v6.py"
+           for i, line in enumerate(text.splitlines(), 1) if private.search(line)]
     assert bad == []
+
+
+def test_tests_use_invented_domains():
+    """AI review v19 A23: an e-mail address or a web address in tests is of a reserved domain (example.com, .test …),
+    never a real company's."""
+    addr = re.compile(r"[\w.%+-]+@([\w-]+(?:\.[\w-]+)+)|https?://([\w-]+(?:\.[\w-]+)+)")
+    ok = re.compile(r"(^|\.)(example\.(com|org|net)|[\w-]+\.(test|example|invalid|localhost)|localhost|127\.0\.0\.1"
+                    r"|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+"
+                    r"|schemas\.openxmlformats\.org|www\.w3\.org|purl\.org)$", re.I)    # XML namespaces: names only
+    bad = [f"{f}:{i}: {m.group(0)}" for f, text in _text_files().items()
+           if f.startswith(("tests/", "app/test/", "app/integration_test/")) and f != "tests/test_review_v6.py"
+           for i, line in enumerate(text.splitlines(), 1) for m in addr.finditer(line)
+           if not ok.search(m.group(1) or m.group(2))]
+    assert bad == [], "\n".join(bad)
 
 
 def test_tests_have_no_dates_near_today():
@@ -983,3 +1030,12 @@ def test_public_ci_is_locked_down():
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), uses
     assert "--release" not in ci and "app-release" not in ci
     assert "isolated network" in (ROOT / "README.md").read_text(encoding="utf-8")     # demo without login
+
+
+def test_keep_test_dbs_reads_the_value_not_its_presence():
+    """AI review v19 N2: STOWMESH_KEEP_TEST_DBS=0 drops the test databases like an unset one; a typo stops the run."""
+    from tests.conftest import keep_test_dbs
+    assert [keep_test_dbs(v) for v in (None, "", "0", "false", "Off", "1", "yes", " TRUE ")] == [
+        False, False, False, False, False, True, True, True]
+    with pytest.raises(pytest.UsageError):
+        keep_test_dbs("keep")

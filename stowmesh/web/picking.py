@@ -128,8 +128,18 @@ SELECT {TOP[c.dialect]} o.id AS order_id, o.erp_doc_no, l.line_no, l.erp_item_co
  WHERE l.status = 'error' AND {_scope(p, f)}
  ORDER BY o.id DESC, l.line_no {LIMIT[c.dialect]}""", p)
     waiting = [r for r in putaway.waiting_goods(c, f.get("warehouse")) if _aware(r.since) < limit]   # review v19 M4
+    g = {"since": limit, "limit": PROBLEMS_MAX}
+    gwh = ""
+    if f.get("warehouse"):
+        gwh, g["wh"] = " AND n.warehouse_id = %(wh)s", f["warehouse"]
+    # #2 A17: goods recorded in the app that wait in the queue of new goods (without stock) longer than the limit
+    new_goods = c.all(f"""
+SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS item_name, n.barcode, loc.code AS location_code
+  FROM {S}.new_goods n LEFT JOIN {S}.item i ON i.id = n.item_id LEFT JOIN {S}.location loc ON loc.id = n.location_id
+ WHERE n.status = 'waiting' AND n.created_at < %(since)s{gwh}
+ ORDER BY n.id {LIMIT[c.dialect]}""", g)
     return {"short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
-            "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX]}
+            "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX], "new_goods": new_goods}
 
 
 def _aware(v):

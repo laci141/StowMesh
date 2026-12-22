@@ -93,6 +93,8 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
             if s.location_kind != "cart":
                 g = groups.setdefault((s.location_id, s.item_id), {
                     "location_id": s.location_id, "location_code": s.location_code, "place_code": s.place_code,
+                    # AI review v19 V10: the stop of goods on a tag is the tag, it lies on the place place_id
+                    "location_kind": s.location_kind, "place_id": s.place_id,
                     "item_id": s.item_id, "sku": s.sku, "item_name": s.item_name, "uom": s.uom, "qty": 0,
                     "tasks": 0})
                 g["qty"] += s.qty_to_pick

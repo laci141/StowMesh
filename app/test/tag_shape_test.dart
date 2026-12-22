@@ -24,4 +24,11 @@ void main() {
     expect(tagRe.hasMatch('6C21K8A3'), isTrue);
     expect(tagRe.hasMatch('TG0000000018'), isTrue);
   });
+
+  test('only a code that can be a label is compared with the pattern', () {
+    tagRe.foreign = ['[A-Z]+'];
+    expect(tagRe.hasMatch('A' * 20), isTrue);
+    expect(tagRe.hasMatch('A' * 21), isFalse);
+    expect(tagRe.hasMatch('abc'), isFalse);
+  });
 }

@@ -17,6 +17,20 @@ IMAGE_SEQ_MAX = 20             # item_image_ck1
 _LANG = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,4})?")
 
 
+def sku_clash(c, sku):
+    """AI review v19 #2 A10: what else a scan of the SKU would be — `tag` (a tag or a code taken over), `location`
+    (a place), `tag_form` (the form of an own tag TG + 10 digits). The ERP SKU is not refused; the clash is reported."""
+    code, out = scanned_code(sku), []
+    kinds = set(c.column(f"SELECT DISTINCT kind FROM {S}.location WHERE code = %(c)s", {"c": code}))
+    if "tag" in kinds or c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code}):
+        out.append("tag")
+    if kinds - {"tag"}:
+        out.append("location")
+    if re.fullmatch(r"TG[0-9]{10}", code):
+        out.append("tag_form")
+    return out
+
+
 def _measure(v, what):
     return None if v is None else quantity(v, zero=True, maximum=MEASURE_MAX, what=what)
 
@@ -98,8 +112,9 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         set_names(c, item_id, names)
     if other_codes is not None:
         set_other_codes(c, item_id, other_codes)
+    other_kinds = sku_clash(c, sku)
     return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {}),
-            **({"skipped_barcodes": skipped} if skipped else {})}
+            **({"skipped_barcodes": skipped} if skipped else {}), **({"sku_clash": other_kinds} if other_kinds else {})}
 
 
 def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
@@ -111,7 +126,11 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
     if item_id is None:
         raise DomainError("not_found", "An item with code {code} is not in the warehouse — item master data first", code=code)
     given = sorted({_code_text(b) for b in barcodes or ()})
-    wanted = _not_tags(c, [b for b in given if _barcode_ok(b)])
+    valid = [b for b in given if _barcode_ok(b)]
+    wanted = _not_tags(c, valid)
+    if not wanted and valid:            # AI review v19 #2 A3: say why — not a misleading "looks like a tag"
+        raise DomainError("code_taken", "{codes} is a label adopted in the warehouse — the office takes it back first "
+                          "(Adopted labels)", codes=", ".join(valid[:20]), data={"codes": valid})
     if not wanted:
         raise DomainError("bad_payload", "A barcode must have 4 to 64 printable characters and must not look like a tag")
     lock(c, "item", item_id, Msg("Item"))
@@ -258,7 +277,7 @@ def learn_barcode(c, ctx, *, item_id, barcode):
     if not it.is_active:
         raise DomainError("bad_state", "Item {sku} is retired", sku=it.sku)
     s = raw_scan(_code_text(barcode))
-    cands = barcode_candidates(s)
+    cands = barcode_candidates(_code_text(barcode))     # #2 A11: the GS1 parser needs the separators
     code = next((x for x in cands[1:] if len(x) == 14), s) if len(s) > 14 else s
     if not _barcode_ok(code):
         raise DomainError("bad_payload", "A barcode must have 4 to 64 printable characters and must not look like a tag")
@@ -269,9 +288,11 @@ def learn_barcode(c, ctx, *, item_id, barcode):
     have = c.column(f"SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({lst})", p)
     if it.id in have:
         return {"item_id": it.id, "barcode": code, "added": False}
+    if c.column(f"SELECT code FROM {S}.tag_import WHERE code = %(l)s", p):
+        raise DomainError("code_taken", "{codes} is a label adopted in the warehouse — the office takes it back first "
+                          "(Adopted labels)", codes=scanned_code(s), data={"codes": [scanned_code(s)]})
     clash = (have or c.column(f"SELECT id FROM {S}.item WHERE sku = %(s)s AND id <> %(i)s", p)
-             or c.column(f"SELECT id FROM {S}.location WHERE code = %(l)s", p)
-             or c.column(f"SELECT code FROM {S}.tag_import WHERE code = %(l)s", p))
+             or c.column(f"SELECT id FROM {S}.location WHERE code = %(l)s", p))
     if clash:
         raise DomainError("duplicate_doc", "Code {code} is already a barcode, SKU, location or label", code=s)
     insert(c, "item_barcode", dict(item_id=it.id, barcode=code, learned_by=ctx.user_id, learned_at=DBNOW),

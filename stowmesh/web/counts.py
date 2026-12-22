@@ -15,14 +15,17 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
 from ..core import S, in_list, normalize_code
+from ..differences import batch_version
 from ..i18n import Msg, tr
 from . import csrf_ok, current_user, page_lang, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
-from .reports import _int, warehouses, zone_of
+from .reports import EXPORTS, _int, export_response, warehouses, zone_of
 
 ROUNDS_MAX = 200
 CLOSED_MAX = 20                # the last closed rounds under the open ones
 DIFFS_MAX = 1000
+LINES_PAGE = 500               # lines of a batch on one page
+SUMS_MAX = 300                 # items in the sums of a batch
 BATCHES_MAX = 30
 CODES_MAX = 500
 COUNT_KIND = {"cyclic": Msg("cycle count"), "adhoc": Msg("ad hoc count"), "short_pick": Msg("count after a shortage"),
@@ -124,6 +127,45 @@ _DIFF_FROM = f"""{S}.stock_difference d JOIN {S}.location loc ON loc.id = d.loca
   JOIN {S}.item it ON it.id = d.item_id LEFT JOIN {S}.app_user u ON u.id = d.user_id"""
 
 
+def _draft_view(c, batch_id, after):
+    """A batch in progress page by page (AI review v19 V6): LINES_PAGE lines from after on, the sums of the whole batch
+    per category and per item, and the version of the batch the confirmation must match."""
+    p = {"b": batch_id, "a": after, "limit": LINES_PAGE + 1}
+    rows = c.all(f"""
+SELECT {TOP[c.dialect]} bl.category, {_DIFF} FROM {S}.difference_batch_line bl JOIN {_DIFF_FROM} ON d.id = bl.stock_difference_id
+ WHERE bl.batch_id = %(b)s AND d.id > %(a)s ORDER BY d.id {LIMIT[c.dialect]}""", p)
+    whole = f"""FROM {S}.difference_batch_line bl JOIN {S}.stock_difference d ON d.id = bl.stock_difference_id
+  JOIN {S}.item it ON it.id = d.item_id WHERE bl.batch_id = %(b)s"""
+    by_cat = sorted(c.all(f"SELECT bl.category, COUNT(*) AS n, SUM(d.delta) AS qty {whole} GROUP BY bl.category",
+                          {"b": batch_id}), key=lambda r: r.category or "")
+    by_item = c.all(f"""SELECT {TOP[c.dialect]} it.sku, it.name, it.uom, COUNT(*) AS n, SUM(d.delta) AS qty {whole}
+ GROUP BY it.sku, it.name, it.uom ORDER BY it.sku {LIMIT[c.dialect]}""", {"b": batch_id, "limit": SUMS_MAX + 1})
+    return {"lines": rows[:LINES_PAGE], "after": after, "next": rows[LINES_PAGE - 1].id if len(rows) > LINES_PAGE else None,
+            "by_cat": by_cat, "by_item": by_item[:SUMS_MAX], "items_cut": len(by_item) > SUMS_MAX,
+            "version": batch_version(c, batch_id)}
+
+
+def _batch_export(request, me, batch_id):
+    fmt = request.query_params.get("format")
+    fmt = fmt if fmt in EXPORTS else "csv"
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""SELECT bl.category, {_DIFF} FROM {S}.difference_batch_line bl
+  JOIN {_DIFF_FROM} ON d.id = bl.stock_difference_id WHERE bl.batch_id = %(b)s ORDER BY d.id""", {"b": batch_id})
+    head = [Msg("Difference"), Msg("Time"), Msg("Place"), Msg("SKU"), Msg("Item"), Msg("Expected"), Msg("Counted"),
+            Msg("Difference"), Msg("Unit"), Msg("Who"), Msg("Category")]
+    return export_response(request, fmt, Msg("batch-{id}", id=batch_id), head, [
+        [r.id, r.created_at, r.location_code, r.sku, r.item_name, r.expected_qty, r.counted_qty, r.delta, r.uom,
+         r.counted_name, r.category] for r in rows])
+
+
+@router.get("/differences/{batch_id}/export")
+def batch_export(request: Request, batch_id: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _batch_export(request, me, batch_id)
+
+
 def _diff_page(request, me, status=200, errors=None, wh=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
@@ -145,14 +187,10 @@ SELECT {TOP[c.dialect]} b.id, b.status, b.note, b.cancel_reason, b.created_at, b
   LEFT JOIN {S}.app_user cu ON cu.id = b.created_by LEFT JOIN {S}.app_user fu ON fu.id = b.confirmed_by
  WHERE b.warehouse_id = %(w)s ORDER BY CASE WHEN b.status = 'draft' THEN 0 ELSE 1 END, b.id DESC {LIMIT[c.dialect]}""",
                             {"w": wh, "limit": BATCHES_MAX})
-            drafts = [b.id for b in batches if b.status == "draft"]
-            if drafts:
-                p = {"limit": DIFFS_MAX}
-                for r in c.all(f"""
-SELECT {TOP[c.dialect]} bl.batch_id, bl.category, {_DIFF} FROM {S}.difference_batch_line bl
-  JOIN {_DIFF_FROM} ON d.id = bl.stock_difference_id
- WHERE bl.batch_id IN ({in_list('b', drafts, p)}) ORDER BY it.sku, d.id {LIMIT[c.dialect]}""", p):
-                    lines.setdefault(r.batch_id, []).append(r)
+            opened, after = _int(q.get("batch")), _int(q.get("after")) or 0
+            for b in batches:
+                if b.status == "draft":
+                    lines[b.id] = _draft_view(c, b.id, after if b.id == opened else 0)
         tz = zone_of(whs, wh)
     return render(request, "differences.html", status, me=me, whs=whs, wh=wh, free=free, systems=systems,
                   batches=batches, lines=lines, tz=tz, batch_status=BATCH_STATUS, errors=errors or [],
@@ -168,6 +206,11 @@ def differences_page(request: Request):
     return _diff_page(request, me)
 
 
+def _cats(form):
+    return [{"stock_difference_id": int(k[4:]), "category": (v or "").strip() or None}
+            for k, v in form.items() if k.startswith("cat_") and k[4:].isdigit()]
+
+
 def _diff_act(request, me, form):
     wh, step, action = _int(form.get("warehouse")), form.get("step"), form.get("action")
     batch = _int(form.get("batch")) or 0
@@ -180,12 +223,14 @@ def _diff_act(request, me, form):
                     note=(form.get("note") or "").strip() or None)
         done = "batch"
     elif action == "categories":
-        cats = [{"stock_difference_id": int(k[4:]), "category": (v or "").strip() or None}
-                for k, v in form.items() if k.startswith("cat_") and k[4:].isdigit()]
-        _, err = do(request, me, "set_difference_category", step, batch_id=batch, categories=cats)
+        _, err = do(request, me, "set_difference_category", step, batch_id=batch, categories=_cats(form))
         done = "categories"
     elif action == "confirm":
-        _, err = do(request, me, "confirm_difference_batch", step, batch_id=batch)
+        # V6: only the version the person was shown; V7: the categories of the form are saved in the same transaction
+        if not form.get("version"):
+            return _diff_page(request, me, 409, [Msg("The page is old — check the batch again and confirm it then.")], wh)
+        _, err = do(request, me, "confirm_difference_batch", step, batch_id=batch, version=form.get("version"),
+                    categories=_cats(form))
         done = "confirmed"
     elif action == "cancel":
         reason = (form.get("reason") or "").strip()[:200] or tr(Msg("cancelled on the web"), page_lang(request))

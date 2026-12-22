@@ -45,6 +45,28 @@ void main() {
     expect(find.byKey(const Key('rcf.tags')), findsNothing);
   });
 
+  testWidgets('AI review v19 #2 A3: a code of the label shape is the tag of the line only after a yes', (tester) async {
+    final (server, hub) = await open(tester, ['receive_free'], 'menu.receive_free');
+    server.tagPatterns = const [r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}'];
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '5');
+    await scan(tester, hub, '6C21K9B1');
+    expect(find.text('Je 6C21K9B1 nová nálepka, ktorú teraz lepíš?'), findsOneWidget);
+    await tap(tester, 'ask.no');
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.how'))).data, isNot(contains('6C21K9B1')));
+    await scan(tester, hub, '6C21K9B1');
+    await tester.pump(const Duration(seconds: 1));                         // a careful question: too early is not taken
+    await tap(tester, 'ask.yes');
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.how'))).data, 'Nálepka: 6C21K9B1');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('receive_free').single['receipt_lines'], [
+      {'item_id': 40, 'qty': '5', 'location_id': 102, 'tag_code': '6C21K9B1', 'adopt': true},
+    ]);
+  });
+
   testWidgets('a place is needed first, a tag before the item is refused, a refusal keeps the lines', (tester) async {
     final (server, hub) = await open(tester, ['receive_free'], 'menu.receive_free');
     await scan(tester, hub, 'TG0000000026');                               // a tag is not a place to receive to

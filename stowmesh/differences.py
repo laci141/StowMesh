@@ -5,6 +5,7 @@ it never goes by itself or one by one: a person creates a batch from the collect
 a category (e.g. the kind of correction document in the ERP) and only the confirmation writes one message stock.adjusted. A cancelled batch
 releases the lines for the next batch; a difference in a confirmed batch never gets into another one.
 """
+import hashlib
 from decimal import Decimal
 
 from .core import (S, DBNOW, DomainError, Msg, emit, in_list, insert, lock, new_status, normalize_code, require_role,
@@ -48,10 +49,23 @@ def create_difference_batch(c, ctx, *, warehouse_id, erp_system_id=None, until=N
     return {"batch_id": bid, "erp_system_id": erp_system_id, "differences": len(ids)}
 
 
+def batch_version(c, batch_id):
+    """What the person checked (AI review v19 V6): the lines of the batch and their categories. A line added, gone or
+    with another category gives another version."""
+    rows = c.all(f"SELECT stock_difference_id AS d, category FROM {S}.difference_batch_line WHERE batch_id = %(b)s "
+                 "ORDER BY stock_difference_id", {"b": batch_id})
+    return hashlib.sha256(";".join(f"{r.d}:{r.category or ''}" for r in rows).encode()).hexdigest()[:16]
+
+
 def set_difference_category(c, ctx, *, batch_id, categories):
     """Assigns a category to the lines of a batch in progress: categories = [{stock_difference_id, category}] (None = deletes)."""
     require_role(c, ctx, *ROLES)
     _draft(c, batch_id)
+    _categories(c, batch_id, categories)
+    return {"batch_id": batch_id, "updated": len(categories)}
+
+
+def _categories(c, batch_id, categories):
     for ln in categories:
         cat = normalize_code(ln["category"]) if ln.get("category") else None
         if cat is not None and not 1 <= len(cat) <= 20:
@@ -60,13 +74,18 @@ def set_difference_category(c, ctx, *, batch_id, categories):
                      "WHERE batch_id = %(b)s AND stock_difference_id = %(d)s",
                      {"c": cat, "b": batch_id, "d": ln["stock_difference_id"]}) != 1:
             raise DomainError("not_found", "Difference {id} is not in batch {batch}", id=ln["stock_difference_id"], batch=batch_id)
-    return {"batch_id": batch_id, "updated": len(categories)}
 
 
-def confirm_difference_batch(c, ctx, *, batch_id):
-    """Confirmation by a person: one message stock.adjusted with the sum of differences per item and category."""
+def confirm_difference_batch(c, ctx, *, batch_id, version=None, categories=None):
+    """Confirmation by a person: one message stock.adjusted with the sum of differences per item and category.
+    version = batch_version of what the person checked: another one is refused (V6). categories = the ones filled in
+    the same form, saved in the same transaction before the confirmation (V7)."""
     require_role(c, ctx, *ROLES)
     b = _draft(c, batch_id)
+    if version is not None and version != batch_version(c, batch_id):
+        raise DomainError("batch_changed", "Batch {id} changed since it was shown — check it again", id=batch_id)
+    if categories:
+        _categories(c, batch_id, categories)
     rows = c.all(f"SELECT d.item_id, bl.category, SUM(d.delta) AS qty FROM {S}.difference_batch_line bl "
                  f"JOIN {S}.stock_difference d ON d.id = bl.stock_difference_id WHERE bl.batch_id = %(b)s "
                  "GROUP BY d.item_id, bl.category", {"b": batch_id})

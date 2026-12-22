@@ -4,7 +4,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/session.dart';
-import 'package:stowmesh_scanner/tag_shape.dart';
+
+import 'scan_rule.dart';
 
 const deviceToken = 'dev-token';
 
@@ -123,7 +124,10 @@ class FakeServer {
         '${r['location_id']}/${r['item_id']}',
         () => {
           'location_id': r['location_id'],
+          'location_code': r['location_code'] ?? r['place_code'],
           'place_code': r['place_code'],
+          'location_kind': r['location_kind'] ?? 'storage', // a tag stop lies on the place place_id (review v19 V10)
+          'place_id': r['place_id'] ?? r['location_id'],
           'item_id': r['item_id'],
           'sku': r['sku'],
           'item_name': r['item_name'],
@@ -367,6 +371,12 @@ class FakeServer {
   /// moveLimit = the limit of the list (the server gives at most 200 rows); itemIds = only these items.
   int? moveLimit;
 
+  /// stock_id of every row the worker took (POST /v1/work/putaway/hold, review v19 V5).
+  final List<int> holds = [];
+
+  /// The answer of the hold instead of the suggestion of the list (another worker took that place meanwhile).
+  Map<String, Object?>? holdAnswer;
+
   List<Map<String, Object?>> _moveRows(String? source, [List<String> itemIds = const []]) {
     final rows = [
       for (final s in _stockAt({}))
@@ -405,7 +415,7 @@ class FakeServer {
       'uom': 'ks',
       'qty': '10.000',
       'issued_on': '2022-01-20',
-      'issued_to': 'Bezemek P. – súkromná spotreba',
+      'issued_to': 'Zamestnanec 17 – súkromná spotreba',
     },
     '1B18FP0N': {
       'code': '1B18FP0N',
@@ -1111,6 +1121,16 @@ class FakeServer {
       final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
       return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
     }
+    if (path == '/v1/work/putaway/hold') {
+      // review v19 V5: the list only reads; taking a row holds its suggested place (here the suggestion of the list)
+      final id = (jsonDecode(r.body) as Map)['stock_id'] as int;
+      final s = _stockAt({}).where((x) => x['stock_id'] == id).firstOrNull;
+      if (s == null) return _json(404, {'error': 'not_found', 'message': 'Zásoba $id nie je'});
+      holds.add(id);
+      final place = s['place_code'] == 'RAMPA' ? null : locations[s['place_code']]!['location_id'] as int;
+      final sug = holdAnswer ?? _suggestion(s['item_id'] as int, place);
+      return _json(200, {'stock_id': id, 'suggestion': {...sug, 'held': sug['rule'] == 'empty_near'}});
+    }
     if (path == '/v1/inbound-orders') {
       lastInboundQuery = {for (final e in r.url.queryParametersAll.entries) e.key: e.value.join(',')};
       final returns = lastInboundQuery['kind'] == 'customer_return';
@@ -1196,6 +1216,7 @@ class FakeServer {
                 'prefs': prefs,
                 'receipt_locations': receiptLocations,
                 'tag_patterns': tagPatterns,
+                'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
@@ -1326,7 +1347,7 @@ class FakeServer {
             if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'},
           ],
         });
-      case '/v1/scan': // the rule of stowmesh/api/scan.py over the locations and items of the fake world
+      case '/v1/scan': // the rule of stowmesh/api/scan.py (scan_rule.dart, the shared matrix) over the fake world
         final q = r.url.queryParameters;
         final code = q['code']!.trim();
         Future<Map<String, dynamic>> sub(String p, String c) async =>
@@ -1334,34 +1355,39 @@ class FakeServer {
                       ..headers.addAll(r.headers), inner: true))
                     .body)
                 as Map<String, dynamic>;
-        final locs = await sub('/v1/locations', code.toUpperCase());
-        final loc = (locs['rows'] as List).firstOrNull as Map<String, dynamic>?;
-        final found = '${locs['code']}';
-        final its = (await sub('/v1/items', code))['rows'] as List;
-        final shape = RegExp(r'^TG[0-9]{10}$').hasMatch(found) ||
-            (!gtinValid(found) && tagPatterns.any((p) => RegExp('^(?:$p)\$').hasMatch(found)));
-        final matches = [
-          if (loc != null) loc['kind'] == 'tag' ? 'tag' : 'location',
-          if (its.isNotEmpty) 'item',
-          if (loc == null && its.isEmpty && shape) 'new_tag',
-        ];
-        final order = switch (q['context'] ?? 'any') {
-          'place' => ['tag', 'location', 'new_tag', 'item'],
-          'item' => ['item', 'tag', 'new_tag', 'location'],
-          _ => ['tag', 'location', 'item', 'new_tag'],
-        };
+        final world = ScanWorld(
+          location: (c) async => (((await sub('/v1/locations', c))['rows'] as List).firstOrNull as Map<String, dynamic>?),
+          items: (c) async => (await sub('/v1/items', c))['rows'] as List,
+          codes: () => [...locations.keys, ...returnedTags.keys],
+          issued: issuedTags.keys.toSet(),
+          patterns: tagPatterns,
+          gs1: matrixGs1, // #2 A11: the GS1 codes of tests/scan_matrix.json, read as the server reads them
+        );
+        final answer = await classifyScan(world, code, q['context'] ?? 'any');
+        final asked = '${answer['code']}';
         return _json(200, {
-          'code': found,
-          'corrected_from': locs['corrected_from'],
-          'kind': order.firstWhere(matches.contains, orElse: () => 'unknown'),
-          'matches': matches,
-          'location': loc,
-          'other_warehouse': false,
-          'items': its,
-          'adopt': false,
-          'reason': null,
-          'issued': locs['issued'],
+          ...answer,
+          'issued': answer['kind'] == 'tag' || answer['kind'] == 'new_tag' || answer['kind'] == 'unknown'
+              ? (await sub('/v1/locations', asked))['issued']
+              : null,
+          if (q['borrower'] == 'true')
+            'borrower': borrowers.where((b) => b['ident'] == code.toUpperCase()).firstOrNull,
+          if (q['new_goods'] == 'true') 'new_goods_waiting': newGoods.where((g) => g['barcode'] == code).length,
         });
+      case '/v1/scan/batch': // #2 A21: each code as /v1/scan, in the order asked, a repeated code once
+        final q = r.url.queryParametersAll;
+        final rows = <Map<String, dynamic>>[];
+        for (final c in {for (final x in q['code']!) x.trim()}) {
+          final one = await _handle(
+              http.Request('GET', r.url.replace(path: '/v1/scan', queryParameters: {
+                'code': c,
+                'context': q['context']?.first ?? 'any',
+              }))
+                ..headers.addAll(r.headers),
+              inner: true);
+          rows.add({'asked': c, ...jsonDecode(one.body) as Map<String, dynamic>});
+        }
+        return _json(200, {'rows': rows});
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;
         bool known(String c) => locations.containsKey(c) || issuedTags.containsKey(c) || returnedTags.containsKey(c);
@@ -1396,6 +1422,8 @@ class FakeServer {
           'corrected_from': code == asked ? null : asked,
           'issued': back == null ? issuedTags[code] : null,
         });
+      case '/v1/work/putaway/count': // the home tile: only the count (review v19 V5, #2 A4)
+        return _json(200, {'total': _moveTotal(r.url.queryParameters['location_id'])});
       case '/v1/work/putaway':
         return _json(200, {
           'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
@@ -1523,8 +1551,14 @@ class FakeServer {
       case 'collect_stop':
         final rows = [
           for (final x in pickRows)
-            if (x['item_id'] == b['item_id'] && x['location_id'] == b['location_id']) x,
+            if (x['item_id'] == b['item_id'] &&
+                (b['tag_code'] != null ? x['location_code'] == b['tag_code'] : x['location_id'] == b['location_id']))
+              x,
         ];
+        if (rows.any((x) => x['location_kind'] == 'tag') && b['tag_code'] == null) {
+          // the rule of the server: goods on a tag are taken only by the scan of the tag
+          return _json(409, {'error': 'tag_required', 'message': 'Naskenujte nálepku', 'data': {}});
+        }
         pickRows.removeWhere(rows.contains);
         onCart.addAll(rows);
         result = {'run_id': b['run_id'], 'item_id': b['item_id'], 'qty': b['qty']};

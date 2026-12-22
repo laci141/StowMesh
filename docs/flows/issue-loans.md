@@ -38,6 +38,12 @@ stateDiagram-v2
     ask_full --> item : issue these now; the line in progress starts the next list
     ask_full --> qty : wait, the line is not added
 
+    state "SKU: N typed, not added. Add it? (lines.unfinished_q)" as ask_unfinished
+    qty --> ask_unfinished : scan another item with a count typed
+    ask_unfinished --> qty : add N, the next item is set
+    ask_unfinished --> qty : drop it, the next item is set
+    ask_unfinished --> qty : ESC, the started line stays
+
     state "Discard N lines and leave? (iss.leave_q)" as ask_leave
     place --> scr_home : Back, no lines
     item --> ask_leave : Back or system Back with lines

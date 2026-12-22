@@ -157,6 +157,8 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
  WHERE o.status = 'short' AND st.hold_code IS NULL AND st.qty > st.allocated_qty
    AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1
    AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL) AND lt.best_before IS NULL
+   AND NOT EXISTS (SELECT 1 FROM {S}.setting rs WHERE rs.warehouse_id = o.warehouse_id
+                     AND rs.name = 'receipt_location' AND rs.value = le.effective_code)
    AND st.updated_at < {limit} AND (lt.erp_confirmed_at IS NULL OR lt.erp_confirmed_at < {limit})
    AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
                      AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
@@ -240,6 +242,25 @@ SELECT a.id FROM {S}.allocation a
  WHERE a.status = 'open' AND le.effective_kind = 'cart'
    AND (r.id IS NULL OR r.cart_location_id IS NULL OR r.cart_location_id <> le.effective_id
         OR r.status NOT IN ('open', 'assigned', 'in_progress'))""",
+    # #2 A26 (replaces M24 after Z92 made a cart an ordinary place of a move): a cart with a live run holds only what the run
+    # collected. start_run takes an empty cart and goods_target refuses every other movement onto it, so a row with free
+    # goods (an order cancelled during collecting, a replan) is never more than the run brought onto it (and a count or
+    # an unpick back onto the cart) minus what left the row since — goods brought there another way are an error.
+    "15_cart_free_goods": f"""
+SELECT s.id FROM {S}.stock s
+  JOIN {S}.location_effective le ON le.id = s.location_id
+  JOIN {S}.pick_run r ON r.cart_location_id = le.effective_id AND r.status IN ('open', 'assigned', 'in_progress')
+ WHERE le.effective_kind = 'cart' AND s.parcel_id IS NULL AND s.qty > s.allocated_qty
+   AND s.qty > COALESCE((SELECT SUM(m.qty) FROM {S}.stock_movement m
+                          WHERE m.stock_to_id = s.id
+                            AND (m.task_id IN (SELECT t.id FROM {S}.task t WHERE t.pick_run_id = r.id)
+                                 OR (m.kind IN ('count', 'unpick') AND m.id > (
+                                     SELECT MIN(f.id) FROM {S}.stock_movement f JOIN {S}.task ft ON ft.id = f.task_id
+                                      WHERE f.stock_to_id = s.id AND ft.pick_run_id = r.id)))), 0)
+             - COALESCE((SELECT SUM(m.qty) FROM {S}.stock_movement m
+                          WHERE m.stock_from_id = s.id AND m.id > (
+                                SELECT MIN(f.id) FROM {S}.stock_movement f JOIN {S}.task ft ON ft.id = f.task_id
+                                 WHERE f.stock_to_id = s.id AND ft.pick_run_id = r.id)), 0)""",
     "16_cart_one_live_run": f"""
 SELECT r.cart_location_id FROM {S}.pick_run r
  WHERE r.cart_location_id IS NOT NULL AND r.status IN ('open', 'assigned', 'in_progress')

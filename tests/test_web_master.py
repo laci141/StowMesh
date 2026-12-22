@@ -315,8 +315,9 @@ def test_new_tags_once_per_form(wm):
         last = conn.all(f"SELECT id, first_no FROM {S}.tag_print ORDER BY id")[-1]
     first, sid = last.first_no, last.id
     assert tag_code(first) in done.text
-    r = c.post("/web/labels", data=form)          # the same form again (Back): never the same numbers on a new sheet
-    assert r.status_code == 400 and "už vydal čísla" in r.text and printed() == 3
+    location = r.headers["location"]
+    r = c.post("/web/labels", data=form)          # the same form again (Back, V14): its batch, never further numbers
+    assert r.status_code == 303 and r.headers["location"].split("&")[0] == location.split("&")[0] and printed() == 3
     form["step"] = step_of(done.text)
     r = c.post("/web/labels", data=form)
     assert r.status_code == 303 and printed() == 6                           # a fresh form gives further numbers
@@ -353,6 +354,8 @@ def test_T15_rolls_series_and_print_again(wm):
         assert (page.get(f"{fo}page-width"), page.get(f"{fo}page-height")) == (f"{wmm:.2f}mm", f"{hmm:.2f}mm"), key
 
     got, errors, start = [], [], threading.Barrier(2)
+    with wm.db.connect() as conn:
+        before = conn.scalar(f"SELECT COALESCE(MAX(id), 0) FROM {S}.tag_print")
 
     def give():
         try:
@@ -369,17 +372,91 @@ def test_T15_rolls_series_and_print_again(wm):
     with wm.db.connect() as conn:
         spans = sorted((r.first_no, r.last_no) for r in conn.all(f"SELECT first_no, last_no FROM {S}.tag_print"))
         sid = conn.scalar(f"SELECT MAX(id) FROM {S}.tag_print")
-        series = conn.one(f"SELECT first_no, last_no FROM {S}.tag_print WHERE id = %(i)s", {"i": sid})
+        batches = conn.column(f"SELECT DISTINCT batch_id FROM {S}.tag_print WHERE id > %(b)s", {"b": before})
     assert all(a[1] < b[0] for a, b in zip(spans, spans[1:]))              # no number written in two series
+    assert len(batches) == 2                  # AI review v19 S10: however the numbers interleave, two prints = two batches
     c = logged(wm, "web_vedko", "112233")
-    again = c.get(f"/web/labels?series={sid}").text
+    page = c.get("/web/labels").text
+    for b in batches:                          # one row per print with its pieces, Print again gives all its codes
+        assert f"/web/labels?series={b}#" in page
+        again = c.get(f"/web/labels?series={b}").text
+        assert re.search(r"<textarea[^>]*>([^<]*)</textarea>", again).group(1).split() in got
+    again = c.get(f"/web/labels?series={max(batches)}").text
     codes = re.search(r"<textarea[^>]*>([^<]*)</textarea>", again).group(1).split()
-    assert codes == [tag_code(n) for n in range(series.first_no, series.last_no + 1)]
     r = c.post("/web/labels", data={"csrf": csrf(c), "kind": "tags", "codes": "\n".join(codes), "sheet": "roll_62x40"})
     streams, _ = parse(c.get(r.headers["location"]).content)
     assert [texts(s)[0] for s in streams] == codes                         # one label per code, the same codes
     with wm.db.connect() as conn:
         assert conn.scalar(f"SELECT MAX(id) FROM {S}.tag_print") == sid        # printing again gives out no numbers
+
+
+def test_new_tags_sent_twice_at_once_give_one_file(wm, monkeypatch, tmp_path):
+    """AI review v19 V14: the same new-tags form sent twice at the same moment (both pass the check of the form before
+    either writes) gives out its numbers once, and both answers show the one file of that step — never two sheets."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from stowmesh.web import master
+    c = logged(wm, "web_vedko", "112233")
+    form = {"csrf": csrf(c), "step": step_of(c.get("/web/labels").text), "kind": "new_tags", "count": "3",
+            "warehouse": str(wm.wh)}
+    both, check = threading.Barrier(2, timeout=15), master._tags_given
+
+    def at_once(*args):
+        given = check(*args)
+        both.wait()
+        return given
+    monkeypatch.setattr(master, "_tags_given", at_once)
+    monkeypatch.setattr(master, "PDF_DIR", str(tmp_path))
+    with wm.db.connect() as conn:
+        before = conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(lambda _: c.post("/web/labels", data=form), range(2)))
+    assert [a.status_code for a in answers] == [303, 303]
+    assert len({a.headers["location"].split("&")[0] for a in answers}) == 1
+    with wm.db.connect() as conn:
+        assert conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print") == before + 3
+    assert len(list(tmp_path.glob("*.pdf"))) == 1 and not list(tmp_path.glob("*.part"))
+
+
+def test_new_tags_sent_again_later_show_the_same_batch(wm, monkeypatch, tmp_path):
+    """AI review v19 V14: the same step sent again after its answer came (a lost answer, Back, a resubmit) shows the
+    file of the batch it gave out — also when that file has expired — and never gives out new numbers."""
+    from stowmesh.web import master
+    from tests.test_labels import parse, texts
+    monkeypatch.setattr(master, "PDF_DIR", str(tmp_path))
+    c = logged(wm, "web_vedko", "112233")
+    form = {"csrf": csrf(c), "step": step_of(c.get("/web/labels").text), "kind": "new_tags", "count": "3",
+            "warehouse": str(wm.wh), "sheet": "roll_62x40"}
+
+    def printed():
+        with wm.db.connect() as conn:
+            return conn.scalar(f"SELECT COALESCE(SUM(last_no - first_no + 1), 0) FROM {S}.tag_print")
+    before = printed()
+    first = c.post("/web/labels", data=form)
+    second = c.post("/web/labels", data=form)
+    assert [first.status_code, second.status_code] == [303, 303]
+    assert first.headers["location"].split("&")[0] == second.headers["location"].split("&")[0]
+    assert printed() == before + 3 and len(list(tmp_path.glob("*.pdf"))) == 1
+    token = first.headers["location"].split("pdf=")[1].split("/")[0]
+    codes = [texts(s)[0] for s in parse((tmp_path / f"{token}.pdf").read_bytes())[0]]
+    (tmp_path / f"{token}.pdf").unlink()                 # the kept file expired: rebuilt from the given codes
+    third = c.post("/web/labels", data={**form, "count": "7"})
+    assert third.status_code == 303 and third.headers["location"].split("&")[0] == first.headers["location"].split("&")[0]
+    assert third.headers["location"].endswith("&n=3") and printed() == before + 3
+    assert [texts(s)[0] for s in parse((tmp_path / f"{token}.pdf").read_bytes())[0]] == codes
+
+
+def test_sku_of_more_owners_needs_the_item(wm, monkeypatch, tmp_path):
+    """AI review v19 S9: a SKU that items of two owners have never prints the label of one of them by guess — the
+    office ticks the item in Items (item_id), which prints."""
+    from stowmesh.web import master
+    other = wm.do("save_item", wm.clerk_ctx, erp_system_id=wm.local, sku="X-100", name="ALTERNATE")["item_id"]
+    monkeypatch.setattr(master, "PDF_DIR", str(tmp_path))
+    r = wm.c.post("/web/labels", data=dict(csrf=csrf(wm.c), kind="items", codes="x-100", sheet="roll_62x40"))
+    assert r.status_code == 400 and "viacerých vlastníkov: X-100" in r.text and not list(tmp_path.glob("*.pdf"))
+    r = wm.c.post("/web/labels", data=dict(csrf=csrf(wm.c), kind="items", item_id=[str(other)], sheet="roll_62x40"))
+    assert r.status_code == 303 and is_pdf(wm.c.get(r.headers["location"]))
 
 
 def test_pages_need_login(wm):

@@ -42,7 +42,8 @@ void main() {
   test('scanner prefix and control characters are not part of the code', () {
     expect(cleanScan(']E08580000000001'), '8580000000001');
     expect(cleanScan(' ]C0A-01-02\r\n'), 'A-01-02');
-    expect(cleanScan(']C1010858000123456\x1d10LOT'), '01085800012345610LOT');
+    expect(cleanScan(']C1010858000123456\x1d10LOT'), '010858000123456\x1d10LOT'); // GS inside GS1 data stays (#2 A11)
+    expect(cleanScan('\x1d0108580001234567\x1d\r\n'), '0108580001234567');
     expect(cleanScan('A-01-02]C0'), 'A-01-02]C0');
   });
 

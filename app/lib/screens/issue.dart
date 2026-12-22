@@ -1,7 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
-import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -33,6 +34,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   Map<String, dynamic>? _item;
   List<Map<String, dynamic>> _where = const []; // places of the item scanned instead of a place (21.12.)
   final List<IssueLine> _lines = [];
+
+  /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
+  /// person after a lost answer keeps it as the first line of the next list.
+  IssueLine? _carry;
+  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+  List<IssueLine> get _draftLines => _inStep ? [?_carry] : _lines;
+  bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
   final _qty = TextEditingController();
   final _recipient = TextEditingController();
 
@@ -60,7 +68,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   String get draftName => 'issue';
 
   @override
-  Map<String, Object?>? draftNow() => _lines.isEmpty
+  Map<String, Object?>? draftNow() => _draftLines.isEmpty
       ? null
       : {
           'place': _place == null ? null : {
@@ -70,9 +78,15 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                   'tag': _place!.tag,
                 },
           'lines': [
-            for (final l in _lines)
-              {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
-                'qty': l.qty},
+            for (final l in _draftLines)
+              {
+                'location_id': l.locationId,
+                'place': l.place,
+                'item_id': l.itemId,
+                'sku': l.sku,
+                'uom': l.uom,
+                'qty': l.qty,
+              },
           ],
           'reason': _reason,
           'project': _project,
@@ -103,6 +117,8 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
+    _carry = null;
+    _inStep = false;
     _item = null;
     _stage = _place == null || _place!.tag ? IssueStage.place : IssueStage.item;
   }
@@ -177,7 +193,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   /// A place or a tag; the item itself also works (the person does not know the place or it has no label, Dielňa
   /// 21.12.): the app then finds where the item lies.
   Future<void> _scanPlace(String code) async {
-    final s = await scanCode(_get, code, context: 'place');
+    final s = await scanHere(_get, code, context: 'place');
     if (s.isPlace) {
       _takePlace(s.location!, s.code);
       return ok();
@@ -215,7 +231,8 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     }
     final places = free.values.toList()..sort((a, b) => '${a['location_code']}'.compareTo('${b['location_code']}'));
     if (places.isEmpty) return fail(t('iss.nowhere', {'sku': item['sku']}));
-    if (places.length == 1) {
+    // review v19 S5: one place on the first page of 200 rows is not the only place when more rows follow
+    if (places.length == 1 && s['next_after_id'] == null) {
       _pickWhere(places.single, item);
       return ok(t('iss.found', {'sku': item['sku'], 'place': _whereName(places.single)}));
     }
@@ -238,7 +255,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   }
 
   Future<void> _scanItem(String code) async {
-    final s = await scanCode(_get, code, context: 'item');
+    final s = await scanHere(_get, code, context: 'item');
     final item = s.kind == 'item' ? s.items.first : null;
     if (item == null) {
       // a tag (also a sticker of another system, Dielňa KOD 12036U3I, 21.12.) or a place: the place names the goods
@@ -249,6 +266,30 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
       return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     }
+    if (_typed) return unawaited(_switchItem(item));
+    _setItem(item);
+  }
+
+  /// AI review v19 S6: the next item while a count is typed asks first — add the started line, or drop it on purpose.
+  /// ESC leaves the started line as it is.
+  Future<void> _switchItem(Map<String, dynamic> next) async {
+    final qty = _qty.text.trim();
+    final add = await askYesNo(
+      t('lines.unfinished_q', {'sku': '${_item!['sku']}', 'qty': qty}),
+      escapeNo: false,
+      yes: t('lines.unfinished_add', {'qty': qty}),
+      no: t('lines.unfinished_drop'),
+    );
+    if (add == null || !mounted) return;
+    if (add) {
+      await _add();
+      // not added (a bad count, a full list): the started line stays; after a tag the next piece needs its own tag
+      if (_item != null || !mounted || _stage == IssueStage.place) return;
+    }
+    _setItem(next);
+  }
+
+  void _setItem(Map<String, dynamic> item) {
     _qty.clear();
     setState(() {
       _item = item;
@@ -309,13 +350,21 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   /// with the same reason, project and recipient.
   Future<void> _send(WorkStep step, {IssueLine? carry}) async {
     Map<String, dynamic>? r;
-    dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
+    if (carry != null) _carry = carry;
+    _inStep = true;
+    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
     await guard(() async => r = await run(step));
     if (!mounted) return;
     if (r == null) {
-      if (pending == null && _lines.isNotEmpty) keepDraft(); // refused: the lines are still only on the reader
+      if (pending == null) {
+        _inStep = false;
+        keepDraft(); // refused: the lines are still only on the reader
+      }
       return;
     }
+    _inStep = false;
+    carry = _carry;
+    _carry = null;
     setState(() {
       _lines.clear();
       _item = null;
@@ -336,13 +385,25 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
   /// (systematic flow test: system Back dropped them without a word).
+  /// The started line counts too (AI review v19 S6): an item with a typed count, not yet added.
   Future<void> _leave() async {
-    if (_lines.isNotEmpty) {
-      final args = {'n': t.n('iss.lines', _lines.length)};
-      final drop = await askYesNo(t('iss.leave_q', args),
-          icon: Icons.delete_outline, careful: true, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    final open = _lines.length + (_carry == null ? 0 : 1) + (_typed ? 1 : 0);
+    if (open > 0) {
+      final args = {'n': t.n('iss.lines', open)};
+      final drop = await askYesNo(
+        t('iss.leave_q', args),
+        icon: Icons.delete_outline,
+        careful: true,
+        detail: t('iss.leave_detail'),
+        yes: t('iss.leave_yes'),
+        no: t('iss.leave_no'),
+      );
       if (drop != true || !mounted) return;
-      setState(_lines.clear);
+      setState(() {
+        _lines.clear();
+        _carry = null;
+        _item = null;
+      });
       dropDraft();
     }
     if (mounted) Navigator.pop(context);
@@ -363,7 +424,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final reasons = _reasons;
     final item = _item;
     return PopScope(
-      canPop: _lines.isEmpty,
+      canPop: _lines.isEmpty && _carry == null && _item == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !blocked) _leave();
       },
