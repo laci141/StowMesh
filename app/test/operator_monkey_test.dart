@@ -57,6 +57,7 @@ const _regressionSeeds = <int>[
 const _outageRegressionSeeds = <int>[
   775427, // 22.12.2026: the list read again while "save the count?" was open, then Yes wrote a pick without its place
   775444, // 22.12.2026: a new parcel closed the open one before the picks waiting in the queue for it were sent
+  482434, 482572, // 22.12.2026: the simulator blamed on a scan under a question the steps the queue wrote meanwhile
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -325,12 +326,13 @@ class _Run {
   /// A scan while a yes/no question is open is not taken, and the question stays (review v16 A3).
   Future<void> scanWhileAsked() async {
     if (!has('ask.yes')) return;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...queued};
     await scan(rnd.nextBool() ? 'A-01-02' : _barcode[sku] ?? '8580000000001');
     if (!has('ask.yes')) violation = 'a scan closed the question';
-    if (server.commands.length != before) {
-      violation = 'a scan while asked sent ${server.commands.skip(before).toList()}';
-    }
+    // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the scan's (seeds 482434,
+    // 482572)
+    final own = [for (final c in server.commands.skip(before)) if (!kept.contains(c['step_id'])) c];
+    if (own.isNotEmpty) violation = 'a scan while asked sent $own';
   }
 
   /// Back on the list: the picker opens the document again.
