@@ -9,7 +9,7 @@
 
 {% if issued %}
 <section id="issued" class="card mb-6 flex flex-wrap items-start gap-6">
-    <img src="{{ issued.qr }}" alt="QR" class="h-56 w-56 border border-border" id="device-qr">
+    <img src="{{ issued.qr }}" alt="QR" class="w-56 border border-border" style="height:14rem" id="device-qr">
     <div class="min-w-0 flex-1 space-y-2">
         <h2 class="text-lg font-semibold text-text">{{ _("Connection code of {code}", code=issued.code) }}</h2>
         <p class="text-sm text-text-mute">{{ _("Scan the QR in the app on the scanner (Connect). It is shown only now — after leaving this page only a new code helps.") }}</p>

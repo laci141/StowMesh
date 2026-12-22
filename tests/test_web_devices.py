@@ -54,21 +54,21 @@ def test_a_new_scanner_gets_a_qr_once_a_new_code_stops_the_old_and_disconnect_en
     w = aw
     page = w.ac.get("/web/devices").text
     assert 'href="/web/devices"' in page and "Nové zariadenie" in page
-    r = _post(w, action="add", code="ZEB-T1", kind="scanner", server="https://wms.example.sk")
+    r = _post(w, action="add", code="ZEB-T1", kind="scanner", server="https://wms.example.com")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     assert 'id="device-qr"' in r.text and 'src="data:image/png;base64,' in r.text
     server, first = _token(r.text)
-    assert server == "https://wms.example.sk"
+    assert server == "https://wms.example.com"
     assert _api(w, first).status_code == 200                       # the scanner connects with the code
     assert re.search(r'<tr id="device-\d+".*?ZEB-T1.*?Čítačka', r.text, re.S)
 
-    for bad in ({"code": "ZEB-T1"}, {"code": "zlý kód"}, {"code": "ZEB-T2", "server": "wms.example.sk"}):
-        r = _post(w, action="add", kind="scanner", **{"server": "https://wms.example.sk", **bad})
+    for bad in ({"code": "ZEB-T1"}, {"code": "zlý kód"}, {"code": "ZEB-T2", "server": "wms.example.com"}):
+        r = _post(w, action="add", kind="scanner", **{"server": "https://wms.example.com", **bad})
         assert r.status_code == 400 and 'id="device-qr"' not in r.text
     assert "Zariadenie ZEB-T1 už existuje" in _post(w, action="add", code="ZEB-T1", kind="scanner",
-                                                     server="https://wms.example.sk").text
+                                                     server="https://wms.example.com").text
 
-    r = _post(w, action="reconnect", code="ZEB-T1", server="https://wms.example.sk")
+    r = _post(w, action="reconnect", code="ZEB-T1", server="https://wms.example.com")
     _, second = _token(r.text)
     assert second != first and _api(w, first).status_code == 401 and _api(w, second).status_code == 200
 
@@ -93,7 +93,7 @@ def test_a_service_account_is_not_changed_on_the_web(aw):
     page = w.ac.get("/web/devices").text
     assert re.search(r'ERP-SVC.*?servisný účet', page, re.S)
     for action in ("reconnect", "revoke"):
-        r = _post(w, action=action, code="ERP-SVC", server="https://wms.example.sk")
+        r = _post(w, action=action, code="ERP-SVC", server="https://wms.example.com")
         assert r.status_code == 400 and "ERP-SVC je servisný účet" in r.text
 
 

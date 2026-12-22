@@ -476,7 +476,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     final uom = _target?.uom ?? '';
     final kept = res['queued'] == true ? _keep(step, x) : null;
     if (kept == null) {
-      _answered(step, res); // the list says it even when the reload below is lost
+      _answered(step, res, shown: x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom}); // the list says it even
+      // when the reload below is lost — also a new item, not on the list yet
       await guard(_load);
     }
     if (!mounted) return;
@@ -499,11 +500,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   /// The answer of the server to a count of an entry of the list: its total, and "count again" when the goods moved
   /// meanwhile (also a late count from the queue, design 20 4.3). True when it asks to count again.
-  bool _answered(WorkStep step, Map<String, dynamic> res) {
+  bool _answered(WorkStep step, Map<String, dynamic> res, {Map<String, Object?>? shown}) {
     if (step.command != 'count_scan' || res['qty_counted'] == null && res['needs_recount'] == null) return false;
     final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
     final list = [...?_entries];
-    final i = list.indexWhere((e) => e.key == key);
+    var i = list.indexWhere((e) => e.key == key);
+    if (i < 0 && shown != null && step.args['qty'] != null && _kept(list, step, shown) != null) i = list.length - 1;
     if (i < 0) return false;
     list[i] = CountEntry.answered(list[i], res, check: step.args['mode'] == 'check');
     setState(() => _entries = list);
