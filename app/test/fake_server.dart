@@ -29,6 +29,7 @@ class FakeServer {
   Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
+  List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
@@ -1450,6 +1451,7 @@ class FakeServer {
           'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
           if ((r.url.queryParametersAll['item_id'] ?? const []).isEmpty)
             'total': _moveTotal(r.url.queryParameters['location_id']),
+          if (putawayCodes != null) 'codes': putawayCodes,
         });
       case '/v1/work/putaway-carts':
         final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};
