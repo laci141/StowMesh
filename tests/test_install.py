@@ -82,7 +82,8 @@ def test_upgrade_roles_adds_missing_role_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
-    """DB from before the web (no app_user.email, sso_pass, user_warehouse): upgrade_web adds them, a second run changes nothing."""
+    """DB from before the web (no app_user.email, sso_pass, user_warehouse, notice_sent and its settings): upgrade_web adds
+    them, a second run changes nothing."""
     from stowmesh.ddl import upgrade_web
     db = fresh_db(dialect, db="sm_web_up")
     try:
@@ -90,10 +91,13 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
         with db.begin() as c:
             c.execute("DROP TABLE stowmesh.sso_pass")
             c.execute("DROP TABLE stowmesh.user_warehouse")
+            c.execute("DROP TABLE stowmesh.notice_sent")
+            c.execute("ALTER TABLE stowmesh.setting DROP CONSTRAINT setting_ck1")
+            c.execute("ALTER TABLE stowmesh.setting ADD CONSTRAINT setting_ck1 CHECK (name IN ('live'))")
             c.execute("DROP INDEX app_user_email ON stowmesh.app_user" if dialect != PG
                       else "DROP INDEX stowmesh.app_user_email")
             c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN email")
-        assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse"]
+        assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse", "notice_sent", "setting.notify_emails"]
         assert upgrade_web(db) == []
         with db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@example.com')")
@@ -101,6 +105,9 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
             c.execute("INSERT INTO stowmesh.warehouse (code, name) VALUES ('W1', 'W')")
             c.execute("INSERT INTO stowmesh.user_warehouse (user_id, warehouse_id) SELECT u.id, w.id "
                       "FROM stowmesh.app_user u, stowmesh.warehouse w WHERE u.login = 'a'")
+            c.execute("INSERT INTO stowmesh.setting (warehouse_id, name, value) SELECT id, 'notify_new_goods_hours', '8' "
+                      "FROM stowmesh.warehouse")
+            c.execute("INSERT INTO stowmesh.notice_sent (warehouse_id, event_key) SELECT id, '_start' FROM stowmesh.warehouse")
         with pytest.raises(DatabaseError), db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@example.com')")
     finally:

@@ -100,6 +100,31 @@ def _pattern(v):
     return v
 
 
+EMAIL = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+
+
+def _emails(v):
+    """B3.9: e-mail addresses separated by commas (or semicolons), lowercase, no repeats; empty = off."""
+    out = []
+    for x in re.split(r"[,;\s]+", v.lower()):
+        if x and x not in out:
+            if not EMAIL.fullmatch(x):
+                raise ValueError
+            out.append(x)
+    v = ",".join(out)
+    if len(v) > 200:
+        raise ValueError
+    return v
+
+
+def _events(v):
+    from .alerts import EVENTS
+    got = {x.strip() for x in v.split(",") if x.strip()}
+    if got - set(EVENTS):
+        raise ValueError
+    return ",".join(e for e in EVENTS if e in got)
+
+
 SETTINGS = {
     "pick_count_pct": _int_range(0, 100), "pick_count_cooldown_days": _int_range(0),
     "surplus_pct": _int_range(0), "surplus_qty": _int_range(0), "low_qty_confirm": _int_range(0),
@@ -123,6 +148,7 @@ SETTINGS = {
     "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
     "putaway_new_item": _choice("none", "nearest"), "abc_days": _int_range(1, 3650), "abc_split": _abc_split,
     "offline_max_steps": _int_range(0, 100000), "offline_max_hours": _int_range(1, 72),
+    "notify_emails": _emails, "notify_events": _events, "notify_new_goods_hours": _int_range(1, 24 * 30),
 }
 INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 

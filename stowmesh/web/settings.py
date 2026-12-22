@@ -55,6 +55,13 @@ INFO = {
                           "network."), None),
     "offline_max_hours": (Msg("Steps kept without network (h)"), Msg("A scanner takes no more steps without network "
                           "once its oldest kept step is this many hours old."), None),
+    "notify_emails": (Msg("E-mail notifications to"), Msg("Addresses of the office separated by commas: they get an e-mail "
+                      "about each new problem below once (the server needs a mail server, STOWMESH_SMTP_HOST). Only what "
+                      "happens after the addresses are set is mailed. Empty = no e-mails."), None),
+    "notify_events": (Msg("Notify about"), Msg("Separated by commas: erp = a message to the ERP rejected or given up, "
+                      "short = a picked line short, new_goods = new goods waiting longer than the limit below."), None),
+    "notify_new_goods_hours": (Msg("New goods waiting (h)"), Msg("New goods waiting in the queue longer than this many "
+                               "hours are notified."), None),
     "returns_unannounced": (Msg("Return without a document"), Msg("A worker may take a return without a document from the "
                             "ERP."), YES_NO),
     "return_damaged_hold": (Msg("Hold of a damaged return"), Msg("Hold code of damaged goods from a return."), None),
@@ -119,6 +126,7 @@ GROUPS = [
     (Msg("Route"), ("route_start", "route_end", "pick_stop_s", "pick_speed_mps")),
     (Msg("Counting"), ("count_check", "pick_count_pct", "pick_count_cooldown_days", "recount_daily",
                        "recount_min_score", "signal_half_life_days")),
+    (Msg("Notifications"), ("notify_emails", "notify_events", "notify_new_goods_hours")),
 ]
 
 

@@ -1004,6 +1004,32 @@ MESSAGES = {
         "Sklad nemá zóny ani oblasti — každý vychystávač berie jazdy všade.",
     "Where a picker takes runs at Next work: the ticked zones and areas. Nothing ticked = everywhere.":
         "Kde vychystávač berie jazdy pri Ďalšia práca: zaškrtnuté zóny a oblasti. Nič nezaškrtnuté = všade.",
+    "Messages to the ERP that failed":
+        "Správy do ERP, ktoré zlyhali",
+    "Picked lines short":
+        "Vychystané riadky s mankom",
+    "New goods waiting longer than {hours} h":
+        "Nový tovar čaká dlhšie ako {hours} h",
+    "Warehouse {code} — {name}":
+        "Sklad {code} — {name}",
+    "The office web shows the details under Picking → Problems. The recipients are set in the warehouse settings (Notifications).":
+        "Podrobnosti ukáže web kancelárie vo Vychystávanie → Problémy. Adresáti sa nastavujú v nastaveniach skladu (Upozornenia).",
+    "Stowmesh {code}: {n} new problems":
+        "Stowmesh {code}: {n} nových problémov",
+    "Notifications":
+        "Upozornenia",
+    "E-mail notifications to":
+        "Upozornenia e-mailom na",
+    "Addresses of the office separated by commas: they get an e-mail about each new problem below once (the server needs a mail server, STOWMESH_SMTP_HOST). Only what happens after the addresses are set is mailed. Empty = no e-mails.":
+        "Adresy kancelárie oddelené čiarkou: o každom novom probléme nižšie dostanú e-mail raz (server potrebuje poštový server, STOWMESH_SMTP_HOST). Posiela sa len to, čo nastane po zadaní adries. Prázdne = žiadne e-maily.",
+    "Notify about":
+        "Upozorniť na",
+    "Separated by commas: erp = a message to the ERP rejected or given up, short = a picked line short, new_goods = new goods waiting longer than the limit below.":
+        "Oddelené čiarkou: erp = správa do ERP odmietnutá alebo vzdaná, short = vychystaný riadok s mankom, new_goods = nový tovar čaká dlhšie ako limit nižšie.",
+    "New goods waiting (h)":
+        "Čakajúci nový tovar (h)",
+    "New goods waiting in the queue longer than this many hours are notified.":
+        "Upozorní sa na nový tovar, ktorý čaká vo fronte dlhšie ako toľko hodín.",
     "Give the reason why the round ends": "Uveď dôvod, prečo sa kolo končí",
     "No open check without a round": "Žiadna otvorená kontrola bez kola",
     "At most {n} places in one round — choose a smaller zone or aisle": "Najviac {n} miest v jednom kole — vyber menšiu zónu alebo uličku",
