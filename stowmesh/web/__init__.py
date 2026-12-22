@@ -95,6 +95,7 @@ env.globals.update(icon=icon, app_name="Stowmesh", _=_text)
 NAV = [   # (section, [(path, text, icon)])
     (Msg("Overview"), [("/web/", Msg("Home"), "home"), ("/web/search", Msg("Search"), "search")]),
     (Msg("Warehouse"), [("/web/stock", Msg("Stock"), "bar-chart"),
+                        ("/web/receipts", Msg("Receipts"), "inbox"),
                         ("/web/to-order", Msg("To reorder"), "alert-triangle"),
                         ("/web/movements", Msg("Movements"), "clock"), ("/web/issues", Msg("Issues"), "file-text"),
                         ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
@@ -115,6 +116,7 @@ NAV = [   # (section, [(path, text, icon)])
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
     (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
+                             ("/web/erp-queue", Msg("Queue to the ERP"), "alert-triangle"),
                              ("/web/users", Msg("Users"), "user")]),
 ]
 
@@ -335,8 +337,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, holds, master, new_goods, orders, picking, printers, putaway_rules, replans,  # noqa: F401
-                   reports, runs, settings, sso, tag_returns, users)
+    from . import (counts, erp_queue, holds, master, new_goods, orders, picking, printers, putaway_rules,  # noqa: F401
+                   receipts, replans, reports, runs, settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebHeaders)
     app.add_middleware(WebPrefix)

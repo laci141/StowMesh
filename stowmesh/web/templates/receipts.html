@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Receipts") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Receipts") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Receipts"), _("Receipts from the ERP and receipts without a document. Goods of a part the ERP has not confirmed lie on the shelf but are not allocated until it is confirmed.")) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, wh) }}
+    {% call ui.field(_("Show")) %}
+    <select name="view" class="input">
+        {% for k, t in views.items() %}<option value="{{ k }}" {% if view == k %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% call ui.field(_("Document number")) %}<input type="text" name="doc" value="{{ doc }}" maxlength="40" class="input font-mono" autocomplete="off">{% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% if cut %}{{ ui.notice(_("Only the first {n} receipts are shown.", n=cut)) }}{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Document")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Supplier")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Lines"), True) }}{{ ui.th(_("Expected"), True) }}{{ ui.th(_("Received"), True) }}{{ ui.th(_("Parts not confirmed"), True) }}{{ ui.th(_("Created")) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            <tr id="receipt-{{ r.order_id }}" class="hover:bg-surface align-middle">
+                <td class="px-3 py-2"><a href="/web/receipts/{{ r.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ r.erp_doc_no }}</a></td>
+                <td class="px-3 py-2">{{ receipt_kind.get(r.kind, r.kind) }}</td>
+                <td class="px-3 py-2">{{ r.supplier_ref or '—' }}</td>
+                <td class="px-3 py-2">{{ receipt_status.get(r.status, r.status) }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.line_count }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.qty_expected|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums {{ 'text-rose-700' if r.qty_received != r.qty_expected and r.status != 'expected' else '' }}">{{ r.qty_received|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{% if r.parts_waiting %}<span class="{{ 'text-rose-700 font-semibold' if r.parts_rejected else '' }}">{{ r.parts_waiting }}</span>{% if r.parts_rejected %} <span class="text-xs text-rose-700">{{ _("{n} rejected", n=r.parts_rejected) }}</span>{% endif %}{% else %}—{% endif %}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.created_at|when(tz) }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="9">{{ ui.empty(_("No receipt.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
