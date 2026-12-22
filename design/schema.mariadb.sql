@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

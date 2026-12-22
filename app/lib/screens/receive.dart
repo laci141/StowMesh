@@ -457,20 +457,32 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     if (e.code == 'bad_state') await _load(quiet: true); // the receipt closed meanwhile goes back to the list
   }
 
+  /// B2 offline: the steps of this receipt in the queue of the device.
+  String get _doc => 'receipt:${widget.orderId}';
+
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    // design 20, 4.1: a line received is foretold (its new total); adopting a new tag code, an undo (it needs the
+    // stock row the server answered) and closing need the server — they go after the queue of the receipt
+    final foretold = step.command == 'receive' && step.args['adopt'] != true;
+    await guard(() async => r = switch (step.command) {
+          _ when foretold => await runQueued(step, _doc),
+          'receive' || 'correct_receipt' || 'close_receipt' => await runAfterQueue(step, _doc),
+          _ => await run(step),
+        });
     if (r == null || !mounted) return;
     final res = r!;
+    final kept = res['queued'] == true;
     switch (step.command) {
       case 'close_receipt':
         Navigator.pop(context, '${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
         return;
       case 'receive':
         final l = _line!;
-        final total = num.parse('${res['qty_received']}');
         final qty = '${step.args['qty']}';
-        _last = (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
+        final total = kept ? l.received + num.parse(qty) : num.parse('${res['qty_received']}');
+        // a line kept in the queue has no stock row yet: no undo until the server has it
+        _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
           'qty': qty, 'uom': l.uom, 'sku': l.sku,
           'total': qtyText(total), 'expected': qtyText(l.expected),

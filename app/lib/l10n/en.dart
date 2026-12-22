@@ -1011,6 +1011,7 @@ const Map<String, String> en = {
   'ts.place_corrected_detail': 'The codes differ only in O/0 or I/1. Check the place label — every tag scanned next moves there.',
   'ts.place_corrected_yes': 'Yes, store on {code}',
   'home.unsent_left': 'The last step had no answer when you left the screen — check it, or send it again',
+  'offline.doc_waits': 'Steps of this document kept without network have not gone through yet ({n}) — wait for the network',
   'lines.unfinished_q': '{sku}: {qty} typed and not added yet. Add it to the list?',
   'lines.unfinished_add': 'Add {qty}',
   'lines.unfinished_drop': 'Drop it',

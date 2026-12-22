@@ -7,6 +7,10 @@
    ],
    "device_id": "number",
    "erp_system_id": "null",
+   "offline": {
+    "max_hours": "number",
+    "max_steps": "number"
+   },
    "prefs": {},
    "receipt_locations": [],
    "roles": [

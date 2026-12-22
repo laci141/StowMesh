@@ -2035,6 +2035,12 @@ MESSAGES = {
         "Artikel, ktorý nikde neleží a žiadne pravidlo zaskladnenia ho nepošle do zóny: none = skladník naskenuje miesto; nearest = prázdne miesto najbližšie k jeho tovaru.",
     "the worker scans a place": "skladník naskenuje miesto",
     "the nearest empty place": "najbližšie prázdne miesto",
+    "Steps kept without network": "Kroky uložené bez siete",
+    "How many steps a scanner keeps for a person while it has no network; they are sent in order when it is back. 0 = none: every step waits for the network.":
+        "Koľko krokov si čítačka pre človeka uloží, kým nemá sieť; po návrate siete ich pošle v poradí. 0 = žiadne: každý krok čaká na sieť.",
+    "Steps kept without network (h)": "Kroky uložené bez siete (h)",
+    "A scanner takes no more steps without network once its oldest kept step is this many hours old.":
+        "Čítačka bez siete neprijme ďalší krok, keď je jej najstarší uložený krok starý toľko hodín.",
     "ABC over days": "ABC za dni",
     "The ABC class of an item (putaway rules) counts its picks and issues of this many days.":
         "Trieda ABC artikla (pravidlá zaskladnenia) počíta jeho vychystania a výdaje za toľko dní.",

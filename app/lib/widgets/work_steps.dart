@@ -147,7 +147,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
-  Future<Map<String, dynamic>?> run(WorkStep step) async {
+  /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
+  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc}) async {
     pending = step;
     final session = _session = App.of(context).session;
     session.unsent = UnsentStep(step, session.user?.id);
@@ -158,6 +159,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       error = null; // e.g. the network error before "Retry"
       return r;
     } on ApiException catch (e) {
+      if (doc != null && e.isUnanswered && await session.queue.add(step, doc)) {
+        // it keeps its own id in the queue, which sends it again when the network is back
+        pending = null;
+        session.unsent = null;
+        error = null;
+        session.queue.online = false;
+        unawaited(session.flushQueue());
+        return queued;
+      }
       if (!e.isUnanswered) {
         pending = null;
         if (e.status != 401) session.unsent = null; // refused; 401 = logged out, the step waits for the login
@@ -166,6 +176,41 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (mounted) await onRejected(e);
       return null;
     }
+  }
+
+  /// B2 offline (design 20, chapter 4): a step whose result the screen foretells from the data of the task. Without
+  /// network — or behind steps of the same document still in the queue — it goes into the queue of the person and the
+  /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
+  /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
+  Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc) async {
+    final session = App.of(context).session, queue = session.queue;
+    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc)) {
+      if (pending == step) {
+        pending = null; // "Retry" of a step that went into the queue meanwhile
+        session.unsent = null;
+      }
+      error = null;
+      unawaited(session.flushQueue());
+      return queued;
+    }
+    if (!mounted) return null;
+    return run(step, doc: doc);
+  }
+
+  /// The answer of [runQueued] when the step went into the queue.
+  static const queued = <String, dynamic>{'queued': true};
+
+  /// A step that never goes offline (e.g. finishing a document) after steps of its document kept in the queue: they
+  /// go first; while they wait for the network (or the server refused one) the step is not sent.
+  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc) async {
+    final session = App.of(context).session;
+    if (session.queue.hasDoc(doc)) await session.flushQueue();
+    if (!mounted) return null;
+    if (session.queue.hasDoc(doc)) {
+      fail(t('offline.doc_waits', {'n': session.queue.steps.where((q) => q.doc == doc).length}));
+      return null;
+    }
+    return run(step);
   }
 
   /// Called after the server refused a step (e.g. reload when the task is already closed).

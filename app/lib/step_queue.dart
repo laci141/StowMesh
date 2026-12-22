@@ -43,10 +43,18 @@ typedef StepSender = Future<Map<String, dynamic>> Function(WorkStep step);
 /// and an update of the app, and a colleague logging in meanwhile neither sees nor sends it (review v18 H4).
 class StepQueue extends ChangeNotifier {
   StepQueue(this.store,
-      {this.maxSteps = 2000, this.maxAge = const Duration(hours: 8), DateTime Function()? clock})
-      : _clock = clock ?? DateTime.now;
+      {this.maxSteps = 2000,
+      this.maxAge = const Duration(hours: 8),
+      DateTime Function()? clock,
+      Future<void> Function(String key, Object? json)? write})
+      : _clock = clock ?? DateTime.now,
+        _write = write ?? ((k, j) => store.write(k, j == null ? null : jsonEncode(j)));
 
   final Store store;
+
+  /// Writes the record of the queue (the session keeps it among the records of the device registration, so a new
+  /// registration drops it).
+  final Future<void> Function(String key, Object? json) _write;
 
   /// Limits of the warehouse (settings offline_max_steps, offline_max_hours): at the limit no new step goes into the
   /// queue (the screen works online as before), from 80 % the app warns.
@@ -118,7 +126,7 @@ class StepQueue extends ChangeNotifier {
   Future<void> _save() async {
     final key = _key;
     if (key == null) return;
-    await store.write(key, _steps.isEmpty ? null : jsonEncode([for (final q in _steps) q.toJson()]));
+    await _write(key, _steps.isEmpty ? null : [for (final q in _steps) q.toJson()]);
   }
 
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full or

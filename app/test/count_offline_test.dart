@@ -1,0 +1,114 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+
+import 'count_test.dart' show message, scan, tap;
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+
+/// B2 offline (design 20, chapter 4) on the counting screen: a server with the queue (GET /v1/auth/me → offline).
+Future<(FakeServer, ScanHub, Session)> openCounting(WidgetTester tester, {Map<String, int>? offline}) async {
+  final server = FakeServer()
+    ..userCommands = ['count_scan', 'finish_location']
+    ..offline = offline ?? {'max_steps': 2000, 'max_hours': 8}
+    ..countCodes = ['8580000000001', 'TG0000000026'];
+  final session = newSession(server);
+  final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
+  await session.start();
+  await session.connect('http://10.0.0.5:8080', deviceToken);
+  await session.login('jano', '1234');
+  await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('menu.count')));
+  await tester.pumpAndSettle();
+  return (server, scanner, session);
+}
+
+Future<void> count(WidgetTester tester, String qty, String button) async {
+  await typeOnKeypad(tester, qty);
+  await tap(tester, button);
+}
+
+/// Lets the queue try again after its pause (1 s … 30 s).
+Future<void> waitForQueue(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+  }
+}
+
+void main() {
+  testWidgets('without network the counts of a place go into the queue and the screen goes on; back online they are '
+      'written once and in order, and only then the place is finished', (tester) async {
+    final (server, hub, session) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    server.down = true;
+
+    await scan(tester, hub, '8580000000001');           // read from the codes of the place, no call
+    await count(tester, '5', 'count.confirm');
+    expect(message(tester), 'BRZ-100: 5 ks');
+    expect(find.byKey(const Key('count.done.40')), findsOneWidget);
+    await scan(tester, hub, '8580000000001');
+    expect(find.text('Doteraz zadané: 5 ks'), findsOneWidget);
+    await count(tester, '3', 'count.add');
+    expect(message(tester), 'BRZ-100: 8 ks');           // the sum as the server will write it
+    await tap(tester, 'count.todo.TG0000000026');
+    await count(tester, '0', 'count.confirm');
+    expect(session.queue.waiting, 3);
+    expect(server.sent('count_scan'), isEmpty);
+
+    await tap(tester, 'count.finish');                  // finishing never goes offline: the counts go first
+    expect(message(tester), contains('(3)'));
+    expect(server.sent('finish_location'), isEmpty);
+    expect(find.text('A-01-02'), findsOneWidget);       // still on the place
+
+    server.down = false;
+    await waitForQueue(tester);
+    expect(session.queue.length, 0);
+    final sent = server.sent('count_scan').toList();
+    expect([for (final s in sent) (s['mode'], s['qty'], s['from_qty'])],
+        [('set', '5', null), ('add', '3', '5'), ('set', '0', null)]);
+    expect({for (final s in sent) s['step_id']}.length, 3);
+    expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
+
+    await tap(tester, 'count.finish');
+    expect(server.sent('finish_location').length, 1);
+    expect(message(tester), 'Miesto A-01-02 je spočítané');
+  });
+
+  testWidgets('a count whose answer is lost goes into the queue with its own id — no "Retry", written once',
+      (tester) async {
+    final (server, hub, session) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server.loseNextAnswer = true;                        // written, the answer lost
+    await count(tester, '5', 'count.confirm');
+    expect(message(tester), 'BRZ-100: 5 ks');
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+    await waitForQueue(tester);
+    expect(session.queue.length, 0);
+    final sent = server.sent('count_scan').toList();
+    expect(sent.length, 2);                              // the same step again, the server answers what it wrote
+    expect(sent[0]['step_id'], sent[1]['step_id']);
+    expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '5');
+  });
+
+  testWidgets('a server whose warehouse keeps no steps (offline_max_steps 0) counts online as before, with "Retry"',
+      (tester) async {
+    final (server, hub, session) = await openCounting(tester, offline: {'max_steps': 0, 'max_hours': 8});
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server.down = true;
+    await count(tester, '5', 'count.confirm');
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    expect(session.queue.length, 0);
+    server.down = false;
+    await tap(tester, 'work.retry');
+    expect(server.sent('count_scan').length, 1);
+    expect(message(tester), 'BRZ-100: 5 ks');
+  });
+}

@@ -1027,6 +1027,7 @@ const Map<String, String> sk = {
   'ts.place_corrected_detail': 'Kódy sa líšia len v O/0 alebo I/1. Skontroluj štítok miesta — každá ďalšia nálepka sa presunie sem.',
   'ts.place_corrected_yes': 'Áno, ukladať na {code}',
   'home.unsent_left': 'Posledný krok nemal odpoveď, keď si odišiel z obrazovky — skontroluj ho alebo ho pošli znova',
+  'offline.doc_waits': 'Kroky tohto dokladu uložené bez siete ešte neprešli ({n}) — počkaj na sieť',
   'lines.unfinished_q': '{sku}: zadané {qty}, ešte nepridané. Pridať do zoznamu?',
   'lines.unfinished_add': 'Pridať {qty}',
   'lines.unfinished_drop': 'Zahodiť',

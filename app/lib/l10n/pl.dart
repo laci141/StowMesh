@@ -1044,6 +1044,7 @@ const Map<String, String> pl = {
   'ts.place_corrected_detail': 'Kody różnią się tylko O/0 lub I/1. Sprawdź etykietę miejsca — każda następna naklejka zostanie tam przeniesiona.',
   'ts.place_corrected_yes': 'Tak, odkładać na {code}',
   'home.unsent_left': 'Ostatni krok nie miał odpowiedzi, gdy wyszedłeś z ekranu — sprawdź go albo wyślij ponownie',
+  'offline.doc_waits': 'Kroki tego dokumentu zapisane bez sieci jeszcze nie przeszły ({n}) — poczekaj na sieć',
   'lines.unfinished_q': '{sku}: wpisano {qty}, jeszcze nie dodano. Dodać do listy?',
   'lines.unfinished_add': 'Dodaj {qty}',
   'lines.unfinished_drop': 'Odrzuć',

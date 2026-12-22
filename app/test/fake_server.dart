@@ -26,6 +26,9 @@ class FakeServer {
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
   List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
   List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
+  Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
+  bool down = false; // B2: no network at all — every request fails before it reaches the server
+  List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
@@ -1072,6 +1075,7 @@ class FakeServer {
   }
 
   Future<http.Response> handle(http.Request r) async {
+    if (down) throw http.ClientException('network is unreachable');
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');
     inFlight++;
@@ -1122,7 +1126,8 @@ class FakeServer {
       final id = int.parse(path.substring('/v1/work/count/'.length));
       final open = countRows.any((r) => r['count_location_id'] == id); // finished rounds still answer, like work.py
       final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
-      return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
+      return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries,
+        if (countCodes != null) 'codes': countCodes});
     }
     if (path == '/v1/work/putaway/hold') {
       // review v19 V5: the list only reads; taking a row holds its suggested place (here the suggestion of the list)
@@ -1220,6 +1225,7 @@ class FakeServer {
                 'prefs': prefs,
                 'receipt_locations': receiptLocations,
                 'tag_patterns': tagPatterns,
+                'offline': ?offline,
                 'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':

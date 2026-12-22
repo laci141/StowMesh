@@ -50,6 +50,11 @@ INFO = {
                  "many days."), None),
     "abc_split": (Msg("ABC split (%)"), Msg("A,B: class A are the items making the first A % of pick lines, B up to B %, "
                   "C the rest and items not picked."), None),
+    "offline_max_steps": (Msg("Steps kept without network"), Msg("How many steps a scanner keeps for a person while it "
+                          "has no network; they are sent in order when it is back. 0 = none: every step waits for the "
+                          "network."), None),
+    "offline_max_hours": (Msg("Steps kept without network (h)"), Msg("A scanner takes no more steps without network "
+                          "once its oldest kept step is this many hours old."), None),
     "returns_unannounced": (Msg("Return without a document"), Msg("A worker may take a return without a document from the "
                             "ERP."), YES_NO),
     "return_damaged_hold": (Msg("Hold of a damaged return"), Msg("Hold code of damaged goods from a return."), None),
@@ -103,7 +108,7 @@ INFO = {
 }
 GROUPS = [
     (Msg("Operation and labels"), ("live", "tags_enabled", "foreign_tag_pattern", "label_sheet", "label_printer",
-                                   "release_labels", "sscc_prefix")),
+                                   "release_labels", "sscc_prefix", "offline_max_steps", "offline_max_hours")),
     (Msg("Receiving and putaway"), ("receipt_location", "receipt_damaged_hold", "surplus_pct", "surplus_qty",
                                     "putaway_reserve_min", "putaway_new_item", "abc_days", "abc_split")),
     (Msg("Returns, issues and loans"), ("returns_unannounced", "return_damaged_hold", "issue_unannounced", "loan_days",

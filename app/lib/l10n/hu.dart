@@ -1010,6 +1010,7 @@ const Map<String, String> hu = {
   'ts.place_corrected_detail': 'A kódok csak O/0 vagy I/1 betűben térnek el. Ellenőrizze a hely címkéjét — minden következő címke ide kerül.',
   'ts.place_corrected_yes': 'Igen, {code} helyre',
   'home.unsent_left': 'Az utolsó lépésre nem jött válasz, amikor kiléptél a képernyőről — ellenőrizd, vagy küldd újra',
+  'offline.doc_waits': 'A bizonylat hálózat nélkül mentett lépései még nem mentek át ({n}) — várd meg a hálózatot',
   'lines.unfinished_q': '{sku}: {qty} beírva, még nincs hozzáadva. Hozzáadod a listához?',
   'lines.unfinished_add': '{qty} hozzáadása',
   'lines.unfinished_drop': 'Elvetés',

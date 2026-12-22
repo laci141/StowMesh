@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core import LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id
+from ..core import LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting
 from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 
@@ -496,6 +496,10 @@ def me(request: Request, who: Principal = Depends(principal)):
                             f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": loc})})
             # Z93: shapes of labels printed outside Stowmesh — the scanner takes such a code as a tag, like TG…
             out["tag_patterns"] = [p.pattern for p in foreign_tag_patterns(c)]
+            # B2 offline: limits of the queue of steps on the scanner — the strictest warehouse of the server
+            whs = out["warehouse_ids"] or [None]
+            out["offline"] = {"max_steps": min(int(setting(c, w, "offline_max_steps")) for w in whs),
+                              "max_hours": min(int(setting(c, w, "offline_max_hours")) for w in whs)}
             # a run and a merge place make sense only in a warehouse that really builds runs; otherwise a run is just another
             # view of the same order and the tiles confuse (paper test 16.12.: "a run is just another way of picking")
             if not uses_runs(c):

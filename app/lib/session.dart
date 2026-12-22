@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
 import 'sound.dart';
+import 'step_queue.dart';
 import 'steps.dart';
 import 'tag_shape.dart';
 import 'ui_log.dart';
@@ -208,6 +209,7 @@ class Session extends ChangeNotifier {
       try {
         await _loadMe();
         _unsent = await _readUnsent(api!.baseUrl, user!.id);
+        await _openQueue();
         touch();
         _keptAfterRestart();
         _set(Stage.loggedIn);
@@ -354,6 +356,7 @@ class Session extends ChangeNotifier {
     touch();
     loggedOutWhy = null;
     await _sendUnsent();
+    await _openQueue();
     if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
     _set(Stage.loggedIn);
   }
@@ -473,9 +476,26 @@ class Session extends ChangeNotifier {
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
+    // B2 offline: limits of the queue from the warehouse settings; a server before the queue keeps none (online only)
+    final off = me['offline'];
+    queue.maxSteps = off is Map && off['max_steps'] is int ? off['max_steps'] as int : 0;
+    queue.maxAge = Duration(hours: off is Map && off['max_hours'] is int ? off['max_hours'] as int : 8);
+  }
+
+  /// B2 offline (design 20, chapter 4): the steps of the logged-in person kept on the device without network.
+  late final StepQueue queue = StepQueue(store, write: _put);
+
+  /// Sends the queue in the background (also after a login and when the network is back).
+  Future<void> flushQueue() => queue.flush((step) => runStep(this, step));
+
+  Future<void> _openQueue() async {
+    await _drafts;
+    await queue.open(api!.baseUrl, user!.id);
+    unawaited(flushQueue());
   }
 
   Future<void> _dropSession() async {
+    queue.close(); // kept on the device for the next login of the same person
     _sessionToken = null;
     user = null;
     roles = {};

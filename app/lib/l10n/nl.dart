@@ -1010,6 +1010,7 @@ const Map<String, String> nl = {
   'ts.place_corrected_detail': 'De codes verschillen alleen in O/0 of I/1. Controleer het plaatsetiket — elk volgend label wordt daarheen verplaatst.',
   'ts.place_corrected_yes': 'Ja, opslaan op {code}',
   'home.unsent_left': 'De laatste stap had geen antwoord toen je het scherm verliet — controleer hem of verstuur hem opnieuw',
+  'offline.doc_waits': 'Stappen van dit document die zonder netwerk zijn bewaard, zijn nog niet door ({n}) — wacht op het netwerk',
   'lines.unfinished_q': '{sku}: {qty} ingetypt, nog niet toegevoegd. Aan de lijst toevoegen?',
   'lines.unfinished_add': '{qty} toevoegen',
   'lines.unfinished_drop': 'Weggooien',

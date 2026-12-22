@@ -1027,6 +1027,7 @@ const Map<String, String> ro = {
   'ts.place_corrected_detail': 'Codurile diferă doar prin O/0 sau I/1. Verifică eticheta locului — fiecare etichetă următoare va fi mutată acolo.',
   'ts.place_corrected_yes': 'Da, depozitează pe {code}',
   'home.unsent_left': 'Ultimul pas nu avea răspuns când ai ieșit din ecran — verifică-l sau trimite-l din nou',
+  'offline.doc_waits': 'Pașii acestui document salvați fără rețea nu au trecut încă ({n}) — așteaptă rețeaua',
   'lines.unfinished_q': '{sku}: {qty} introdus, încă neadăugat. Îl adaugi în listă?',
   'lines.unfinished_add': 'Adaugă {qty}',
   'lines.unfinished_drop': 'Renunță',

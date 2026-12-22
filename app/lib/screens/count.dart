@@ -181,6 +181,11 @@ class CountEntry {
         needsRecount = j['needs_recount'] == true,
         checked = j['checked'] == true;
 
+  /// B2 offline: what the device foretells after a count kept in the queue (the server says the rest when it gets it).
+  CountEntry.kept(this.itemId, this.sku, this.itemName, this.uom, this.tagCode, String this.counted, {this.checked = false})
+      : entered = true,
+        needsRecount = false;
+
   final int itemId;
   final String sku;
   final String itemName;
@@ -405,16 +410,29 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     await _continue();
   }
 
+  /// B2 offline: the steps of this place in the queue of the device.
+  String get _doc => 'count:${row.id}';
+
+  /// A count whose result the device foretells (design 20, 4.1): an item or a tag of the list, or a new item —
+  /// not a check (step 2 decides on the server) and not a tag the list does not have (the server may move it here).
+  bool _foretold(WorkStep step) {
+    if (step.command != 'count_scan' || step.args['mode'] == 'check') return false;
+    final tag = step.args['tag_code'] as String?;
+    return tag == null ? step.args['item_id'] is int : (_entries?.any((e) => e.tagCode == tag) ?? false);
+  }
+
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    final x = _target;
+    await guard(() async => r = _foretold(step) ? await runQueued(step, _doc) : await runAfterQueue(step, _doc));
     if (r == null || !mounted) return;
     final res = r!;
     if (step.command == 'finish_location') return _finished(res);
     final mode = step.args['mode'];
     final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
     final uom = _target?.uom ?? '';
-    await guard(_load);
+    final kept = res['queued'] == true ? _keep(step, x) : null;
+    if (kept == null) await guard(_load);
     if (!mounted) return;
     setState(() {
       _target = null;
@@ -428,9 +446,24 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     ok(switch (mode) {
       'not_found' => t('count.not_found_done', {'sku': _what}),
       'check' => t('count.checked', {'sku': _what}),
-      _ => t('count.entered', {'sku': _what, 'qty': formatQty('${res['qty_counted']}'), 'uom': uom}),
+      _ => t('count.entered', {'sku': _what, 'qty': kept ?? formatQty('${res['qty_counted']}'), 'uom': uom}),
     });
     if (mode == 'not_found' || mode == 'check') await _continue(); // a plain count does not finish by itself
+  }
+
+  /// A count kept in the queue: the entry as the server will write it (the same sum, design 20, 4.1); returns the sum.
+  String _keep(WorkStep step, _Target? x) {
+    final a = step.args, tag = a['tag_code'] as String?, id = a['item_id'] as int?;
+    final list = _entries ?? <CountEntry>[];
+    final i = list.indexWhere((e) => e.tagCode == tag && (tag != null || e.itemId == id));
+    final before = i < 0 ? null : list[i];
+    final q = num.parse('${a['qty']}');
+    final add = a['mode'] == 'add' && before != null && before.entered && !before.needsRecount;
+    final sum = qtyText(add ? num.parse(before.counted ?? '0') + q : q);
+    final e = CountEntry.kept(before?.itemId ?? x?.itemId ?? id!, before?.sku ?? x!.sku, before?.itemName ?? x!.name,
+        before?.uom ?? x!.uom, tag, sum);
+    setState(() => i < 0 ? _entries = [...list, e] : list[i] = e);
+    return sum;
   }
 
   /// After a step of the check: everything decided (step 1) or counted once more (step 2) — finish again.

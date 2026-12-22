@@ -122,6 +122,7 @@ SETTINGS = {
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
     "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
     "putaway_new_item": _choice("none", "nearest"), "abc_days": _int_range(1, 3650), "abc_split": _abc_split,
+    "offline_max_steps": _int_range(0, 100000), "offline_max_hours": _int_range(1, 72),
 }
 INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 

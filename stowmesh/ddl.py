@@ -348,7 +348,8 @@ def upgrade_putaway(db):
     """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
     and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93); the setting label_sheet (Z94);
     the table putaway_reserve and the setting putaway_reserve_min (review v19 M3); putaway zones — the table
-    putaway_zone_rule and the settings putaway_new_item, abc_days, abc_split (B1 variant 3).
+    putaway_zone_rule and the settings putaway_new_item, abc_days, abc_split (B1 variant 3); the settings
+    offline_max_steps, offline_max_hours (B2 offline).
     Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -367,7 +368,8 @@ def upgrade_putaway(db):
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
         for name in ("receipt_location", "foreign_tag_pattern", "label_sheet", "putaway_reserve_min",  # Z92–Z94, M3
-                     "putaway_new_item", "abc_days", "abc_split"):                                    # B1 variant 3
+                     "putaway_new_item", "abc_days", "abc_split",                                     # B1 variant 3
+                     "offline_max_steps", "offline_max_hours"):                                       # B2 offline
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
     return done

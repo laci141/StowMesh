@@ -1010,6 +1010,7 @@ const Map<String, String> es = {
   'ts.place_corrected_detail': 'Los códigos solo difieren en O/0 o I/1. Revisa la etiqueta de la ubicación: cada etiqueta siguiente se moverá allí.',
   'ts.place_corrected_yes': 'Sí, guardar en {code}',
   'home.unsent_left': 'El último paso no tenía respuesta cuando saliste de la pantalla — compruébalo o envíalo de nuevo',
+  'offline.doc_waits': 'Los pasos de este documento guardados sin red aún no han pasado ({n}) — espera a la red',
   'lines.unfinished_q': '{sku}: {qty} escrito y aún sin añadir. ¿Añadirlo a la lista?',
   'lines.unfinished_add': 'Añadir {qty}',
   'lines.unfinished_drop': 'Descartar',

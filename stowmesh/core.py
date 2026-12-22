@@ -63,6 +63,8 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
                                     # suggestion (none — the worker scans a place) or the empty place nearest to its goods
     "abc_days": "90",               # B1 variant 3: ABC class of an item by its picks and issues of this many days
     "abc_split": "80,95",           # … A = the items making the first 80 % of those lines, B up to 95 %, C the rest
+    "offline_max_steps": "2000",    # B2 offline: steps a scanner keeps without network for a person (0 = none: online only)
+    "offline_max_hours": "8",       # … nor longer than this many hours since the oldest of them
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)

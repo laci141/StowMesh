@@ -1010,6 +1010,7 @@ const Map<String, String> de = {
   'ts.place_corrected_detail': 'Die Codes unterscheiden sich nur in O/0 oder I/1. Platzetikett prüfen — jedes weitere Etikett wird dorthin verschoben.',
   'ts.place_corrected_yes': 'Ja, auf {code} einlagern',
   'home.unsent_left': 'Der letzte Schritt hatte keine Antwort, als du den Bildschirm verlassen hast — prüfen oder erneut senden',
+  'offline.doc_waits': 'Ohne Netz gespeicherte Schritte dieses Belegs sind noch nicht durch ({n}) — warte auf das Netz',
   'lines.unfinished_q': '{sku}: {qty} eingegeben, noch nicht hinzugefügt. Zur Liste hinzufügen?',
   'lines.unfinished_add': '{qty} hinzufügen',
   'lines.unfinished_drop': 'Verwerfen',
