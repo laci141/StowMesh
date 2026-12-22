@@ -66,7 +66,8 @@ def test_a_profile_changes_only_defaults_and_a_value_by_hand_wins(clean):
     got = _all(w)
     for n, v in PROFILES["distribution"].items():
         assert got[n] == ("1" if n == "issue_unannounced" else v), n
-    assert got["pick_assign"] == DEFAULTS["pick_assign"]         # not in the profile
+    for n in ("pick_assign", "abc_days", "abc_split", "offline_max_steps", "offline_max_hours"):
+        assert got[n] == DEFAULTS[n], n                         # not in the profile (Z99: same for every warehouse)
     assert _own(w)["profile"] == "distribution" and "tags_enabled" not in _own(w)
 
     assert _reset(w, "issue_unannounced")["value"] == "0"        # back to the profile, not to core.DEFAULTS

@@ -91,7 +91,8 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
 }
 BATCH_MOVE = ("off", "tags", "items")    # B4: values of batch_move, the strictest first
 PROFILES = {          # B4 (review v19 #2): the profile of a warehouse changes only defaults — a value set by hand wins;
-                      # both profiles name the same settings (tests/test_profile.py)
+                      # both profiles name the same settings (tests/test_profile.py); abc_* and offline_* are the
+                      # same for every kind of warehouse (Z99)
     "workshop": {     # a small workshop store: a few people, a label on every piece, issues and loans without a document
         "tags_enabled": "1", "putaway_reserve_min": "0", "putaway_new_item": "none", "issue_unannounced": "1",
         "loans_enabled": "1", "batch_move": "items", "receipt_location_shelf": "1",
