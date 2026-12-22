@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core import LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting
+from ..core import BATCH_MOVE, LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting
 from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 from . import warehouse_scope
@@ -522,6 +522,11 @@ def me(request: Request, who: Principal = Depends(principal)):
             whs = out["warehouse_ids"] or [None]
             out["offline"] = {"max_steps": min(int(setting(c, w, "offline_max_steps")) for w in whs),
                               "max_hours": min(int(setting(c, w, "offline_max_hours")) for w in whs)}
+            # B4: Batch move as the strictest warehouse allows it; lending only where a warehouse lends (a loan made
+            # before is still returned)
+            out["batch_move"] = min((setting(c, w, "batch_move") for w in whs), key=BATCH_MOVE.index)
+            if not any(setting(c, w, "loans_enabled") == "1" for w in whs):
+                out["commands"] = [x for x in out["commands"] if x not in ("lend", "upsert_borrower")]
             # a run and a merge place make sense only in a warehouse that really builds runs; otherwise a run is just another
             # view of the same order and the tiles confuse (paper test 16.12.: "a run is just another way of picking")
             if not uses_runs(c):

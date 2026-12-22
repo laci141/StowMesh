@@ -9,8 +9,9 @@ import 'fake_server.dart';
 import 'putaway_test.dart' show message, prompt, scan;
 
 /// Logged-in app on the screen storing tags on a place.
-Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester, {List<String> extra = const []}) async {
-  final server = FakeServer();
+Future<(FakeServer, ScanHub)> openTagStore(WidgetTester tester,
+    {List<String> extra = const [], String batchMove = 'items'}) async {
+  final server = FakeServer()..batchMove = batchMove;
   server.userCommands = [...server.userCommands, ...extra];
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
@@ -299,6 +300,34 @@ void main() {
     await scan(tester, hub, 'BRZ-100');
     expect(message(tester), startsWith('BRZ-100 leží na regáli (B-05-01, NEZARADENE, A-01-02), nie na rampe'));
     expect(server.sent('putaway'), hasLength(1));
+  });
+
+  testWidgets('B4: a warehouse moving only tags here (batch_move = tags) sends items to Presun', (tester) async {
+    final (server, hub) = await openTagStore(tester, batchMove: 'tags');
+    server.moveToPlaces = true;
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');                            // 10 brake pads on the ramp: not here
+    expect(message(tester), 'BRZ-100 je artikel — tu sa presúvajú iba nálepky, artikel presuň v Presune');
+    expect(find.byKey(const Key('ts.row')), findsNothing);
+    expect(server.sent('putaway'), isEmpty);
+    await scan(tester, hub, '1127D1LD');                                  // a tag moves as before
+    expect(server.sent('tag_move').single, containsPair('tag_code', '1127D1LD'));
+  });
+
+  testWidgets('B4: batch_move = off offers no Batch move in Presun', (tester) async {
+    final server = FakeServer()..batchMove = 'off';
+    final session = newSession(server);
+    final scanner = ScanHub();
+    scanner.startKeyboard();
+    addTearDown(scanner.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('put.batch')), findsNothing);
   });
 
   testWidgets('bulk move: one piece on the ramp moves at once (AI review v19 #2 A1)', (tester) async {

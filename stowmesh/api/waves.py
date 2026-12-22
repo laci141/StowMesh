@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import carts, pickrules, route, space, space_csv, waves
-from ..core import DEFAULTS, S
+from ..core import DEFAULTS, PROFILES, S, default_of
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .warehouse_scope import check_asked, check_row, list_filter
@@ -273,8 +273,10 @@ def settings(request: Request, warehouse_id: int, who: Principal = Depends(user)
     with request.app.state.db.connect() as c:
         own = {r.name: r.value for r in c.all(f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s",
                                               {"w": warehouse_id})}
-        return {"rows": [{"name": n, "value": own.get(n, d), "default": d, "set": n in own}
-                         for n, d in sorted(DEFAULTS.items())]}
+        prof = own.get("profile")          # B4: the default of a setting comes from the profile of the warehouse
+        return {"rows": [{"name": n, "value": own.get(n, default_of(prof, n)), "default": default_of(prof, n),
+                          "set": n in own, "from_profile": n not in own and n in PROFILES.get(prof or "", {})}
+                         for n in sorted(DEFAULTS)]}
 
 
 @router.get("/space/model", tags=["priestor a trasa"],

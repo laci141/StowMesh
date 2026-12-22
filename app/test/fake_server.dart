@@ -30,6 +30,7 @@ class FakeServer {
   List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
   Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
   List<int>? warehouseIds; // the warehouses of the person (GET /v1/auth/me; null = not said)
+  String? batchMove = 'items'; // B4: setting batch_move of the warehouses (GET /v1/auth/me; null = a server before it)
   List<String>? syncCodes; // B2: the codes of the warehouse GET /v1/sync/codes answers (null = a server before it)
   final syncAsked = <List<int>>[]; // the parts each GET /v1/sync/codes asked ([] = the hashes)
   int syncStepsAsked = 0; // calls of GET /v1/sync/steps
@@ -1253,6 +1254,7 @@ class FakeServer {
                 'tag_patterns': tagPatterns,
                 'offline': ?offline,
                 'warehouse_ids': ?warehouseIds,
+                'batch_move': ?batchMove,
                 'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':

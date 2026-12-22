@@ -2231,6 +2231,30 @@ MESSAGES = {
         "Artikel, ktorý nikde neleží a žiadne pravidlo zaskladnenia ho nepošle do zóny: none = skladník naskenuje miesto; nearest = prázdne miesto najbližšie k jeho tovaru.",
     "the worker scans a place": "skladník naskenuje miesto",
     "the nearest empty place": "najbližšie prázdne miesto",
+    # B4: profile of a warehouse
+    "Profile of the warehouse": "Profil skladu",
+    "Changes only the defaults of the settings marked “from the profile”: workshop = a small store with a label on every piece, issues and loans without a document; distribution = many people, zones, ERP documents for everything leaving. A value set by hand stays. Empty = no profile.":
+        "Mení iba predvolené hodnoty nastavení označených „z profilu“: workshop = malý sklad s nálepkou na každom kuse, výdaje a výpožičky bez dokladu; distribution = veľa ľudí, zóny, doklady z ERP na všetko, čo odchádza. Hodnota zadaná ručne ostáva. Prázdne = bez profilu.",
+    "workshop": "dielňa (workshop)",
+    "distribution": "distribučný (distribution)",
+    "Batch move": "Hromadný presun",
+    "Several pieces to one place on the scanner: items = tags and items (one piece or a count), tags = tags only, off = not offered.":
+        "Viac kusov na jedno miesto na čítačke: items = nálepky aj artikle (jeden kus alebo počet), tags = iba nálepky, off = neponúka sa.",
+    "tags and items": "nálepky aj artikle",
+    "tags only": "iba nálepky",
+    "off": "vypnutý",
+    "Receipt location on a shelf": "Miesto príjmu na regáli",
+    "The place of received goods may be a shelf place (its goods are not allocated until moved). No = only a receiving place.":
+        "Miesto prijatého tovaru môže byť miesto na regáli (jeho tovar sa nealokuje, kým sa nepresunie). Nie = iba miesto príjmu (receiving).",
+    "Equipment may be lent. No = no new loan; a loan made before is still returned.":
+        "Vybavenie sa smie požičať. Nie = žiadna nová výpožička; skoršia výpožička sa stále vráti.",
+    "keep the values in force now": "ponechať terajšie hodnoty",
+    "set by hand": "zadané ručne",
+    "back to the default": "zrušiť ručné zadanie",
+    "from the profile": "z profilu",
+    "Loans are switched off in this warehouse": "Výpožičky sú v tomto sklade vypnuté",
+    "The receipt location {code} is not a receiving place — only such a place is allowed (setting receipt_location_shelf)":
+        "Miesto príjmu {code} nie je druhu receiving (príjem) — povolené je iba také miesto (nastavenie receipt_location_shelf)",
     "Steps kept without network": "Kroky uložené bez siete",
     "How many steps a scanner keeps for a person while it has no network; they are sent in order when it is back. 0 = none: every step waits for the network.":
         "Koľko krokov si čítačka pre človeka uloží, kým nemá sieť; po návrate siete ich pošle v poradí. 0 = žiadne: každý krok čaká na sieť.",

@@ -2,6 +2,7 @@
  "auth_me": {
   "path": "/v1/auth/me",
   "shape": {
+   "batch_move": "string",
    "commands": [
     "string"
    ],

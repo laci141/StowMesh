@@ -79,7 +79,8 @@ def test_run_flow_over_http(api):
     lst = api.client.get(f"/v1/runs?warehouse_id={w.wh}", headers=_h(office)).json()["rows"]
     assert len(lst) == 1 and lst[0]["status"] == "open"
     st = api.client.get(f"/v1/settings?warehouse_id={w.wh}", headers=_h(office)).json()["rows"]
-    assert {"name": "pick_assign", "value": "pull", "default": "pull", "set": False} in st
+    assert {"name": "pick_assign", "value": "pull", "default": "pull", "set": False,
+            "from_profile": False} in st
     rules = api.client.get(f"/v1/pick-rules?warehouse_id={w.wh}", headers=_h(office)).json()["rows"]
     assert rules[0]["params"] == {"slots": 2} and rules[0]["method"] == "cluster"
 

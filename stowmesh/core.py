@@ -64,10 +64,16 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "abc_days": "90",               # B1 variant 3: ABC class of an item by its picks and issues of this many days
     "abc_split": "80,95",           # … A = the items making the first 80 % of those lines, B up to 95 %, C the rest
     "offline_max_steps": "2000",    # B2 offline: steps a scanner keeps without network for a person (0 = none: online only)
-    "offline_max_hours": "8",
+    "offline_max_hours": "8",       # … nor longer than this many hours since the oldest of them
     "notify_emails": "",            # B3.9: e-mail notifications of the office to these addresses (empty = off)
     "notify_events": "erp,short,new_goods",   # … about these events (alerts.EVENTS)
-    "notify_new_goods_hours": "24",  # … new goods waiting longer than this many hours       # … nor longer than this many hours since the oldest of them
+    "notify_new_goods_hours": "24",  # … new goods waiting longer than this many hours
+    "loans_enabled": "1",           # B4: loans of equipment (lend); returning a loan made before always works
+    "batch_move": "items",          # B4: Batch move on the scanner: items = tags and items (1 pc / count), tags = tags only,
+                                    # off = not offered
+    "receipt_location_shelf": "1",  # B4: the receipt location may be a shelf place (its goods are not allocated, A5);
+                                    # 0 = only a place of the kind receiving
+    "profile": "",                  # B4: workshop / distribution changes only the defaults below (PROFILES); "" = none
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
@@ -82,6 +88,18 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "pick_stop_s": "15",            # estimated time per stop until the space model sets it
     "pick_speed_mps": "1.0",        # walking speed for edges given only in metres
     "route_version": "0",           # version of the space model (every change gives a new one; path cache)
+}
+BATCH_MOVE = ("off", "tags", "items")    # B4: values of batch_move, the strictest first
+PROFILES = {          # B4 (review v19 #2): the profile of a warehouse changes only defaults — a value set by hand wins;
+                      # both profiles name the same settings (tests/test_profile.py)
+    "workshop": {     # a small workshop store: a few people, a label on every piece, issues and loans without a document
+        "tags_enabled": "1", "putaway_reserve_min": "0", "putaway_new_item": "none", "issue_unannounced": "1",
+        "loans_enabled": "1", "batch_move": "items", "receipt_location_shelf": "1",
+    },
+    "distribution": {  # a distribution warehouse: many people, zones, ERP documents for everything leaving
+        "tags_enabled": "0", "putaway_reserve_min": "15", "putaway_new_item": "nearest", "issue_unannounced": "0",
+        "loans_enabled": "0", "batch_move": "tags", "receipt_location_shelf": "0",
+    },
 }
 
 
@@ -459,8 +477,14 @@ def setting(c, wh, name):
     ov = getattr(c, "setting_overrides", None)          # simulation (picksim): settings as input, nothing written
     if ov and (wh, name) in ov:
         return ov[(wh, name)]
-    v = c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": wh, "n": name})
-    return v if v is not None else DEFAULTS[name]
+    got = {r.name: r.value for r in c.all(f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s "
+                                          "AND name IN (%(n)s, 'profile')", {"w": wh, "n": name})}
+    return got[name] if name in got else default_of(got.get("profile"), name)
+
+
+def default_of(profile, name):
+    """B4: the value of a setting not set by hand — from the profile of the warehouse, else core.DEFAULTS."""
+    return PROFILES.get(profile or "", {}).get(name, DEFAULTS[name])
 
 
 def receipt_location_id(c, wh):

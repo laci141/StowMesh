@@ -165,6 +165,9 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   Future<void> _item(String code, List<Map<String, dynamic>> items) async {
     final place = _place;
     final sku = '${items.first['sku']}';
+    // B4: a warehouse moving only tags here (setting batch_move = tags) moves items in Presun
+    if (!mounted) return;
+    if (App.of(context).session.batchMove == 'tags') return fail(t('ts.items_off', {'sku': sku}));
     if (place == null) return fail(t('ts.place_first', {'code': sku}));
     final ids = [for (final i in items) i['item_id'] as int];
     final away = [

@@ -49,10 +49,26 @@
                             {% else %}
                             <input name="value" value="{{ s.value }}" maxlength="200" class="input w-56" aria-label="{{ _(s.title) }}">
                             {% endif %}
+                            {% if s.name == 'profile' %}
+                            <label class="flex items-center gap-1 text-xs text-text-mute"><input type="checkbox" name="keep" value="1"> {{ _("keep the values in force now") }}</label>
+                            {% endif %}
                             <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
                         </form>
                         {% else %}{{ shown(s, s.value) }}{% endif %}
-                        {% if not s.own %}<div class="mt-1 text-xs text-text-mute">{{ _("default") }}</div>{% endif %}
+                        {% if s.own %}
+                        <div class="mt-1 flex items-center gap-2 text-xs text-text-mute">{{ _("set by hand") }}
+                            {% if can_reset %}
+                            <form method="post" class="inline">
+                                {{ ui.step_fields(csrf, step) }}
+                                <input type="hidden" name="warehouse" value="{{ wh }}">
+                                <input type="hidden" name="name" value="{{ s.name }}">
+                                <input type="hidden" name="reset" value="1">
+                                <button type="submit" class="text-primary hover:underline">{{ _("back to the default") }}</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% elif s.profiled %}<div class="mt-1 text-xs text-text-mute">{{ _("from the profile") }}</div>
+                        {% else %}<div class="mt-1 text-xs text-text-mute">{{ _("default") }}</div>{% endif %}
                     </td>
                     <td class="px-3 py-2 whitespace-nowrap">{{ shown(s, s.default) }}</td>
                     <td class="px-3 py-2 text-xs">

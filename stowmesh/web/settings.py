@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
-from ..core import DEFAULTS, S, in_list, receipt_location_id
+from ..core import PROFILES, S, default_of, in_list, receipt_location_id
 from ..i18n import Msg
 from ..waves import SETTINGS
 from . import csrf_ok, current_user, render, router, to_login
@@ -22,6 +22,10 @@ YES_NO = {"0": Msg("no"), "1": Msg("yes")}
 
 # name: (title, what it does, choices or None = free text)
 INFO = {
+    "profile": (Msg("Profile of the warehouse"), Msg("Changes only the defaults of the settings marked “from the profile”: "
+                "workshop = a small store with a label on every piece, issues and loans without a document; distribution = "
+                "many people, zones, ERP documents for everything leaving. A value set by hand stays. Empty = no profile."),
+                {"": Msg("none"), "workshop": Msg("workshop"), "distribution": Msg("distribution")}),
     "live": (Msg("Operation is live"), Msg("Once yes, the initial stock (opening) can no longer be written."), YES_NO),
     "tags_enabled": (Msg("Tags"), Msg("The warehouse uses tags (labels on goods or packages)."), YES_NO),
     "foreign_tag_pattern": (Msg("Labels printed elsewhere"), Msg("A regular expression of a whole code of labels printed "
@@ -43,6 +47,11 @@ INFO = {
                     "written as held."), None),
     "putaway_reserve_min": (Msg("Hold of a suggested place (min)"), Msg("An empty place suggested to an item is kept for "
                             "it this many minutes, so two workers do not get it. 0 = not kept."), None),
+    "batch_move": (Msg("Batch move"), Msg("Several pieces to one place on the scanner: items = tags and items (one piece "
+                   "or a count), tags = tags only, off = not offered."),
+                   {"items": Msg("tags and items"), "tags": Msg("tags only"), "off": Msg("off")}),
+    "receipt_location_shelf": (Msg("Receipt location on a shelf"), Msg("The place of received goods may be a shelf place "
+                               "(its goods are not allocated until moved). No = only a receiving place."), YES_NO),
     "putaway_new_item": (Msg("Place of a new item"), Msg("An item lying nowhere that no putaway rule sends to a zone: "
                          "none = the worker scans a place; nearest = the empty place nearest to its goods."),
                          {"none": Msg("the worker scans a place"), "nearest": Msg("the nearest empty place")}),
@@ -67,6 +76,8 @@ INFO = {
     "return_damaged_hold": (Msg("Hold of a damaged return"), Msg("Hold code of damaged goods from a return."), None),
     "issue_unannounced": (Msg("Issue without a document"), Msg("The supervisor and the office may issue goods without a "
                           "document from the ERP."), YES_NO),
+    "loans_enabled": (Msg("Loans"), Msg("Equipment may be lent. No = no new loan; a loan made before is still "
+                      "returned."), YES_NO),
     "loan_days": (Msg("Loan days"), Msg("Default due date of a loan in days. 0 = no due date."), None),
     "hold_erp_codes": (Msg("Holds told to the ERP"), Msg("Hold codes whose change the ERP is told about, separated by "
                        "commas."), None),
@@ -114,11 +125,13 @@ INFO = {
                               None),
 }
 GROUPS = [
-    (Msg("Operation and labels"), ("live", "tags_enabled", "foreign_tag_pattern", "label_sheet", "label_printer",
+    (Msg("Operation and labels"), ("profile", "live", "tags_enabled", "foreign_tag_pattern", "label_sheet", "label_printer",
                                    "release_labels", "sscc_prefix", "offline_max_steps", "offline_max_hours")),
     (Msg("Receiving and putaway"), ("receipt_location", "receipt_damaged_hold", "surplus_pct", "surplus_qty",
-                                    "putaway_reserve_min", "putaway_new_item", "abc_days", "abc_split")),
-    (Msg("Returns, issues and loans"), ("returns_unannounced", "return_damaged_hold", "issue_unannounced", "loan_days",
+                                    "receipt_location_shelf", "putaway_reserve_min", "putaway_new_item", "batch_move",
+                                    "abc_days", "abc_split")),
+    (Msg("Returns, issues and loans"), ("returns_unannounced", "return_damaged_hold", "issue_unannounced", "loans_enabled",
+                                        "loan_days",
                                         "hold_erp_codes")),
     (Msg("Picking"), ("pick_assign", "pick_release", "pick_abandon_min", "pick_grouping", "pick_group_key", "pick_alloc",
                       "pick_alloc_days", "pick_min_life_days", "short_release", "pick_help_places", "low_qty_confirm",
@@ -173,13 +186,15 @@ def _page(request, me, status=200, errors=None, wh=None, form=None):
     for h in hist:
         last.setdefault(h["name"], h)
     only = q.get("name") if q.get("name") in SETTINGS else None
+    prof = stored.get("profile")                    # B4: the default of a setting comes from the profile
     groups = [(title, [dict(name=n, title=INFO[n][0], help=INFO[n][1], choices=INFO[n][2],
-                            value=(form or {}).get(n, stored.get(n, DEFAULTS[n])), default=DEFAULTS[n],
-                            own=n in stored, last=last.get(n)) for n in names]) for title, names in GROUPS]
+                            value=(form or {}).get(n, stored.get(n, default_of(prof, n))), default=default_of(prof, n),
+                            own=n in stored, profiled=n in PROFILES.get(prof or "", {}), last=last.get(n))
+                       for n in names]) for title, names in GROUPS]
     return render(request, "settings.html", status, me=me, whs=whs, wh=wh, groups=groups, tz=zone_of(whs, wh),
                   history=[h for h in hist if only is None or h["name"] == only], only=only,
                   titles={n: INFO[n][0] for n in INFO}, errors=errors or [], step=str(uuid.uuid4()),
-                  can_setting=can(me, "set_setting"), saved=q.get("done") == "saved")
+                  can_setting=can(me, "set_setting"), can_reset=can(me, "reset_setting"), saved=q.get("done") == "saved")
 
 
 @router.get("/settings")
@@ -195,7 +210,12 @@ def _save(request, me, form):
     if name not in SETTINGS:
         return _page(request, me, 400, [Msg("The form is not valid, load the page again.")], wh)
     value = form.get("value") or ""
-    _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name=name, value=value.strip())
+    if form.get("reset"):                           # B4: back to the default (of the profile)
+        _, err = do(request, me, "reset_setting", form.get("step"), warehouse_id=wh, name=name)
+    else:
+        keep = {"keep": form.get("keep") == "1"} if name == "profile" else {}
+        _, err = do(request, me, "set_setting", form.get("step"), warehouse_id=wh, name=name, value=value.strip(),
+                    **keep)
     if err is None:
         return RedirectResponse(f"/web/settings?warehouse={wh}&done=saved#s-{name}", status_code=303)
     return _page(request, me, 400, [err], wh, {name: value})

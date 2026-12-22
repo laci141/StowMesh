@@ -121,6 +121,10 @@ class Session extends ChangeNotifier {
   int? warehouses;
   List<int> warehouseIds = const [];
 
+  /// B4: Batch move of the warehouse settings — items (tags and items), tags (tags only) or off; a server before the
+  /// setting moved both.
+  String batchMove = 'items';
+
   /// AI review v19 #2 A9: the warehouse of the last place scanned on this device (a server of more warehouses).
   int? lastWarehouse;
 
@@ -531,6 +535,7 @@ class Session extends ChangeNotifier {
     warehouseIds = [for (final w in me['warehouse_ids'] as List? ?? const []) w as int];
     if (!warehouseIds.contains(lastWarehouse)) lastWarehouse = null;
     tagRe.foreign = [for (final p in (me['tag_patterns'] as List? ?? const [])) '$p'];
+    batchMove = me['batch_move'] is String ? me['batch_move'] as String : 'items';
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record

@@ -126,6 +126,7 @@ ROLES = {
     "found_here": FLOOR,
     # waves, runs and picking rules (docs/behaviour.md 3.5)
     "set_setting": ("office", "supervisor", "admin"),
+    "reset_setting": ("office", "supervisor", "admin"),          # B4: back to the profile / default
     "set_pick_rules": ("office", "supervisor", "admin"),
     "upsert_wave_template": ("office", "supervisor", "admin"),
     "set_carrier_departures": ("office", "supervisor", "admin"),
@@ -253,6 +254,7 @@ PARAMS = {
     "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "close_open": bool, "adopt": bool,                         # AI review v19 #2 A3: a foreign code confirmed as a label
+    "keep": bool,                                             # B4: a new profile of a warehouse keeps the values now
     # names in other languages and photos of an item (V-K6)
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,

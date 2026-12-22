@@ -154,6 +154,8 @@ def lend(c, ctx, *, location_id, item_id, qty, borrower_id=None, ident=None, nam
     if eff.effective_kind not in LENDABLE:
         raise DomainError("bad_location", "Location {code} ({kind}) does not lend", code=eff.code, kind=eff.effective_kind)
     wh = eff.warehouse_id
+    if setting(c, wh, "loans_enabled") != "1":                       # B4: a warehouse without loans (profile)
+        raise DomainError("loans_off", "Loans are switched off in this warehouse")
     to = loan_location(c, wh)
     b = lock(c, "borrower", _borrower(c, ctx, borrower_id, ident, name).id, Msg("Borrower"))    # M23: against deactivation
     if not b.is_active:
