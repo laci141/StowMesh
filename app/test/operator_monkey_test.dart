@@ -48,6 +48,7 @@ const _regressionSeeds = <int>[
   739712, // 18.12.2026: the simulator blamed on Enter the "not found" of a tap before, still loading the reasons
   739732, 739832, // 18.12.2026: a confirm while the reasons of "not found" loaded: the question of that pick got lost
   739983, // 18.12.2026: Back on a done order asked "close the parcel?" and the next Enter closed it
+  405309, // 22.12.2026: "Close parcel" tapped again while the lost closing waited for Retry sent a new closing
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};

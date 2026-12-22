@@ -1052,7 +1052,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             _parcelId != null || _openId != null
                 ? FilledButton.icon(
                     key: const Key('pick.close_parcel'),
-                    onPressed: busy ? null : _closeParcel,
+                    // not while a step waits for "Retry": a closing whose answer was lost is sent again by Retry
+                    // with its own id — a second tap sent a new closing into the closed parcel (gate seed 405309)
+                    onPressed: blocked ? null : _closeParcel,
                     icon: const Icon(Icons.inventory),
                     label: Text(t('pick.close_parcel').toUpperCase()),
                   )
