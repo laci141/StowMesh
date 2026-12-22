@@ -466,7 +466,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     // stock row the server answered) and closing need the server — they go after the queue of the receipt
     final foretold = step.command == 'receive' && step.args['adopt'] != true;
     await guard(() async => r = switch (step.command) {
-          _ when foretold => await runQueued(step, _doc),
+          _ when foretold => await runQueued(step, _doc,
+              label: '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}'),
           'receive' || 'correct_receipt' || 'close_receipt' => await runAfterQueue(step, _doc),
           _ => await run(step),
         });

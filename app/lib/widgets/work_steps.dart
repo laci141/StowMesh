@@ -148,7 +148,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
   /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
-  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc}) async {
+  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label}) async {
     pending = step;
     final session = _session = App.of(context).session;
     session.unsent = UnsentStep(step, session.user?.id);
@@ -159,7 +159,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       error = null; // e.g. the network error before "Retry"
       return r;
     } on ApiException catch (e) {
-      if (doc != null && e.isUnanswered && await session.queue.add(step, doc)) {
+      if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label)) {
         // it keeps its own id in the queue, which sends it again when the network is back
         pending = null;
         session.unsent = null;
@@ -182,9 +182,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// network — or behind steps of the same document still in the queue — it goes into the queue of the person and the
   /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
-  Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc) async {
+  Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label}) async {
     final session = App.of(context).session, queue = session.queue;
-    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc)) {
+    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc, label: label)) {
       if (pending == step) {
         pending = null; // "Retry" of a step that went into the queue meanwhile
         session.unsent = null;
@@ -194,7 +194,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       return queued;
     }
     if (!mounted) return null;
-    return run(step, doc: doc);
+    return run(step, doc: doc, label: label);
   }
 
   /// The answer of [runQueued] when the step went into the queue.

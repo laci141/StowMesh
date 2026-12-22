@@ -9,6 +9,7 @@ import '../theme/stow_theme.dart';
 import '../update.dart';
 import '../version.dart';
 import '../widgets/language_button.dart';
+import '../widgets/queue_badge.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/work_steps.dart';
 import 'count.dart';
@@ -344,6 +345,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 ),
               ),
             ),
+            const QueueBadge(),
             const LanguageButton(),
             PopupMenuButton<String>(
               key: const Key('home.menu'),

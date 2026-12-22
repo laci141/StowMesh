@@ -483,7 +483,7 @@ class Session extends ChangeNotifier {
   }
 
   /// B2 offline (design 20, chapter 4): the steps of the logged-in person kept on the device without network.
-  late final StepQueue queue = StepQueue(store, write: _put);
+  late final StepQueue queue = StepQueue(store, write: _put)..onOnline = (_) => Sounds.cue(Cue.attention);
 
   /// Sends the queue in the background (also after a login and when the network is back).
   Future<void> flushQueue() => queue.flush((step) => runStep(this, step));

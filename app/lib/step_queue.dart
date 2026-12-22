@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.refused});
+  QueuedStep(this.step, this.doc, {this.label, this.refused});
 
   final WorkStep step;
 
@@ -18,17 +18,21 @@ class QueuedStep {
   /// back only the later steps of its own document.
   final String doc;
 
+  /// What the person did, in their words ("3 pcs · SKU-1 · A-01-02"): the list "Not through" names the step by it.
+  final String? label;
+
   /// {status, code, message, lang} of the refusal; null = waits to be sent.
   Map<String, Object?>? refused;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (refused != null) 'refused': refused};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (refused != null) 'refused': refused};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
     final step = WorkStep.fromJson(j['step']);
     if (step == null) return null;
     final r = j['refused'];
-    return QueuedStep(step, j['doc'] as String, refused: r is Map ? Map<String, Object?>.from(r) : null);
+    return QueuedStep(step, j['doc'] as String,
+        label: j['label'] is String ? j['label'] as String : null, refused: r is Map ? Map<String, Object?>.from(r) : null);
   }
 }
 
@@ -66,7 +70,16 @@ class StepQueue extends ChangeNotifier {
   String? _key;
 
   /// The last attempt reached the server (false = no network: the steps wait).
-  bool online = true;
+  bool get online => _online;
+  set online(bool v) {
+    if (v == _online) return;
+    _online = v;
+    onOnline?.call(v); // design 20, 7: one short notice when the device goes offline and back, not at each scan
+    notifyListeners();
+  }
+
+  bool _online = true;
+  void Function(bool online)? onOnline;
 
   /// The server logged the person out: the queue waits for the login of the same person.
   bool waitsForLogin = false;
@@ -79,6 +92,9 @@ class StepQueue extends ChangeNotifier {
   int _failures = 0;
 
   static String keyOf(String server, int who) => 'queue|$server|$who';
+
+  /// The queue of a logged-in person is open (the badge in the header shows only then).
+  bool get isOpen => _key != null;
 
   List<QueuedStep> get steps => List.unmodifiable(_steps);
   int get length => _steps.length;
@@ -131,9 +147,9 @@ class StepQueue extends ChangeNotifier {
 
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full or
   /// not open — the screen sends the step online as before.
-  Future<bool> add(WorkStep step, String doc) async {
+  Future<bool> add(WorkStep step, String doc, {String? label}) async {
     if (_key == null || full) return false;
-    _steps.add(QueuedStep(step, doc));
+    _steps.add(QueuedStep(step, doc, label: label));
     await _save();
     notifyListeners();
     return true;
@@ -201,7 +217,7 @@ class StepQueue extends ChangeNotifier {
   Future<void> resend(QueuedStep q, Map<String, Object?> args) async {
     final i = _steps.indexOf(q);
     if (i < 0) return;
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label);
     await _save();
     notifyListeners();
   }

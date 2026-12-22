@@ -28,6 +28,7 @@ class FakeServer {
   List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
   Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
   bool down = false; // B2: no network at all — every request fails before it reaches the server
+  bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
@@ -54,7 +55,9 @@ class FakeServer {
   String? loseNextGet; // the next GET whose path starts with this is answered, but the answer is lost (Wi-Fi)
   bool loseNextRequest = false; // the next command is lost on the way: the server never sees it
   (int, String)? failNext; // the next request gets this status and raw body (e.g. 500 with an HTML page)
+  (String, String, String)? refuseNext; // (command, code, message): the next such command is refused (409)
   final unreachable = <String>{}; // GETs of these paths never reach the server (no Wi-Fi at the shelf)
+  List<String>? pickCodes; // `codes` of the pick rows (B2)
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
   String? lastRefusal; // message of the last refused command
@@ -1075,7 +1078,9 @@ class FakeServer {
   }
 
   Future<http.Response> handle(http.Request r) async {
-    if (down) throw http.ClientException('network is unreachable');
+    if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
+      throw http.ClientException('network is unreachable');
+    }
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');
     inFlight++;
@@ -1107,6 +1112,11 @@ class FakeServer {
     if (fail != null) {
       failNext = null;
       return http.Response(fail.$2, fail.$1);
+    }
+    final refuse = inner ? null : refuseNext;
+    if (refuse != null && r.url.path == '/v1/commands/${refuse.$1}') {
+      refuseNext = null;
+      return _refuse(refuse.$2, refuse.$3);
     }
     if (loseNextRequest && !inner && r.url.path.startsWith('/v1/commands/')) {
       loseNextRequest = false;
@@ -1273,6 +1283,7 @@ class FakeServer {
         ];
         return _json(200, {
           'rows': rows,
+          if (pickCodes != null) 'codes': pickCodes,
           // like the server: places of the whole document when asked for one document
           if (ofOrder != null) ...{
             'places': {'done': placesDone, 'total': placesDone + rows.length},

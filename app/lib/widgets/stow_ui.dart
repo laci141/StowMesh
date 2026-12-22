@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app_scope.dart';
 import '../screens/camera_scan.dart';
 import '../theme/stow_theme.dart';
+import 'queue_badge.dart';
 import 'scan_bar.dart';
 import 'work_steps.dart';
 
@@ -183,6 +184,7 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
                 ]),
               ),
         actions: [
+          const QueueBadge(compact: true),
           ...w.actions,
           if (w.progress != null) Padding(padding: const EdgeInsets.only(right: 12), child: w.progress),
         ],
