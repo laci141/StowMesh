@@ -114,6 +114,55 @@ void main() {
     expect(shown(), '7');                                 // the server's 7, nothing added twice
   });
 
+  // review run 260: the Zebra restarts (or Android kills the app) while the Wi-Fi is down — the person stays logged
+  // in from what the device kept, the queue opens, and the scans go on into it
+  testWidgets('a restart with no network at all keeps the person logged in and the queue open; the scans go on and '
+      'are written once when the network is back', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    for (final q in ['4', '3']) {
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, q);
+      await tap(tester, 'recv.confirm');
+    }
+    expect(session.queue.waiting, 2);
+
+    session.queue.close();
+    server.down = true;                                   // nothing answers, not even GET /v1/auth/me
+    final again = newSession(server, session.store as MemoryStore);
+    final hub2 = ScanHub()..startKeyboard();
+    addTearDown(hub2.dispose);
+    await tester.pumpWidget(const SizedBox());
+    await again.start();
+    expect(again.stage, Stage.loggedIn);
+    expect(again.user?.login, 'jano');
+    expect(again.queue.isOpen, isTrue);
+    expect(again.queue.waiting, 2);
+    expect(again.can('receive'), isTrue);
+    await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('queue.state.offline')), findsOneWidget);
+    expect(find.byKey(const Key('menu.receive')), findsOneWidget);
+
+    server.down = false;                                  // the Wi-Fi flickers: the reads load, the commands do not
+    server.commandsDown = true;
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub2, 'rampa');
+    await scan(tester, hub2, '8580000000001');
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'recv.confirm');
+    expect(again.queue.waiting, 3);
+
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(again.queue.length, 0);
+    expect(server.sent('receive').map((s) => s['qty']), ['4', '3', '2']);
+    expect({for (final s in server.sent('receive')) s['step_id']}.length, 3);
+  });
+
   // receive simulator with Wi-Fi outages, seed 11: a kept step the server refuses later (the tag holds another item)
   // was still on the screen as received
   testWidgets('a kept receipt the server refuses comes off the line at once, says so, and waits in Not through',

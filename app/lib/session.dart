@@ -94,8 +94,16 @@ class Session extends ChangeNotifier {
   final DateTime Function() _clock;
   DateTime? _lastActivity;
 
-  /// The person did something (a step, a screen load).
-  void touch() => _lastActivity = _clock();
+  /// The person did something (a step, a screen load). Kept on the device about once a minute, so a restart without
+  /// network still knows how long the device was left alone (review run 260).
+  void touch() {
+    final now = _lastActivity = _clock(), kept = _keptActivity;
+    if (kept != null && now.difference(kept) < const Duration(minutes: 1)) return;
+    _keptActivity = now;
+    unawaited(store.write('last_activity', now.toUtc().toIso8601String()));
+  }
+
+  DateTime? _keptActivity;
 
   Stage stage = Stage.starting;
   ApiClient? api;
@@ -217,7 +225,10 @@ class Session extends ChangeNotifier {
         return;
       } on ApiException catch (e) {
         if (e.status == 401) await _dropSession();
-        // also without network: who is logged in is unknown, log in again — and do not wait out a second timeout
+        // without network (review run 260): the person logged in before the restart goes on from what the device
+        // kept — the queue opens and keeps the scans; the server checks the session again when it answers
+        if (e.isUnanswered && await _restoreKept()) return;
+        // who is logged in is unknown: log in again — and do not wait out a second timeout
         if (e.isNetwork) return _set(Stage.loggedOut);
       }
     }
@@ -463,6 +474,49 @@ class Session extends ChangeNotifier {
 
   Future<void> _loadMe() async {
     final me = await api!.get('/v1/auth/me', token: _sessionToken!);
+    _applyMe(me);
+    final kept = jsonEncode({'server': api!.baseUrl, 'me': me});
+    if (kept != _keptMe) {
+      _keptMe = kept;
+      await store.write('me', kept);
+    }
+  }
+
+  String? _keptMe;
+
+  /// The app restarted without network with a session kept on the device: who is logged in and what they may do
+  /// come from the last answer of the server kept with it (only for the same server; a session dropped by a logout
+  /// takes it along). A device left alone past the idle limit logs the person out as [refresh] does.
+  Future<bool> _restoreKept() async {
+    final Object? j;
+    try {
+      j = jsonDecode(await store.read('me') ?? 'null');
+    } on FormatException {
+      return false;
+    }
+    if (j is! Map || j['server'] != api!.baseUrl || j['me'] is! Map<String, dynamic>) return false;
+    final last = DateTime.tryParse(await store.read('last_activity') ?? ''), limit = idleLimit;
+    if (last != null && limit != null && _clock().difference(last) > limit) {
+      loggedOutWhy = 'idle';
+      await _dropSession();
+      _set(Stage.loggedOut);
+      return true;
+    }
+    try {
+      _applyMe(j['me'] as Map<String, dynamic>);
+    } on Object {
+      return false; // a broken record: log in again
+    }
+    _unsent = await _readUnsent(api!.baseUrl, user!.id);
+    queue.online = false;
+    await _openQueue();
+    touch();
+    _keptAfterRestart();
+    _set(Stage.loggedIn);
+    return true;
+  }
+
+  void _applyMe(Map<String, dynamic> me) {
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
@@ -524,6 +578,8 @@ class Session extends ChangeNotifier {
     tagRe.foreign = const [];
     uiLog.sessionId = null;
     Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own
+    _keptMe = null;
+    await store.write('me', null);
     await store.write('session_token', null);
   }
 

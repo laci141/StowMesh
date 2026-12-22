@@ -106,6 +106,73 @@ void main() {
     expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
   });
 
+  // review run 260: a restart while the Wi-Fi is down (Android killed the app) — the person goes on counting from
+  // what the device kept; a device left alone past the idle limit asks for the login; a session the server ended
+  // in the meantime goes to the login when the network is back, and the counts wait for the same person
+  for (final after in ['network back', 'idle', 'session ended']) {
+    testWidgets('a restart with no network at all: $after', (tester) async {
+      final (server, hub, session) = await openCounting(tester);
+      await scan(tester, hub, 'A-01-02');
+      server.commandsDown = true;
+      await scan(tester, hub, '8580000000001');
+      await count(tester, '5', 'count.confirm');
+      expect(session.queue.waiting, 1);
+
+      session.queue.close();
+      server.down = true;
+      final store = session.store as MemoryStore;
+      if (after == 'idle') {
+        store.values['last_activity'] = DateTime.now().toUtc().subtract(const Duration(minutes: 31)).toIso8601String();
+      }
+      final again = newSession(server, store);
+      final hub2 = ScanHub()..startKeyboard();
+      addTearDown(hub2.dispose);
+      await tester.pumpWidget(const SizedBox());
+      await again.start();
+      if (after == 'idle') {
+        expect(again.stage, Stage.loggedOut);
+        expect(again.loggedOutWhy, 'idle');
+        expect(again.queue.isOpen, isFalse);
+        expect(store.values['session_token'], isNull);
+        expect(store.values['me'], isNull);
+        return;
+      }
+      expect(again.stage, Stage.loggedIn);
+      expect(again.queue.waiting, 1);
+      await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('queue.state.offline')), findsOneWidget);
+
+      if (after == 'session ended') {
+        server.session = null;                              // the server ended the session meanwhile
+        server.down = false;
+        server.commandsDown = false;
+        await again.refresh();
+        expect(again.stage, Stage.loggedOut);
+        expect(again.loggedOutWhy, 'expired');
+        expect(server.sent('count_scan'), isEmpty);
+        await again.login('jano', '1234');                  // the same person: the count goes with its own id
+        await waitForQueue(tester);
+        expect(again.queue.length, 0);
+        expect(server.sent('count_scan').map((s) => s['qty']), ['5']);
+        return;
+      }
+      server.down = false;
+      server.commandsDown = true;                           // the reads load, the commands do not
+      await tester.tap(find.byKey(const Key('menu.count')));
+      await tester.pumpAndSettle();
+      await scan(tester, hub2, 'A-01-02');
+      await scan(tester, hub2, '8580000000001');
+      await count(tester, '3', 'count.add');
+      expect(again.queue.waiting, 2);
+      server.commandsDown = false;
+      await waitForQueue(tester);
+      expect(again.queue.length, 0);
+      expect([for (final s in server.sent('count_scan')) (s['mode'], s['qty'])], [('set', '5'), ('add', '3')]);
+      expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
+    });
+  }
+
   // design 20 4.3: a count that comes late after the goods moved is "count again" — the place that kept it says so
   testWidgets('a kept count the server answers later with "count again" puts the item back to count, in red',
       (tester) async {
