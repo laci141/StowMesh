@@ -381,6 +381,54 @@ async def locations_new_submit(request: Request):
     return await run_in_threadpool(_locations_submit, request, me, form)
 
 
+def _loc_edit(request, me, location_id, status=200, errors=None, form=None):
+    """B3.6: change a place — code, zone (building), order on the walk, retired."""
+    with request.app.state.db.connect() as c:
+        loc = c.one(f"""
+SELECT l.id, l.code, l.kind, l.warehouse_id, l.walk_seq, l.is_active, z.code AS zone_code, w.code AS warehouse_code
+  FROM {S}.location l JOIN {S}.warehouse w ON w.id = l.warehouse_id LEFT JOIN {S}.zone z ON z.id = l.zone_id
+ WHERE l.id = %(l)s AND l.kind <> 'tag'""", {"l": location_id})
+        if loc is None or not own(me, loc.warehouse_id):
+            return render(request, "notfound.html", 404, me=me, what=Msg("Location {id} does not exist.", id=location_id))
+        zones = c.all(f"SELECT code, name FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code", {"w": loc.warehouse_id})
+    form = form or {"code": loc.code, "zone": loc.zone_code or "", "walk_seq": "" if loc.walk_seq is None else str(loc.walk_seq),
+                    "is_active": "1" if loc.is_active else ""}
+    return render(request, "location_form.html", status, me=me, loc=loc, zones=zones, form=form, errors=errors or [],
+                  step=str(uuid.uuid4()), allowed=can(me, "update_location"), loc_kind=LOC_KIND)
+
+
+def _loc_edit_submit(request, me, location_id, form):
+    walk = (form.get("walk_seq") or "").strip()
+    walk_seq = _int(walk)
+    if walk and walk_seq is None:
+        return _loc_edit(request, me, location_id, 400, [Msg("The order on the walk: a whole number.")], form)
+    zone = (form.get("zone") or "").strip()
+    _, err = do(request, me, "update_location", form.get("step"), location_id=location_id,
+                code=(form.get("code") or "").strip() or None, zone_code=zone or None, walk_seq=walk_seq,
+                clear_walk_seq=not walk, is_active=form.get("is_active") == "1")
+    if err:
+        return _loc_edit(request, me, location_id, 409, [err], form)
+    return RedirectResponse(f"/web/location/{location_id}?done=location_saved", status_code=303)
+
+
+@router.get("/location/{location_id}/edit")
+def location_edit_page(request: Request, location_id: int):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _loc_edit(request, me, location_id)
+
+
+@router.post("/location/{location_id}/edit")
+async def location_edit_submit(request: Request, location_id: int):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_loc_edit, request, me, location_id, 400, [EXPIRED], form)
+    return await run_in_threadpool(_loc_edit_submit, request, me, location_id, form)
+
+
 # ------------------------------------------------------------------ shortage reasons (P4.2)
 
 def _short_reasons_page(request, me, status=200, errors=None, form=None):

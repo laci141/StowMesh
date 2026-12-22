@@ -270,7 +270,7 @@ def test_web_pages_show_only_the_own_warehouses(b_world):
             assert found is None, (path, q, r.text[max(0, found.start() - 200):found.end() + 100])
     # a document of B is not there — the same page as for an ID that does not exist
     for path in (f"/web/receipts/{w.order_b}", f"/web/orders/{w.out_b}", f"/web/waves/{w.wave_b}",
-                 f"/web/location/{w.loc_b}"):
+                 f"/web/location/{w.loc_b}", f"/web/location/{w.loc_b}/edit"):
         assert w.ac_anna.get(path).status_code == 404, path
     assert "UW-A-1" in w.ac_anna.get("/web/receipts", params={"view": "all"}).text       # her own warehouse she sees
 

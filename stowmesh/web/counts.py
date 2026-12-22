@@ -1,7 +1,8 @@
 """Counting and count differences on the web (review v19 #287).
 
-Counts: the open rounds of a warehouse with their progress, a new round from location codes (create_count) and the
-daily recount list from suspicious places (recount_list) — the counter does them on the scanner.
+Counts: the open rounds of a warehouse with their progress, a new round from location codes or of a whole zone and/or
+aisle (create_count, B3.5), ending a round (close_count), the daily recount list from suspicious places (recount_list)
+and the open stock checks with a round for them (count_checks) — the counter does them on the scanner.
 
 Differences: a count difference corrects the stock in the WMS at once; to the ERP it goes only in a batch confirmed by
 a person (Z69, never by itself): create a batch from the differences not in one yet, give its lines a category (e.g.
@@ -27,7 +28,9 @@ DIFFS_MAX = 1000
 LINES_PAGE = 500               # lines of a batch on one page
 SUMS_MAX = 300                 # items in the sums of a batch
 BATCHES_MAX = 30
-CODES_MAX = 500
+CODES_MAX = 500                # a round from codes; a whole zone or aisle has no such limit (B3.5)
+CHECKS_MAX = 300
+CHECK_REASON = {"not_found": Msg("Not found in picking"), "incomplete_count": Msg("an unfinished count")}
 COUNT_KIND = {"cyclic": Msg("cycle count"), "adhoc": Msg("ad hoc count"), "short_pick": Msg("count after a shortage"),
               "recount": Msg("recount"), "pick_count": Msg("count during picking")}
 ROUND_STATUS = {"planned": Msg("waiting"), "counting": Msg("being counted"), "closed": Msg("closed"),
@@ -35,6 +38,8 @@ ROUND_STATUS = {"planned": Msg("waiting"), "counting": Msg("being counted"), "cl
 BATCH_STATUS = {"draft": Msg("in progress"), "confirmed": Msg("confirmed — sent to ERP"), "cancelled": Msg("cancelled")}
 DONE = {"count": Msg("The count round is created — counters see it on the scanner."),
         "recount": Msg("The recount list is created."),
+        "closed": Msg("The round is ended — places not finished are cancelled, the differences of finished places stay."),
+        "checks": Msg("The round for the open checks is created — counters see it on the scanner."),
         "batch": Msg("The batch is created — check it, give categories and confirm it."),
         "categories": Msg("Categories are saved."), "confirmed": Msg("The batch is confirmed and goes to the ERP."),
         "cancelled": Msg("The batch is cancelled — its differences go into the next batch.")}
@@ -65,11 +70,25 @@ SELECT {TOP[c.dialect]} d.id, d.kind, d.status, d.created_at, d.closed_at, u.dis
   FROM {S}.count_doc d LEFT JOIN {S}.app_user u ON u.id = d.created_by
  WHERE d.warehouse_id = %(w)s AND d.status IN ({in_list('s', states, p)})
  ORDER BY d.id DESC {LIMIT[c.dialect]}""", p)
+        zones, checks = [], []
+        if wh is not None:
+            zones = c.all(f"SELECT code, name FROM {S}.zone WHERE warehouse_id = %(w)s ORDER BY code", {"w": wh})
+            checks = c.all(f"""
+SELECT {TOP[c.dialect]} k.id, k.reason, k.opened_at, u.display_name AS opened_name, l.id AS location_id,
+       l.code AS location_code, i.id AS item_id, i.sku, i.name AS item_name,
+       (SELECT MIN(cl.count_id) FROM {S}.count_location cl WHERE cl.location_id = k.location_id AND cl.parent_id IS NULL
+           AND cl.status IN ('pending', 'counting') AND (cl.scope = 'full' OR cl.item_id = k.item_id)) AS count_id
+  FROM {S}.stock_check k JOIN {S}.location l ON l.id = k.location_id JOIN {S}.item i ON i.id = k.item_id
+  LEFT JOIN {S}.app_user u ON u.id = k.opened_by
+ WHERE k.warehouse_id = %(w)s AND k.status = 'open'
+ ORDER BY k.opened_at, k.id {LIMIT[c.dialect]}""", {"w": wh, "limit": CHECKS_MAX + 1})
         tz = zone_of(whs, wh)
     return render(request, "counts.html", status, me=me, whs=whs, wh=wh, rounds=rounds, tz=tz, kinds=COUNT_KIND,
-                  round_status=ROUND_STATUS,
+                  round_status=ROUND_STATUS, zones=zones, checks=checks[:CHECKS_MAX],
+                  checks_cut=len(checks) > CHECKS_MAX, check_reason=CHECK_REASON,
                   errors=errors or [], form=form or {}, step=str(uuid.uuid4()), can_count=can(me, "create_count"),
-                  can_recount=can(me, "recount_list"), done=DONE.get(q.get("done")))
+                  can_recount=can(me, "recount_list"), can_close=can(me, "close_count"),
+                  can_checks=can(me, "count_checks"), new_step=lambda: str(uuid.uuid4()), done=DONE.get(q.get("done")))
 
 
 @router.get("/counts")
@@ -86,12 +105,23 @@ def _codes(text):
 
 def _counts_act(request, me, form):
     wh, step = _int(form.get("warehouse")), form.get("step")
-    if form.get("action") == "recount":
-        _, err = do(request, me, "recount_list", step, warehouse_id=wh)
-        return back(f"/web/counts?warehouse={wh}", "recount") if err is None else _counts_page(request, me, 409, [err], wh)
+    action = form.get("action")
+    if action in ("recount", "checks"):
+        _, err = do(request, me, "recount_list" if action == "recount" else "count_checks", step, warehouse_id=wh)
+        return back(f"/web/counts?warehouse={wh}", action) if err is None else _counts_page(request, me, 409, [err], wh)
+    if action == "close":
+        _, err = do(request, me, "close_count", step, count_id=_int(form.get("count")), reason=form.get("reason") or "")
+        return back(f"/web/counts?warehouse={wh}", "closed") if err is None else _counts_page(request, me, 409, [err], wh)
+    kind = form.get("kind") if form.get("kind") in ("cyclic", "adhoc") else "cyclic"
     codes = _codes(form.get("codes"))
+    zone, prefix = (form.get("zone") or "").strip(), (form.get("prefix") or "").strip()
+    if not codes and (zone or prefix):                  # B3.5: a whole zone and/or aisle, without a limit of codes
+        _, err = do(request, me, "create_count", step, warehouse_id=wh, zone_code=zone or None,
+                    code_prefix=prefix or None, kind=kind)
+        return back(f"/web/counts?warehouse={wh}", "count") if err is None else _counts_page(request, me, 409, [err], wh, form)
     if not codes:
-        return _counts_page(request, me, 400, [Msg("Give the codes of the places to count.")], wh, form)
+        return _counts_page(request, me, 400, [Msg("Give the codes of the places, or a zone or the start of the code.")],
+                            wh, form)
     if len(codes) > CODES_MAX:
         return _counts_page(request, me, 400, [Msg("At most {n} places in one round.", n=CODES_MAX)], wh, form)
     with request.app.state.db.connect() as c:
@@ -101,7 +131,6 @@ def _counts_act(request, me, form):
     unknown = [x for x in codes if x not in found]
     if unknown:
         return _counts_page(request, me, 400, [Msg("Unknown places: {codes}", codes=", ".join(unknown[:20]))], wh, form)
-    kind = form.get("kind") if form.get("kind") in ("cyclic", "adhoc") else "cyclic"
     _, err = do(request, me, "create_count", step, warehouse_id=wh, location_ids=[found[x] for x in codes], kind=kind)
     if err:
         return _counts_page(request, me, 409, [err], wh, form)

@@ -6,10 +6,10 @@ from decimal import Decimal
 
 from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_replan, add_stock, effective, find_tag,
                    has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, parse_tag,
-                   QTY_MAX, SUM_MAX, quantity, require_role, set_status, setting, signal, snapshot, take_stock, update,
-                   Msg)
+                   QTY_MAX, SUM_MAX, normalize_code, quantity, require_role, set_status, setting, signal, snapshot,
+                   take_stock, update, Msg)
 
-COMMANDS = ("create_count", "count_scan", "finish_location")
+COMMANDS = ("create_count", "count_scan", "finish_location", "close_count", "count_checks")
 COUNT_ROLES = ("counter", "supervisor")
 
 
@@ -39,10 +39,46 @@ def ensure_recount(c, ctx, wh, location_id, item_id, kind="recount", only_if_fre
     return _new_count_location(c, ctx, doc, wh, loc, scope="item", item_id=item_id)
 
 
-def create_count(c, ctx, *, warehouse_id, location_ids, kind="cyclic", scope="full", item_id=None):
+ROUND_MAX = 20000      # B3.5: a round by zone or aisle (a whole building of warehouse A has about 14 000 places)
+
+
+def _places(c, wh, zone_code, code_prefix):
+    """B3.5: the places of a round by zone and/or the start of the code (an aisle) — active places that are counted,
+    without those an open round of the whole place already covers."""
+    p, where = {"w": wh, "t": True}, ["l.warehouse_id = %(w)s", "l.kind NOT IN ('tag', 'loan', 'cart')",
+                                      "l.is_active = %(t)s"]
+    if zone_code:
+        p["z"] = normalize_code(zone_code)
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(z)s", p):
+            raise DomainError("not_found", "Zone {code} does not exist", code=p["z"])
+        where.append(f"l.zone_id = (SELECT z.id FROM {S}.zone z WHERE z.warehouse_id = %(w)s AND z.code = %(z)s)")
+    if code_prefix:
+        p["q"] = normalize_code(code_prefix).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        where.append("l.code LIKE %(q)s ESCAPE '!'")
+    rows = c.all(f"""SELECT l.id FROM {S}.location l WHERE {' AND '.join(where)}
+   AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id AND cl.parent_id IS NULL
+                      AND cl.scope = 'full' AND cl.status IN ('pending', 'counting'))
+ ORDER BY l.id""", p)
+    if len(rows) > ROUND_MAX:
+        raise DomainError("invalid_value", "At most {n} places in one round — choose a smaller zone or aisle",
+                          n=ROUND_MAX)
+    return [r.id for r in rows]
+
+
+def create_count(c, ctx, *, warehouse_id, location_ids=None, kind="cyclic", scope="full", item_id=None,
+                 zone_code=None, code_prefix=None):
+    """A count round on the given places (location_ids), or B3.5 on every place of a zone and/or with a code starting
+    with code_prefix (an aisle) — places an open round already covers whole are left out."""
     require_role(c, ctx, *COUNT_ROLES)
     if (scope == "item") != (item_id is not None):
         raise DomainError("bad_scope", "Scope 'item' requires an item")
+    by_area = bool(zone_code or code_prefix)
+    if (location_ids is not None) == by_area:
+        raise DomainError("invalid_value", "Give either the places (location_ids) or a zone or the start of the code")
+    if by_area:
+        location_ids = _places(c, warehouse_id, zone_code, code_prefix)
+        if not location_ids:
+            raise DomainError("not_found", "No place to count — there is none, or each is already in an open round")
     cid = insert(c, "count_doc", dict(warehouse_id=warehouse_id, kind=kind, created_by=ctx.user_id))
     new_status(c, ctx, "count_doc", cid, "planned")
     rows = []
@@ -499,3 +535,52 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     return {"count_id": doc.id, "location_id": location_id, "status": status, "changes": changes,
             "recount_count_location_id": recount, "count_status": doc_status,
             "uncertain": _items(c, uncertain), "skipped": sum(len(m) for m in missing.values()) if partial else 0}
+
+
+CLOSE_REASON = 255
+
+
+def close_count(c, ctx, *, count_id, reason):
+    """B3.5: the office stops a round — places not finished yet are cancelled (nothing entered on them changes the
+    stock), the differences of the finished places stay. A round with a finished place is closed, otherwise cancelled."""
+    require_role(c, ctx, "supervisor")
+    reason = (reason or "").strip()[:CLOSE_REASON]
+    if not reason:
+        raise DomainError("reason_required", "Give the reason why the round ends")
+    doc = lock(c, "count_doc", count_id, Msg("Stock count"))
+    if doc.status not in ("planned", "counting"):
+        raise DomainError("bad_state", "Count {id} is {status}", id=count_id, status=doc.status)
+    rows = locked(c, "count_location", "count_id = %(c)s AND status IN ('pending', 'counting')", {"c": count_id}, "id")
+    for r in sorted(rows, key=lambda r: (r.parent_id is None, r.id)):     # the tags of a place before the place
+        set_status(c, ctx, "count_location", r.id, r.status, "cancelled", reason)
+    done = c.scalar(f"SELECT COUNT(*) FROM {S}.count_location WHERE count_id = %(c)s AND parent_id IS NULL "
+                    "AND status IN ('done', 'incomplete')", {"c": count_id})
+    if done and doc.status == "counting":
+        set_status(c, ctx, "count_doc", doc.id, doc.status, "closed", extra={"closed_at": DBNOW})
+        status = "closed"
+    else:
+        set_status(c, ctx, "count_doc", doc.id, doc.status, "cancelled", reason)
+        status = "cancelled"
+    return {"count_id": doc.id, "count_status": status, "places_done": done,
+            "places_cancelled": sum(1 for r in rows if r.parent_id is None)}
+
+
+def count_checks(c, ctx, *, warehouse_id):
+    """B3.5: one recount round for the open stock checks of a warehouse (Not found in picking, an unfinished count) —
+    an item on a place no open round covers yet; the check closes when the item is counted there."""
+    require_role(c, ctx, *COUNT_ROLES)
+    lock(c, "warehouse", warehouse_id, Msg("Warehouse"))
+    todo = c.all(f"""
+SELECT DISTINCT k.location_id, k.item_id FROM {S}.stock_check k
+ WHERE k.warehouse_id = %(w)s AND k.status = 'open'
+   AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = k.location_id AND cl.parent_id IS NULL
+                      AND cl.status IN ('pending', 'counting') AND (cl.scope = 'full' OR cl.item_id = k.item_id))
+ ORDER BY k.location_id, k.item_id""", {"w": warehouse_id})
+    todo = [t for t in todo if effective(c, t.location_id).effective_kind != "loan"]
+    if not todo:
+        raise DomainError("not_found", "No open check without a round")
+    doc = insert(c, "count_doc", dict(warehouse_id=warehouse_id, kind="recount", created_by=ctx.user_id))
+    new_status(c, ctx, "count_doc", doc, "planned")
+    rows = [_new_count_location(c, ctx, doc, warehouse_id, location(c, t.location_id), scope="item", item_id=t.item_id)
+            for t in todo]
+    return {"count_id": doc, "count_location_ids": rows}

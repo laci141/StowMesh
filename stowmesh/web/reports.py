@@ -544,4 +544,5 @@ SELECT l.id, l.code, l.kind, l.warehouse_id, l.is_active, l.parent_id, p.code AS
         roll = _roll_sheet(c, loc.warehouse_id)
     return page(request, "location.html", me, loc=loc, is_tag=loc.kind == "tag", roll=roll,
                 stock=_stock_rows(request, location_id=location_id),
-                recent=recent, more=more, where=_where, tz=tz)
+                recent=recent, more=more, where=_where, tz=tz,
+                done=request.query_params.get("done") == "location_saved" and Msg("The location is saved."))

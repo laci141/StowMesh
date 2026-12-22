@@ -8,9 +8,9 @@ rack layout — all or nothing.
 import re
 from collections import Counter
 
-from .core import NOW, S, DomainError, Msg, insert, in_list, lock, normalize_code, one, require_role, update
+from .core import NOW, S, DomainError, Msg, insert, in_list, lock, normalize_code, one, require_role, setting, update
 
-COMMANDS = ("create_location", "create_locations", "save_user", "set_pick_area")
+COMMANDS = ("create_location", "create_locations", "update_location", "save_user", "set_pick_area")
 
 KINDS = ("storage", "pick", "receiving", "shipping", "quarantine")   # cart (cart type), loans and tags otherwise
 MAX_BULK = 1000
@@ -93,6 +93,59 @@ def create_location(c, ctx, *, code, zone_code, warehouse_id=None, kind="storage
     lid = insert(c, "location", dict(warehouse_id=wh, zone_id=zone, code=code, kind=kind))
     return {"location_id": lid, "warehouse_id": wh, "code": code, "kind": kind, "zone_code": zone_code,
             "zone_created": new_zone}
+
+
+WALK_MAX = 10**9
+PLACE_SETTINGS = ("receipt_location", "route_start", "route_end")   # settings naming a place by its code
+
+
+def update_location(c, ctx, *, location_id, code=None, zone_code=None, walk_seq=None, clear_walk_seq=False,
+                    is_active=None):
+    """B3.6: change a place — a new code (the same checks as a new place; the label has to be printed again), another
+    zone (= building, created when the warehouse does not have it), its order on the walk (clear_walk_seq = none),
+    retired or active again. A place with stock, tags or an open count round cannot be retired. None = unchanged."""
+    require_role(c, ctx, "locations", "supervisor", "admin")
+    loc = lock(c, "location", location_id, Msg("Location {id}", id=location_id))
+    if loc.kind == "tag":
+        raise DomainError("bad_location", "A tag is not a place — it moves with the goods")
+    lock(c, "warehouse", loc.warehouse_id, Msg("Warehouse"))
+    vals, out = {}, {"location_id": loc.id, "warehouse_id": loc.warehouse_id}
+    named = [n for n in PLACE_SETTINGS if setting(c, loc.warehouse_id, n) == loc.code]
+    if code is not None and normalize_code(code) != loc.code:
+        code = normalize_code(code)
+        bad = _conflicts(c, loc.warehouse_id, [code])
+        if bad:
+            raise DomainError(*bad[code])
+        vals["code"] = out["code"] = code
+    if zone_code is not None:
+        zone, out["zone_created"] = _zone(c, loc.warehouse_id, _zone_code(zone_code))
+        if zone != loc.zone_id:
+            vals["zone_id"], out["zone_code"] = zone, _zone_code(zone_code)
+    if clear_walk_seq or walk_seq is not None:
+        if walk_seq is not None and (clear_walk_seq or not 0 <= walk_seq <= WALK_MAX):
+            raise DomainError("invalid_value", "The order on the walk: a whole number 0–{n}", n=WALK_MAX)
+        vals["walk_seq"] = out["walk_seq"] = walk_seq
+    if is_active is not None and bool(is_active) != bool(loc.is_active):
+        if not is_active:
+            p = {"l": loc.id}
+            if c.scalar(f"SELECT COUNT(*) FROM {S}.stock s WHERE s.qty > 0 AND (s.location_id = %(l)s OR s.location_id "
+                        f"IN (SELECT t.id FROM {S}.location t WHERE t.parent_id = %(l)s))", p):
+                raise DomainError("bad_state", "Location {code} has stock — move it away first", code=loc.code)
+            if c.scalar(f"SELECT COUNT(*) FROM {S}.count_location WHERE location_id = %(l)s "
+                        "AND status IN ('pending', 'counting')", p):
+                raise DomainError("location_busy", "Location {code} is in an open count round", code=loc.code)
+            if named:
+                raise DomainError("bad_state", "Location {code} is the {name} of the warehouse (Settings) — choose another "
+                                  "place there first", code=loc.code, name=named[0])
+        vals["is_active"] = out["is_active"] = bool(is_active)
+    if vals:
+        update(c, "location", loc.id, vals)
+    if "code" in vals and named:     # the settings name a place by its code: they follow it, with their history
+        from .waves import set_setting
+        for n in named:
+            set_setting(c, ctx, warehouse_id=loc.warehouse_id, name=n, value=vals["code"])
+        out["settings"] = named
+    return out | {"changed": sorted(vals)}
 
 
 def set_pick_area(c, ctx, *, zone_code, pick_area=None, warehouse_id=None):

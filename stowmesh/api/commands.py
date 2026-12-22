@@ -118,6 +118,8 @@ ROLES = {
     "count_scan": ("counter", "supervisor"),
     "finish_location": ("counter", "supervisor"),
     "recount_list": ("counter", "supervisor"),
+    "close_count": ("supervisor",),                          # B3.5: the office stops a round
+    "count_checks": ("counter", "supervisor"),               # B3.5: a round for the open stock checks
     "answer_check": FLOOR,
     "report_signal": FLOOR,
     "found_here": FLOOR,
@@ -146,6 +148,7 @@ ROLES = {
     # administration from the app (Z80)
     "create_location": ("locations", "admin"),
     "create_locations": ("locations", "admin"),
+    "update_location": ("locations", "supervisor", "admin"),  # B3.6: code, zone, walk, retired
     "save_user": ("admin",),
     "set_pick_area": ("supervisor", "admin"),                 # V-D1: zone → picking area
     # printing labels (Z88)
@@ -287,6 +290,7 @@ PARAMS = {
     # administration (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
+    "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area
     "new_goods_id": INT, "photos": _list(list[Photo], 5),     # Z86: new goods
     "inbound_order_id": INT,                                  # goods not on a receipt: the receipt they came with
