@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Scope of pickers") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Scope of pickers") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Scope of pickers"), _("Where a picker takes runs at Next work: the ticked zones and areas. Nothing ticked = everywhere.")) }}
+{% if done %}{{ ui.done(done) }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+{% if wh %}
+{% if not zones and not spaces %}{{ ui.notice(_("The warehouse has no zones and no areas — every picker takes runs everywhere.")) }}{% endif %}
+<section class="card mb-4">
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Picker")) }}{{ ui.th(_("Zones")) }}{{ ui.th(_("Areas")) }}<th></th></tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for u in pickers %}
+                {% set s = scope.get(u.id, {"zones": [], "spaces": []}) %}
+                <tr id="picker-{{ u.id }}">
+                    <td class="px-3 py-2">{{ u.display_name or u.login }} <span class="font-mono text-xs text-text-mute">{{ u.login }}</span></td>
+                    <td class="px-3 py-2">
+                        <form id="scope-{{ u.id }}" method="post">
+                            {{ ui.step_fields(csrf, step) }}
+                            <input type="hidden" name="warehouse" value="{{ wh }}">
+                            <input type="hidden" name="user" value="{{ u.id }}">
+                        </form>
+                        <div class="flex flex-wrap gap-3">{% for z in zones %}<label class="inline-flex items-center gap-1"><input type="checkbox" form="scope-{{ u.id }}" name="zone" value="{{ z.code }}" {% if z.id in s.zones %}checked{% endif %} {% if not can_scope %}disabled{% endif %}> <span class="font-mono text-xs">{{ z.code }}</span></label>{% else %}<span class="text-text-mute">—</span>{% endfor %}</div>
+                    </td>
+                    <td class="px-3 py-2">
+                        <div class="flex flex-wrap gap-3">{% for a in spaces %}<label class="inline-flex items-center gap-1"><input type="checkbox" form="scope-{{ u.id }}" name="space" value="{{ a.code }}" {% if a.id in s.spaces %}checked{% endif %} {% if not can_scope %}disabled{% endif %}> <span class="font-mono text-xs">{{ a.code }}</span></label>{% else %}<span class="text-text-mute">—</span>{% endfor %}</div>
+                    </td>
+                    <td class="px-3 py-2 text-right">{% if can_scope %}<button type="submit" form="scope-{{ u.id }}" class="btn btn-md btn-secondary">{{ _("Save") }}</button>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4">{{ ui.empty(_("The warehouse has no picker.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endblock %}

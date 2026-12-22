@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Wave templates") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Wave templates") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Wave templates"), _("When a wave of orders is released: by hand, at times, at a number of orders or a wait, continuously or by the departure of a carrier. A picking rule names the template with the parameter wave.")) }}
+{% if done %}{{ ui.done(done) }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+<section id="templates" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Templates") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Release")) }}{{ ui.th(_("Times")) }}{{ ui.th(_("Days")) }}{{ ui.th(_("Orders / wait"), True) }}{{ ui.th(_("Carrier")) }}{{ ui.th(_("Active")) }}<th></th></tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for t in templates %}
+                <tr id="template-{{ t.code }}" class="hover:bg-surface">
+                    <td class="px-3 py-2 font-mono text-xs">{{ t.code }}</td>
+                    <td class="px-3 py-2">{{ t.name }}</td>
+                    <td class="px-3 py-2">{{ modes[t.release_mode] if t.release_mode in modes else t.release_mode }}</td>
+                    <td class="px-3 py-2">{{ t.times or '' }}</td>
+                    <td class="px-3 py-2">{{ t.days or _("every day") }}</td>
+                    <td class="px-3 py-2 text-right">{{ t.min_orders or '' }}{% if t.max_wait_min %} / {{ t.max_wait_min }} min{% endif %}</td>
+                    <td class="px-3 py-2">{{ t.carrier_code or '' }}{% if t.lead_min %} (−{{ t.lead_min }} min){% endif %}</td>
+                    <td class="px-3 py-2">{{ _("yes") if t.is_active else _("no") }}</td>
+                    <td class="px-3 py-2 text-right">{% if can_template %}<a class="text-primary hover:underline" href="/web/wave-templates?warehouse={{ wh }}&edit={{ t.code|urlencode }}#template-form">{{ _("Change") }}</a>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="9">{{ ui.empty(_("The warehouse has no wave template — orders are released by hand.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_template and wh %}
+    <form id="template-form" method="post" class="mt-3 flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="template">
+        {% call ui.field(_("Code")) %}<input name="code" value="{{ form.code or '' }}" maxlength="20" class="input w-28" {% if edit %}readonly{% endif %}>{% endcall %}
+        {% call ui.field(_("Name")) %}<input name="name" value="{{ form.name or '' }}" maxlength="200" class="input w-48">{% endcall %}
+        {% call ui.field(_("Release")) %}<select name="release_mode" class="input">
+            {% for k, v in modes.items() %}<option value="{{ k }}" {% if form.release_mode == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
+        </select>{% endcall %}
+        {% call ui.field(_("Times (HH:MM, …)")) %}<input name="times" value="{{ form.times or '' }}" class="input w-40">{% endcall %}
+        {% call ui.field(_("Days (1–7, empty = every day)")) %}<input name="days" value="{{ form.days or '' }}" maxlength="7" class="input w-24">{% endcall %}
+        {% call ui.field(_("At orders")) %}<input name="min_orders" value="{{ form.min_orders or '' }}" inputmode="numeric" class="input w-20">{% endcall %}
+        {% call ui.field(_("At the latest after (min)")) %}<input name="max_wait_min" value="{{ form.max_wait_min or '' }}" inputmode="numeric" class="input w-20">{% endcall %}
+        {% call ui.field(_("Carrier")) %}<input name="carrier_code" value="{{ form.carrier_code or '' }}" maxlength="20" class="input w-28">{% endcall %}
+        {% call ui.field(_("Before the departure (min)")) %}<input name="lead_min" value="{{ form.lead_min or '' }}" inputmode="numeric" class="input w-20">{% endcall %}
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if form.is_active %}checked{% endif %}> {{ _("active") }}</label>
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save the template") if edit else _("Add a template") }}</button>
+    </form>
+    {% endif %}
+</section>
+
+{% if wh %}
+<section id="departures" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Departures of carriers") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Carrier")) }}{{ ui.th(_("Departures")) }}{{ ui.th(_("Days")) }}{{ ui.th(_("Before the departure (min)"), True) }}</tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for code, rows in carriers.items() %}
+                <tr id="carrier-{{ code }}">
+                    <td class="px-3 py-2 font-mono text-xs">{{ code }}</td>
+                    <td class="px-3 py-2">{{ rows|map(attribute='depart_time')|join(", ") }}</td>
+                    <td class="px-3 py-2">{{ rows[0].days or _("every day") }}</td>
+                    <td class="px-3 py-2 text-right">{{ rows[0].lead_min }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4">{{ ui.empty(_("No carrier has departures — an order without a dispatch time from the ERP has no deadline.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_departures %}
+    <form id="departure-form" method="post" class="mt-3 flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="what" value="departures">
+        {% call ui.field(_("Carrier")) %}<input name="departure_carrier" value="{{ form.departure_carrier or '' }}" maxlength="20" class="input w-28">{% endcall %}
+        {% call ui.field(_("Departures (HH:MM, …; empty = none)")) %}<input name="departure_times" value="{{ form.departure_times or '' }}" class="input w-48">{% endcall %}
+        {% call ui.field(_("Days (1–7, empty = every day)")) %}<input name="departure_days" value="{{ form.departure_days or '' }}" maxlength="7" class="input w-24">{% endcall %}
+        {% call ui.field(_("Before the departure (min)")) %}<input name="departure_lead" value="{{ form.departure_lead or '60' }}" inputmode="numeric" class="input w-20">{% endcall %}
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save the departures") }}</button>
+    </form>
+    <p class="mt-2 text-xs text-text-mute">{{ _("The departures replace the previous ones of the carrier.") }}</p>
+    {% endif %}
+</section>
+{% endif %}
+{% endblock %}

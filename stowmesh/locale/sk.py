@@ -872,8 +872,138 @@ MESSAGES = {
     "The order on the walk: a whole number 0–{n}": "Poradie na obchôdzke: celé číslo 0–{n}",
     "Location {code} has stock — move it away first": "Na mieste {code} je zásoba — najprv ju presuň inam",
     "Location {code} is in an open count round": "Miesto {code} je v otvorenom kole inventúry",
+    "The place is not marked full for the item":
+        "Miesto nie je označené ako plné pre tento artikel",
+    "The mark is taken back — the place is suggested for the item again.":
+        "Označenie je odobraté — miesto sa artiklu znova navrhuje.",
+    "Places marked full":
+        "Miesta označené ako plné",
+    "A worker marked the place full for the item (FULL on the scanner): it is not suggested for the item until goods of the item leave it. A wrong mark can be taken back here.":
+        "Skladník označil miesto ako plné pre artikel (JE PLNÉ na čítačke): artiklu sa nenavrhuje, kým z neho tovar artikla neodíde. Chybné označenie tu môžeš odobrať.",
+    "At the mark":
+        "Pri označení",
+    "Marked":
+        "Označené",
+    "Take the mark back":
+        "Odobrať označenie",
+    "No place is marked full.":
+        "Žiadne miesto nie je označené ako plné.",
     "Location {code} is the {name} of the warehouse (Settings) — choose another place there first":
         "Miesto {code} je v nastavení skladu {name} — najprv tam vyber iné miesto",
+    "Picking rules":
+        "Pravidlá vychystávania",
+    "Wave templates":
+        "Šablóny vĺn",
+    "Scope of pickers":
+        "Rozsah vychystávačov",
+    "A whole number is expected: {fields}":
+        "Očakáva sa celé číslo: {fields}",
+    "The rules are saved — new runs follow them, runs that exist finish by theirs.":
+        "Pravidlá sú uložené — nové jazdy idú podľa nich, existujúce jazdy dokončia podľa svojich.",
+    "The departures of the carrier are saved.":
+        "Odchody dopravcu sú uložené.",
+    "The wave template is saved.":
+        "Šablóna vlny je uložená.",
+    "The scope of the picker is saved.":
+        "Rozsah vychystávača je uložený.",
+    "at a number of orders or a wait":
+        "pri počte objednávok alebo po čakaní",
+    "at times":
+        "v časoch",
+    "by the departure of a carrier":
+        "podľa odchodu dopravcu",
+    "continuously (a run at Next work)":
+        "priebežne (jazda pri Ďalšia práca)",
+    "The rules are not valid JSON: {e}":
+        "Pravidlá nie sú platný JSON: {e}",
+    "A new set of rules":
+        "Nová sada pravidiel",
+    "A rule: name, when (conditions), pick (method) and the parameters.":
+        "Pravidlo: name (názov), when (podmienky), pick (spôsob) a parametre.",
+    "Conditions:":
+        "Podmienky:",
+    "How an order is picked: the first rule whose every condition fits the order decides the method (discrete, cluster, batch) and its parameters. A rule without conditions is the default and stands last. A change is a new set with a reason — runs that exist finish by their rules.":
+        "Ako sa objednávka vychystá: rozhodne prvé pravidlo, ktorého každá podmienka sedí na objednávku — spôsob (discrete, cluster, batch) a jeho parametre. Pravidlo bez podmienok je predvolené a stojí posledné. Zmena je nová sada s dôvodom — existujúce jazdy dokončia podľa svojich pravidiel.",
+    "Method":
+        "Spôsob",
+    "Methods:":
+        "Spôsoby:",
+    "Parameters":
+        "Parametre",
+    "Parameters:":
+        "Parametre:",
+    "Reason of the change":
+        "Dôvod zmeny",
+    "Rules (JSON: a list of rules in their order)":
+        "Pravidlá (JSON: zoznam pravidiel v poradí)",
+    "Save the rules":
+        "Uložiť pravidlá",
+    "Set":
+        "Sada",
+    "Sets of rules":
+        "Sady pravidiel",
+    "The valid rules":
+        "Platné pravidlá",
+    "The warehouse has no picking rule — every order is picked on its own (discrete).":
+        "Sklad nemá pravidlo vychystávania — každá objednávka sa vychystá samostatne (discrete).",
+    "Valid from":
+        "Platné od",
+    "Valid to":
+        "Platné do",
+    "When":
+        "Kedy",
+    "every order (default)":
+        "každá objednávka (predvolené)",
+    "valid":
+        "platí",
+    "Add a template":
+        "Pridať šablónu",
+    "At orders":
+        "Pri objednávkach",
+    "At the latest after (min)":
+        "Najneskôr po (min)",
+    "Before the departure (min)":
+        "Pred odchodom (min)",
+    "Carrier":
+        "Dopravca",
+    "Days":
+        "Dni",
+    "Days (1–7, empty = every day)":
+        "Dni (1–7, prázdne = každý deň)",
+    "Departures":
+        "Odchody",
+    "Departures (HH:MM, …; empty = none)":
+        "Odchody (HH:MM, …; prázdne = žiadne)",
+    "Departures of carriers":
+        "Odchody dopravcov",
+    "No carrier has departures — an order without a dispatch time from the ERP has no deadline.":
+        "Žiadny dopravca nemá odchody — objednávka bez času expedície z ERP nemá termín.",
+    "Orders / wait":
+        "Objednávky / čakanie",
+    "Save the departures":
+        "Uložiť odchody",
+    "Save the template":
+        "Uložiť šablónu",
+    "Templates":
+        "Šablóny",
+    "The departures replace the previous ones of the carrier.":
+        "Odchody nahradia doterajšie odchody dopravcu.",
+    "The warehouse has no wave template — orders are released by hand.":
+        "Sklad nemá šablónu vlny — objednávky sa uvoľňujú ručne.",
+    "Times":
+        "Časy",
+    "Times (HH:MM, …)":
+        "Časy (HH:MM, …)",
+    "When a wave of orders is released: by hand, at times, at a number of orders or a wait, continuously or by the departure of a carrier. A picking rule names the template with the parameter wave.":
+        "Kedy sa uvoľní vlna objednávok: ručne, v časoch, pri počte objednávok alebo po čakaní, priebežne alebo podľa odchodu dopravcu. Pravidlo vychystávania určí šablónu parametrom wave.",
+    "every day":
+        "každý deň",
+    "The warehouse has no picker.":
+        "Sklad nemá vychystávača.",
+    "The warehouse has no zones and no areas — every picker takes runs everywhere.":
+        "Sklad nemá zóny ani oblasti — každý vychystávač berie jazdy všade.",
+    "Where a picker takes runs at Next work: the ticked zones and areas. Nothing ticked = everywhere.":
+        "Kde vychystávač berie jazdy pri Ďalšia práca: zaškrtnuté zóny a oblasti. Nič nezaškrtnuté = všade.",
     "Give the reason why the round ends": "Uveď dôvod, prečo sa kolo končí",
     "No open check without a round": "Žiadna otvorená kontrola bez kola",
     "At most {n} places in one round — choose a smaller zone or aisle": "Najviac {n} miest v jednom kole — vyber menšiu zónu alebo uličku",

@@ -41,6 +41,7 @@ STAGES = (                            # (key, column title, order states)
 HIGH = max(PRIORITIES)                # from this priority an order is "PRIORITY" (as on the scanner, V-L4)
 WAITING_KIND = {"cart": Msg("on a cart"), "receiving": Msg("on a ramp"), "receipt": Msg("on the receipt location")}
 WAITING_MAX = 500
+FULL_DONE = {"cleared": Msg("The mark is taken back — the place is suggested for the item again.")}
 
 env.globals.update(waiting_kind=WAITING_KIND)
 
@@ -263,6 +264,10 @@ def waiting_goods_page(request: Request):
     me = current_user(request)
     if me is None:
         return to_login(request)
+    return _waiting(request, me)
+
+
+def _waiting(request, me, status=200, errors=None):
     wh = _int(request.query_params.get("warehouse"))
     now = datetime.now(timezone.utc)
     with request.app.state.db.connect() as c:
@@ -281,9 +286,31 @@ SELECT le.effective_id AS place_id, s.item_id, i.sku, i.name AS item_name, i.uom
  GROUP BY le.effective_id, s.item_id, i.sku, i.name, i.uom
  ORDER BY i.sku""", p):
                 items.setdefault(r.place_id, []).append(r)
+        full = [m for w in whs if wh in (None, w.id) for m in putaway.full_marks(c, w.id, WAITING_MAX)][:WAITING_MAX]
         tz = zone_of(whs, wh)
-    return render(request, "waiting_goods.html", me=me, whs=whs, wh=wh, places=places, items=items, now=now, tz=tz,
-                  duration=duration, cut=WAITING_MAX if len(places) == WAITING_MAX else 0)
+    return render(request, "waiting_goods.html", status, me=me, whs=whs, wh=wh, places=places, items=items, now=now,
+                  tz=tz, duration=duration, cut=WAITING_MAX if len(places) == WAITING_MAX else 0, full=full,
+                  can_clear=can(me, "clear_full"), step=str(uuid.uuid4()), errors=errors or [],
+                  done=FULL_DONE.get(request.query_params.get("done")))
+
+
+@router.post("/waiting-goods")
+async def waiting_goods_action(request: Request):
+    """B3.7: the office takes back a mark "full for the item"."""
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_waiting, request, me, 400, [EXPIRED])
+
+    def act():
+        _, err = do(request, me, "clear_full", form.get("step"), location_id=_int(form.get("location")) or 0,
+                    item_id=_int(form.get("item")) or 0)
+        if err:
+            return _waiting(request, me, 409, [err])
+        wh = _int(form.get("warehouse"))
+        return RedirectResponse(f"/web/waiting-goods?{'warehouse=%d&' % wh if wh else ''}done=cleared#full", 303)
+    return await run_in_threadpool(act)
 
 
 # ------------------------------------------------------------------ picking areas (V-D1, V-D5, V-D6)

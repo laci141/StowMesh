@@ -31,7 +31,7 @@ from .db import DatabaseError, is_retryable
 from .pickrules import db_now
 from .route import INF
 
-COMMANDS = ("mark_full", "save_putaway_rule", "delete_putaway_rule")
+COMMANDS = ("mark_full", "clear_full", "save_putaway_rule", "delete_putaway_rule")
 
 ALTERNATIVES = 3            # other places where the item lies, shown with the suggestion
 RULE_RANGES = (("min_volume_l", "max_volume_l", "volume_l"), ("min_weight_kg", "max_weight_kg", "weight_kg"))
@@ -50,6 +50,32 @@ SELECT COALESCE(SUM(s.qty), 0) FROM {S}.stock s JOIN {S}.location_effective le O
     insert(c, "putaway_full", dict(location_id=eff.effective_id, item_id=item_id, warehouse_id=loc.warehouse_id,
                                    qty_at_mark=here, marked_by=ctx.user_id), returning=False)
     return {"location_id": eff.effective_id, "item_id": item_id, "qty_at_mark": here}
+
+
+def clear_full(c, ctx, *, location_id, item_id):
+    """B3.7: the office takes back a mark "full for the item" (a wrong one, or the place was tidied): the place is
+    suggested for the item again."""
+    require_role(c, ctx, "office", "supervisor")
+    eff = effective(c, location_id)
+    if not c.execute(f"DELETE FROM {S}.putaway_full WHERE location_id = %(l)s AND item_id = %(i)s",
+                     {"l": eff.effective_id, "i": item_id}):
+        raise DomainError("not_found", "The place is not marked full for the item")
+    return {"location_id": eff.effective_id, "item_id": item_id, "cleared": True}
+
+
+def full_marks(c, wh, limit):
+    """B3.7: the marks "full for the item" still in force (the goods of the item have not left the place since), the
+    newest first — with the place, the item, who marked it and how much lies there now."""
+    rows = c.all(f"""
+SELECT f.location_id, l.code AS location_code, f.item_id, i.sku, i.name AS item_name, i.uom, f.qty_at_mark,
+       f.marked_at, u.display_name AS marked_name,
+       (SELECT COALESCE(SUM(s.qty), 0) FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id
+         WHERE le.effective_id = f.location_id AND s.item_id = f.item_id) AS qty_now
+  FROM {S}.putaway_full f JOIN {S}.location l ON l.id = f.location_id JOIN {S}.item i ON i.id = f.item_id
+  LEFT JOIN {S}.app_user u ON u.id = f.marked_by
+ WHERE f.warehouse_id = %(w)s
+ ORDER BY f.marked_at DESC, l.code""", {"w": wh})
+    return [r for r in rows if r.qty_now >= r.qty_at_mark][:limit]
 
 
 def _measure(v, what):

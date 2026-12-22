@@ -107,7 +107,10 @@ NAV = [   # (section, [(path, text, icon)])
                       ("/web/waves", Msg("Waves"), "truck"), ("/web/runs", Msg("Runs"), "clock"),
                       ("/web/replans", Msg("Replans"), "rotate-ccw"),
                       ("/web/waiting-goods", Msg("Carts and ramps"), "package"),
-                      ("/web/pick-areas", Msg("Areas"), "map-pin")]),
+                      ("/web/pick-areas", Msg("Areas"), "map-pin"),
+                      ("/web/pick-rules", Msg("Picking rules"), "file-text"),
+                      ("/web/wave-templates", Msg("Wave templates"), "clock"),
+                      ("/web/work-scope", Msg("Scope of pickers"), "user")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/adopted-tags", Msg("Adopted labels"), "tag"),
@@ -338,8 +341,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, devices, erp_queue, holds, master, new_goods, orders, picking, printers, putaway_rules,  # noqa: F401
-                   receipts, replans, reports, runs, settings, sso, tag_returns, users)
+    from . import (counts, devices, erp_queue, holds, master, new_goods, orders, pick_setup, picking, printers,  # noqa: F401
+                   putaway_rules, receipts, replans, reports, runs, settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebHeaders)
     app.add_middleware(WebPrefix)

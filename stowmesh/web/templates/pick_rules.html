@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Picking rules") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Picking rules") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Picking rules"), _("How an order is picked: the first rule whose every condition fits the order decides the method (discrete, cluster, batch) and its parameters. A rule without conditions is the default and stands last. A change is a new set with a reason — runs that exist finish by their rules.")) }}
+{% if done %}{{ ui.done(done) }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+<section id="valid" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("The valid rules") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Order"), True) }}{{ ui.th(_("Name")) }}{{ ui.th(_("When")) }}{{ ui.th(_("Method")) }}{{ ui.th(_("Parameters")) }}</tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for r in rules %}
+                <tr class="hover:bg-surface">
+                    <td class="px-3 py-2 text-right">{{ r.seq }}</td>
+                    <td class="px-3 py-2">{{ r.name }}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ short(r.conditions) if r.conditions else _("every order (default)") }}</td>
+                    <td class="px-3 py-2">{{ r.method }}</td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ short(r.params) }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5">{{ ui.empty(_("The warehouse has no picking rule — every order is picked on its own (discrete).")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+{% if can_rules and wh %}
+<section id="new" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("A new set of rules") }}</h2>
+    <form method="post" class="flex flex-col gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        {% call ui.field(_("Rules (JSON: a list of rules in their order)")) %}
+        <textarea name="rules" rows="14" class="input font-mono text-xs" spellcheck="false">{{ form.rules }}</textarea>
+        {% endcall %}
+        {% call ui.field(_("Reason of the change")) %}<input name="reason" value="{{ form.reason }}" maxlength="500" class="input">{% endcall %}
+        <div><button type="submit" class="btn btn-md btn-secondary">{{ _("Save the rules") }}</button></div>
+    </form>
+    <p class="mt-2 text-xs text-text-mute">{{ _("A rule: name, when (conditions), pick (method) and the parameters.") }}
+        {{ _("Methods:") }} <span class="font-mono">{{ methods|join(", ") }}</span>.
+        {{ _("Conditions:") }} <span class="font-mono">{{ conditions|join(", ") }}</span>.
+        {{ _("Parameters:") }} <span class="font-mono">{{ params|join(", ") }}</span>.</p>
+</section>
+{% endif %}
+
+{% if history %}
+<section id="history" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Sets of rules") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Set"), True) }}{{ ui.th(_("Valid from")) }}{{ ui.th(_("Valid to")) }}{{ ui.th(_("Rules"), True) }}{{ ui.th(_("Reason")) }}{{ ui.th(_("Who")) }}</tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for h in history %}
+                <tr>
+                    <td class="px-3 py-2 text-right">{{ h.rule_set }}</td>
+                    <td class="px-3 py-2">{{ h.valid_from.strftime('%d.%m.%Y %H:%M') if h.valid_from else '' }}</td>
+                    <td class="px-3 py-2">{{ h.valid_to.strftime('%d.%m.%Y %H:%M') if h.valid_to else _("valid") }}</td>
+                    <td class="px-3 py-2 text-right">{{ h.rules }}</td>
+                    <td class="px-3 py-2">{{ h.reason }}</td>
+                    <td class="px-3 py-2">{{ h.created_name or '' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endblock %}

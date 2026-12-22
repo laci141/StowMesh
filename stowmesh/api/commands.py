@@ -79,6 +79,7 @@ ROLES = {
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
     "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
+    "clear_full": ("office", "supervisor"),                       # B3.7: the office takes the mark back
     "save_putaway_rule": ("office", "supervisor", "admin"),       # B1 variant 3: putaway zones
     "delete_putaway_rule": ("office", "supervisor", "admin"),
     "print_tags": ("receiver", "packer", "supervisor"),

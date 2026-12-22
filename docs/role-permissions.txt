@@ -81,6 +81,7 @@ cancel_wave
 capture_new_goods
 change_loan
 change_outbound_order
+clear_full
 close_carrier_day
 close_receipt
 confirm_difference_batch
@@ -227,6 +228,7 @@ cancel_tag_return
 cancel_wave
 capture_new_goods
 change_loan
+clear_full
 close_carrier_day
 close_count
 close_parcel
