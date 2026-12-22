@@ -10,6 +10,7 @@ import 'step_queue.dart';
 import 'steps.dart';
 import 'tag_shape.dart';
 import 'ui_log.dart';
+import 'warehouse_codes.dart';
 
 /// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
 abstract class Store {
@@ -456,6 +457,7 @@ class Session extends ChangeNotifier {
       if (e.status == 401) await sessionExpired();
       return;
     }
+    unawaited(syncCodes());
     if (before.length != commands.length || !before.containsAll(commands)) notifyListeners();
   }
 
@@ -492,6 +494,21 @@ class Session extends ChangeNotifier {
     await _drafts;
     await queue.open(api!.baseUrl, user!.id);
     unawaited(flushQueue());
+    codes.open(api!.baseUrl);
+    unawaited(syncCodes());
+  }
+
+  /// B2 (design 20 chapter 5): the codes of the warehouses of the person kept on the device for a scan without the
+  /// network — on a server with the queue (offline steps) only.
+  final codes = WarehouseCodes();
+
+  /// Brings the kept codes up to date (at most every few minutes; after a login and with each refresh).
+  Future<void> syncCodes({bool force = false}) async {
+    final token = _sessionToken, client = api;
+    if (token == null || client == null || queue.maxSteps <= 0) return;
+    for (final wh in {...warehouseIds, ?lastWarehouse}) {
+      await codes.sync((p, q) => client.get(p, token: token, query: q), wh, force: force);
+    }
   }
 
   Future<void> _dropSession() async {

@@ -335,6 +335,7 @@ const Map<String, String> fr = {
   'home.unsent_other': 'La dernière étape de la personne précédente n\'est peut-être pas passée — qu\'elle la vérifie',
   'home.unsent_retry': 'Renvoyer',
   'err.network': 'Serveur injoignable. Vérifier le Wi-Fi et l’adresse du serveur.',
+  'err.offline_code': 'Je ne connais pas ce code sans réseau — attends le réseau',
   'err.insecure_http': 'Cette application ne peut pas utiliser une connexion non chiffrée (http). Saisissez l’adresse du serveur en https.',
   'err.bad_login': 'Nom ou PIN incorrect',
   'err.invalid_token': 'Le jeton de l’appareil n’est pas valide',

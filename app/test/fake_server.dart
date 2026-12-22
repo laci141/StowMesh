@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/warehouse_codes.dart';
 
 import 'scan_rule.dart';
 
@@ -27,6 +28,12 @@ class FakeServer {
   List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
   List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
   Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
+  List<int>? warehouseIds; // the warehouses of the person (GET /v1/auth/me; null = not said)
+  List<String>? syncCodes; // B2: the codes of the warehouse GET /v1/sync/codes answers (null = a server before it)
+  final syncAsked = <List<int>>[]; // the parts each GET /v1/sync/codes asked ([] = the hashes)
+  static const _locationColumns = ['location_id', 'warehouse_id', 'code', 'kind', 'parent_id', 'parent_code',
+      'tag_item_id', 'walk_seq', 'is_active', 'tag_sku', 'tag_item_name', 'tag_uom'];
+  static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
   List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
@@ -1237,6 +1244,7 @@ class FakeServer {
                 'receipt_locations': receiptLocations,
                 'tag_patterns': tagPatterns,
                 'offline': ?offline,
+                'warehouse_ids': ?warehouseIds,
                 'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':
@@ -1410,6 +1418,39 @@ class FakeServer {
           rows.add({'asked': c, ...jsonDecode(one.body) as Map<String, dynamic>});
         }
         return _json(200, {'rows': rows});
+      case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
+        final codes = syncCodes;
+        if (codes == null) return _json(404, {'error': 'not_found', 'message': ''});
+        final parts = <int, List<List<Object?>>>{};
+        for (final c in codes) {
+          final one = jsonDecode((await _handle(
+                    http.Request('GET', r.url.replace(path: '/v1/scan', queryParameters: {'code': c}))
+                      ..headers.addAll(r.headers),
+                    inner: true))
+                .body) as Map<String, dynamic>;
+          final m = one['matches'] as List;
+          if (m.length != 1 || one['suggested'] != null || one['adopt'] == true || one['other_warehouse'] == true) continue;
+          final kind = '${one['kind']}';
+          parts.putIfAbsent(c.codeUnits.fold<int>(0, (a, b) => a + b) % 64, () => []).add([
+            c,
+            one['code'],
+            kind,
+            one['warehouses'] ?? [1],
+            kind == 'item'
+                ? [for (final i in (one['items'] as List).cast<Map>()) [for (final k in _itemColumns) i[k]]]
+                : [for (final k in _locationColumns) (one['location'] as Map)[k]],
+          ]);
+        }
+        String hash(int b) => parts[b] == null ? '' : '${jsonEncode(parts[b]).hashCode}';
+        final want = [for (final b in r.url.queryParametersAll['bucket'] ?? const <String>[]) int.parse(b)];
+        syncAsked.add(want);
+        if (want.isEmpty) return _json(200, {'warehouse_id': 1, 'buckets': [for (var b = 0; b < 64; b++) hash(b)]});
+        return _json(200, {
+          'warehouse_id': 1,
+          'location_columns': _locationColumns,
+          'item_columns': _itemColumns,
+          'parts': {for (final b in want) '$b': {'hash': hash(b), 'rows': parts[b] ?? const []}},
+        });
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;
         bool known(String c) => locations.containsKey(c) || issuedTags.containsKey(c) || returnedTags.containsKey(c);
@@ -2101,5 +2142,7 @@ class FakeServer {
   Iterable<Map<String, dynamic>> sent(String command) => commands.where((c) => c['command'] == command);
 }
 
-Session newSession(FakeServer server, [MemoryStore? store]) =>
-    Session(store ?? MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
+Session newSession(FakeServer server, [MemoryStore? store]) {
+  codesDir = () async => throw UnsupportedError('the codes of the warehouse in memory only'); // no files in widget tests
+  return Session(store ?? MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
+}

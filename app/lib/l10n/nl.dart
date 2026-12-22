@@ -335,6 +335,7 @@ const Map<String, String> nl = {
   'home.unsent_other': 'De laatste stap van de vorige persoon is misschien niet doorgekomen — laat hem die controleren',
   'home.unsent_retry': 'Opnieuw versturen',
   'err.network': 'Server niet bereikbaar. Controleer de wifi en het serveradres.',
+  'err.offline_code': 'Deze code ken ik niet zonder netwerk — wacht op het netwerk',
   'err.insecure_http': 'Deze app mag geen onversleutelde verbinding (http) gebruiken. Voer het serveradres met https in.',
   'err.bad_login': 'Verkeerde naam of PIN',
   'err.invalid_token': 'Het apparaattoken is ongeldig',

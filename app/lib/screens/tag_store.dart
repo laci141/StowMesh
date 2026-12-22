@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
@@ -59,8 +60,22 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (_row != null) qtyKey(key, _qty, _moveTyped);
   }
 
+  /// GET /v1/locations; without the network the place or tag from the codes of the warehouse kept on the device (B2).
+  Future<Map<String, dynamic>> _locations(String code, bool typed) async {
+    try {
+      return await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+    } on ApiException catch (e) {
+      if (!e.isNetwork || !mounted) rethrow;
+      final s = App.of(context).session;
+      final k = s.codes.read(code, s.scanWarehouseId);
+      if (k == null) throw ApiException(0, 'offline_code', e.message);
+      if (!k.isPlace) rethrow; // an item needs the lists of the server (what lies where)
+      return {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null};
+    }
+  }
+
   Future<void> _scan(String code, {bool typed = false}) async {
-    final r = await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+    final r = await _locations(code, typed);
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     final issued = r['issued'] as Map<String, dynamic>?;
     final found = '${r['code'] ?? code}';

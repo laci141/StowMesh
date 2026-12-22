@@ -335,6 +335,7 @@ const Map<String, String> hu = {
   'home.unsent_other': 'Lehet, hogy az előző ember utolsó lépése nem ment át — ellenőrizze',
   'home.unsent_retry': 'Újraküldés',
   'err.network': 'A szerver nem érhető el. Ellenőrizd a Wi-Fit és a szerver címét.',
+  'err.offline_code': 'Ezt a kódot hálózat nélkül nem ismerem — várj a hálózatra',
   'err.insecure_http': 'Ez az alkalmazás nem használhat titkosítatlan kapcsolatot (http). Adja meg a szerver címét https-sel.',
   'err.bad_login': 'Hibás név vagy PIN',
   'err.invalid_token': 'Az eszköz tokenje érvénytelen',

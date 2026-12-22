@@ -335,6 +335,7 @@ const Map<String, String> de = {
   'home.unsent_other': 'Der letzte Schritt der vorherigen Person ist evtl. nicht durchgegangen — sie soll ihn prüfen',
   'home.unsent_retry': 'Erneut senden',
   'err.network': 'Server nicht erreichbar. WLAN und Serveradresse prüfen.',
+  'err.offline_code': 'Diesen Code kenne ich ohne Netz nicht — warte auf das Netz',
   'err.insecure_http': 'Diese App darf keine unverschlüsselte Verbindung (http) verwenden. Serveradresse mit https eingeben.',
   'err.bad_login': 'Falscher Name oder PIN',
   'err.invalid_token': 'Das Geräte-Token ist ungültig',

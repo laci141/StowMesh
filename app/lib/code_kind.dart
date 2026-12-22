@@ -1,5 +1,6 @@
 import 'api.dart';
 import 'tag_shape.dart';
+import 'warehouse_codes.dart';
 
 /// A GET of the screen (path, query) → the JSON answer.
 typedef Getter = Future<Map<String, dynamic>> Function(String path, Map<String, Object?> query);
@@ -63,10 +64,19 @@ Future<Scanned> scanCode(
   Future<bool> Function(String scanned, String suggested)? confirm,
   Map<String, Object?> extra = const {},
   KnownCodes? known,
+  WarehouseCodes? offline,
 }) async {
   final local = extra.isEmpty ? known?.read(code, warehouseId) : null;
   if (local != null) return local;
-  final s = await _scanOnce(get, code, context, warehouseId, extra);
+  final Scanned s;
+  try {
+    s = await _scanOnce(get, code, context, warehouseId, extra);
+  } on ApiException catch (e) {
+    // B2 (design 20 chapter 5): without the network the codes of the warehouse kept on the device; a code they do not
+    // know is "not known without the network" — never "unknown" (the storeman must not stick a new label for nothing)
+    if (!e.isNetwork || offline == null || extra.isNotEmpty || e.code == 'insecure_http') rethrow;
+    return offline.read(code, warehouseId) ?? (throw ApiException(0, 'offline_code', e.message));
+  }
   final other = s.suggested;
   if (other == null || confirm == null || s.borrower != null || !(s.kind == 'unknown' || s.adoptable)) return s;
   if (!await confirm(s.code, other)) return s;

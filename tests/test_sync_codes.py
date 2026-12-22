@@ -1,0 +1,115 @@
+"""B2 (design 20 chapter 5): the codes of a warehouse the scanner keeps to read a scan without the network —
+GET /v1/sync/codes in parts with a hash each. Every kept answer must be what GET /v1/scan says in any context."""
+import pytest
+
+from stowmesh.api import scan
+from stowmesh.api.codes import BUCKETS, bucket_of
+from stowmesh.domain import _insert
+from tests.test_api_reads import st  # noqa: F401 (fixture)
+from tests.test_task_codes import _plain
+
+S = "stowmesh"
+
+
+@pytest.fixture(scope="module")
+def edge(st):  # noqa: F811
+    """Codes the device must not read by itself: an SKU that is also a place, SKUs differing only by case, an SKU of
+    the form of an own tag, a tag without stock (it may be an issued one)."""
+    rd, s = st
+    w = rd.w
+    (empty,) = w.tags(1)
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        # ABC-LOW next to abc-low only where the database compares case (the others refuse it as a duplicate)
+        for sku in ("A-01", "abc-low", "TG0000000019", "PLAIN-1") + (("ABC-LOW",) if w.dialect == "postgresql" else ()):
+            _insert(c, "item", dict(owner_id=owner, sku=sku, name=f"Item {sku}"))
+        _insert(c, "location", dict(warehouse_id=w.wh, code=empty, kind="tag", parent_id=w.a1,
+                                    parent_kind="storage", tag_item_id=w.x))
+    return rd, {**s, "empty": empty}
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.setattr(scan, "SYNC_TTL", 0)          # every call reads the database again
+
+
+def _expand(got, row):
+    """The short row as the app expands it (WarehouseCodes in app/lib/warehouse_codes.dart)."""
+    asked, code, kind, warehouses, what = row
+    if kind == "item":
+        loc, items = None, [dict(zip(got["item_columns"], i)) for i in what]
+    else:
+        loc, items = dict(zip(got["location_columns"], what)), []
+    return {"asked": asked, "code": code, "kind": kind, "matches": [kind], "warehouses": warehouses, "location": loc,
+            "items": items}
+
+
+def _all(rd, wh=None):
+    got = rd.get("/v1/sync/codes", warehouse_id=wh or rd.w.wh, bucket=list(range(BUCKETS))).json()
+    rows = [_expand(got, r) for p in got["parts"].values() for r in p["rows"]]
+    assert all(bucket_of(r[0]) == int(b) for b, p in got["parts"].items() for r in p["rows"])
+    return rows
+
+
+def test_every_kept_answer_is_what_the_scan_says(edge):
+    rd, s = edge
+    w = rd.w
+    rows = {r["asked"]: r for r in _all(rd)}
+    assert {"A-02", "A-03", s["tag"], "X-100", "8580001234567", "PLAIN-1", "abc-low"} <= set(rows)
+    # the SKU of a place, an SKU another database reads as another one too, the form of an own tag, a tag without stock
+    assert not {"A-01", "ABC-LOW", "TG0000000019", s["empty"]} & set(rows)
+    if w.dialect == "postgresql":
+        assert len(rows["abc-low"]["items"]) == 2                 # as scanned and in upper case (review v19 S4)
+    for code, r in rows.items():
+        for context in ("any", "place", "item"):
+            one = rd.get("/v1/scan", code=code, warehouse_id=w.wh, context=context).json()
+            assert _plain(one) and one["issued"] is None, (code, context, one)
+            assert {k: one[k] for k in ("code", "kind", "matches", "location", "warehouses", "items")} == \
+                   {k: r[k] for k in ("code", "kind", "matches", "location", "warehouses", "items")}, (code, context)
+
+
+def test_only_the_parts_a_change_touches_differ(edge):
+    rd, _ = edge
+    w = rd.w
+    before = rd.get("/v1/sync/codes", warehouse_id=w.wh).json()
+    assert len(before["buckets"]) == BUCKETS and before["count"] == len(_all(rd))
+    b = bucket_of("A-02")
+    part = rd.get("/v1/sync/codes", warehouse_id=w.wh, bucket=[b, b]).json()["parts"]
+    assert list(part) == [str(b)] and part[str(b)]["hash"] == before["buckets"][b]
+    assert "A-02" in {r[0] for r in part[str(b)]["rows"]}
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.location SET code = 'A-02X' WHERE code = 'A-02'")
+    try:
+        after = rd.get("/v1/sync/codes", warehouse_id=w.wh).json()["buckets"]
+        changed = {b for b in range(BUCKETS) if after[b] != before["buckets"][b]}
+        # the place and the tags or stock rows naming it as their parent are not there — only its old and new code
+        assert changed == {bucket_of("A-02"), bucket_of("A-02X")}
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.location SET code = 'A-02' WHERE code = 'A-02X'")
+    assert rd.get("/v1/sync/codes", warehouse_id=w.wh).json()["buckets"] == before["buckets"]
+
+
+def test_one_reading_serves_the_devices_for_a_while_gzipped(edge, monkeypatch):
+    rd, _ = edge
+    w = rd.w
+    monkeypatch.setattr(scan, "SYNC_TTL", 3600)
+    first = rd.get("/v1/sync/codes", warehouse_id=w.wh)
+    assert rd.get("/v1/sync/codes", warehouse_id=w.wh, bucket=list(range(BUCKETS))).headers["content-encoding"] == "gzip"
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.location SET code = 'A-02X' WHERE code = 'A-02'")
+    try:
+        assert rd.get("/v1/sync/codes", warehouse_id=w.wh).json() == first.json()     # the same reading
+        monkeypatch.setattr(scan, "SYNC_TTL", 0)
+        assert rd.get("/v1/sync/codes", warehouse_id=w.wh).json() != first.json()
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.location SET code = 'A-02' WHERE code = 'A-02X'")
+
+
+def test_a_part_out_of_range_and_another_warehouse(edge):
+    rd, _ = edge
+    r = rd.get("/v1/sync/codes", warehouse_id=rd.w.wh, bucket=[BUCKETS])
+    assert (r.status_code, r.json()["error"]) == (422, "bad_payload")
+    rows = _all(rd, 999)
+    assert rows and all(r["kind"] == "item" for r in rows)       # items belong to no warehouse; places to theirs

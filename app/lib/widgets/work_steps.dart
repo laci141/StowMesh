@@ -327,7 +327,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         warehouseId: warehouseId ?? session.scanWarehouseId,
         confirm: askSuggested,
         extra: extra,
-        known: knownCodes);
+        known: knownCodes,
+        offline: session.codes);
     if (s.data['known'] == true) uiLog.add('msg', {'level': 'scan_known', 'code': s.code, 'kind': s.kind});
     final place = s.matches.contains('tag') ? 'tag' : (s.matches.contains('location') ? 'location' : null);
     if (place != null && s.matches.contains('item') && s.borrower == null && mounted) {

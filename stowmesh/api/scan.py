@@ -24,15 +24,20 @@ tag_import is never corrected. Without warehouse_id the patterns of labels (Z93)
   item   item, tag, new_tag, location, bad_tag      (a step "scan the goods": a tag stands for its goods)
   any    tag, location, item, new_tag, bad_tag
 """
+import gzip
+import json
 import re
+import threading
+import time
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import gs1
 from ..core import (S, _FOREIGN_CODE, barcode_candidates, foreign_tag_shape, gtin_valid, normalize_code, raw_scan,
                     scanned_code, tag_check_digit)
 from .auth import Principal, staff, user
+from .codes import BUCKETS, ITEM_COLUMNS, LOCATION_COLUMNS, code_buckets, warehouse_codes
 from .errors import ApiError
 from .loans import BORROWER, BORROWER_FROM, PEOPLE_ROLES
 from .reads import find_items, find_locations, row_out
@@ -147,3 +152,48 @@ def scan_batch(request: Request, code: list[str] = Query(..., min_length=1, max_
         raise ApiError(422, "bad_payload", "A code has 1 to 200 characters")
     with request.app.state.db.connect() as c:
         return {"rows": [{"asked": x, **classify(c, x, warehouse_id, context)} for x in codes]}
+
+
+@router.get("/sync/codes", summary="The codes of a warehouse the scanner reads without the network, in parts with a "
+                                   "hash each (B2: a change sends again only the parts it touches)")
+def sync_codes(request: Request, warehouse_id: int,
+               bucket: list[int] = Query([], description=f"The parts to send (0 to {BUCKETS - 1}); none = only the "
+                                                         "hash of each part"),
+               who: Principal = Depends(user)):
+    """Design 20 chapter 5: without `bucket` the hash of each of the BUCKETS parts ('' = empty); the device asks the
+    parts whose hash differs from the one it keeps and gets `parts` {part: {hash, rows}}; the rows of a part replace
+    the ones the device kept for it. A row is the answer of GET /v1/scan in a short form (wire_row with
+    `location_columns` and `item_columns`). Only recognition — never stock. The rule is the server's
+    (warehouse_codes); the device keeps the answers. One reading serves every device for SYNC_TTL seconds (115 000
+    codes take seconds); the answer is gzipped when the device takes it."""
+    if any(b < 0 or b >= BUCKETS for b in bucket):
+        raise ApiError(422, "bad_payload", "A part is a number from 0 to {max}", max=BUCKETS - 1)
+    parts = _parts(request.app.state.db, warehouse_id)
+    if not bucket:
+        out = {"warehouse_id": warehouse_id, "count": sum(len(rows) for _, rows in parts.values()),
+               "buckets": [parts[b][0] if b in parts else "" for b in range(BUCKETS)]}
+    else:
+        out = {"warehouse_id": warehouse_id, "location_columns": LOCATION_COLUMNS, "item_columns": ITEM_COLUMNS,
+               "parts": {str(b): {"hash": parts[b][0], "rows": parts[b][1]} if b in parts else {"hash": "", "rows": []}
+                         for b in sorted(set(bucket))}}
+    body = json.dumps(out, default=str, separators=(",", ":")).encode()
+    if "gzip" in request.headers.get("accept-encoding", "") and len(body) > 1000:
+        return Response(gzip.compress(body, 5), media_type="application/json", headers={"Content-Encoding": "gzip"})
+    return Response(body, media_type="application/json")
+
+
+SYNC_TTL = 60.0
+_SYNC = {}          # (database, warehouse) -> (when, parts)
+_SYNC_LOCK = threading.Lock()
+
+
+def _parts(db, warehouse_id):
+    key = (id(db), warehouse_id)
+    with _SYNC_LOCK:                    # 40 devices at once read the warehouse once
+        hit = _SYNC.get(key)
+        if hit is not None and time.monotonic() - hit[0] < SYNC_TTL:
+            return hit[1]
+        with db.connect() as c:
+            parts = code_buckets(warehouse_codes(c, warehouse_id))
+        _SYNC[key] = (time.monotonic(), parts)
+        return parts

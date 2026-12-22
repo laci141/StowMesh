@@ -335,6 +335,7 @@ const Map<String, String> sk = {
   'home.unsent_other': 'Posledný krok predchádzajúceho človeka nemusel prejsť — nech ho skontroluje',
   'home.unsent_retry': 'Poslať znova',
   'err.network': 'Server nie je dostupný. Skontrolujte Wi-Fi a adresu servera.',
+  'err.offline_code': 'Tento kód bez siete nepoznám — počkaj na sieť',
   'err.insecure_http': 'Táto aplikácia nesmie použiť nešifrované spojenie (http). Zadajte adresu servera s https.',
   'err.bad_login': 'Nesprávne meno alebo PIN',
   'err.invalid_token': 'Token zariadenia nie je platný',
