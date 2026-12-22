@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -1152,6 +1152,32 @@ CREATE TABLE stowmesh.putaway_reserve (
     CONSTRAINT putaway_reserve_location_id_warehouse_id_fkey FOREIGN KEY(location_id, warehouse_id) REFERENCES stowmesh.location (id, warehouse_id),
     CONSTRAINT putaway_reserve_item_id_fkey FOREIGN KEY(item_id) REFERENCES stowmesh.item (id),
     CONSTRAINT putaway_reserve_reserved_by_fkey FOREIGN KEY(reserved_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- B1 variant 3 (AI review v19 #2): putaway zones — the first active rule of the warehouse (by seq) whose every given
+-- criterion fits the item (category, ABC class by picks, volume and weight of a piece) sends it to an empty place of the
+-- zone; no rule fits = the suggestion as without zones
+CREATE TABLE stowmesh.putaway_zone_rule (
+    id INTEGER NOT NULL AUTO_INCREMENT,
+    warehouse_id SMALLINT NOT NULL,
+    seq SMALLINT NOT NULL,
+    zone_id INTEGER NOT NULL,
+    category VARCHAR(40),
+    abc CHAR(1),
+    min_volume_l NUMERIC(10, 3),
+    max_volume_l NUMERIC(10, 3),
+    min_weight_kg NUMERIC(10, 3),
+    max_weight_kg NUMERIC(10, 3),
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    CONSTRAINT putaway_zone_rule_seq_check CHECK (seq BETWEEN 1 AND 9999),
+    CONSTRAINT putaway_zone_rule_abc_check CHECK (abc IN ('A', 'B', 'C')),
+    CONSTRAINT putaway_zone_rule_min_volume_l_check CHECK (min_volume_l >= 0),
+    CONSTRAINT putaway_zone_rule_max_volume_l_check CHECK (max_volume_l >= 0),
+    CONSTRAINT putaway_zone_rule_min_weight_kg_check CHECK (min_weight_kg >= 0),
+    CONSTRAINT putaway_zone_rule_max_weight_kg_check CHECK (max_weight_kg >= 0),
+    CONSTRAINT putaway_zone_rule_pkey PRIMARY KEY (id),
+    CONSTRAINT putaway_zone_rule_warehouse_id_seq_key UNIQUE (warehouse_id, seq),
+    CONSTRAINT putaway_zone_rule_zone_id_warehouse_id_fkey FOREIGN KEY(zone_id, warehouse_id) REFERENCES stowmesh.zone (id, warehouse_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Z88: label printers of a warehouse (ZPL over TCP, address host:port, port 9100 by default)

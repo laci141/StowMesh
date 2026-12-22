@@ -111,6 +111,7 @@ NAV = [   # (section, [(path, text, icon)])
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/adopted-tags", Msg("Adopted labels"), "tag"),
                           ("/web/printers", Msg("Label printers"), "printer"),
+                          ("/web/putaway-rules", Msg("Putaway zones"), "map-pin"),
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
     (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
@@ -334,8 +335,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, holds, master, new_goods, orders, picking, printers, replans, reports, runs,  # noqa: F401
-                   settings, sso, tag_returns, users)
+    from . import (counts, holds, master, new_goods, orders, picking, printers, putaway_rules, replans,  # noqa: F401
+                   reports, runs, settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebHeaders)
     app.add_middleware(WebPrefix)

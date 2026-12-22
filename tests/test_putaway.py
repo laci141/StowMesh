@@ -535,8 +535,9 @@ def test_upgrade_putaway(cw):
     with w.db.begin() as c:
         c.execute(f"DROP TABLE {S}.putaway_full")
         c.execute(f"DROP TABLE {S}.putaway_reserve")
+        c.execute(f"DROP TABLE {S}.putaway_zone_rule")
         c.execute(f"CREATE TABLE {S}.putaway_cart (cart_location_id BIGINT NOT NULL)")
-    assert upgrade_putaway(w.db) == ["-putaway_cart", "putaway_full", "putaway_reserve"]
+    assert upgrade_putaway(w.db) == ["-putaway_cart", "putaway_full", "putaway_reserve", "putaway_zone_rule"]
     assert upgrade_putaway(w.db) == []
 
 

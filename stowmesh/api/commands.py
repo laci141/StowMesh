@@ -78,6 +78,8 @@ ROLES = {
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
     "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
+    "save_putaway_rule": ("office", "supervisor", "admin"),       # B1 variant 3: putaway zones
+    "delete_putaway_rule": ("office", "supervisor", "admin"),
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
     "undo_tag_adoption": ("office", "supervisor"),              # AI review v19 #2 A3
@@ -267,6 +269,7 @@ PARAMS = {
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
     "travel_mode": str, "cart_code": str, "cart_location_id": INT,
     "max_volume_l": QTY, "max_weight_kg": QTY,
+    "min_volume_l": QTY, "min_weight_kg": QTY, "abc": str, "rule_id": INT,     # B1 variant 3: putaway zones
     "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,
     "customer_ref": str, "channel": str,

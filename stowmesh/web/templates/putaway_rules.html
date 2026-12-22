@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Putaway zones") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Putaway zones") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Putaway zones"), _("Which items go to which zone when they have no free place of their own: the first active rule whose every filled criterion fits the item decides, and the item gets an empty place of the zone — a new item the one nearest to the ramp. No rule fits or the zone has no free place = the suggestion as without zones.")) }}
+{% if done %}{{ ui.done(done) }}{% endif %}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+<section id="rules" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Rules") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Priority"), True) }}{{ ui.th(_("Category")) }}{{ ui.th("ABC") }}{{ ui.th(_("Volume (l)")) }}{{ ui.th(_("Weight (kg)")) }}{{ ui.th(_("Zone")) }}{{ ui.th(_("Active")) }}<th></th></tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for r in rules %}
+                <tr id="rule-{{ r.id }}" class="hover:bg-surface">
+                    <td class="px-3 py-2 text-right">{{ r.seq }}</td>
+                    <td class="px-3 py-2">{{ r.category or _("any") }}</td>
+                    <td class="px-3 py-2">{{ r.abc or _("any") }}</td>
+                    <td class="px-3 py-2">{% if r.min_volume_l is none and r.max_volume_l is none %}{{ _("any") }}{% else %}{{ r.min_volume_l if r.min_volume_l is not none else '' }} – {{ r.max_volume_l if r.max_volume_l is not none else '' }}{% endif %}</td>
+                    <td class="px-3 py-2">{% if r.min_weight_kg is none and r.max_weight_kg is none %}{{ _("any") }}{% else %}{{ r.min_weight_kg if r.min_weight_kg is not none else '' }} – {{ r.max_weight_kg if r.max_weight_kg is not none else '' }}{% endif %}</td>
+                    <td class="px-3 py-2"><span class="font-mono text-xs">{{ r.zone_code }}</span> {{ r.zone_name }}</td>
+                    <td class="px-3 py-2">{{ _("yes") if r.is_active else _("no") }}</td>
+                    <td class="px-3 py-2 text-right">{% if can_rule %}<a class="text-primary hover:underline" href="/web/putaway-rules?warehouse={{ wh }}&edit={{ r.id }}#rule-form">{{ _("Change") }}</a>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8">{{ ui.empty(_("The warehouse has no putaway rule — suggestions go by the places of the item and the way.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="mt-2 text-xs text-text-mute">{{ _("ABC: class A are the most picked items (settings ABC over days and ABC split); an item not picked is C. A volume or weight criterion fits only an item with that measure filled in.") }}
+        {{ _("An item lying nowhere without a fitting rule:") }} <a class="text-primary hover:underline" href="/web/settings?warehouse={{ wh }}#s-putaway_new_item">{{ _("the worker scans a place") if new_item == 'none' else _("the nearest empty place") }}</a>.</p>
+    {% if can_rule and wh %}
+    <form id="rule-form" method="post" class="mt-3 flex flex-wrap items-end gap-3">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="rule" value="{{ form.rule or '' }}">
+        {% call ui.field(_("Priority")) %}<input name="seq" value="{{ form.seq or '' }}" inputmode="numeric" class="input w-20">{% endcall %}
+        {% call ui.field(_("Category")) %}<input name="category" value="{{ form.category or '' }}" maxlength="40" class="input w-40" placeholder="{{ _('any') }}">{% endcall %}
+        {% call ui.field("ABC") %}<select name="abc" class="input">
+            <option value="">{{ _("any") }}</option>
+            {% for k in ("A", "B", "C") %}<option value="{{ k }}" {% if form.abc == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>{% endcall %}
+        {% call ui.field(_("Volume from (l)")) %}<input name="min_volume_l" value="{{ form.min_volume_l or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
+        {% call ui.field(_("Volume to (l)")) %}<input name="max_volume_l" value="{{ form.max_volume_l or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
+        {% call ui.field(_("Weight from (kg)")) %}<input name="min_weight_kg" value="{{ form.min_weight_kg or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
+        {% call ui.field(_("Weight to (kg)")) %}<input name="max_weight_kg" value="{{ form.max_weight_kg or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
+        {% call ui.field(_("Zone")) %}<select name="zone_code" class="input">
+            {% for z in zones %}<option value="{{ z.code }}" {% if form.zone_code == z.code %}selected{% endif %}>{{ z.code }} — {{ z.name }}</option>{% endfor %}
+        </select>{% endcall %}
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if form.is_active %}checked{% endif %}> {{ _("active") }}</label>
+        <button type="submit" name="what" value="save" class="btn btn-md btn-secondary">{{ _("Save the rule") if form.rule else _("Add a rule") }}</button>
+        {% if form.rule %}<button type="submit" name="what" value="delete" class="btn btn-md btn-secondary">{{ _("Delete the rule") }}</button>{% endif %}
+    </form>
+    {% endif %}
+</section>
+
+{% if wh %}
+<section id="zones" class="card mb-4">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Zones") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name")) }}{{ ui.th(_("Places"), True) }}{{ ui.th(_("Empty"), True) }}</tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for z in zones %}
+                <tr><td class="px-3 py-2 font-mono text-xs">{{ z.code }}</td><td class="px-3 py-2">{{ z.name }}</td>
+                    <td class="px-3 py-2 text-right">{{ z.places }}</td><td class="px-3 py-2 text-right">{{ z.empty }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="mt-2 text-xs text-text-mute">{{ _("The zone of a place is set with the locations (import or the app).") }}</p>
+</section>
+{% endif %}
+{% endblock %}

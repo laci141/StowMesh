@@ -84,8 +84,15 @@ Each process: trigger → steps → result → rules.
   has none free, up to the building), the one nearest to the source by the way; without a model, or for places outside
   the model's areas, the one nearest by the location code. What is not mapped yet uses its zone and the code, so a
   warehouse can go live as a whole before its map is complete. With more buildings the suggestion names its building
-  ("H1 · A-12-03"). An item lying nowhere in the warehouse has no suggestion: the worker scans any place (there are no
-  putaway rules by location ranges or zones). The worker may choose another place and confirms it by scanning it.
+  ("H1 · A-12-03"). **Putaway zones** (optional, web Putaway zones): the first active rule of the warehouse whose every
+  given criterion fits an item without a free place of its own — category, ABC class (its pick and issue lines of
+  `abc_days`, split by `abc_split`; an item not picked is C), volume and weight of a piece (an item without the measure
+  does not fit such a criterion) — gives it an empty place of the rule's zone: the nearest by the way from the source,
+  without a model by its places' codes, then the nearest to the source in the walk order (a new item: the start of the
+  walk when the ramp has none). A place of the item that is not full still goes first; a zone without a free place or
+  no fitting rule = as without zones. An item lying nowhere without a fitting rule has no suggestion — the worker scans
+  any place — or, with `putaway_new_item` = `nearest`, the empty place nearest to its goods. The worker may choose
+  another place and confirms it by scanning it.
   Reading the list writes nothing; taking a row holds its suggested empty place for the item a while
   (`putaway_reserve_min`).
 - Every putaway and move is a movement; the lot (FIFO) travels with the stock.
@@ -383,6 +390,8 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `receipt_location` | (none) | location code of goods received without a scanned place, e.g. `NEZARADENE`; a receipt (`receive`, `receive_free`) without a place and new goods recorded without a place are received there — without the setting the place must be scanned and such a row of new goods cannot be processed (Z92) |
 | `label_sheet` | a4_3x8 | format of label PDFs from the web the page Labels offers first: `a4_3x8`, `a4_2x7`, `a4_4x10`, `roll_62x29`, `roll_62x40`, `roll_62x60`, `roll_100x50` — the sheet or roll of the warehouse's printer (Z94) |
 | `putaway_reserve_min` | 15 | minutes an empty place suggested to an item in the list of a move is held for it, so another worker does not get it for another item; 0 = not held (review v19 M3) |
+| `putaway_new_item` | none | an item lying nowhere that no putaway rule sends to a zone: `none` = no suggestion (the worker scans a place), `nearest` = the empty place nearest to its goods (B1 variant 3) |
+| `abc_days`, `abc_split` | 90, 80,95 | ABC class of an item for putaway rules: its pick and issue lines of the last `abc_days` days; class A are the items making the first 80 % of the lines, B up to 95 %, C the rest and items not picked (counted once an hour) |
 | `sscc_prefix` | 0000000 | extension digit + GS1 company prefix of parcel codes (SSCC) printed by the system; the rest of 17 digits is a serial number (Z88) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |

@@ -43,6 +43,13 @@ INFO = {
                     "written as held."), None),
     "putaway_reserve_min": (Msg("Hold of a suggested place (min)"), Msg("An empty place suggested to an item is kept for "
                             "it this many minutes, so two workers do not get it. 0 = not kept."), None),
+    "putaway_new_item": (Msg("Place of a new item"), Msg("An item lying nowhere that no putaway rule sends to a zone: "
+                         "none = the worker scans a place; nearest = the empty place nearest to its goods."),
+                         {"none": Msg("the worker scans a place"), "nearest": Msg("the nearest empty place")}),
+    "abc_days": (Msg("ABC over days"), Msg("The ABC class of an item (putaway rules) counts its picks and issues of this "
+                 "many days."), None),
+    "abc_split": (Msg("ABC split (%)"), Msg("A,B: class A are the items making the first A % of pick lines, B up to B %, "
+                  "C the rest and items not picked."), None),
     "returns_unannounced": (Msg("Return without a document"), Msg("A worker may take a return without a document from the "
                             "ERP."), YES_NO),
     "return_damaged_hold": (Msg("Hold of a damaged return"), Msg("Hold code of damaged goods from a return."), None),
@@ -98,7 +105,7 @@ GROUPS = [
     (Msg("Operation and labels"), ("live", "tags_enabled", "foreign_tag_pattern", "label_sheet", "label_printer",
                                    "release_labels", "sscc_prefix")),
     (Msg("Receiving and putaway"), ("receipt_location", "receipt_damaged_hold", "surplus_pct", "surplus_qty",
-                                    "putaway_reserve_min")),
+                                    "putaway_reserve_min", "putaway_new_item", "abc_days", "abc_split")),
     (Msg("Returns, issues and loans"), ("returns_unannounced", "return_damaged_hold", "issue_unannounced", "loan_days",
                                         "hold_erp_codes")),
     (Msg("Picking"), ("pick_assign", "pick_release", "pick_abandon_min", "pick_grouping", "pick_group_key", "pick_alloc",

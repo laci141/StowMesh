@@ -6,7 +6,7 @@ The schema is three hand-written files, [`design/schema.pg.sql`](../design/schem
 written (`stowmesh/ddl.py`); `tests/test_schema_parity.py` installs them and compares the PostgreSQL catalog with the
 other two — tables, columns, keys, constraints, indexes and collations.
 
-All tables live in the schema `stowmesh` (62 tables; on MariaDB the schema is the database the connection uses). Names are English, `snake_case`, singular.
+All tables live in the schema `stowmesh` (87 tables; on MariaDB the schema is the database the connection uses). Names are English, `snake_case`, singular.
 
 **Where the rules live.** The database holds what can be written portably: primary, foreign and unique keys, CHECK
 constraints, immutability of movements and status history, and permissions. Everything else — allocated quantities,
@@ -35,7 +35,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   the view `item_stock` computes them. `category` and `min_qty` (minimum stock, for the "below minimum" report) are
   optional; `purchase_price` with `currency` is unused since Z85 (the warehouse keeps no prices).
 - **Code lists:** `hold_code` (reasons for holding stock), `return_reason`, `issue_reason`, `parcel_type`,
-  `cart_type`, `putaway_rule` (location ranges for putaway).
+  `cart_type`, `putaway_rule` (location ranges for putaway, unused), `putaway_zone_rule` (putaway zones: which items —
+  category, ABC class, volume, weight — go to which zone, the first active rule by `seq` decides; B1 variant 3).
 - **`setting`** — per-warehouse settings (see [behaviour.md](behaviour.md#6-settings)).
 
 ### 1.2 ERP and adapters

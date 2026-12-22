@@ -59,6 +59,10 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "label_sheet": "a4_3x8",        # Z94: sheet of label PDFs from the web offered first (the printer of the warehouse)
     "putaway_reserve_min": "15",    # review v19 M3: an empty place suggested to an item is held for it this many minutes
                                     # (another item does not get it); 0 = not held
+    "putaway_new_item": "none",     # B1 variant 3: an item lying nowhere that no putaway rule sends to a zone gets no
+                                    # suggestion (none — the worker scans a place) or the empty place nearest to its goods
+    "abc_days": "90",               # B1 variant 3: ABC class of an item by its picks and issues of this many days
+    "abc_split": "80,95",           # … A = the items making the first 80 % of those lines, B up to 95 %, C the rest
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)

@@ -1,4 +1,4 @@
-"""B1 variant 2 (AI review v19 #2, Peter 22.12.2026): with a space model the empty place for an item whose places are
+"""B1 variant 2 (AI review v19 #2, 22.12.2026): with a space model the empty place for an item whose places are
 full is chosen around its places — its own area first — and among them by the way from the source; the suggestion says
 its building. A warehouse goes live as a whole: what is not mapped yet falls back to the building/zone and
 the code, without an error. At the size of warehouse A (6 buildings, 14 400 places) the list answers within a second."""
@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from stowmesh import putaway as putaway_mod
 from stowmesh.ddl import install
 from stowmesh.domain import Ctx, _insert, run
 from stowmesh.putaway import suggest
@@ -189,3 +190,18 @@ def test_B1_2_warehouse_A_with_a_model_within_a_second(db):
         if place.startswith("H1-"):                  # the item lies in the building of the ramp: its place there
             assert r["suggestion"]["building"] == "H1", (place, r["suggestion"])
     assert took < LIMIT_S, f"GET /work/putaway with the model took {took:.2f} s"
+
+    # B1 variant 3: hall 1 is a putaway zone of every item (a catch-all rule) — the new items on the ramp and those
+    # with full places get a different empty place of the zone, still within a second
+    with db.begin() as c:
+        zone = _insert(c, "zone", dict(warehouse_id=site.wh, code="H1Z", name="Hala 1"))
+        c.execute(f"UPDATE {S}.location SET zone_id = %(z)s WHERE warehouse_id = %(w)s AND code LIKE %(p)s",
+                  {"z": zone, "w": site.wh, "p": "H1-%"})
+    run(db, Ctx(user_id=boss), "save_putaway_rule", warehouse_id=site.wh, seq=1, zone_code="H1Z")
+    putaway_mod._EMPTIES.clear()                     # the zone of the places changed outside the domain
+    body, took = _timed(site, limit=200)
+    assert {r["suggestion"]["rule"] for r in body["rows"]} <= {"same_item", "zone"}
+    zoned = [r["suggestion"] for r in body["rows"] if r["suggestion"]["rule"] == "zone"]
+    assert zoned and len({s["location_id"] for s in zoned}) == len(zoned)
+    assert all(s["location_code"].startswith("H1-") for s in zoned)
+    assert took < LIMIT_S, f"GET /work/putaway with zones took {took:.2f} s"

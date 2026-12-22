@@ -74,6 +74,14 @@ def _sscc_prefix(v):
     return v
 
 
+def _abc_split(v):
+    """B1 variant 3: "A,B" — the share of pick lines (%) up to which an item is in class A, then B; 1 ≤ A < B ≤ 100."""
+    a, b = (int(x) for x in v.split(","))
+    if not 1 <= a < b <= 100:
+        raise ValueError
+    return f"{a},{b}"
+
+
 def _group_key(v):
     fields = [x.strip() for x in v.split(",") if x.strip()]
     if not fields or any(f not in pickrules.GROUP_FIELDS and not (f.startswith("attrs.") and len(f) > 6)
@@ -113,6 +121,7 @@ SETTINGS = {
     "pick_alloc": _choice("fifo", "distance"), "pick_alloc_days": _int_range(0), "pick_min_life_days": _int_range(0),
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
     "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
+    "putaway_new_item": _choice("none", "nearest"), "abc_days": _int_range(1, 3650), "abc_split": _abc_split,
 }
 INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 

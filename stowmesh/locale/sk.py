@@ -2016,4 +2016,49 @@ MESSAGES = {
         "ďalšia strana",
     "Save categories, confirm and send to the ERP":
         "Uložiť kategórie, potvrdiť a poslať do ERP",
+    # B1 variant 3: putaway zones
+    "{what}: a number from 0 to 9 999 999.999": "{what}: číslo od 0 do 9 999 999,999",
+    "Volume from (l)": "Objem od (l)",
+    "Volume to (l)": "Objem do (l)",
+    "Weight from (kg)": "Hmotnosť od (kg)",
+    "Weight to (kg)": "Hmotnosť do (kg)",
+    "Zone {code} is not a zone of this warehouse": "Zóna {code} nie je zóna tohto skladu",
+    "Order of a rule: a whole number from 1 to 9999": "Poradie pravidla: celé číslo od 1 do 9999",
+    "Category: at most 40 characters": "Kategória: najviac 40 znakov",
+    "ABC class: A, B or C": "Trieda ABC: A, B alebo C",
+    "A range of a rule goes from the smaller number to the larger one":
+        "Rozsah pravidla ide od menšieho čísla k väčšiemu",
+    "Another rule of the warehouse has the order {seq}": "Iné pravidlo skladu má poradie {seq}",
+    "Putaway rule {id}": "Pravidlo zaskladnenia {id}",
+    "Place of a new item": "Miesto nového artikla",
+    "An item lying nowhere that no putaway rule sends to a zone: none = the worker scans a place; nearest = the empty place nearest to its goods.":
+        "Artikel, ktorý nikde neleží a žiadne pravidlo zaskladnenia ho nepošle do zóny: none = skladník naskenuje miesto; nearest = prázdne miesto najbližšie k jeho tovaru.",
+    "the worker scans a place": "skladník naskenuje miesto",
+    "the nearest empty place": "najbližšie prázdne miesto",
+    "ABC over days": "ABC za dni",
+    "The ABC class of an item (putaway rules) counts its picks and issues of this many days.":
+        "Trieda ABC artikla (pravidlá zaskladnenia) počíta jeho vychystania a výdaje za toľko dní.",
+    "ABC split (%)": "Delenie ABC (%)",
+    "A,B: class A are the items making the first A % of pick lines, B up to B %, C the rest and items not picked.":
+        "A,B: triedu A majú artikle, ktoré tvoria prvých A % riadkov vychystania, B do B %, C zvyšok a nevychystávané artikle.",
+    "The rule is saved.": "Pravidlo je uložené.",
+    "The rule is deleted.": "Pravidlo je zmazané.",
+    "Putaway zones": "Zóny zaskladnenia",
+    "Which items go to which zone when they have no free place of their own: the first active rule whose every filled criterion fits the item decides, and the item gets an empty place of the zone — a new item the one nearest to the ramp. No rule fits or the zone has no free place = the suggestion as without zones.":
+        "Ktoré artikle idú do ktorej zóny, keď nemajú vlastné voľné miesto: rozhodne prvé aktívne pravidlo, ktorému artikel spĺňa každé vyplnené kritérium, a artikel dostane prázdne miesto zóny — nový artikel to najbližšie k rampe. Nesedí žiadne pravidlo alebo zóna nemá voľné miesto = návrh ako bez zón.",
+    "Rules": "Pravidlá",
+    "any": "hocijaká",
+    "The warehouse has no putaway rule — suggestions go by the places of the item and the way.":
+        "Sklad nemá žiadne pravidlo zaskladnenia — návrhy idú podľa miest artikla a cesty.",
+    "ABC: class A are the most picked items (settings ABC over days and ABC split); an item not picked is C. A volume or weight criterion fits only an item with that measure filled in.":
+        "ABC: triedu A majú najviac vychystávané artikle (nastavenia ABC za dni a Delenie ABC); nevychystávaný artikel je C. Kritérium objemu alebo hmotnosti sedí iba na artikel s vyplneným údajom.",
+    "An item lying nowhere without a fitting rule:": "Artikel, ktorý nikde neleží, bez vhodného pravidla:",
+    "Save the rule": "Uložiť pravidlo",
+    "Add a rule": "Pridať pravidlo",
+    "Delete the rule": "Zmazať pravidlo",
+    "Zones": "Zóny",
+    "Places": "Miesta",
+    "Empty": "Prázdne",
+    "The zone of a place is set with the locations (import or the app).":
+        "Zóna miesta sa nastavuje pri lokáciách (import alebo aplikácia).",
 }
