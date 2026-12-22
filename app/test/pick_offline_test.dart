@@ -9,10 +9,12 @@ import 'fake_server.dart';
 import 'pick_test.dart' show prompt, scan;
 
 /// B2 offline (design 20, chapter 4) on the pick screen: a server with the queue.
-Future<(FakeServer, ScanHub, Session)> openOffline(WidgetTester tester) async {
-  final server = FakeServer()
-    ..askAfterPick = null
-    ..pickCodes = ['A-01-02', '8580000000001']
+/// [fake]: another warehouse (its own codes), with the queue on.
+Future<(FakeServer, ScanHub, Session)> openOffline(WidgetTester tester, [FakeServer? fake]) async {
+  final server = (fake ??
+      (FakeServer()
+        ..askAfterPick = null
+        ..pickCodes = ['A-01-02', '8580000000001']))
     ..offline = {'max_steps': 2000, 'max_hours': 8};
   final session = newSession(server);
   final scanner = ScanHub();

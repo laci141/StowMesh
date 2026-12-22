@@ -7,11 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/pick_list.dart' show PickListScreen;
 import 'package:stowmesh_scanner/screens/pick_order.dart' show PickOrderScreen;
+import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
 import 'flow_skips.dart';
+import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
 import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes;
 import 'zebra_screen.dart';
@@ -102,7 +104,18 @@ final _moves = <String, int>{};
 var _movesTotal = 0;
 
 class _Run {
-  _Run(this.tester, this.server, this.hub, this.seed) : rnd = Random(seed);
+  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false}) : rnd = Random(seed) {
+    if (outages) session!.queue.addListener(_noteQueued);
+  }
+
+  /// B2 offline: the Wi-Fi goes away and comes back during the careless run (the queue of the device is on).
+  final bool outages;
+  final Session? session;
+
+  /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
+  final queued = <String>{};
+  void _noteQueued() => queued.addAll([for (final q in session!.queue.steps) q.step.id]);
+  bool get offline => server.down || server.commandsDown || server.answersLost;
 
   final WidgetTester tester;
   final FakeServer server;
@@ -170,7 +183,88 @@ class _Run {
         : p.isEmpty
         ? 'done'
         : p;
-    return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry'].join('+');
+    return [stage, if (has('ask.yes')) 'question', if (has('work.retry')) 'retry', if (offline) 'offline'].join('+');
+  }
+
+  /// B2 offline: the Wi-Fi goes away (or only the commands get no answer, or they are written and every answer is
+  /// lost) and comes back; time passes, so the queue tries again.
+  List<(int, Future<void> Function())> outageMoves() => [
+    if (outages && !offline)
+      (5, () async {
+        switch (rnd.nextInt(3)) {
+          case 0:
+            log.add('the Wi-Fi is gone');
+            server.down = true;
+          case 1:
+            log.add('the commands get no answer, the reads do');
+            server.commandsDown = true;
+          default:
+            log.add('flaky Wi-Fi: the commands are written, their answers lost');
+            server.answersLost = true;
+        }
+      })
+    else if (outages)
+      (2, () async {
+        log.add('the Wi-Fi is back');
+        server
+          ..down = false
+          ..commandsDown = false
+          ..answersLost = false;
+      }),
+    if (outages)
+      (3, () async {
+        await back();
+        if (!onOrder) await reopen();
+      }),
+    if (outages)
+      (1, () async {
+        log.add('time passes (40 s)');
+        await tester.pump(const Duration(seconds: 40));
+        await settle();
+      }),
+  ];
+
+  /// B2 offline: the task the screen offers is open on the server with the steps still waiting in the queue of the
+  /// order (and not written by the server) put over it, and its quantity to pick is the server's less the picks
+  /// waiting — a task picked in the queue is never offered again, and one the queue did not write is not lost.
+  /// Not while a step waits for Retry, the screen works or a question is open.
+  void checkPicks() {
+    if (!outages || !onOrder || busy || has('work.retry') || has('ask.yes') || !has('pick.qty_to_pick')) return;
+    final task = const {'BRZ-100': 7, 'FIL-200': 8}[sku];
+    if (task == null) return;
+    final row = server.pickRows.where((x) => x['task_id'] == task).firstOrNull;
+    num left = row == null ? 0 : num.parse('${row['qty_to_pick']}');
+    for (final q in session!.queue.steps) {
+      if (q.doc != 'pick:3' || q.refused != null || q.step.args['task_id'] != task ||
+          server.acceptedSteps.contains(q.step.id)) {
+        continue;
+      }
+      if (q.step.command == 'pick') left -= num.parse('${q.step.args['qty']}');
+      if (q.step.command == 'pick_short') left = 0;
+    }
+    final w = tester.widget<Text>(find.byKey(const Key('pick.qty_to_pick')).first);
+    final text = (w.data ?? w.textSpan!.toPlainText()).trim().split(RegExp(r'\s+')).first;
+    final shown = num.tryParse(text.replaceAll(',', '.'));
+    if (left <= 0.0005) {
+      violation = 'task $task offered with $text to pick, the server with the queue has it done '
+          '(server ${row ?? 'closed'})';
+    } else if (shown == null || (shown - left).abs() > 0.0005) {
+      violation = 'task $task shows $text to pick, the server with the queue has $left (server $row)';
+    }
+  }
+
+  /// "Not through" holds back the order: the person reads it and drops the steps; the steps it held back go then.
+  Future<bool> resolveRefused() async {
+    if (!outages || session!.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    log.add('open "Not through" and drop its steps');
+    await tap('queue.badge');
+    for (var k = 0; k < 5 && has('queue.discard'); k++) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    }
+    await tester.binding.handlePopRoute();
+    await settle();
+    return true;
   }
 
   Future<void> settle() async {
@@ -274,7 +368,7 @@ class _Run {
     final before = server.commands.length;
     // a move before still waits for the server (e.g. "yes, not found" loading the reasons): the step it sends when
     // the answer comes is not the Enter's (gate seed 739712)
-    final earlier = server.inFlight > 0;
+    final earlier = server.inFlight > 0, kept = {...queued};
     await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
     await tester.pump(const Duration(milliseconds: 400));
     for (var i = 0; hold && i < 15; i++) {
@@ -284,11 +378,16 @@ class _Run {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
     await settle();
     // a replan (202) sends the same step again after process_replan: still one step
-    final steps = {
+    // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the Enter's
+    final own = [
       for (final c in server.commands.skip(before))
+        if (!kept.contains(c['step_id'])) c,
+    ];
+    final steps = {
+      for (final c in own)
         if (c['command'] != 'process_replan') c['step_id']: c['command'],
     };
-    final sent = [for (final c in server.commands.skip(before)) c['command'] as String];
+    final sent = [for (final c in own) c['command'] as String];
     if (steps.length > 1) violation = 'one Enter sent ${steps.length} steps: $sent';
     const never = {'pick_later', 'pick_short', 'open_parcel', 'close_parcel'};
     if (!earlier && sent.any(never.contains)) violation = 'Enter acted as a focused button: $sent';
@@ -305,10 +404,11 @@ class _Run {
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.first).busy;
   }
 
-  /// Picks sent since [before] (a step sent again — Retry, replan — is one pick).
-  int _picksSince(int before) => {
+  /// Picks sent since [before] (a step sent again — Retry, replan — is one pick), not the steps the queue of the
+  /// device [kept] before and writes now that the Wi-Fi is back (B2).
+  int _picksSince(int before, Set<String> kept) => {
     for (final c in server.commands.skip(before))
-      if (c['command'] == 'pick') c['step_id'],
+      if (c['command'] == 'pick' && !kept.contains(c['step_id'])) c['step_id'],
   }.length;
 
   /// The impatient picker (pilot 12.12.2026, slow Wi-Fi): presses something, and while the answer is on the way
@@ -316,7 +416,7 @@ class _Run {
   /// Enter. Nothing done meanwhile may send a second pick, and a wait over 0.6 s must say "waiting for the server".
   Future<void> impatient() async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...queued};
     final code = askedPlace ?? _barcode[sku] ?? '8580000000001';
     final latency = server.latency;
     if (latency == Duration.zero) server.latency = Duration(milliseconds: const [800, 2000, 4000][rnd.nextInt(3)]);
@@ -366,7 +466,7 @@ class _Run {
     }
     await settle();
     server.latency = latency;
-    final picks = _picksSince(before);
+    final picks = _picksSince(before, kept);
     if (picks > 1) violation = 'impatient presses sent $picks picks';
   }
 
@@ -375,7 +475,7 @@ class _Run {
   /// slow, or slower than the app waits (16 s > 15 s: the answer is lost, the step written later).
   Future<void> overlap() async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...queued};
     final latency = server.latency;
     server.latency = Duration(milliseconds: const [300, 800, 16000][rnd.nextInt(3)]);
     final place = askedPlace ?? 'A-01-02';
@@ -412,7 +512,7 @@ class _Run {
       await settle();
     }
     server.latency = latency;
-    final picks = _picksSince(before);
+    final picks = _picksSince(before, kept);
     if (picks > 1) violation = 'overlapping actions sent $picks picks';
   }
 
@@ -519,6 +619,7 @@ class _Run {
       ),
       (2, impatient),
       (2, overlap),
+      ...outageMoves(),
     ];
   }
 
@@ -658,9 +759,10 @@ class _Run {
       if (server.stepResults[c['step_id']]?['ask'] != null) asked++;
     }
     final answered = accepted.where((c) => c['command'] == 'answer_check').length;
-    // leaving the document while the answer to a question is lost drops that answer (a check, not stock)
+    // leaving the document while the answer to a question is lost drops that answer (a check, not stock); a pick
+    // the queue writes later gets its question when nobody looks (B2)
     expect(
-      leftOrder ? answered <= asked : answered == asked,
+      leftOrder || outages ? answered <= asked : answered == asked,
       isTrue,
       reason: '$asked questions after a pick, $answered answers written\n$report',
     );
@@ -897,22 +999,37 @@ void main() {
 
   _flowMatrix(zebra);
 
-  for (final seed in seeds) {
-    testWidgets('careless picker, seed $seed${zebra ? ' (Zebra)' : ''}', (tester) async {
+  // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
+  void careless(int seed, {bool outages = false}) {
+    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}, seed $seed${zebra ? ' (Zebra)' : ''}',
+        (tester) async {
       if (zebra) useZebraScreen(tester, fontScale: 1.15);
-      final (server, hub) = await openOrder(tester, _warehouse());
+      final FakeServer server;
+      final ScanHub hub;
+      Session? session;
+      if (outages) {
+        (server, hub, session) = await openOffline(
+          tester,
+          _warehouse()..pickCodes = ['A-01-02', 'B-05-01', ..._barcode.values],
+        );
+      } else {
+        (server, hub) = await openOrder(tester, _warehouse());
+      }
       hub.startKeyboard();
       addTearDown(hub.dispose);
-      final run = _Run(tester, server, hub, seed);
+      final run = _Run(tester, server, hub, seed, session: session, outages: outages);
       await run.startAt(run.rnd.nextInt(4));
 
-      for (var i = 0; i < steps; i++) {
-        final refusedBefore = server.refused;
+      for (var i = 0; i < (outages ? 40 : steps); i++) {
+        final refusedBefore = server.refused, queuedBefore = run.queued.length;
         await run.mistake();
         final e = tester.takeException();
         expect(e, isNull, reason: 'exception $e\n${run.report}');
+        run.checkPicks();
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onOrder) {
+        // a step of the queue the server refuses goes to "Not through", not into a red message of the screen
+        final fromQueue = outages && (session!.queue.length > 0 || run.queued.length != queuedBefore);
+        if (server.refused > refusedBefore && run.onOrder && !fromQueue) {
           // a refusal says so in red (review v16 T8); after several actions a later one may have replaced it
           expect(
             find.byKey(Key(run.compound ? 'work.message' : 'work.error')),
@@ -925,13 +1042,43 @@ void main() {
         ..loseNextAnswer = false
         ..loseNextGet = null
         ..failNext = null
-        ..latency = Duration.zero;
+        ..latency = Duration.zero
+        ..down = false
+        ..commandsDown = false
+        ..answersLost = false;
       run.log.add('--- careful picker');
+      if (outages) {
+        // the network is back: the queue writes what it kept (it tries again after its pause)
+        for (var i = 0; i < 6 && session!.queue.length > 0; i++) {
+          if (session.queue.refused.isNotEmpty) {
+            if (run.has('ask.yes')) await run.answer();
+            await run.resolveRefused();
+          }
+          await tester.pump(const Duration(seconds: 31));
+          await run.settle();
+        }
+        final held = {for (final q in session!.queue.refused) q.doc};
+        expect([for (final q in session.queue.steps) if (q.refused == null && !held.contains(q.doc)) q.step.command],
+            isEmpty, reason: 'the queue did not empty when the network came back\n${run.report}');
+        run.checkPicks();
+        expect(run.violation, isNull, reason: run.report);
+      }
 
       expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
       expect(tester.takeException(), isNull, reason: run.report);
       run.checkWritten();
+      if (outages) {
+        expect(session!.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+            reason: 'steps left in the queue\n${run.report}');
+      }
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way (list of documents)
     });
+  }
+
+  for (final seed in seeds) {
+    careless(seed);
+  }
+  for (final seed in seeds.take(max(1, count ~/ 2))) {
+    careless(seed, outages: true);
   }
 }
