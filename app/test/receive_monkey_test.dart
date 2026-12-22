@@ -154,8 +154,8 @@ class _Receiver extends Operator {
           (1, () => scan('8580000000555')),                          // an item not on the receipt
           (1, () => scan(' ]E0${randomItem()}\r')),                   // symbology prefix, CR
           (1, () => scan(newTag())),
-          (5, () => tap('recv.undo')),                               // "take back the last scan?"
-          (5, () => tap('recv.close')),                              // differences: "close anyway?"
+          (7, () => tap('recv.undo')),                               // "take back the last scan?"
+          (7, () => tap('recv.close')),                              // differences: "close anyway?"
           (3, () => tapText('Zmeniť')),                              // another receiving place
           (1, () => type('${rnd.nextInt(10)}')),
           (1, () => enter()),
