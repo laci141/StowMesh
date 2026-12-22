@@ -74,7 +74,10 @@ Future<Scanned> scanCode(
   } on ApiException catch (e) {
     // B2 (design 20 chapter 5): without the network the codes of the warehouse kept on the device; a code they do not
     // know is "not known without the network" — never "unknown" (the storeman must not stick a new label for nothing)
-    if (!e.isNetwork || offline == null || extra.isNotEmpty || e.code == 'insecure_http') rethrow;
+    // the waiting rows of new goods only add to the answer (a known item is received offline, design 20 4.1); the
+    // borrower of a card needs the server
+    final plain = extra.keys.every((k) => k == 'new_goods');
+    if (!e.isNetwork || offline == null || !plain || e.code == 'insecure_http') rethrow;
     return offline.read(code, warehouseId) ?? (throw ApiException(0, 'offline_code', e.message));
   }
   final other = s.suggested;
