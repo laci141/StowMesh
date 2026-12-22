@@ -1,9 +1,12 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/tag_store.dart';
+import 'package:stowmesh_scanner/session.dart';
 
 import 'fake_server.dart';
 import 'sim_operator.dart';
@@ -29,8 +32,19 @@ const _start = {'1127D1LD': 109, '1127D1LE': 109, 'TG0000000034': 103}; // NEZAR
 
 final _states = StateTable('tag store simulator', const ['place', 'tags', 'retry']);
 
-Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
+/// B2 offline: the runs with Wi-Fi outages (the queue of the device on) have their own table.
+final _outageStates = StateTable('tag store simulator, Wi-Fi outages', const ['place', 'tags', 'offline']);
+
+/// [outages]: a server with the queue of the device (B2) and the codes of the warehouse kept on the device (the
+/// places, the tags and the item barcode of the run), so the scans are read without network.
+Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool outages = false}) async {
   final server = FakeServer()..userCommands = ['putaway', 'tag_move'];
+  if (outages) {
+    server
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..warehouseIds = [1]
+      ..syncCodes = ['A-01-02', 'B-05-01', 'NEZARADENE', 'A-01-03', ..._tags, '8580000000001'];
+  }
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
   final session = newSession(server);
@@ -46,13 +60,28 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);
-  return (server, hub);
+  return (server, hub, session);
 }
 
 String _codeOf(int id) => FakeServer.locations.entries.firstWhere((e) => e.value['location_id'] == id).key;
 
 class _Storekeeper extends Operator {
-  _Storekeeper(super.tester, super.server, super.hub, super.seed);
+  _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false}) {
+    if (outages) session.queue.addListener(_noteQueued);
+  }
+
+  final Session session;
+
+  /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
+  final bool outages;
+
+  /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
+  final queued = <String>{};
+  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  @override
+  Set<String> get keptSteps => queued;
+
+  StateTable get table => outages ? _outageStates : _states;
 
   bool get onScreen => find.byType(TagStoreScreen).evaluate().isNotEmpty;
 
@@ -63,11 +92,38 @@ class _Storekeeper extends Operator {
 
   String get state {
     if (!onScreen) return 'home';
-    return [place == null ? 'place' : 'tags', if (has('work.retry')) 'retry'].join('+');
+    return [place == null ? 'place' : 'tags', if (has('work.retry')) 'retry', if (offline) 'offline'].join('+');
   }
 
   /// Where the server has the tag now.
   String serverPlace(String tag) => _codeOf(server.tagParents[tag] ?? _start[tag]!);
+
+  /// B2 offline: where the tag lies with the moves still waiting in the queue of the device (and not written by the
+  /// server) put over the server's place.
+  String placeWithQueue(String tag) {
+    var at = serverPlace(tag);
+    for (final q in session.queue.steps) {
+      if (q.doc == 'tag:$tag' && q.refused == null && q.step.command == 'tag_move' &&
+          !server.acceptedSteps.contains(q.step.id)) {
+        at = _codeOf(q.step.args['to_location_id'] as int);
+      }
+    }
+    return at;
+  }
+
+  /// "Not through" holds back the tag: the person reads it and drops the steps; the steps it held back go then.
+  Future<bool> resolveRefused() async {
+    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    log.add('open "Not through" and drop its steps');
+    await tap('queue.badge');
+    for (var k = 0; k < 5 && has('queue.discard'); k++) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    }
+    await tester.binding.handlePopRoute();
+    await settle();
+    return true;
+  }
 
   /// Tags the screen lists on the current place.
   List<String> get listed => [
@@ -82,7 +138,8 @@ class _Storekeeper extends Operator {
   String anyPlace() => const ['A-01-02', 'B-05-01', 'NEZARADENE', 'A-01-03'][rnd.nextInt(4)];
 
   List<(int, Future<void> Function())> moves() {
-    if (!onScreen) return [(1, () => tap(has('put.batch') ? 'put.batch' : 'menu.putaway'))];
+    final outage = outages ? wifiOutages() : const <(int, Future<void> Function())>[];
+    if (!onScreen) return [(1, () => tap(has('put.batch') ? 'put.batch' : 'menu.putaway')), ...outage];
     final retry = [
       if (enabled('work.retry')) (5, () => tap('work.retry')),
       if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
@@ -96,6 +153,7 @@ class _Storekeeper extends Operator {
       (1, () => type('${rnd.nextInt(10)}')),
       (1, () => enter()),
       (1, () => key(LogicalKeyboardKey.escape)),
+      ...outage,
     ];
     if (place == null) {
       return [
@@ -117,16 +175,22 @@ class _Storekeeper extends Operator {
 
   Future<void> mistake() async {
     compound = false;
-    _states.add(state);
+    table.add(state);
     await oneOf(moves());
   }
 
-  /// One move: the screen lists on its place only tags that lie there on the server.
+  /// One move: the screen lists on its place only tags that lie there on the server (with the queue of the device
+  /// put over it, B2).
   void checkMove() {
     final p = place;
     if (p == null || has('work.retry') || busy) return;
     for (final t in listed) {
-      if (serverPlace(t) != p) violation = 'the screen lists $t on $p, the server has it on ${serverPlace(t)}';
+      final at = outages ? placeWithQueue(t) : serverPlace(t);
+      if (at != p) {
+        violation = 'the screen lists $t on $p, the server${outages ? ' with the queue' : ''} has it on $at'
+            '${outages ? ' (queue: ${[for (final q in session.queue.steps) '${q.step.command} ${q.step.args} '
+                '${q.refused ?? ''}${server.acceptedSteps.contains(q.step.id) ? ' written' : ''}']})' : ''}';
+      }
     }
   }
 
@@ -155,22 +219,29 @@ void main() {
   final env = SimEnv(_regressionSeeds);
   const steps = 25;
   if (env.zebra) setUpAll(loadRealFonts);
-  tearDownAll(() => _states.report(env));
+  tearDownAll(() {
+    _states.report(env);
+    _outageStates.report(env);
+  });
 
-  for (final seed in env.seeds) {
-    testWidgets('careless tag storekeeper, seed $seed${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+  // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
+  void careless(int seed, {bool outages = false}) {
+    testWidgets('careless tag storekeeper${outages ? ' with Wi-Fi outages' : ''}, seed $seed'
+        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
-      final (server, hub) = await _open(tester);
-      final run = _Storekeeper(tester, server, hub, seed);
-      _states.runs++;
+      final (server, hub, session) = await _open(tester, outages: outages);
+      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages);
+      run.table.runs++;
       for (var i = 0; i < steps; i++) {
-        final refusedBefore = server.refused;
+        final refusedBefore = server.refused, queuedBefore = run.queued.length;
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
         run.checkMove();
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onScreen && !run.compound) {
+        // a step of the queue the server refuses goes to "Not through", not into a red message of the screen
+        final fromQueue = session.queue.length > 0 || run.queued.length != queuedBefore;
+        if (server.refused > refusedBefore && run.onScreen && !run.compound && !fromQueue) {
           expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
@@ -178,6 +249,21 @@ void main() {
       run
         ..calmNetwork()
         ..log.add('--- careful storekeeper');
+      if (outages) {
+        // the network is back: the queue writes what it kept (it tries again after its pause)
+        for (var i = 0; i < 6 && session.queue.length > 0; i++) {
+          if (session.queue.refused.isNotEmpty) {
+            if (run.has('ask.no')) await run.tap('ask.no');
+            await run.resolveRefused();
+          }
+          await tester.pump(const Duration(seconds: 31));
+          await run.settle();
+        }
+        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+            reason: 'the queue did not empty when the network came back\n${run.report}');
+        run.checkMove();
+        expect(run.violation, isNull, reason: run.report);
+      }
       expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
@@ -195,5 +281,12 @@ void main() {
       expect(head, ['Uložené na B-05-01: ${3 + items}'], reason: run.report);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
+  }
+
+  for (final seed in env.seeds) {
+    careless(seed);
+  }
+  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+    careless(seed, outages: true);
   }
 }

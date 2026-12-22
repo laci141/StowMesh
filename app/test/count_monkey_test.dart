@@ -97,9 +97,10 @@ class _Counter extends Operator {
   /// screen said "entered" when it kept them).
   final queued = <String>{};
   void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  @override
+  Set<String> get keptSteps => queued;
 
   StateTable get table => outages ? _outageStates : _states;
-  bool get offline => server.down || server.commandsDown || server.answersLost;
 
   /// Entries another reader changed on the server since the place was last shown: the screen does not know them.
   final touched = <String>{};

@@ -93,9 +93,10 @@ class _Receiver extends Operator {
   /// screen said "received" when it kept them).
   final queued = <String>{};
   void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  @override
+  Set<String> get keptSteps => queued;
 
   StateTable get table => outages ? _outageStates : _states;
-  bool get offline => server.down || server.commandsDown || server.answersLost;
 
   int _tag = 100;
   Map<int, num>? afterCareless; // what the lines had when the careful receiver took over

@@ -70,7 +70,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       final k = s.codes.read(code, s.scanWarehouseId);
       if (k == null) throw ApiException(0, 'offline_code', e.message);
       if (!k.isPlace) rethrow; // an item needs the lists of the server (what lies where)
-      return {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null};
+      return {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null, 'offline': true};
     }
   }
 
@@ -98,7 +98,12 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     }
     final place = _place;
     if (place == null) return fail(t('ts.place_first', {'code': found}));
-    if (loc['parent_id'] == place.id) return _stored(loc, place.code, moved: false);
+    // B2: the tag lies where its last move still waiting in the queue takes it; the codes of the warehouse kept on the
+    // device know what a tag is, not where it lies now (design 20, chapter 5) — without the network the move goes,
+    // the server knows (tag store monkey with outages: a tag moved meanwhile was "already here" by the old codes)
+    final waiting = waitingOf('tag:$found').where((q) => q.step.command == 'tag_move').lastOrNull;
+    final at = waiting != null ? waiting.step.args['to_location_id'] : (r['offline'] == true ? null : loc['parent_id']);
+    if (at == place.id) return _stored(loc, place.code, moved: false);
     // review v19 V4: a code corrected by the server (O/0, I/1) moves a whole tag only after the person says it is it
     if (r['corrected_from'] != null) return unawaited(_moveCorrected(loc, found, code, place));
     _pendingTag = loc;
@@ -252,13 +257,15 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)})));
   }
 
-  /// B2: a move whose answer is lost goes into the queue of the device with its own id (the same documents as in
-  /// Presun: one tag, one stock row), so the storeman goes on; returning an issued tag needs the server.
+  /// B2: a move without network, or whose answer is lost, goes into the queue of the device with its own id (the same
+  /// documents as in Presun: one tag, one stock row), so the storeman goes on; returning an issued tag needs the
+  /// server. A move of a tag (stock row) whose earlier moves still wait in the queue goes behind them, never before
+  /// (tag store monkey with outages: the tag put on A-01-03 ended on NEZARADENE, where the waiting moves took it).
   Future<void> _send(WorkStep step) async {
     final a = step.args, to = _codeOf(step);
     final r = switch (step.command) {
-      'tag_move' => await run(step, doc: 'tag:${a['tag_code']}', label: '${a['tag_code']} → $to'),
-      'putaway' => await run(step, doc: 'stock:${a['stock_id']}',
+      'tag_move' => await runQueued(step, 'tag:${a['tag_code']}', label: '${a['tag_code']} → $to'),
+      'putaway' => await runQueued(step, 'stock:${a['stock_id']}',
           label: '${formatQty('${a['qty']}')} ${_pendingTag?['uom'] ?? ''} · ${_pendingTag?['sku'] ?? ''} → $to'),
       _ => await run(step),
     };

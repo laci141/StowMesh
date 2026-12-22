@@ -279,6 +279,41 @@ class Operator {
     ),
   ];
 
+  /// B2 offline: no network, or only the commands get no answer, or they are written and every answer is lost.
+  bool get offline => server.down || server.commandsDown || server.answersLost;
+
+  /// B2 offline: the Wi-Fi goes away in one of the three ways of [offline] and comes back; time passes, so the queue
+  /// of the device tries again.
+  List<(int, Future<void> Function())> wifiOutages() => [
+    if (!offline)
+      (3, () async {
+        switch (rnd.nextInt(3)) {
+          case 0:
+            log.add('the Wi-Fi is gone');
+            server.down = true;
+          case 1:
+            log.add('the commands get no answer, the reads do');
+            server.commandsDown = true;
+          default:
+            log.add('flaky Wi-Fi: the commands are written, their answers lost');
+            server.answersLost = true;
+        }
+      })
+    else
+      (3, () async {
+        log.add('the Wi-Fi is back');
+        server
+          ..down = false
+          ..commandsDown = false
+          ..answersLost = false;
+      }),
+    (1, () async {
+      log.add('time passes (40 s)');
+      await tester.pump(const Duration(seconds: 40));
+      await settle();
+    }),
+  ];
+
   /// The Wi-Fi is fine again for the careful operator.
   void calmNetwork() => server
     ..loseNextAnswer = false
@@ -299,18 +334,23 @@ class Operator {
     }
   }
 
-  /// Step ids of [command] the server wrote since the command at index [since] (a step sent again is one step).
-  Set<String> written(String command, int since) => {
+  /// Step ids of [command] the server wrote since the command at index [since] (a step sent again is one step), not
+  /// the steps the queue of the device [kept] before and writes now that the Wi-Fi is back (B2).
+  Set<String> written(String command, int since, [Set<String> kept = const {}]) => {
     for (final c in server.commands.skip(since))
-      if (c['command'] == command && server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String,
+      if (c['command'] == command && server.acceptedSteps.contains(c['step_id']) && !kept.contains(c['step_id']))
+        c['step_id'] as String,
   };
+
+  /// B2 offline: the steps that have been in the queue of the device (a run with the queue on says which).
+  Set<String> get keptSteps => const {};
 
   /// The impatient operator (pilot 12.12.2026, slow Wi-Fi): confirms, and while the answer is on the way taps the
   /// button again, presses Enter or scans [code] again. At most one step of [command] may be written, and a wait
   /// over 0.6 s must say "waiting for the server".
   Future<void> impatient(String confirmKey, String code, String command) async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     final latency = server.latency;
     if (latency == Duration.zero) server.latency = Duration(milliseconds: const [800, 2000, 4000][rnd.nextInt(3)]);
     log.add('impatient (latency ${server.latency.inMilliseconds} ms)');
@@ -353,7 +393,7 @@ class Operator {
     }
     await settle();
     server.latency = latency;
-    final steps = written(command, before);
+    final steps = written(command, before, kept);
     if (steps.length > 1) violation = 'impatient presses wrote ${steps.length} steps of $command';
   }
 
@@ -366,7 +406,7 @@ class Operator {
     String command,
   ) async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     final latency = server.latency;
     server.latency = Duration(milliseconds: const [300, 800, 16000][rnd.nextInt(3)]);
     final (a, doA) = first[rnd.nextInt(first.length)];
@@ -379,7 +419,7 @@ class Operator {
     await doB();
     await settle();
     server.latency = latency;
-    final steps = written(command, before);
+    final steps = written(command, before, kept);
     if (steps.length > 1) violation = 'overlapping actions wrote ${steps.length} steps of $command';
   }
 
