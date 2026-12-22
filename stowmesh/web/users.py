@@ -21,7 +21,8 @@ log = logging.getLogger("stowmesh.web")
 ROLE = {"picker": Msg("Picker"), "receiver": Msg("Receiving"), "counter": Msg("Counting"), "packer": Msg("Packing"),
         "supervisor": Msg("Supervisor"), "office": Msg("Office"), "lender": Msg("Loans"),
         "locations": Msg("Locations"), "admin": Msg("Administrator")}
-DONE = {"saved": Msg("The user is saved."), "pin": Msg("The PIN is set — the user is signed out of all devices.")}
+DONE = {"saved": Msg("The user is saved."), "pin": Msg("The PIN is set — the user is signed out of all devices."),
+        "badge_off": Msg("The card is cancelled — it no longer signs anybody in.")}
 FORBIDDEN = Msg("Users are managed only by the role admin.")
 
 
@@ -29,7 +30,7 @@ def _admin(me):
     return "admin" in me.who.roles
 
 
-def _page(request, me, status=200, errors=None, form=None, edit=None):
+def _page(request, me, status=200, errors=None, form=None, edit=None, badge=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
         rows = c.all(f"SELECT id, login, display_name, is_active, "
@@ -46,7 +47,7 @@ def _page(request, me, status=200, errors=None, form=None, edit=None):
                 "active": "1" if current.is_active else ""} if current else {"active": "1", "roles": []}
     return render(request, "users.html", status, me=me, rows=rows, roles=roles, role_names=ROLE,
                   assignable=ASSIGNABLE, form=form, editing=current is not None, errors=errors or [],
-                  step=str(uuid.uuid4()), pin_min=auth.PIN_MIN_LEN, done=DONE.get(q.get("done")))
+                  step=str(uuid.uuid4()), pin_min=auth.PIN_MIN_LEN, done=DONE.get(q.get("done")), badge=badge)
 
 
 @router.get("/users")
@@ -85,6 +86,30 @@ def _pin(request, me, form):
     return back(f"/web/users?edit={quote(login)}", "pin")
 
 
+def _badge(request, me, form):
+    """A personal card (review v19 #2 B3.4): a scanned or typed code, or a new random one to print; a new card replaces
+    the old one (a lost card stops). The code is shown on the page, not in the address."""
+    login, code, off = (form.get("login") or "").strip(), (form.get("badge") or "").strip(), form.get("action") == "badge_off"
+    with request.app.state.db.connect() as c:
+        u = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+        service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
+                                             "AND role = 'integration'", {"u": u.id})
+    err = (Msg("User {login} does not exist", login=login) if u is None else
+           Msg("{login} is a service account — it has no card", login=login) if service else None)
+    if err:
+        return _page(request, me, 400, [err], edit=login)
+    try:
+        badge = auth.set_badge(request.app.state.db, login, "" if off else (code or None))
+    except ValueError as e:
+        msg = str(e)
+        return _page(request, me, 409, [Msg("Another user already has this card") if "Another" in msg else
+                                        Msg("A card code can have at most 64 characters")], edit=login)
+    log.info("card %s on the web: %s (administrator %s)", "cancelled" if off else "set", login, me.who.user_id)
+    if off:
+        return back(f"/web/users?edit={quote(login)}", "badge_off")
+    return _page(request, me, edit=login, badge=badge)
+
+
 @router.post("/users")
 async def users_action(request: Request):
     me, form = await posted(request, multi=("roles",))
@@ -94,5 +119,5 @@ async def users_action(request: Request):
         return render(request, "message.html", 403, me=me, title=Msg("Users"), errors=[FORBIDDEN], back="/web/")
     if not csrf_ok(request, form):
         return await run_in_threadpool(_page, request, me, 400, [EXPIRED])
-    fn = _pin if form.get("action") == "pin" else _save
+    fn = {"pin": _pin, "badge": _badge, "badge_off": _badge}.get(form.get("action") or "", _save)
     return await run_in_threadpool(fn, request, me, form)

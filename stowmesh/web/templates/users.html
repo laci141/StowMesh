@@ -61,6 +61,19 @@
     {% call ui.field(_("PIN")) %}<input type="password" name="pin" inputmode="numeric" autocomplete="new-password" maxlength="32" class="input w-40">{% endcall %}
     <button type="submit" class="btn btn-md btn-secondary">{{ _("Set the PIN") }}</button>
 </form>
+
+<form method="post" id="badge" class="card space-y-3">
+    <h2 class="text-lg font-semibold text-text">{{ _("Card") }}</h2>
+    <p class="text-sm text-text-mute">{{ _("A personal card is scanned at sign-in instead of typing the login; the PIN stays. Scan or type the code of the card, or leave it empty for a new code to print. A new card replaces the old one.") }}</p>
+    {% if badge %}<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm" id="badge-code">{{ _("The card is set:") }} <span class="font-mono text-base">{{ badge }}</span></div>{% endif %}
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="login" value="{{ form.login }}">
+    {% call ui.field(_("Code of the card")) %}<input type="text" name="badge" maxlength="64" autocomplete="off" class="input w-64 font-mono">{% endcall %}
+    <div class="flex gap-2">
+        <button type="submit" name="action" value="badge" class="btn btn-md btn-secondary">{{ _("Set the card") }}</button>
+        <button type="submit" name="action" value="badge_off" class="btn btn-md btn-ghost">{{ _("Cancel the card") }}</button>
+    </div>
+</form>
 {% endif %}
 </section>
 {% endblock %}

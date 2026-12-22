@@ -117,7 +117,8 @@ NAV = [   # (section, [(path, text, icon)])
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
     (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
                              ("/web/erp-queue", Msg("Queue to the ERP"), "alert-triangle"),
-                             ("/web/users", Msg("Users"), "user")]),
+                             ("/web/users", Msg("Users"), "user"),
+                             ("/web/devices", Msg("Devices"), "smartphone")]),
 ]
 
 
@@ -337,7 +338,7 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, erp_queue, holds, master, new_goods, orders, picking, printers, putaway_rules,  # noqa: F401
+    from . import (counts, devices, erp_queue, holds, master, new_goods, orders, picking, printers, putaway_rules,  # noqa: F401
                    receipts, replans, reports, runs, settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebHeaders)

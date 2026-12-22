@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Devices") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Devices") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Devices"), _("Scanners and other devices that may connect to the server. A new device or a new connection code is shown once as a QR: scan it in the app on the scanner. Disconnecting a lost device stops its connection and its session at once.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+{% if issued %}
+<section id="issued" class="card mb-6 flex flex-wrap items-start gap-6">
+    <img src="{{ issued.qr }}" alt="QR" class="h-56 w-56 border border-border" id="device-qr">
+    <div class="min-w-0 flex-1 space-y-2">
+        <h2 class="text-lg font-semibold text-text">{{ _("Connection code of {code}", code=issued.code) }}</h2>
+        <p class="text-sm text-text-mute">{{ _("Scan the QR in the app on the scanner (Connect). It is shown only now — after leaving this page only a new code helps.") }}</p>
+        <div class="text-xs text-text-mute">{{ _("Code for typing in") }}</div>
+        <div class="break-all font-mono text-sm" id="device-link">{{ issued.link }}</div>
+    </div>
+</section>
+{% endif %}
+
+<div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Device")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Connected")) }}{{ ui.th(_("Works on it")) }}{{ ui.th(_("Last seen")) }}{{ ui.th("") }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for d in rows %}
+            {% set w = working.get(d.id) %}
+            <tr id="device-{{ d.id }}" class="hover:bg-surface align-middle {{ '' if d.tokens else 'text-text-faint' }}">
+                <td class="px-3 py-2 font-mono text-xs">{{ d.code }}</td>
+                <td class="px-3 py-2">{{ device_kinds.get(d.kind, d.kind) }}</td>
+                <td class="px-3 py-2">{{ _("yes") if d.tokens else _("no") }}</td>
+                <td class="px-3 py-2">{% if w %}{{ w.display_name }} <span class="text-xs text-text-mute">{{ _("since") }} {{ w.started_at|when(tz) }}</span>{% else %}—{% endif %}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ d.last_seen|when(tz) }}</td>
+                <td class="px-3 py-2">
+                {% if d.kind == 'integration' %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>
+                {% else %}
+                <div class="flex flex-wrap gap-2">
+                    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reconnect">
+                        <input type="hidden" name="code" value="{{ d.code }}"><input type="hidden" name="server" value="{{ form.server }}">
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("New connection code") }}</button></form>
+                    {% if d.tokens or w %}
+                    <form method="post" data-confirm="{{ _("Disconnect {code}? It stops working at once.", code=d.code) }}">
+                        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke">
+                        <input type="hidden" name="code" value="{{ d.code }}">
+                        <button type="submit" class="btn btn-md btn-ghost text-rose-700">{{ _("Disconnect") }}</button></form>
+                    {% endif %}
+                </div>
+                {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("No device yet.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<form method="post" id="form" class="card mb-6 max-w-xl space-y-3">
+    <h2 class="text-lg font-semibold text-text">{{ _("New device") }}</h2>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="add">
+    {% call ui.field(_("Device code")) %}<input type="text" name="code" value="{{ form.code or '' }}" maxlength="40" class="input font-mono" autocomplete="off" placeholder="ZEBRA-01">{% endcall %}
+    {% call ui.field(_("Kind")) %}<select name="kind" class="input w-48">{% for k, n in device_kinds.items() if k != 'integration' %}<option value="{{ k }}" {% if form.kind == k %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>{% endcall %}
+    {% call ui.field(_("Server address for the scanners")) %}<input type="text" name="server" value="{{ form.server or '' }}" maxlength="200" class="input font-mono">{% endcall %}
+    <button type="submit" class="btn btn-md btn-primary">{{ _("Register and show the code") }}</button>
+</form>
+{% endblock %}

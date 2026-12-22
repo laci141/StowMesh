@@ -45,6 +45,10 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 - `python -m stowmesh.api revoke RF-07` invalidates all tokens of a lost device.
 - `python -m stowmesh.api device RF-07 --server https://wms.example.com` also prints a **connection code**
   (`stowmesh://connect?server=…&token=…`) to show as a QR code; the app scans it on first start.
+- **On the web** (role admin): *Devices* lists every device with who works on it and when it was last seen,
+  registers a new one and shows its connection code once as a QR, gives an existing one a new code (the old one
+  stops) and disconnects a lost one (tokens and session end). *Users* sets or cancels a personal card (a scanned code
+  or a new random one). Service accounts stay on the command line.
 - Tokens are stored only as hashes.
 - **Record of the app use** (only with `STOWMESH_UI_EVENTS=1`; `GET /v1/auth/me` says `"ui_events": true`): the app
   sends `POST /v1/ui-events {"sent": ms, "events": [{"r": run, "n": seq, "t": ms, "w": session_id, "s": screen,

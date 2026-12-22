@@ -129,8 +129,8 @@ Environment:
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)
 python -m stowmesh.api upgrade-roles                          # database older than the code: add new user roles
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
-python -m stowmesh.api badge jane                             # personal card: print the code as a barcode, scan it to log in
-python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner, print token + QR code
+python -m stowmesh.api badge jane                             # personal card (or on the web: Users)
+python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner (or on the web: Devices)
 python -m stowmesh.api service ERP-1 erp-adapter --erp ERP1   # service token for the adapter
 python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 ```
