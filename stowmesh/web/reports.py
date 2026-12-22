@@ -146,8 +146,35 @@ def query_url(path, params, **over):
     return path + ("?" + urlencode(q) if q else "")
 
 
-def warehouses(c):
-    return c.all(f"SELECT id, code, name, time_zone FROM {S}.warehouse ORDER BY id")
+def scope(me):
+    """B3.4: the warehouses of the signed-in person (frozenset), None = every warehouse."""
+    return me.who.warehouses if me.who.user_id is not None else None
+
+
+def warehouses(c, me):
+    """The warehouses the person works in — the choice of every page, so a page never offers another warehouse."""
+    whs, mine = c.all(f"SELECT id, code, name, time_zone FROM {S}.warehouse ORDER BY id"), scope(me)
+    return whs if mine is None else [w for w in whs if w.id in mine]
+
+
+def own(me, warehouse_id):
+    """A document of another warehouse does not exist for the person (M22), the same as on the API."""
+    mine = scope(me)
+    return mine is None or warehouse_id is None or warehouse_id in mine
+
+
+def asked(me, warehouse_id):
+    """The warehouse of the page's filter: the asked one when it is the person's, else None (= the person's ones)."""
+    return warehouse_id if own(me, warehouse_id) else None
+
+
+def wh_where(me, column, wh, p, key="wh"):
+    """The condition on the warehouse of a list: the chosen one, else the person's warehouses, else none ("")."""
+    if wh is not None:
+        p[key] = wh
+        return f"{column} = %({key})s"
+    mine = scope(me)
+    return "" if mine is None else f"{column} IN ({in_list(key, sorted(mine), p)})"
 
 
 def zone_of(whs, warehouse_id):
@@ -176,7 +203,7 @@ def _stock_page(request, below_min, path, template_title, export_name):
     if me is None:
         return to_login(request)
     q = request.query_params
-    f = dict(warehouse_id=_int(q.get("warehouse")), category=_text(q.get("category"), 100))
+    f = dict(warehouse_id=asked(me, _int(q.get("warehouse"))), category=_text(q.get("category"), 100))
     with_zero = q.get("zero") == "1" and not below_min
     rows, cut = _stock_all(request, below_min=below_min, with_zero=with_zero, **f)
     if q.get("format") in EXPORTS:
@@ -186,7 +213,7 @@ def _stock_page(request, below_min, path, template_title, export_name):
             [r["sku"], r["name"], r["category"], r["uom"], _dec(r["on_hand"]), _dec(r["available"]), _dec(r["held"]),
              _dec(r["allocated"]), _dec(r["min_qty"]), _dec(r["to_order"])] for r in rows])
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL AND is_active = %(t)s "
                         "ORDER BY category", {"t": True})
     params = {"warehouse": f["warehouse_id"], "category": f["category"], "zero": "1" if with_zero else None}
@@ -217,7 +244,7 @@ def issues_page(request: Request):
     today = date.today()
     since = _date(q.get("since")) if "since" in q else today.replace(day=1)
     until = _date(q.get("until"))
-    wh, project = _int(q.get("warehouse")), _text(q.get("project"), 20)
+    wh, project = asked(me, _int(q.get("warehouse"))), _text(q.get("project"), 20)
     r = api(RP.issues, request, group_by=group, since=since, until=until, warehouse_id=wh, project=project)
     rows = sorted(r["rows"], key=lambda x: (x["key"] is None, x["key"] or ""))
     if q.get("format") in EXPORTS:
@@ -227,7 +254,7 @@ def issues_page(request: Request):
             [x["key"] or Msg("(none)"), x["name"], _dec(x["issues"]), _dec(x["movements"])]
             + ([_dec(x["qty"])] if group == "item" else []) for x in rows])
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         projects = c.all(f"SELECT code, name FROM {S}.project WHERE is_active = %(t)s ORDER BY code", {"t": True})
     params = {"group": group, "since": since.isoformat() if since else "",        # "" = from the start (not this month)
               "until": until.isoformat() if until else None, "warehouse": wh, "project": project}
@@ -295,6 +322,8 @@ def _tag_moves(c, f, limit):
         if f.get(name):
             where.append(f"{col} = %({name})s")
             p[name] = f[name]
+    if not f.get("warehouse") and f.get("mine") is not None:            # B3.4: only the person's warehouses
+        where.append(f"t.warehouse_id IN ({in_list('mine', sorted(f['mine']), p)})")
     if f.get("before_tag") is not None:
         where.append("t.id < %(before)s")
         p["before"] = f["before_tag"]
@@ -355,6 +384,8 @@ def _stock_moves(c, f, limit):
         if f.get(name):
             where.append(f"{col} = %({name})s")
             p[name] = scanned_code(f[name]) if name == "project" else f[name]
+    if not f.get("warehouse") and f.get("mine") is not None:            # B3.4: only the person's warehouses
+        where.append(f"m.warehouse_id IN ({in_list('mine', sorted(f['mine']), p)})")
     if f.get("before") is not None:
         where.append("m.id < %(before)s")
         p["before"] = f["before"]
@@ -388,16 +419,16 @@ def movements_page(request: Request):
     if me is None:
         return to_login(request)
     q = request.query_params
-    f = dict(warehouse=_int(q.get("warehouse")), kind=q.get("kind") if q.get("kind") in KINDS else None,
+    f = dict(warehouse=asked(me, _int(q.get("warehouse"))), kind=q.get("kind") if q.get("kind") in KINDS else None,
              item=_text(q.get("item")), location=_text(q.get("location")), user=_text(q.get("user")),
              project=_text(q.get("project"), 20), reason=_text(q.get("reason"), 20),
              since=_date(q.get("since")), until=_date(q.get("until")))
     export = q.get("format") in EXPORTS
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         tz = zone_of(whs, f["warehouse"])
         page_at = {} if export else {"before": _int(q.get("before")), "before_tag": _int(q.get("before_tag"))}
-        rows, more = moves(c, {**f, **page_at}, tz, EXPORT_MAX if export else MOVES_PAGE)
+        rows, more = moves(c, {**f, **page_at, "mine": scope(me)}, tz, EXPORT_MAX if export else MOVES_PAGE)
     params = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in f.items()}
     if export:
         head = [Msg("Time"), Msg("Kind"), Msg("Code"), Msg("Name"), Msg("Quantity"), Msg("UoM"), Msg("From"),
@@ -426,10 +457,12 @@ def search_page(request: Request, q: str = ""):
     places, items = [], []
     if text:
         with request.app.state.db.connect() as c:
+            p = {"c": scanned_code(text)}
+            mine = wh_where(me, "l.warehouse_id", None, p)
             places = c.all(f"""
 SELECT l.id, l.code, l.kind, l.warehouse_id, p.code AS parent_code, i.sku, i.name AS item_name
   FROM {S}.location l LEFT JOIN {S}.location p ON p.id = l.parent_id LEFT JOIN {S}.item i ON i.id = l.tag_item_id
- WHERE l.code = %(c)s ORDER BY l.warehouse_id, l.id""", {"c": scanned_code(text)})
+ WHERE l.code = %(c)s {'AND ' + mine if mine else ''} ORDER BY l.warehouse_id, l.id""", p)
             p = {"p": _like(text), "limit": FOUND_MAX}
             exact = [r["item_id"] for r in api(RD.items, request, code=text)["rows"]]   # code or barcode
             also = f"OR i.id IN ({in_list('ex', exact, p)})" if exact else ""
@@ -473,9 +506,9 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
                        "WHERE r.item_id = %(i)s AND e.adapter = %(n)s", {"i": item_id, "n": NO_ERP})
         codes = [f"{r.kind.upper()} {r.code}" for r in c.all(          # P3.3: OE, PLU, TecDoc … z ERP
             f"SELECT kind, code FROM {S}.item_code WHERE item_id = %(i)s ORDER BY kind, code", {"i": item_id})]
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         tz = zone_of(whs, None)
-        recent, more = moves(c, {"item_id": item_id}, tz, 50)
+        recent, more = moves(c, {"item_id": item_id, "mine": scope(me)}, tz, 50)
         roll = _roll_sheet(c, whs[0].id if whs else None)
     if form is None:
         form = {"pack_qty": "" if it.pack_qty is None else format(Decimal(str(it.pack_qty)).normalize(), "f"),
@@ -504,9 +537,9 @@ SELECT l.id, l.code, l.kind, l.warehouse_id, l.is_active, l.parent_id, p.code AS
   LEFT JOIN {S}.item i ON i.id = l.tag_item_id
   LEFT JOIN {S}.tag_import ti ON ti.code = l.code AND l.kind = 'tag'
  WHERE l.id = %(l)s""", {"l": location_id})
-        if loc is None:
+        if loc is None or not own(me, loc.warehouse_id):
             return page(request, "notfound.html", me, status=404, what=Msg("Location {id} does not exist.", id=location_id))
-        tz = zone_of(warehouses(c), loc.warehouse_id)
+        tz = zone_of(warehouses(c, me), loc.warehouse_id)
         recent, more = moves(c, {"location_id": location_id}, tz, 50)
         roll = _roll_sheet(c, loc.warehouse_id)
     return page(request, "location.html", me, loc=loc, is_tag=loc.kind == "tag", roll=roll,

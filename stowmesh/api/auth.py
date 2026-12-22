@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..core import LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting
 from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
+from . import warehouse_scope
 
 log = logging.getLogger("stowmesh.api")
 
@@ -185,6 +186,7 @@ class Principal:
     roles: frozenset
     erp_system_id: int | None = None
     lang: str | None = None           # language of the user (messages of the server are written in it)
+    warehouses: frozenset | None = None   # B3.4: the warehouses the user works in, None = every warehouse
 
     def ctx(self, step_id, client_time=None):
         return Ctx(user_id=self.user_id, device_id=self.device_id, session_id=self.session_id,
@@ -228,9 +230,10 @@ SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang
             return None
         roles = frozenset(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": t.user_id})
                           if t.user_id is not None else ())
+        whs = warehouse_scope.allowed(c, t.user_id)                  # in the same connection: no second one per request
     if idle_minutes > 0 and t.session_id is not None:
         _touch_session(db, t.id, idle_minutes, session_hours)
-    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang)
+    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs)
 
 
 _bearer = HTTPBearer(auto_error=False)
@@ -246,7 +249,22 @@ def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depe
         raise ApiError(401, "invalid_token", "Invalid or expired token")
     request.state.who = who
     request.state.lang = who.lang
+    _asked_warehouse(request, who)
     return who
+
+
+def _asked_warehouse(request, who):
+    """B3.4: a warehouse named in the path or query of a request must be one the person works in (one place for every
+    read; lists without it and documents by their ID are limited by warehouse_scope)."""
+    asked = request.path_params.get("warehouse_id", request.query_params.get("warehouse_id"))
+    if asked is None or who.user_id is None:
+        return
+    from .warehouse_scope import check_asked
+    try:
+        asked = int(asked)
+    except (TypeError, ValueError):
+        return                                   # the endpoint refuses it as an invalid value
+    check_asked(request, who, asked)
 
 
 def user(who: Principal = Depends(principal)) -> Principal:
@@ -469,6 +487,7 @@ def logout(request: Request, who: Principal = Depends(principal)):
 @router.get("/me", summary="Who I am and which commands I may call")
 def me(request: Request, who: Principal = Depends(principal)):
     from ..pickrules import uses_runs
+    from . import warehouse_scope
     from .commands import allowed_commands
     out = {"device_id": who.device_id, "user_id": who.user_id, "session_id": who.session_id,
            "erp_system_id": who.erp_system_id,
@@ -487,12 +506,15 @@ def me(request: Request, who: Principal = Depends(principal)):
             # Z92: where goods received without a scanned place go (the app preselects it; another place can be scanned)
             out["receipt_locations"] = []
             # review v19 V11: a receipt location is preselected only when it is the only warehouse
-            out["warehouse_ids"] = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
+            # B3.4: only the warehouses the person works in
+            mine = warehouse_scope.allowed(c, who.user_id)
+            out["warehouse_ids"] = [w for w in c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
+                                    if mine is None or w in mine]
             if "receive_free" in out["commands"]:
-                for wh in c.all(f"SELECT id FROM {S}.warehouse ORDER BY id"):
-                    loc = receipt_location_id(c, wh.id)
+                for wh in out["warehouse_ids"]:
+                    loc = receipt_location_id(c, wh)
                     if loc is not None:
-                        out["receipt_locations"].append({"warehouse_id": wh.id, "location_id": loc, "code": c.scalar(
+                        out["receipt_locations"].append({"warehouse_id": wh, "location_id": loc, "code": c.scalar(
                             f"SELECT code FROM {S}.location WHERE id = %(l)s", {"l": loc})})
             # Z93: shapes of labels printed outside Stowmesh — the scanner takes such a code as a tag, like TG…
             out["tag_patterns"] = [p.pattern for p in foreign_tag_patterns(c)]

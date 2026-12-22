@@ -264,6 +264,16 @@ CREATE TABLE stowmesh.user_role (
     CONSTRAINT user_role_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- B3.4 (review v19 #2): the warehouses a person works in; no row = every warehouse. The server refuses the other ones
+-- (commands, reads of their documents) and leaves them out of lists
+CREATE TABLE stowmesh.user_warehouse (
+    user_id INTEGER NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    CONSTRAINT user_warehouse_pkey PRIMARY KEY (user_id, warehouse_id),
+    CONSTRAINT user_warehouse_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id) ON DELETE CASCADE,
+    CONSTRAINT user_warehouse_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE stowmesh.work_session (
     id BIGINT NOT NULL AUTO_INCREMENT,
     user_id INTEGER NOT NULL,

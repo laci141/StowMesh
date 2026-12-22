@@ -196,15 +196,35 @@ def create_locations(c, ctx, *, zone_code, codes=None, template=None, warehouse_
     return out | {"created": len(codes), "zone_created": new_zone}
 
 
-def save_user(c, ctx, *, login, name, roles, is_active=True):
+def save_user(c, ctx, *, login, name, roles, is_active=True, warehouse_ids=None):
     """Creates or changes a user by login: name, roles (the whole list replaces the current one) and whether they may
     work. An inactive user cannot log in and their open sessions end. An administrator must not take away their own
-    admin role or deactivate themselves (nobody could set rights then); service accounts (role integration) are not changed here."""
+    admin role or deactivate themselves (nobody could set rights then); service accounts (role integration) are not changed here.
+    warehouse_ids (B3.4): the warehouses the person works in — the whole list replaces the current one, an empty list =
+    every warehouse, not given = unchanged."""
     require_role(c, ctx, "admin")
-    return put_user(c, login=login, name=name, roles=roles, is_active=is_active, acting_user_id=ctx.user_id)
+    return put_user(c, login=login, name=name, roles=roles, is_active=is_active, acting_user_id=ctx.user_id,
+                    warehouse_ids=warehouse_ids)
 
 
-def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None):
+def _set_warehouses(c, uid, warehouse_ids):
+    want = sorted(set(warehouse_ids))
+    p = {}
+    known = set(c.column(f"SELECT id FROM {S}.warehouse WHERE id IN ({in_list('w', want, p)})", p)) if want else set()
+    bad = [w for w in want if w not in known]
+    if bad:
+        raise DomainError("not_found", "Warehouse {id} does not exist", id=", ".join(map(str, bad)))
+    have = set(c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": uid}))
+    gone = sorted(have - set(want))
+    if gone:
+        p = {"u": uid}
+        c.execute(f"DELETE FROM {S}.user_warehouse WHERE user_id = %(u)s AND warehouse_id IN ({in_list('w', gone, p)})", p)
+    for w in sorted(set(want) - have):
+        insert(c, "user_warehouse", dict(user_id=uid, warehouse_id=w), returning=False)
+    return want
+
+
+def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None, warehouse_ids=None):
     """save_user without checking the caller's role: the server command line (the first administrator of a new installation)."""
     login, name = str(login).strip(), str(name).strip()
     if not _LOGIN.fullmatch(login):
@@ -237,9 +257,12 @@ def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None):
         c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role IN ({in_list('r', gone, p)})", p)
     for r in sorted(set(want) - have):
         insert(c, "user_role", dict(user_id=uid, role=r), returning=False)
+    whs = (_set_warehouses(c, uid, warehouse_ids) if warehouse_ids is not None else
+           c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s ORDER BY warehouse_id", {"u": uid}))
     if not is_active:
         _end_sessions(c, uid)
-    return {"user_id": uid, "login": login, "created": created, "roles": want, "is_active": bool(is_active)}
+    return {"user_id": uid, "login": login, "created": created, "roles": want, "is_active": bool(is_active),
+            "warehouse_ids": whs}
 
 
 def _end_sessions(c, uid):

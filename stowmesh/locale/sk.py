@@ -868,6 +868,7 @@ MESSAGES = {
     "Choose at least one order.": "Vyberte aspoň jednu výdajku.",
     "A wave is always from one warehouse — choose orders of the same warehouse.": "Vlna je vždy z jedného skladu — vyberte výdajky toho istého skladu.",
     "Wave {id} does not exist.": "Vlna {id} neexistuje.",
+    "Batch {id} does not exist.": "Dávka {id} neexistuje.",
     "cancelled on the web": "zrušené na webe",
     # stowmesh/web/reports.py
     "kind\u0004Receipt": "Príjem",
@@ -1929,6 +1930,12 @@ MESSAGES = {
         " · ešte prijme {n}",
     "all":
         "všetko",
+    "Warehouses":
+        "Sklady",
+    "every warehouse":
+        "všetky sklady",
+    "The person works only in the ticked warehouses; nothing ticked = every warehouse.":
+        "Osoba pracuje len v zaškrtnutých skladoch; nič nezaškrtnuté = všetky sklady.",
     "{n} items":
         "{n} artiklov",
     "untouched {d}":
@@ -2167,4 +2174,8 @@ MESSAGES = {
     'Code of the card': 'Kód karty',
     'Set the card': 'Nastaviť kartu',
     'The card is set:': 'Karta je nastavená:',
+    # B3.4: the warehouses of a person
+    'Warehouse {id} does not exist': 'Sklad {id} neexistuje',
+    'You do not work in this warehouse': 'V tomto sklade nepracujete',
+    'You do not work in this warehouse.': 'V tomto sklade nepracujete.',
 }

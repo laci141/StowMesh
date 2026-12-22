@@ -128,6 +128,7 @@ Environment:
 ```
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)
 python -m stowmesh.api upgrade-roles                          # database older than the code: add new user roles
+python -m stowmesh.api upgrade-web                            # database older than the code: web sign-in, warehouses of a person
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
 python -m stowmesh.api badge jane                             # personal card (or on the web: Users)
 python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner (or on the web: Devices)

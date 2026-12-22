@@ -67,7 +67,7 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 | `supervisor` | everything on the floor, waves, settings, corrections of process |
 | `office` | ERP documents by hand, returns and issue reasons, releasing orders, outbox decisions |
 | `locations` | creates locations one by one or by a rack layout (`create_location`, `create_locations`, Z80) |
-| `admin` | opening stock, local items, warehouse model, locations, people and their roles (`save_user`, `GET /v1/users`, `POST /v1/users/{login}/pin`, Z80) |
+| `admin` | opening stock, local items, warehouse model, locations, people with their roles and warehouses (`save_user`, `GET /v1/users`, `POST /v1/users/{login}/pin`, Z80, Z95) |
 | `integration` | ERP adapters (service tokens) |
 
 The map role → command is in `stowmesh/api/commands.py` (`ROLES`); `GET /v1/auth/me` returns the commands allowed

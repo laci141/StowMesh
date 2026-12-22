@@ -20,7 +20,7 @@ from ..i18n import Msg
 from ..receipt import _discrepancies
 from . import csrf_ok, current_user, env, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
-from .reports import _int, warehouses, zone_of
+from .reports import _int, own, warehouses, wh_where, zone_of
 
 LIST_MAX = 500
 RECEIPT_STATUS = {"expected": Msg("Expected"), "receiving": Msg("Being received"), "received": Msg("Received"),
@@ -48,7 +48,7 @@ _WAITING = f"(SELECT COUNT(*) FROM {S}.receipt_part rp WHERE rp.order_id = o.id 
 _REJECTED = f"(SELECT COUNT(*) FROM {S}.receipt_part rp WHERE rp.order_id = o.id AND rp.status = 'rejected')"
 
 
-def _list(c, view, wh, doc):
+def _list(c, me, view, wh, doc):
     p, where = {"limit": LIST_MAX}, []
     if view == "open":
         where.append("o.status IN ('expected', 'receiving', 'received')")
@@ -56,9 +56,8 @@ def _list(c, view, wh, doc):
         where.append("o.status IN ('closed', 'cancelled')")
     elif view == "unconfirmed":
         where.append(f"{_WAITING} > 0")
-    if wh is not None:
-        where.append("o.warehouse_id = %(wh)s")
-        p["wh"] = wh
+    if cond := wh_where(me, "o.warehouse_id", wh, p):
+        where.append(cond)
     if doc:
         where.append("UPPER(o.erp_doc_no) LIKE %(doc)s")
         p["doc"] = f"%{doc.upper()}%"
@@ -78,10 +77,10 @@ def receipts_page(request: Request):
     view = q.get("view") if q.get("view") in VIEWS else "open"
     doc = (q.get("doc") or "").strip()[:40]
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         wh = _int(q.get("warehouse"))
         wh = wh if wh in {w.id for w in whs} else None
-        rows = _list(c, view, wh, doc)
+        rows = _list(c, me, view, wh, doc)
     return render(request, "receipts.html", me=me, whs=whs, wh=wh, rows=rows, view=view, views=VIEWS, doc=doc,
                   tz=zone_of(whs, wh), cut=LIST_MAX if len(rows) == LIST_MAX else 0)
 
@@ -90,7 +89,7 @@ def _detail(request, me, order_id, status=200, errors=None):
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {INBOUND}, {INBOUND_SUMS} FROM {S}.inbound_order o {INBOUND_JOIN} WHERE o.id = %(o)s",
                      {"o": order_id})
-        if head is None:
+        if head is None or not own(me, head.warehouse_id):
             return render(request, "notfound.html", 404, me=me, what=Msg("Receipt {id} does not exist.", id=order_id))
         lines = c.all(f"""
 SELECT l.id, l.line_no, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom, l.qty_expected, l.qty_received,
@@ -110,7 +109,7 @@ SELECT rp.id, rp.part_no, rp.status, rp.send_no, rp.cancel_reason, rp.created_at
 SELECT m.id, m.message_type, m.seq, m.status, m.attempts, m.last_error, m.created_at, m.payload, m.resolved_note
   FROM {S}.outbox_message m
  WHERE m.aggregate_kind = 'inbound_order' AND m.aggregate_id = %(o)s ORDER BY m.seq""", {"o": order_id})
-        whs = warehouses(c)
+        whs = warehouses(c, me)
     diff = {ln.id for ln in _discrepancies(head, lines)}
     by_part = {}
     for m in messages:

@@ -43,7 +43,7 @@ def _page(request, me, status=200, errors=None, form=None, issued=None):
         for s in c.all(f"SELECT s.device_id, s.started_at, u.display_name FROM {S}.work_session s "
                        f"JOIN {S}.app_user u ON u.id = s.user_id WHERE s.ended_at IS NULL ORDER BY s.started_at"):
             working[s.device_id] = s           # the newest open session of the device
-        tz = zone_of(warehouses(c), None)
+        tz = zone_of(warehouses(c, me), None)
     return render(request, "devices.html", status, me=me, rows=rows, working=working, device_kinds=KINDS, tz=tz,
                   form=form or {"kind": "scanner", "server": _server(request)}, errors=errors or [],
                   issued=issued, done=DONE.get(request.query_params.get("done")))

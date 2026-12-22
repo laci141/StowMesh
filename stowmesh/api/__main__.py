@@ -84,7 +84,8 @@ def main():
     r = sub.add_parser("revoke")
     r.add_argument("code")
     sub.add_parser("upgrade-roles", help="an existing database: adds user roles from today's schema")
-    sub.add_parser("upgrade-web", help="an existing database: app_user.email and sso_pass for the web (docs/web-sso.md)")
+    sub.add_parser("upgrade-web", help="an existing database: app_user.email and sso_pass for the web (docs/web-sso.md), "
+                   "user_warehouse (B3.4)")
     sub.add_parser("upgrade-count", help="an existing database: count with a check of the count (Z81)")
     sub.add_parser("upgrade-tag-return", help="an existing database: returning an issued tag (Z82)")
     sub.add_parser("upgrade-prefs", help="an existing database: a person's own settings of the app (sounds)")

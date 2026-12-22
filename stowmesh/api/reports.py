@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from ..core import S, scanned_code
 from .auth import staff
 from .errors import ApiError
+from .warehouse_scope import check_row, list_filter
 from .reads import LIMIT, MAX_LIMIT, TOP, row_out
 
 router = APIRouter(prefix="/v1/reports", tags=["overviews"], dependencies=[Depends(staff)])
@@ -17,9 +18,9 @@ router = APIRouter(prefix="/v1/reports", tags=["overviews"], dependencies=[Depen
 ZERO = Decimal("0.000")
 
 
-def _stock_sql(warehouse_id):
-    """Stock of an item in a warehouse (or together in all) — items without stock too (for "below minimum")."""
-    wh = "AND st.warehouse_id = %(w)s" if warehouse_id is not None else ""
+def _stock_sql(wh):
+    """Stock of an item in a warehouse (or together in all; wh = the condition of list_filter) — items without stock
+    too (for "below minimum")."""
     return f"""
 SELECT i.id AS item_id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active,
        COALESCE(SUM(st.on_hand), 0) AS on_hand, COALESCE(SUM(st.available), 0) AS available,
@@ -32,10 +33,9 @@ def stock(request: Request, warehouse_id: int | None = None, category: str | Non
           below_min: bool = Query(False, description="Only items with a minimum whose free stock is below it"),
           with_zero: bool = Query(False, description="Items without stock too"),
           after_id: int | None = None, limit: int = Query(MAX_LIMIT, ge=1, le=MAX_LIMIT)):
-    p, where, having = {"limit": limit}, ["i.is_active = %(t)s"], []
+    wh, scope = list_filter(request, request.state.who, warehouse_id, "st.warehouse_id", "w")
+    p, where, having = {"limit": limit, **scope}, ["i.is_active = %(t)s"], []
     p["t"] = True
-    if warehouse_id is not None:
-        p["w"] = warehouse_id
     if category is not None:
         where.append("i.category = %(cat)s")
         p["cat"] = category.strip()
@@ -49,7 +49,7 @@ def stock(request: Request, warehouse_id: int | None = None, category: str | Non
         having.append("COALESCE(SUM(st.on_hand), 0) > 0")
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
-SELECT {TOP[c.dialect]} * FROM ({_stock_sql(warehouse_id)}
+SELECT {TOP[c.dialect]} * FROM ({_stock_sql(wh)}
  WHERE {' AND '.join(where)}
  GROUP BY i.id, i.sku, i.name, i.uom, i.category, i.min_qty, i.is_active
  {('HAVING ' + ' AND '.join(having)) if having else ''}) x
@@ -81,9 +81,10 @@ def issues(request: Request, group_by: Literal["project", "category", "reason", 
     if until is not None:
         where.append("m.occurred_at < %(until)s")
         p["until"] = datetime(until.year, until.month, until.day) + timedelta(days=1)
-    if warehouse_id is not None:
-        where.append("m.warehouse_id = %(w)s")
-        p["w"] = warehouse_id
+    wh, scope = list_filter(request, request.state.who, warehouse_id, "m.warehouse_id", "w")
+    if wh:
+        where.append(wh[len(" AND "):])
+        p.update(scope)
     if project is not None:
         where.append("p.code = %(pc)s")
         p["pc"] = scanned_code(project)
@@ -117,6 +118,7 @@ SELECT l.id AS location_id, l.code, l.warehouse_id, l.parent_id, pl.code AS pare
  WHERE l.kind = 'tag' AND l.code = %(c)s""", {"c": scanned_code(code)})
         if t is None:
             raise ApiError(404, "not_found", "Tag {code} is not in the system", code=scanned_code(code))
+        check_row(request, request.state.who, t.warehouse_id, "Tag {code} is not in the system", code=scanned_code(code))
         stock = c.all(f"""
 SELECT st.item_id, st.lot_id, lt.received_at, st.qty, st.hold_code FROM {S}.stock st
   JOIN {S}.lot lt ON lt.id = st.lot_id WHERE st.location_id = %(l)s AND st.qty > 0 ORDER BY st.id""",

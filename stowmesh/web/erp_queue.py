@@ -19,7 +19,8 @@ from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, back, posted
 from . import receipts  # noqa: F401  (message_status of the page)
-from .reports import warehouses, zone_of
+from ..api.warehouse_scope import MESSAGE_WAREHOUSE
+from .reports import scope, warehouses, wh_where, zone_of
 
 ROWS_MAX = 500
 VIEWS = {"problem": Msg("Rejected and given up"), "waiting": Msg("Waiting to be sent"),
@@ -29,8 +30,16 @@ DONE = {"requeued": Msg("The message is back in the queue — the ERP gets it ag
         "resolved": Msg("The message is resolved — it is not sent any more and the next messages of its document go.")}
 
 
-def _rows(c, view):
+def _mine(c, me, message_id):
+    mine = scope(me)
+    return mine is None or c.scalar(f"SELECT {MESSAGE_WAREHOUSE} FROM {S}.outbox_message m WHERE m.id = %(id)s",
+                                    {"id": message_id}) in mine
+
+
+def _rows(c, me, view):
     a, b = (STATES[view] * 2)[:2]
+    p = {"a": a, "b": b, "limit": ROWS_MAX}
+    mine = wh_where(me, f"({MESSAGE_WAREHOUSE})", None, p)
     return c.all(f"""
 SELECT {TOP[c.dialect]} m.id, m.message_type, m.status, m.attempts, m.last_error, m.created_at, m.handed_at,
        m.aggregate_kind, m.aggregate_id, m.resolved_note, e.code AS erp_code, u.display_name AS resolved_name,
@@ -42,16 +51,16 @@ SELECT {TOP[c.dialect]} m.id, m.message_type, m.status, m.attempts, m.last_error
   LEFT JOIN {S}.app_user u ON u.id = m.resolved_by
   LEFT JOIN {S}.inbound_order io ON io.id = m.aggregate_id AND m.aggregate_kind = 'inbound_order'
   LEFT JOIN {S}.outbound_order oo ON oo.id = m.aggregate_id AND m.aggregate_kind = 'outbound_order'
- WHERE m.status IN (%(a)s, %(b)s)
- ORDER BY m.id DESC {LIMIT[c.dialect]}""", {"a": a, "b": b, "limit": ROWS_MAX})
+ WHERE m.status IN (%(a)s, %(b)s) {'AND ' + mine if mine else ''}
+ ORDER BY m.id DESC {LIMIT[c.dialect]}""", p)
 
 
 def _page(request, me, status=200, errors=None, view=None):
     view = view if view in VIEWS else request.query_params.get("view")
     view = view if view in VIEWS else "problem"
     with request.app.state.db.connect() as c:
-        rows = _rows(c, view)
-        whs = warehouses(c)
+        rows = _rows(c, me, view)
+        whs = warehouses(c, me)
     return render(request, "erp_queue.html", status, me=me, rows=rows, view=view, views=VIEWS,
                   tz=zone_of(whs, None), errors=errors or [],
                   step=str(uuid.uuid4()), can_decide=bool(me.who.roles & WATCH),
@@ -74,6 +83,9 @@ def _act(request, me, form):
     except ValueError:
         return _page(request, me, 400, [Msg("Unknown step.")])
     db = request.app.state.db
+    with db.connect() as c:
+        if not _mine(c, me, message_id):
+            return _page(request, me, 403, [Msg("You do not work in this warehouse.")])
     try:
         if form.get("action") == "requeue":
             outbox.requeue(db, None, message_id)

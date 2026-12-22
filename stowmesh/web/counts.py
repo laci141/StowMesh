@@ -19,7 +19,7 @@ from ..differences import batch_version
 from ..i18n import Msg, tr
 from . import csrf_ok, current_user, page_lang, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
-from .reports import EXPORTS, _int, export_response, warehouses, zone_of
+from .reports import EXPORTS, _int, export_response, own, warehouses, zone_of
 
 ROUNDS_MAX = 200
 CLOSED_MAX = 20                # the last closed rounds under the open ones
@@ -40,8 +40,8 @@ DONE = {"count": Msg("The count round is created — counters see it on the scan
         "cancelled": Msg("The batch is cancelled — its differences go into the next batch.")}
 
 
-def _wh(c, q, wh):
-    whs = warehouses(c)
+def _wh(c, me, q, wh):
+    whs = warehouses(c, me)
     ids = [w.id for w in whs]
     wh = wh if wh in ids else _int(q.get("warehouse"))
     return whs, wh if wh in ids else next(iter(ids), None)
@@ -52,7 +52,7 @@ def _wh(c, q, wh):
 def _counts_page(request, me, status=200, errors=None, wh=None, form=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
-        whs, wh = _wh(c, q, wh)
+        whs, wh = _wh(c, me, q, wh)
         rounds = []
         for states, limit in ((("planned", "counting"), ROUNDS_MAX), (("closed", "cancelled"), CLOSED_MAX)):
             if wh is not None:
@@ -149,6 +149,9 @@ def _batch_export(request, me, batch_id):
     fmt = request.query_params.get("format")
     fmt = fmt if fmt in EXPORTS else "csv"
     with request.app.state.db.connect() as c:
+        wh = c.scalar(f"SELECT warehouse_id FROM {S}.difference_batch WHERE id = %(b)s", {"b": batch_id})
+        if wh is None or not own(me, wh):
+            return render(request, "notfound.html", 404, me=me, what=Msg("Batch {id} does not exist.", id=batch_id))
         rows = c.all(f"""SELECT bl.category, {_DIFF} FROM {S}.difference_batch_line bl
   JOIN {_DIFF_FROM} ON d.id = bl.stock_difference_id WHERE bl.batch_id = %(b)s ORDER BY d.id""", {"b": batch_id})
     head = [Msg("Difference"), Msg("Time"), Msg("Place"), Msg("SKU"), Msg("Item"), Msg("Expected"), Msg("Counted"),
@@ -169,7 +172,7 @@ def batch_export(request: Request, batch_id: int):
 def _diff_page(request, me, status=200, errors=None, wh=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
-        whs, wh = _wh(c, q, wh)
+        whs, wh = _wh(c, me, q, wh)
         free, batches, lines, systems = [], [], {}, []
         if wh is not None:
             p = {"w": wh, "limit": DIFFS_MAX}

@@ -31,7 +31,7 @@ from ..labels_ods import render as render_ods
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, can, do, posted
-from .reports import _int, _like, _text, item_view, warehouses, zone_of
+from .reports import _int, _like, _text, item_view, own, scope, warehouses, wh_where, zone_of
 
 LIST_MAX = 500
 LOC_MAX = 1000
@@ -294,7 +294,7 @@ def locations_page(request: Request):
         return to_login(request)
     q = request.query_params
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         wh = _int(q.get("warehouse"))
         wh = wh if any(w.id == wh for w in whs) else (whs[0].id if whs else None)
         f = dict(warehouse=wh, zone=_text(q.get("zone"), 10), q=_text(q.get("q"), 20),
@@ -308,8 +308,10 @@ def locations_page(request: Request):
 
 def _loc_form(request, me, status=200, errors=None, form=None, preview=None, created=None):
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
-        zones = c.all(f"SELECT warehouse_id, code, name FROM {S}.zone ORDER BY warehouse_id, code")
+        whs = warehouses(c, me)
+        ids = {w.id for w in whs}
+        zones = [z for z in c.all(f"SELECT warehouse_id, code, name FROM {S}.zone ORDER BY warehouse_id, code")
+                 if z.warehouse_id in ids]
     form = form or {"mode": "template", "kind": "storage", "sections": "0", "shelves": "4"}
     return render(request, "locations_new.html", status, me=me, whs=whs, zones=zones, form=form, errors=errors or [],
                   kinds={k: LOC_KIND[k] for k in LOC_KINDS}, step=form.get("step") or str(uuid.uuid4()),
@@ -346,7 +348,7 @@ def _loc_args(form, whs):
 
 def _locations_submit(request, me, form):
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
     kw, errors = _loc_args(form, whs)
     if errors:
         return _loc_form(request, me, 400, errors, form)
@@ -456,9 +458,11 @@ SERIES_SHOWN = 10
 _KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.(pdf|ods)")
 
 
-def _series(c):
+def _series(c, me):
     """The last prints of new tag numbers: every number is given out once (tag_code_seq) and written here. One print is
     one row (AI review v19 S10) even when another print at the same moment split its numbers into more runs."""
+    p = {"limit": SERIES_SHOWN}
+    mine = wh_where(me, "t.warehouse_id", None, p)
     return c.all(f"""
 SELECT {TOP[c.dialect]} b.id, w.code AS warehouse, b.first_no, b.last_no, b.pieces, b.runs, t.printed_at, u.display_name
   FROM (SELECT COALESCE(batch_id, id) AS id, MIN(first_no) AS first_no, MAX(last_no) AS last_no,
@@ -467,7 +471,8 @@ SELECT {TOP[c.dialect]} b.id, w.code AS warehouse, b.first_no, b.last_no, b.piec
   JOIN {S}.tag_print t ON t.id = b.id
   JOIN {S}.warehouse w ON w.id = t.warehouse_id
   LEFT JOIN {S}.app_user u ON u.id = t.printed_by
- ORDER BY b.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
+ {'WHERE ' + mine if mine else ''}
+ ORDER BY b.id DESC {LIMIT[c.dialect]}""", p)
 
 
 def _batch_codes(c, batch):
@@ -489,12 +494,12 @@ def _wh_sheet(c, whs, wh):
 def _labels_form(request, me, status=200, errors=None, form=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
-        series = _series(c)
+        whs = warehouses(c, me)
+        series = _series(c, me)
         sheet = _wh_sheet(c, whs, _int((form or {}).get("warehouse")))
         if form is None and _int(q.get("series")):       # "Print again" of a series: its known codes
             b = _batch_codes(c, _int(q.get("series")))
-            if b is not None:
+            if b is not None and own(me, b[0]):
                 form = {"kind": "tags", "sheet": _wh_sheet(c, whs, b[0]), "codes": "\n".join(b[1][:MAX_LABELS])}
     new_ok = can(me, "print_tags")
     form = form or {"kind": "tags", "sheet": sheet}
@@ -538,7 +543,7 @@ def _labels_pdf(request, me, form):
     if ods and (sheet[2], sheet[3]) != (1, 1):
         return None, [Msg("The file for OpenOffice is only for a roll (one label per page) — choose a roll.")]
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
         try:
             if kind == "new_tags":
@@ -572,6 +577,13 @@ def _labels_pdf(request, me, form):
                 if len(codes) > MAX_LABELS:
                     return None, [Msg("At most {n} labels at once.", n=MAX_LABELS)]
                 if kind == "tags":
+                    mine = scope(me)
+                    if mine is not None and codes:          # B3.4: no label of a tag of another warehouse
+                        p = {}
+                        if c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE kind = 'tag' AND code IN "
+                                    f"({in_list('c', codes, p)}) AND warehouse_id NOT IN "
+                                    f"({in_list('w', sorted(mine), p)})", p):
+                            return None, [Msg("You do not work in this warehouse.")]
                     items = LB.tag_labels(c, codes)
                 else:
                     ids = [i for i in (_int(x) for x in form.get("item_id", [])) if i is not None]

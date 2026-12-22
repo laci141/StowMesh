@@ -26,6 +26,7 @@ from ..domain import COMMANDS, run
 from ..i18n import localize
 from .auth import Principal, user
 from .errors import ApiError, request_lang
+from . import warehouse_scope
 
 log = logging.getLogger("stowmesh.api")
 
@@ -285,6 +286,7 @@ PARAMS = {
     "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "pick_area": str,                                         # V-D1, V-D3: picking area
     "new_goods_id": INT, "photos": _list(list[Photo], 5),     # Z86: new goods
     "inbound_order_id": INT,                                  # goods not on a receipt: the receipt they came with
@@ -359,7 +361,7 @@ def request_model(name, fn):
     return create_model(f"{camel}Request", __config__=ConfigDict(extra="forbid"), **fields)
 
 
-def _endpoint(name, model, roles):
+def _endpoint(name, model, roles, fn):
     def handler(body: model, request: Request, who: Principal = Depends(user)):
         if not who.roles & roles:
             log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))
@@ -367,6 +369,7 @@ def _endpoint(name, model, roles):
                            roles=", ".join(sorted(roles)))
         kw = body.model_dump(exclude={"step_id", "client_time"})
         check_erp_scope(request.app.state.db, who, name, roles, kw)
+        warehouse_scope.check_command(request.app.state.db, who, name, fn, kw)    # B3.4
         result = run(request.app.state.db, who.ctx(body.step_id, body.client_time), name, **kw)
         status = 202 if isinstance(result, dict) and result.get("status") == "pending_replan" else 200
         return JSONResponse(localize(result, request_lang(request)), status_code=status)
@@ -379,6 +382,6 @@ for _name, _fn in sorted(COMMANDS.items()):
     _roles = frozenset(ROLES[_name])
     _doc = inspect.getdoc(_fn) or ""
     router.add_api_route(
-        f"/{_name}", _endpoint(_name, request_model(_name, _fn), _roles), methods=["POST"], name=_name,
+        f"/{_name}", _endpoint(_name, request_model(_name, _fn), _roles, _fn), methods=["POST"], name=_name,
         tags=[AREA[_fn.__module__.rsplit(".", 1)[-1]]], summary=_name,
         description=f"{_doc}\n\nRoly: {', '.join(sorted(_roles))}".strip())

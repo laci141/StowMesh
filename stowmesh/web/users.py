@@ -1,5 +1,5 @@
 """Users on the web (review v19 #287, Z80): the administrator (role admin) sees the users with their roles, creates and
-changes one (save_user — name, roles, may work) and gives a new PIN. A PIN does not go through a command (a command keeps
+changes one (save_user — name, roles, warehouses, may work) and gives a new PIN. A PIN does not go through a command (a command keeps
 a fingerprint of its arguments; a PIN only as a PBKDF2 hash) and logs the user out of all devices. Service accounts
 (role integration) are changed only from the server command line."""
 import logging
@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from ..admin import ASSIGNABLE
 from ..api import auth
 from ..core import S
+from .reports import warehouses
 from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, back, do, posted
@@ -40,12 +41,19 @@ def _page(request, me, status=200, errors=None, form=None, edit=None, badge=None
         roles = {}
         for r in c.all(f"SELECT user_id, role FROM {S}.user_role ORDER BY role"):
             roles.setdefault(r.user_id, []).append(r.role)
+        whs = warehouses(c, me)
+        mine = {}                                           # B3.4: no row = every warehouse
+        for r in c.all(f"SELECT user_id, warehouse_id FROM {S}.user_warehouse ORDER BY warehouse_id"):
+            mine.setdefault(r.user_id, []).append(r.warehouse_id)
     edit = edit or (q.get("edit") if form is None else form.get("login"))
     current = next((r for r in rows if r.login == edit), None)
     if form is None:
         form = {"login": current.login, "name": current.display_name, "roles": roles.get(current.id, []),
-                "active": "1" if current.is_active else ""} if current else {"active": "1", "roles": []}
-    return render(request, "users.html", status, me=me, rows=rows, roles=roles, role_names=ROLE,
+                "warehouses": [str(w) for w in mine.get(current.id, [])],
+                "active": "1" if current.is_active else ""} if current else {"active": "1", "roles": [], "warehouses": []}
+    codes = {w.id: w.code for w in whs}
+    return render(request, "users.html", status, me=me, rows=rows, roles=roles, role_names=ROLE, whs=whs,
+                  user_whs={u: [codes.get(w, w) for w in ws] for u, ws in mine.items()},
                   assignable=ASSIGNABLE, form=form, editing=current is not None, errors=errors or [],
                   step=str(uuid.uuid4()), pin_min=auth.PIN_MIN_LEN, done=DONE.get(q.get("done")), badge=badge)
 
@@ -61,11 +69,14 @@ def users_page(request: Request):
 
 
 def _save(request, me, form):
-    roles = form.get("roles") or []
+    roles, whs = form.get("roles") or [], form.get("warehouses") or []
+    # the checkboxes are shown only with more than one warehouse; nothing ticked = every warehouse
+    ids = [int(w) for w in whs if str(w).isdigit()] if form.get("warehouses_shown") else None
     _, err = do(request, me, "save_user", form.get("step"), login=(form.get("login") or "").strip(),
-                name=form.get("name") or "", roles=[r for r in roles if r], is_active=bool(form.get("active")))
+                name=form.get("name") or "", roles=[r for r in roles if r], is_active=bool(form.get("active")),
+                warehouse_ids=ids)
     if err:
-        return _page(request, me, 409, [err], {**form, "roles": roles})
+        return _page(request, me, 409, [err], {**form, "roles": roles, "warehouses": whs})
     return back(f"/web/users?edit={quote((form.get('login') or '').strip())}", "saved")
 
 
@@ -112,7 +123,7 @@ def _badge(request, me, form):
 
 @router.post("/users")
 async def users_action(request: Request):
-    me, form = await posted(request, multi=("roles",))
+    me, form = await posted(request, multi=("roles", "warehouses"))
     if me is None:
         return to_login(request)
     if not _admin(me):

@@ -82,21 +82,25 @@ def test_upgrade_roles_adds_missing_role_once(dialect):
 
 @pytest.mark.parametrize("dialect", [PG, MS, MY])
 def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
-    """DB from before the web (no app_user.email, sso_pass): upgrade_web adds them, a second run changes nothing."""
+    """DB from before the web (no app_user.email, sso_pass, user_warehouse): upgrade_web adds them, a second run changes nothing."""
     from stowmesh.ddl import upgrade_web
     db = fresh_db(dialect, db="sm_web_up")
     try:
         install(db)
         with db.begin() as c:
             c.execute("DROP TABLE stowmesh.sso_pass")
+            c.execute("DROP TABLE stowmesh.user_warehouse")
             c.execute("DROP INDEX app_user_email ON stowmesh.app_user" if dialect != PG
                       else "DROP INDEX stowmesh.app_user_email")
             c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN email")
-        assert upgrade_web(db) == ["app_user.email", "sso_pass"]
+        assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse"]
         assert upgrade_web(db) == []
         with db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@example.com')")
             c.execute("INSERT INTO stowmesh.sso_pass (jti, issuer) VALUES ('j' , 'i')")
+            c.execute("INSERT INTO stowmesh.warehouse (code, name) VALUES ('W1', 'W')")
+            c.execute("INSERT INTO stowmesh.user_warehouse (user_id, warehouse_id) SELECT u.id, w.id "
+                      "FROM stowmesh.app_user u, stowmesh.warehouse w WHERE u.login = 'a'")
         with pytest.raises(DatabaseError), db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('b', 'B', 'a@example.com')")
     finally:

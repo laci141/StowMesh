@@ -96,8 +96,8 @@ def _statement(text, start):
 
 
 def upgrade_web(db):
-    """An existing database: app_user.email and the table sso_pass for the web (docs/web-sso.md). Repeating changes nothing.
-    Returns a list of changes."""
+    """An existing database: app_user.email and the table sso_pass for the web (docs/web-sso.md); the table user_warehouse
+    (B3.4: the warehouses of a person). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -109,11 +109,16 @@ def upgrade_web(db):
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "sso_pass"}):
             c.execute(_statement(text, "CREATE TABLE stowmesh.sso_pass"))
             done.append("sso_pass")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "user_warehouse"}):
+            c.execute(_statement(text, "CREATE TABLE stowmesh.user_warehouse"))
+            done.append("user_warehouse")
         if db.dialect == PG and done:
-            if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
-                c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.sso_pass TO stowmesh_app")
-            if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
-                c.execute("GRANT SELECT ON stowmesh.sso_pass TO stowmesh_read")
+            for table in ("sso_pass", "user_warehouse"):
+                if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+            if "app_user.email" in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                 c.execute("GRANT SELECT (email) ON stowmesh.app_user TO stowmesh_read")
     return done
 

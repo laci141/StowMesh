@@ -1,4 +1,4 @@
-"""Z80: users and their roles for the administrator (role admin) — the list and setting a PIN.
+"""Z80: users and their roles (and warehouses, B3.4) for the administrator (role admin) — the list and setting a PIN.
 
 Creating and changing a user is the command save_user (POST /v1/commands/save_user). A PIN does not go through a command: a command
 stores a fingerprint of the step's arguments, a PIN must not be stored anywhere other than as a PBKDF2 fingerprint.
@@ -34,9 +34,13 @@ def users(request: Request, who: Principal = Depends(admin)):
         roles = {}
         for r in c.all(f"SELECT user_id, role FROM {S}.user_role ORDER BY role"):
             roles.setdefault(r.user_id, []).append(r.role)
+        whs = {}
+        for r in c.all(f"SELECT user_id, warehouse_id FROM {S}.user_warehouse ORDER BY warehouse_id"):
+            whs.setdefault(r.user_id, []).append(r.warehouse_id)
     out = [{"user_id": r.id, "login": r.login, "display_name": r.display_name, "is_active": bool(r.is_active),
             "has_pin": bool(r.has_pin), "has_badge": bool(r.has_badge), "roles": roles.get(r.id, []),
-            "service": "integration" in roles.get(r.id, [])}
+            "service": "integration" in roles.get(r.id, []),
+            "warehouse_ids": whs.get(r.id, [])}         # B3.4: the warehouses of the person; [] = every warehouse
            for r in rows if r.login != "scheduler"]
     return {"rows": out, "roles_assignable": list(ASSIGNABLE), "me": who.user_id}
 

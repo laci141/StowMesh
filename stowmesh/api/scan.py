@@ -40,6 +40,7 @@ from ..core import (S, _FOREIGN_CODE, barcode_candidates, foreign_tag_shape, gti
 from .auth import Principal, staff, user
 from .codes import BUCKETS, ITEM_COLUMNS, LOCATION_COLUMNS, code_buckets, warehouse_codes
 from .errors import ApiError
+from .warehouse_scope import check_asked, mine
 from .loans import BORROWER, BORROWER_FROM, PEOPLE_ROLES
 from .reads import find_items, find_locations, row_out
 
@@ -63,8 +64,9 @@ def _own_tag(c, code):
     return ""
 
 
-def classify(c, code, warehouse_id=None, context="any"):
-    """The answer of GET /v1/scan (see the module)."""
+def classify(c, code, warehouse_id=None, context="any", allowed=None):
+    """The answer of GET /v1/scan (see the module). allowed = the warehouses of the person (B3.4; None = every one):
+    a place of another warehouse is not theirs to scan."""
     from ..tagreturn import issued_tag
     asked = scanned_code(code)
     items = find_items(c, code)
@@ -79,6 +81,8 @@ def classify(c, code, warehouse_id=None, context="any"):
         suggested = {"code": found, "kind": "tag" if not rows or rows[0].kind == "tag" else "location",
                      "location": row_out(rows[0]) if rows else None}
         rows, found = [], asked
+    if allowed is not None:
+        rows = [r for r in rows if r.warehouse_id in allowed]
     # #2 A9: without a warehouse the patterns of labels apply only on a server of one warehouse
     pattern_wh = warehouse_id
     if pattern_wh is None:
@@ -131,7 +135,7 @@ def scan(request: Request, code: str = Query(..., min_length=1, max_length=200),
     if borrower and not who.roles & PEOPLE_ROLES:
         raise ApiError(403, "forbidden", "Loans are seen only by the role {roles}", roles=", ".join(sorted(PEOPLE_ROLES)))
     with request.app.state.db.connect() as c:
-        out = classify(c, code, warehouse_id, context)
+        out = classify(c, code, check_asked(request, who, warehouse_id), context, mine(request, who))
         if borrower:
             b = c.one(f"SELECT {BORROWER} {BORROWER_FROM} WHERE b.ident = %(i)s",
                       {"i": normalize_code(code), "today": date.today()})
@@ -152,7 +156,8 @@ def scan_batch(request: Request, code: list[str] = Query(..., min_length=1, max_
     if any(not x.strip() or len(x) > 200 for x in codes):
         raise ApiError(422, "bad_payload", "A code has 1 to 200 characters")
     with request.app.state.db.connect() as c:
-        return {"rows": [{"asked": x, **classify(c, x, warehouse_id, context)} for x in codes]}
+        wh, whs = check_asked(request, who, warehouse_id), mine(request, who)
+        return {"rows": [{"asked": x, **classify(c, x, wh, context, whs)} for x in codes]}
 
 
 @router.get("/sync/codes", summary="The codes of a warehouse the scanner reads without the network, in parts with a "
