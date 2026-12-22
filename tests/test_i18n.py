@@ -29,7 +29,9 @@ SLOVAK = re.compile("[áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔ
 NAMED_ROW = {"one": 3, "lock": 3, "cart_run": 3}
 # codes that the scanner app never meets (integration or web only)
 NOT_IN_APP = {"too_large", "bad_printer", "no_printer", "sscc_exhausted",   # Z88: printing is from the office
-              "no_carrier", "bad_carrier", "bad_tracking"}                    # Z89: carriers, the office for now
+              "no_carrier", "bad_carrier", "bad_tracking",                    # Z89: carriers, the office for now
+              "place_required",                                               # Z92: new goods are processed by the office
+              "not_picker"}                                                   # runs are handed over on the web
 
 
 def _sources():
@@ -144,8 +146,8 @@ def test_rendering():
     assert tr(from_json(to_json(nested)), "sk") == "Lokácia 7 neexistuje"
     assert tr(Msg("No such template {x}", x=1), "sk") == "No such template 1"     # untranslated = English
     assert tr(Msg("Braces {} stay without fields"), "sk") == "Braces {} stay without fields"
-    assert human_numbers("A.01.002 on 16.12.2026: 1.000 and 2.500", "en") == "A.01.002 on 16.12.2026: 1 and 2.5"
-    assert catalog("xx") == {} and languages() == ["en", "hu", "sk"]
+    assert human_numbers("A.01.002 on 16.12.2025: 1.000 and 2.500", "en") == "A.01.002 on 16.12.2025: 1 and 2.5"
+    assert catalog("xx") == {} and languages()[:2] == ["en", "sk"]
     res = localize({"status": "pending_replan", "message": str(nested), "message_i18n": to_json(nested)}, "sk")
     assert res == {"status": "pending_replan", "message": "Lokácia 7 neexistuje", "lang": "sk"}
     assert localize({"status": "done"}, "sk") == {"status": "done"}

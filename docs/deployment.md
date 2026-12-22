@@ -77,26 +77,32 @@ everything is in the one database.
 
 ## 3. First data
 
-There is no office UI yet. The warehouse, zones, locations, users and roles are created with SQL (or a small
-script; `tools/demo.py` builds a complete demo warehouse and is a good example). Minimal start on PostgreSQL:
+Only the frame of the warehouse is written with SQL, once: the warehouse, its owner, the ERP system (if there is one)
+and a zone (`tools/demo.py` builds a complete demo warehouse and is a good example). Minimal start on PostgreSQL:
 
 ```sql
 INSERT INTO stowmesh.warehouse (code, name, time_zone) VALUES ('WH1', 'Main warehouse', 'Europe/Vienna');
 INSERT INTO stowmesh.owner (code, name) VALUES ('OWN', 'Our company');
 INSERT INTO stowmesh.erp_system (code, adapter, owner_id) VALUES ('ERP1', 'my-erp', 1);
 INSERT INTO stowmesh.zone (warehouse_id, code, name) VALUES (1, 'A', 'Hall A');
-INSERT INTO stowmesh.location (warehouse_id, zone_id, code, kind, walk_seq)
-     VALUES (1, 1, 'RECV', 'receiving', 0), (1, 1, 'A-01-1', 'storage', 10), (1, 1, 'QUAR', 'quarantine', 999);
-INSERT INTO stowmesh.app_user (login, display_name, lang) VALUES ('jane', 'Jane Doe', 'en');
-INSERT INTO stowmesh.user_role (user_id, role) VALUES (1, 'picker'), (1, 'receiver'), (1, 'supervisor');
-INSERT INTO stowmesh.app_user (login, display_name) VALUES ('erp-adapter', 'ERP adapter');
-INSERT INTO stowmesh.user_role (user_id, role) VALUES (2, 'integration');
 ```
 
-Items and documents come from the ERP through the adapter. Existing stock is loaded once with the `opening` command
-(role `admin`) before go-live. At go-live set `live` to `1` in the `setting` table
-(`INSERT INTO stowmesh.setting (warehouse_id, name, value) VALUES (1, 'live', '1')`); opening stock can then no
-longer be written.
+Everything else is done without SQL:
+
+- **The first administrator** on the server command line: `python -m stowmesh.api user jane --name "Jane"
+  --roles admin --new-pin` (section 4). Service accounts (the ERP adapter, role `integration`) too:
+  `python -m stowmesh.api user erp-adapter --name "ERP adapter" --roles integration`, then `service` for its token.
+- **People** in the office web console (`/web/users`, role `admin`): name, roles, may work, a new PIN. The scanner app
+  offers the same to an administrator (Users).
+- **Locations** in the console (`/web/locations`, role `locations` or `admin`): from a rack layout or a pasted list of
+  codes, with a preview before anything is written; labels for them at `/web/labels`.
+- **Items** come from the ERP through the adapter; a warehouse without an ERP creates them at `/web/items`.
+- **Settings of the warehouse** at `/web/settings` (each with its meaning, default and history of changes): the
+  place of received goods, tags, labels printed elsewhere, printers …
+
+Existing stock is loaded once with the `opening` command (role `admin`) before go-live. At go-live switch
+*Operation is live* (`live`) to *yes* at `/web/settings`; opening stock can then no longer be written, and the
+setting cannot be switched back.
 
 The spatial model (buildings, aisles, route graph) is optional: `import_space_model` takes it as JSON or CSV,
 `derive_walk_seq` computes the walk sequence from it.
@@ -114,6 +120,7 @@ Environment:
 | `STOWMESH_SESSION_HOURS` | lifetime of a login session (24); at least one minute (`0.0167`) |
 | `STOWMESH_IDLE_MINUTES` | a session ends after this many minutes without a request (30); `0` = only `STOWMESH_SESSION_HOURS` |
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
+| `STOWMESH_COMMIT` | the commit of the installed code, when it was copied neither by `git archive` nor as a git checkout |
 | `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off, otherwise at least `1` |
 | `STOWMESH_UI_EVENTS` | `1` records how the scanner app is used (screens, scans, taps, errors, server times) in `ui_event`; `0` (default) records nothing. Tell the people using the devices before turning it on. The app keeps events on the device only after the server said yes; until then they stay in memory and are dropped on a "no" |
 | `STOWMESH_UI_EVENTS_DAYS` | Days the stored `ui_event` rows are kept (default 30). Older rows are deleted at the start of the API, at most hourly with a batch and by `python -m stowmesh.api purge-ui-events` (run it from cron when the record is switched off, devices then send nothing). Exports of the record are not covered: whoever exports keeps the same period |
@@ -127,6 +134,10 @@ python -m stowmesh.api device RF-07 --server https://wms.example.com   # registe
 python -m stowmesh.api service ERP-1 erp-adapter --erp ERP1   # service token for the adapter
 python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 ```
+
+**Which code runs.** Install the code with `git archive` (it writes the commit into `stowmesh/COMMIT`) or run it from a
+git checkout; a copy made another way sets `STOWMESH_COMMIT`. `GET /v1/health` then answers the commit, so a fault seen
+in operation can be matched to the code (docs/http-api.md).
 
 Run `serve` as a service (systemd or similar) under its own user, behind the reverse proxy. The API description
 (`/docs`, `/openapi.json`) is off unless `--docs` is given — keep it off on a server reachable from the internet.
@@ -149,6 +160,25 @@ Another ASGI server (gunicorn with uvicorn workers, your own uvicorn call) build
 app logs a warning at start-up that the scheduler is not running. `create_app` reads `STOWMESH_SESSION_HOURS`
 and `STOWMESH_IDLE_MINUTES` the same way; a negative, infinite, too small or too large value stops the start with
 an error.
+
+**Many scanners — several server processes.** `serve` is one process: its threads share one Python interpreter,
+so requests that compute (the move list with suggested places, picking runs) wait for each other. From about ten
+scanners at once (a shift start in a warehouse with 40 workers) run several processes behind the same proxy, e.g.
+four per two CPU cores:
+
+```
+pip install gunicorn
+STOWMESH_TICK_SECONDS=60 gunicorn -w 4 -k uvicorn.workers.UvicornWorker --bind 127.0.0.1:8080 \
+    'stowmesh.api.app:from_env()'
+```
+
+`from_env()` builds the app from the same environment as `serve` (`STOWMESH_DB_*`, `STOWMESH_POOL_SIZE`, which then
+holds per process: four processes × 20 = up to 80 database connections — check the limit of the database server).
+Every process runs the scheduler; that is safe (see above). Measured with the suite (`tests/test_putaway_scale.py`,
+14 000 places, 2 000 rows on the ramp): 20 workers opening the move list at the same moment get it within 0.5 s
+on PostgreSQL, SQL Server and MariaDB already in one process — the list computes suggestions only for its page of
+30 rows, the empty places are read once for the readers of the moment, and the home tile only counts
+(`GET /v1/work/putaway/count`).
 
 Example systemd unit:
 
