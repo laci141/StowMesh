@@ -1360,7 +1360,7 @@ class FakeServer {
         final at = r.url.queryParameters['location_id'];
         return _json(200, {'rows': at == null || at == '107' ? _mergeRows() : []});
       case '/v1/runs/12':
-        return _json(200, _runJson());
+        return _json(200, {..._runJson(), if (pickCodes != null) 'codes': pickCodes});
       case '/v1/runs/12/sort':
         return _json(200, {'targets': _sortTargets(int.parse(r.url.queryParameters['item_id']!))});
       case '/v1/runs':

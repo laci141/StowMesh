@@ -237,8 +237,16 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)})));
   }
 
+  /// B2: a move whose answer is lost goes into the queue of the device with its own id (the same documents as in
+  /// Presun: one tag, one stock row), so the storeman goes on; returning an issued tag needs the server.
   Future<void> _send(WorkStep step) async {
-    final r = await run(step);
+    final a = step.args, to = _codeOf(step);
+    final r = switch (step.command) {
+      'tag_move' => await run(step, doc: 'tag:${a['tag_code']}', label: '${a['tag_code']} → $to'),
+      'putaway' => await run(step, doc: 'stock:${a['stock_id']}',
+          label: '${formatQty('${a['qty']}')} ${_pendingTag?['uom'] ?? ''} · ${_pendingTag?['sku'] ?? ''} → $to'),
+      _ => await run(step),
+    };
     final loc = _pendingTag;
     if (r == null || loc == null || !mounted) return;
     _pendingTag = null;
