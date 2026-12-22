@@ -210,3 +210,8 @@ def test_handover_list_does_not_depend_on_the_time_of_shipping(world, setup):
 
 def test_upgrade_dispatch_queue(world):
     assert upgrade_dispatch_queue(world.db) == []
+    with world.db.begin() as c:              # a database from before AI review v19 S8 and S10 gets both columns
+        c.execute("ALTER TABLE stowmesh.print_job DROP COLUMN dpi")
+        c.execute("ALTER TABLE stowmesh.tag_print DROP COLUMN batch_id")
+    assert upgrade_dispatch_queue(world.db) == ["print_job.dpi", "tag_print.batch_id"]
+    assert upgrade_dispatch_queue(world.db) == []

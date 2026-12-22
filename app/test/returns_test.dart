@@ -49,6 +49,19 @@ Future<void> details(WidgetTester tester, String qty, String condition, String r
 }
 
 void main() {
+  testWidgets('#2 A11: the expiry date of a returned GS1 package is read from its code', (tester) async {
+    final (server, hub) = await openReturns(tester);
+    await tap(tester, 'ret.new');
+    await tester.enterText(find.byKey(const Key('ret.orig')), 'FA-2026-15');
+    await tap(tester, 'ret.create');
+    await scan(tester, hub, ']C1010858000000000110LOT9\x1d17311130');   // tests/scan_matrix.json
+    expect(find.text('Spotrebujte do 2031-11-30'), findsOneWidget);
+    await details(tester, '1', 'sellable', 'WRONG_PART');
+    await scan(tester, hub, 'RAMPA');
+    final r = server.sent('receive_return').single;
+    expect((r['item_id'], r['best_before']), (40, '2031-11-30'));
+  });
+
   testWidgets('new return without a document: reason and condition, damaged goods only to quarantine', (tester) async {
     final (server, hub) = await openReturns(tester);
     expect(server.lastInboundQuery['kind'], 'customer_return');

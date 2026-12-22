@@ -118,6 +118,34 @@ void main() {
     expect(find.text('Nemáš žiadnu jazdu'), findsOneWidget);
   });
 
+  testWidgets('review v19 V10: goods on a tag are collected by the scan of the tag, the shelf alone asks for it',
+      (tester) async {
+    final fake = FakeServer()..batchRun = true;
+    fake.pickRows = [
+      {'task_id': 7, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 40, 'sku': 'BRZ-100',
+       'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 104, 'location_code': 'TG0000000026',
+       'location_kind': 'tag', 'place_id': 101, 'place_code': 'A-01-02', 'qty_to_pick': '1.000', 'slot_no': 1},
+    ];
+    final (server, hub) = await openRun(tester, fake);
+    server.userCommands = [..._runCommands, 'start_run', 'collect_stop', 'sort_item'];
+    await tester.tap(find.byKey(const Key('run.take')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('run.cart_open')));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, 'VOZ-01');
+
+    await scan(tester, hub, 'A-01-02');                                       // the shelf: the tag on it is the stop
+    expect(find.textContaining('TG0000000026'), findsWidgets);
+    expect(find.byKey(const Key('cart.collect')), findsNothing);
+    await scan(tester, hub, 'TG0000000026');
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('cart.collect')));
+    await tester.pumpAndSettle();
+    final c = server.sent('collect_stop').single;
+    expect([c['item_id'], c['tag_code'], c.containsKey('location_id')], [40, 'TG0000000026', false]);
+    expect(find.text('Na vozíku'), findsOneWidget);
+  });
+
   testWidgets('merge part: collect onto the cart, leave it at the merge place, merge the order into a parcel',
       (tester) async {
     final fake = FakeServer()

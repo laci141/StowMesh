@@ -33,7 +33,9 @@ class _Storekeeper extends Operator {
       } else if (stored && !has('ts.issued')) {
         return true;
       } else if (!onScreen) {
-        await tap('menu.tag_store');
+        await tap(has('put.batch') ? 'put.batch' : 'menu.putaway');
+      } else if (has('ask.no')) {
+        await tap('ask.no'); // the Back question (#2 A28): stay and finish the work
       } else if (has('ts.issued')) {
         await tap('ts.not_return');
       } else if (place != 'B-05-01') {
@@ -54,7 +56,7 @@ class _Storekeeper extends Operator {
 }
 
 Future<_Storekeeper> _open(WidgetTester tester) async {
-  final server = FakeServer()..userCommands = ['tag_move', 'tag_return'];
+  final server = FakeServer()..userCommands = ['putaway', 'tag_move', 'tag_return'];
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   final session = newSession(server);
   final hub = ScanHub();
@@ -63,7 +65,9 @@ Future<_Storekeeper> _open(WidgetTester tester) async {
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.tag_store')));
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (21.12.)
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);

@@ -89,7 +89,7 @@ def test_ambiguous_codes_refused(lb):
                       ("05900000000019", "duplicate_doc"),     # the same GTIN in another form
                       ("KLINEC-50", "duplicate_doc"),          # SKU of another item
                       ("A-01", "duplicate_doc"),               # location code
-                      ("kod12345", "duplicate_doc"),           # taken-over label (Z72)
+                      ("kod12345", "code_taken"),              # taken-over label (Z72): the office takes it back first
                       ("TG0000000018", "bad_payload"),         # form of our own tag
                       ("123", "bad_payload"),                  # short
                       ("", "bad_payload")):

@@ -77,8 +77,10 @@ ROLES = {
     "upsert_local_item": ("office", "admin"),
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
+    "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
     "print_tags": ("receiver", "packer", "supervisor"),
     "import_tags": ("office", "admin"),
+    "undo_tag_adoption": ("office", "supervisor"),              # AI review v19 #2 A3
     "opening": ("admin",),
     "import_issued_tags": ("integration", "office", "admin"),
     "tag_return": FLOOR,
@@ -132,6 +134,7 @@ ROLES = {
     "start_run": ("picker", "supervisor"),
     "leave_run": ("picker", "supervisor"),
     "assign_run": ("supervisor",),
+    "unassign_run": ("supervisor",),
     # space model (docs/behaviour.md 3.5)
     "upsert_travel_mode": ("supervisor", "admin"),
     "import_space_model": ("supervisor", "admin"),
@@ -173,13 +176,15 @@ class IssueLine(BaseModel):
 
 
 class FreeReceiptLine(BaseModel):
-    """A line of receiving without a document in a warehouse without an ERP (Z70); per_piece None = by the item."""
+    """A line of receiving without a document in a warehouse without an ERP (Z70); per_piece None = by the item;
+    location_id None = the receipt location of the warehouse (Z92, review v19 S3) — the answer says where it went."""
     model_config = ConfigDict(extra="forbid")
     item_id: INT
     qty: QTY
-    location_id: INT
+    location_id: INT | None = None
     per_piece: bool | None = None
     tag_code: str | None = None
+    adopt: bool = False
     best_before: date | None = None
 
 
@@ -240,7 +245,7 @@ PARAMS = {
     "weight_kg": QTY, "volume_l": QTY, "min_qty": QTY, "category": str,
     "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
-    "close_open": bool,
+    "close_open": bool, "adopt": bool,                         # AI review v19 #2 A3: a foreign code confirmed as a label
     # names in other languages and photos of an item (V-K6)
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,
@@ -260,7 +265,7 @@ PARAMS = {
     "wave_id": INT, "run_id": INT, "user_id": INT, "slots": INT, "min_orders": INT, "max_wait_min": INT,
     "lead_min": INT,
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
-    "travel_mode": str, "cart_code": str,
+    "travel_mode": str, "cart_code": str, "cart_location_id": INT,
     "max_volume_l": QTY, "max_weight_kg": QTY,
     "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,
@@ -274,6 +279,7 @@ PARAMS = {
     "step": INT,
     # count difference batch (Z69)
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
+    "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
     "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "pick_area": str,                                         # V-D1, V-D3: picking area
@@ -289,7 +295,7 @@ PARAMS = {
 # and fire templates prematurely
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
+AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
         "dispatch": "dispatch", "shipments": "dispatch", "parcel_checks": "dispatch", "new_goods": "receiving", "counting": "counting", "differences": "counting", "signals": "signals",
         "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing", "carriers": "dispatch"}
 

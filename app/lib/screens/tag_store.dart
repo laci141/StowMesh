@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../scan.dart';
 import '../steps.dart';
+import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
+import 'new_goods.dart';
 
-typedef StoredTag = ({String tag, String sku, String name, String place, bool moved});
+/// One stored piece: a tag, or (item = true) a row of an item without a tag — then [tag] is "qty uom · from".
+typedef StoredTag = ({String tag, String sku, String name, String place, bool moved, bool item});
 
 /// Storing tagged goods on a place: scan the place once, then every tag lying there — each scan moves the whole tag
 /// (its stock and reservations go with it). The place stays until another place is scanned. Tags are recognised by
@@ -27,6 +32,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   final List<StoredTag> _done = [];
   // Z82: a tag that left the warehouse (issued) and was found on a shelf again — put it back on the place
   Map<String, dynamic>? _issued;
+  Map<String, dynamic>? _row; // a ramp row of more pieces waiting for its count (A1)
   final _qty = TextEditingController();
 
   @override
@@ -45,11 +51,12 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     guard(() => _scan(scan.code.trim().toUpperCase(), typed: scan.manual));
   }
 
-  /// Keypad while a found tag waits: the quantity and Enter = put it back.
+  /// Keypad while a found tag or a ramp row waits: the quantity and Enter = put it back / move it.
   @override
   void onKey(PadKey key) {
-    if (blocked || _issued == null) return;
-    qtyKey(key, _qty, _return);
+    if (blocked) return;
+    if (_issued != null) return qtyKey(key, _qty, _return);
+    if (_row != null) qtyKey(key, _qty, _moveTyped);
   }
 
   Future<void> _scan(String code, {bool typed = false}) async {
@@ -58,7 +65,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final issued = r['issued'] as Map<String, dynamic>?;
     final found = '${r['code'] ?? code}';
     _note = r['corrected_from'] != null ? t('ts.corrected', {'typed': code, 'code': found}) : null;
-    setState(() => _issued = null); // another scan leaves a found tag waiting
+    setState(() => _issued = _row = null); // another scan leaves a found tag or a counted row waiting
     if (issued != null) {
       final place = _place;
       if (place == null) return fail(t('ts.place_first', {'code': found}));
@@ -66,16 +73,156 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       setState(() => _issued = issued);
       return warn(_withNote(t('ts.issued_q', {'tag': found, 'place': place.code})));
     }
-    if (loc == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ts.unknown', {'code': code}));
+    if (loc == null) return _notTag(code);
     if (loc['kind'] != 'tag') {
-      setState(() => _place = (id: loc['location_id'] as int, code: found));
+      final place = (id: loc['location_id'] as int, code: found);
+      // review v19 V4: a corrected place becomes the target of every next tag only after a yes
+      if (r['corrected_from'] != null) return unawaited(_placeCorrected(place, code));
+      setState(() => _place = place);
       return ok(_note);
     }
     final place = _place;
     if (place == null) return fail(t('ts.place_first', {'code': found}));
     if (loc['parent_id'] == place.id) return _stored(loc, place.code, moved: false);
+    // review v19 V4: a code corrected by the server (O/0, I/1) moves a whole tag only after the person says it is it
+    if (r['corrected_from'] != null) return unawaited(_moveCorrected(loc, found, code, place));
     _pendingTag = loc;
     await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
+  }
+
+  /// Asked after the scan step, not under its busy bar.
+  Future<void> _placeCorrected(({int id, String code}) place, String typed) async {
+    final yes = await askYesNo(
+      t('ts.place_corrected_q', {'code': place.code, 'typed': typed}),
+      icon: Icons.spellcheck,
+      careful: true,
+      detail: t('ts.place_corrected_detail'),
+      yes: t('ts.place_corrected_yes', {'code': place.code}),
+    );
+    if (!mounted) return;
+    if (yes == false) return guard(() => _notTag(typed)); // #2 A2: not that place — the code as scanned
+    if (yes != true) return;
+    setState(() => _place = place);
+    ok(_note);
+  }
+
+  /// Asked after the scan step, not under its busy bar.
+  Future<void> _moveCorrected(
+    Map<String, dynamic> loc,
+    String found,
+    String typed,
+    ({int id, String code}) place,
+  ) async {
+    final yes = await askYesNo(
+      t('ts.corrected_q', {'code': found, 'typed': typed}),
+      icon: Icons.spellcheck,
+      careful: true,
+      detail: t('ts.corrected_detail'),
+      yes: t('ts.corrected_yes', {'code': found}),
+    );
+    if (!mounted || _place != place) return;
+    if (yes == false) return guard(() => _notTag(typed)); // #2 A2: not that tag — the code as scanned
+    if (yes != true) return;
+    _pendingTag = loc;
+    await guard(() => _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id})));
+  }
+
+  /// Neither a place nor a tag: an item code (21.12.: the place once, then only codes) goes to the place, or a
+  /// code the warehouse does not know is offered as new goods on this place.
+  Future<void> _notTag(String code) async {
+    if (isWebLink(code)) return fail(t('scan.web_link'));
+    final r = await _get('/v1/items', {'code': code});
+    final items = (r['rows'] as List).cast<Map<String, dynamic>>();
+    if (items.isNotEmpty) return _item(code, items);
+    if (!mounted) return;
+    if (!App.of(context).session.can('capture_new_goods')) return fail(t('ts.unknown', {'code': code}));
+    unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
+  }
+
+  /// An item scanned at the place takes it off the ramp only (AI review v19 #2 A1): a tag row moves as the whole tag,
+  /// one piece moves at once, more pieces ask the count. Goods on a shelf are never taken by an item scan — that is
+  /// Presun, where the storeman sees where from.
+  Future<void> _item(String code, List<Map<String, dynamic>> items) async {
+    final place = _place;
+    final sku = '${items.first['sku']}';
+    if (place == null) return fail(t('ts.place_first', {'code': sku}));
+    final ids = [for (final i in items) i['item_id'] as int];
+    final away = [
+      for (final s in _free((await _get('/v1/work/putaway', {'item_id': ids}))['rows'] as List))
+        if (s['place_id'] != place.id) s
+    ];
+    if (away.isEmpty) {
+      // nothing left on the ramp: some of it here already = the second bucket of a row moved whole (Dielňa 21.12.);
+      // on a shelf it is only said where it lies
+      final rows = <Map<String, dynamic>>[];
+      for (final id in ids) {
+        rows.addAll(_free((await _get('/v1/stock', {'item_id': id, 'limit': 200}))['rows'] as List));
+      }
+      if (rows.isEmpty) return fail(t('ts.item_nowhere', {'sku': sku}));
+      if (rows.any((s) => s['place_id'] == place.id)) return ok(t('ts.item_already', {'sku': sku, 'place': place.code}));
+      final codes = {for (final s in rows) '${s['place_code']}'};
+      return fail(t('ts.item_on_shelf', {'sku': sku, 'places': codes.take(5).join(', ')}));
+    }
+    final places = {for (final s in away) '${s['place_code']}'};
+    if (places.length > 1) return fail(t('ts.item_places', {'sku': sku, 'places': places.take(5).join(', ')}));
+    // S5: two tags of the item on one ramp hold other quantities — the scan of the item says not which one is held
+    final tags = {
+      for (final s in away)
+        if (s['location_kind'] == 'tag') '${s['location_code']}',
+    };
+    if (tags.isNotEmpty && away.length > 1) {
+      return fail(t('ts.item_tags', {'sku': sku, 'tags': tags.take(5).join(', ')}));
+    }
+    final s = away.first;
+    if (s['location_kind'] == 'tag') {
+      _pendingTag = {'code': s['location_code'], 'tag_sku': s['sku'], 'tag_item_name': s['item_name']};
+      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id}));
+    }
+    if ((s['free'] as num) == 1) return _moveRow(s, 1, place);
+    _qty.clear();
+    setState(() => _row = s);
+    warn(t('ts.row_q', {'sku': sku, 'qty': formatQty('${s['free']}'), 'uom': '${s['uom'] ?? ''}'}));
+  }
+
+  /// The count typed for the ramp row and Enter or MOVE.
+  Future<void> _moveTyped() async {
+    final s = _row, place = _place;
+    if (s == null || place == null) return;
+    final q = parseQty(_qty.text);
+    if (q == null || q <= 0) return fail(t('pick.bad_qty'));
+    if (q > (s['free'] as num)) {
+      return fail(t('ts.row_max', {'max': formatQty('${s['free']}'), 'uom': '${s['uom'] ?? ''}'}));
+    }
+    await guard(() => _moveRow(s, q, place));
+  }
+
+  Future<void> _moveRow(Map<String, dynamic> s, num q, ({int id, String code}) place) async {
+    _pendingTag = s;
+    await _send(
+      WorkStep('putaway', {
+        'stock_id': s['stock_id'],
+        'qty': qtyText(q),
+        'to_location_id': place.id,
+        'entry_method': 'scan',
+      }),
+    );
+  }
+
+  /// Stock rows with something free to move, not packed in a parcel; 'free' = the quantity, 'place_id' = the place.
+  static List<Map<String, dynamic>> _free(List rows) => [
+        for (final s in rows.cast<Map<String, dynamic>>())
+          if (s['parcel_id'] == null)
+            if ((num.tryParse('${s['qty']}') ?? 0) - (num.tryParse('${s['allocated_qty'] ?? 0}') ?? 0) case final f when f > 0)
+              {...s, 'free': f, 'place_id': s['place_id'] ?? s['location_id']}
+      ];
+
+  Future<void> _askNewGoods(String code) async {
+    final yes = await askYesNo(t('recv.new_goods_q', {'code': code}), icon: Icons.add_a_photo_outlined,
+        detail: t('ts.new_goods_detail'), yes: t('recv.new_goods_yes'), no: t('recv.new_goods_no'));
+    if (yes != true || !mounted) return;
+    final saved = await Navigator.push<Object>(
+        context, stowRoute(context, (_) => NewGoodsScreen(barcode: code, place: _place)));
+    if (saved is String && mounted) ok(saved);
   }
 
   Future<void> _return() async {
@@ -95,6 +242,10 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final loc = _pendingTag;
     if (r == null || loc == null || !mounted) return;
     _pendingTag = null;
+    if (step.command == 'putaway') {
+      setState(() => _row = null);
+      return _storedItem(loc, _codeOf(step), formatQty('${step.args['qty']}'));
+    }
     final back = step.command == 'tag_return';
     if (back) setState(() => _issued = null);
     _stored(loc, _codeOf(step), moved: back || r['moved'] != false, returned: back ? formatQty('${r['qty']}') : null);
@@ -107,12 +258,20 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void _stored(Map<String, dynamic> loc, String place, {required bool moved, String? returned}) {
     final tag = '${loc['code']}';
     setState(() {
-      _done.removeWhere((d) => d.tag == tag);
+      _done.removeWhere((d) => !d.item && d.tag == tag);
       _done.insert(0, (tag: tag, sku: '${loc['tag_sku'] ?? ''}', name: '${loc['tag_item_name'] ?? ''}',
-          place: place, moved: moved));
+          place: place, moved: moved, item: false));
     });
     final args = {'tag': tag, 'sku': '${loc['tag_sku'] ?? ''}', 'place': place, 'qty': returned ?? ''};
     ok(_withNote(t(returned != null ? 'ts.returned' : (moved ? 'ts.moved' : 'ts.already'), args)));
+  }
+
+  void _storedItem(Map<String, dynamic> s, String place, String qty) {
+    final args = {'sku': '${s['sku']}', 'qty': qty, 'uom': '${s['uom'] ?? ''}', 'from': '${s['location_code']}',
+        'place': place};
+    setState(() => _done.insert(0, (tag: '$qty ${args['uom']} · ${args['from']}'.trim(), sku: args['sku']!,
+        name: '${s['item_name'] ?? ''}', place: place, moved: true, item: true)));
+    ok(_withNote(t('ts.item_moved', args)));
   }
 
   /// "2022-01-20" -> "20. 1. 2022".
@@ -138,10 +297,55 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     ]);
   }
 
+  Widget _rowCard(Map<String, dynamic> s) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return TaskCard(
+      key: const Key('ts.row'),
+      padding: const EdgeInsets.all(14),
+      children: [
+        Text('${s['sku']}', style: monoStyle(context, 22, context.stowColors.articleText)),
+        if ('${s['item_name'] ?? ''}'.isNotEmpty) Text('${s['item_name']}', style: const TextStyle(fontSize: 16)),
+        Text(
+          t('ts.row_from', {
+            'qty': formatQty('${s['free']}'),
+            'uom': '${s['uom'] ?? ''}',
+            'from': '${s['location_code']}',
+          }),
+          style: TextStyle(fontSize: 15, color: muted),
+        ),
+        const SizedBox(height: 10),
+        QtyField(
+          controller: _qty,
+          uom: '${s['uom'] ?? ''}',
+          fieldKey: const Key('ts.row_qty'),
+          small: true,
+          min: 1,
+          max: s['free'] as num,
+        ),
+      ],
+    );
+  }
+
   @override
   Future<void> retry() async {
     final step = pending;
     if (step != null) await guard(() => _send(step));
+  }
+
+  /// A ramp row waiting for its count or a found tag waiting to be put back: Back asks before it drops it (#2 A28).
+  /// The moved tags are written already; a step waiting for its answer is kept on leaving (S6).
+  bool get _unsaved => (_row != null || _issued != null) && pending == null;
+
+  Future<void> _leave() async {
+    final sku = '${_row?['sku'] ?? _issued?['sku'] ?? ''}';
+    final drop = await askYesNo(t('put.leave_q', {'sku': sku}), icon: Icons.delete_outline, careful: true,
+        detail: t('put.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    if (drop != true || !mounted) return;
+    setState(() {
+      _row = null;
+      _issued = null;
+    });
+    Navigator.pop(context);
   }
 
   @override
@@ -150,7 +354,12 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final muted = theme.colorScheme.onSurfaceVariant;
     final place = _place;
     final here = [for (final d in _done) if (d.place == place?.code) d];
-    return WorkScaffold(
+    return PopScope(
+      canPop: !_unsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy) _leave();
+      },
+      child: WorkScaffold(
       title: t('ts.title'),
       busy: busy,
       error: error,
@@ -171,11 +380,12 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         padding: const EdgeInsets.all(StowSizes.screenPadding),
         children: [
           if (_issued != null) ...[_issuedCard(_issued!), const SizedBox(height: 12)],
+          if (_row != null) ...[_rowCard(_row!), const SizedBox(height: 12)],
           if (place == null) EmptyState(icon: Icons.shelves, title: t('ts.intro')),
           if (place != null) ListHeader(t('ts.here', {'place': place.code, 'n': '${here.length}'})),
-          for (final d in here)
+          for (final (i, d) in here.indexed)
             ListCard(
-              key: Key('ts.tag.${d.tag}'),
+              key: Key(d.item ? 'ts.item.${d.sku}.${here.length - i}' : 'ts.tag.${d.tag}'),
               trailing: Icon(d.moved ? Icons.check_circle : Icons.check_circle_outline,
                   color: d.moved ? context.stowColors.done : muted),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -195,6 +405,18 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
             icon: const Icon(Icons.close),
             label: Text(t('ts.not_return')),
           ),
+        if (_row != null)
+          OutlinedButton.icon(
+            key: const Key('ts.not_move'),
+            onPressed: blocked
+                ? null
+                : () => setState(() {
+                    _row = null;
+                    info = null;
+                  }),
+            icon: const Icon(Icons.close),
+            label: Text(t('ts.not_move')),
+          ),
       ],
       primary: _issued != null
           ? FilledButton.icon(
@@ -203,7 +425,15 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
               icon: const Icon(Icons.assignment_return),
               label: Text(t('ts.return').toUpperCase()),
             )
+          : _row != null
+          ? FilledButton.icon(
+              key: const Key('ts.move'),
+              onPressed: blocked ? null : _moveTyped,
+              icon: const Icon(Icons.move_down),
+              label: Text(t('ts.move').toUpperCase()),
+            )
           : null,
+      ),
     );
   }
 }

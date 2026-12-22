@@ -11,20 +11,23 @@ Locks: orders -> lines -> tasks -> runs -> wave (by id).
 """
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
-from .core import (DBNOW, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _history, in_list, insert, lock, lock_ids,
-                   new_status, normalize_code, one, quantity, sets, set_status, setting, update)
+from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _FOREIGN_CODE, _history, in_list,
+                   insert, lock, lock_ids, new_status, normalize_code, one, quantity, sets, set_status, setting,
+                   simple_pattern, update)
 from .db import Row
+from .parts import part_of
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
 
 COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
-            "take_next_run", "assign_run", "leave_run", "start_run")
+            "take_next_run", "assign_run", "unassign_run", "leave_run", "start_run")
 INTERNAL = ("tick_abandoned", "tick_template")     # parts of the scheduler (wave_tick), not in the API
 
 log = logging.getLogger("stowmesh.waves")
@@ -79,6 +82,16 @@ def _group_key(v):
     return ",".join(fields)
 
 
+def _pattern(v):
+    """Z93 (review v19 H2): a regular expression of a whole code; it must compile, must not match an empty code and may
+    have at most 200 characters; only a simple shape (core.simple_pattern)."""
+    if not v:
+        return ""
+    if len(v) > 200 or not simple_pattern(v) or re.compile(v).fullmatch(""):
+        raise ValueError
+    return v
+
+
 SETTINGS = {
     "pick_count_pct": _int_range(0, 100), "pick_count_cooldown_days": _int_range(0),
     "surplus_pct": _int_range(0), "surplus_qty": _int_range(0), "low_qty_confirm": _int_range(0),
@@ -91,13 +104,17 @@ SETTINGS = {
     "sscc_prefix": _sscc_prefix,
     "release_labels": lambda v: v if v == "auto" else _int_range(0, 20)(v),
     "label_printer": lambda v: normalize_code(v) if v else "",
+    "receipt_location": lambda v: normalize_code(v) if v else "",
+    "label_sheet": _choice(*LABEL_SHEETS),
     "hold_erp_codes": lambda v: ",".join(sorted({normalize_code(x) for x in v.split(",") if x.strip()})),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
     "pick_abandon_min": _int_range(1), "route_start": lambda v: v, "route_end": lambda v: v,
     "pick_alloc": _choice("fifo", "distance"), "pick_alloc_days": _int_range(0), "pick_min_life_days": _int_range(0),
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
+    "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
 }
+INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 
 
 def _put_setting(c, wh, name, value):
@@ -115,13 +132,17 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
     raw = "" if value is None else str(value).strip()
     try:
         v = SETTINGS[name](raw)
-    except (ValueError, ArithmeticError):
+    except (ValueError, ArithmeticError, re.error):
         raise DomainError("bad_setting", "Setting {name}: invalid value {raw}", name=name, raw=repr(raw)) from None
     if name in ("route_start", "route_end", "return_damaged_hold", "receipt_damaged_hold") and v:
         table, col = ("hold_code", "code") if name.endswith("_damaged_hold") else ("location", "code")
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
             raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
+    if name == "receipt_location" and v and not c.scalar(
+            f"SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(v)s AND kind NOT IN "
+            f"('tag', 'cart', 'loan') AND is_active = %(t)s", {"w": warehouse_id, "v": v, "t": True}):    # review v19 T11
+        raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
     if name == "label_printer" and v and not c.scalar(
             f"SELECT COUNT(*) FROM {S}.printer WHERE warehouse_id = %(w)s AND code = %(v)s", {"w": warehouse_id, "v": v}):
         raise DomainError("bad_setting", "Setting {name}: {v} does not exist", name=name, v=v)
@@ -136,8 +157,30 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
             if g and GROUPING.index(g) > GROUPING.index(v):
                 raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
                                   g=g)
+    old = setting(c, warehouse_id, name)
+    if name == "live" and old == "1" and v == "0":      # the opening stock is written only before
+        raise DomainError("bad_setting", "Setting {name}: a warehouse in operation does not go back", name=name)
     _put_setting(c, warehouse_id, name, v)
-    return {"warehouse_id": warehouse_id, "name": name, "value": v}
+    if old != v:                         # review v19 #287: who changed what, when and from what (web Settings)
+        insert(c, "event_log", dict(event_type="setting", user_id=ctx.user_id, device_id=ctx.device_id,
+                                    session_id=ctx.session_id,
+                                    payload=json.dumps({"warehouse_id": warehouse_id, "name": name, "from": old,
+                                                        "to": v})), returning=False)
+    out = {"warehouse_id": warehouse_id, "name": name, "value": v}
+    if name == "foreign_tag_pattern" and v:
+        out["matches"] = _pattern_matches(c, warehouse_id, re.compile(v))
+    return out
+
+
+def _pattern_matches(c, wh, rx):
+    """Review v19 H2: what an existing code of the warehouse the pattern of foreign labels would take — adopted codes
+    (expected) and codes of places, SKUs and barcodes (these stay what they are, but the office should see the overlap)."""
+    def n(sql, p=None):
+        return sum(1 for x in c.column(sql, p or {}) if x and _FOREIGN_CODE.fullmatch(str(x)) and rx.fullmatch(str(x)))
+    return {"adopted": n(f"SELECT code FROM {S}.tag_import"),
+            "locations": n(f"SELECT code FROM {S}.location WHERE warehouse_id = %(w)s AND kind <> 'tag'", {"w": wh}),
+            "skus": n(f"SELECT sku FROM {S}.item"),
+            "barcodes": n(f"SELECT barcode FROM {S}.item_barcode")}
 
 
 # ------------------------------------------------------------------ rules, templates, scope of work
@@ -926,6 +969,8 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     res = part("tick_abandoned", warehouse_id=wh, now=now)
     if res:
         out["abandoned"] = res["abandoned"]
+        if "stale" in res:
+            out["stale"] = res["stale"]
     with db.connect() as c:
         templates = c.column(f"SELECT id FROM {S}.wave_template WHERE warehouse_id = %(w)s AND is_active = %(a)s "
                              "AND release_mode IN ('scheduled', 'count', 'carrier') ORDER BY id", {"w": wh, "a": True})
@@ -961,13 +1006,19 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
     wh = warehouse_id
     now = now or db_now(c)
     out = {"abandoned": []}
+    if setting(c, wh, "pick_assign") == "push":     # the supervisor assigned it by name, he hands it over (assign_run)
+        out["stale"] = []
     limit = now - timedelta(minutes=int(setting(c, wh, "pick_abandon_min")))
     for r in c.all(f"SELECT id, status FROM {S}.pick_run WHERE warehouse_id = %(w)s "
                    "AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL "
                    "AND COALESCE(last_seen_at, created_at) < %(t)s ORDER BY id", {"w": wh, "t": limit}):
         run = lock(c, "pick_run", r.id, Msg("Run"))
         seen = run.last_seen_at or run.created_at
-        if run.status in ("assigned", "in_progress") and run.cart_dropped_at is None and seen < limit:   # U12
+        if run.status not in ("assigned", "in_progress") or run.cart_dropped_at is not None or seen >= limit:   # U12
+            continue
+        if "stale" in out:
+            out["stale"].append(run.id)
+        else:
             set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None})
             out["abandoned"].append(run.id)
     return out
@@ -1048,7 +1099,43 @@ def _claim(c, ctx, run_id, user_id):
     if n != 1:
         return False
     _history(c, ctx, "pick_run", run_id, "open", "assigned")
+    _hand_over(c, run_id, user_id)              # a run back in the pool after its picker left it
     return True
+
+
+def _holds(c, order_id, user_id, run_id):
+    """The picker has another live run with tasks of the order — the order stays theirs."""
+    return c.scalar(f"""
+SELECT COUNT(*) FROM {S}.task t JOIN {S}.pick_run r ON r.id = t.pick_run_id
+ WHERE t.outbound_order_id = %(o)s AND t.status IN {_LIVE_SQL} AND r.id <> %(r)s AND r.assigned_to = %(u)s
+   AND r.status IN ('assigned', 'in_progress')""", {"o": order_id, "u": user_id, "r": run_id})
+
+
+def _hand_over(c, run_id, user_id):
+    """A run started by another picker goes to user_id (assign_run, or taken from the pool): the orders started in it and
+    their parts in the areas of the run go with it (the parcels of a part follow it), otherwise the scanner of the new picker
+    would not list them — the list goes by the picker of the order or part."""
+    areas = {}
+    for r in c.all(f"""
+SELECT DISTINCT o.id, o.picker_id, z.pick_area FROM {S}.task t
+  JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
+  JOIN {S}.allocation a ON a.task_id = t.id AND a.status <> 'cancelled'
+  JOIN {S}.stock s ON s.id = a.stock_id
+  JOIN {S}.location l ON l.id = s.location_id
+  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
+  LEFT JOIN {S}.zone z ON z.id = COALESCE(l.zone_id, pl.zone_id)
+ WHERE t.pick_run_id = %(r)s AND t.status IN {_LIVE_SQL} AND o.status = 'picking'""", {"r": run_id}):
+        areas.setdefault((r.id, r.picker_id), set()).add(r.pick_area)
+    for (oid, picker), run_areas in areas.items():
+        if picker not in (None, user_id) and not _holds(c, oid, picker, run_id):
+            update(c, "outbound_order", oid, {"picker_id": user_id})
+        for p in c.all(f"SELECT id, pick_area, picker_id FROM {S}.order_part WHERE outbound_order_id = %(o)s "
+                       "ORDER BY id", {"o": oid}):
+            if (p.pick_area in run_areas and p.picker_id != user_id and not _holds(c, oid, p.picker_id, run_id)
+                    and part_of(c, oid, p.pick_area, user_id) is None):
+                update(c, "order_part", p.id, {"picker_id": user_id})
+    c.execute(f"UPDATE {S}.task SET assigned_to = %(u)s WHERE pick_run_id = %(r)s AND status = 'in_progress'",
+              {"u": user_id, "r": run_id})
 
 
 def _view(c, run_id):
@@ -1150,12 +1237,28 @@ def assign_run(c, ctx, *, run_id, user_id):
         raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
     one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s AND is_active = %(a)s", {"u": user_id, "a": True},
         Msg("User {id}", id=user_id))
+    if not c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role IN ('picker', 'supervisor')",
+                    {"u": user_id}):            # a run goes to somebody who picks
+        raise DomainError("not_picker", "User {id} does not pick (role picker or supervisor)", id=user_id)
     if r.status == "open":
         set_status(c, ctx, "pick_run", r.id, "open", "assigned", extra={"assigned_to": user_id,
                                                                          "last_seen_at": DBNOW})
     else:
         update(c, "pick_run", r.id, {"assigned_to": user_id, "last_seen_at": DBNOW})
+    _hand_over(c, r.id, user_id)        # also an open run someone started and let go (leave, unassign, abandon)
     return {"run_id": r.id, "assigned_to": user_id}
+
+
+def unassign_run(c, ctx, *, run_id):
+    """The supervisor takes a run from its picker (review v19 #287, web Runs): it returns to the pool, done tasks stay
+    done; with pull anybody takes it, with push the supervisor gives it to someone (assign_run)."""
+    r = lock(c, "pick_run", run_id, Msg("Run"))
+    if r.status not in ("assigned", "in_progress"):
+        raise DomainError("bad_state", "Run {id} is {status}", id=run_id, status=r.status)
+    if r.cart_dropped_at is not None:           # M9
+        raise DomainError("bad_state", "Run {id} already handed over its cart — it waits for the merge", id=run_id)
+    set_status(c, ctx, "pick_run", r.id, r.status, "open", extra={"assigned_to": None})
+    return {"run_id": r.id, "status": "open"}
 
 
 def leave_run(c, ctx, *, run_id):

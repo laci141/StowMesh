@@ -27,7 +27,7 @@ from ..api import reports as RP
 from ..api.commands import ROLES
 from ..api.errors import ApiError
 from ..api.reads import LIMIT, TOP
-from ..core import NO_ERP, S, barcode_candidates, in_list, raw_scan, scanned_code
+from ..core import NO_ERP, S, barcode_candidates, in_list, raw_scan, scanned_code, setting
 from ..i18n import DECIMAL_POINT, Msg
 from . import current_user, env, local, num, page_lang, render, router, to_login, xlsx
 
@@ -37,7 +37,7 @@ MOVES_PAGE = 200
 FOUND_MAX = 50
 
 KINDS = {
-    "receipt": Msg("kind\x04Receipt"), "unreceive": Msg("Cancelled receipt"), "putaway": Msg("Putaway"),
+    "receipt": Msg("kind\x04Receipt"), "unreceive": Msg("Cancelled receipt"), "putaway": Msg("Move"),
     "move": Msg("Move"), "tag": Msg("Tag"), "pick": Msg("kind\x04Picking"), "unpick": Msg("Return from picking"),
     "ship": Msg("Shipping"), "count": Msg("Stock count"), "hold": Msg("Hold"), "release": Msg("Release"),
     "return": Msg("kind\x04Return"), "opening": Msg("Opening stock"), "issue": Msg("Issue"), "lend": Msg("Loan"),
@@ -344,7 +344,13 @@ def _stock_moves(c, f, limit):
         inside = (f"(SELECT x.id FROM {S}.location x WHERE x.code = %(lc)s UNION ALL SELECT x.id FROM {S}.location x "
                   f"JOIN {S}.location px ON px.id = x.parent_id WHERE px.code = %(lc)s)")
         where.append(f"(m.from_location_id IN {inside} OR m.to_location_id IN {inside})")
-    for col, name in (("m.warehouse_id", "warehouse"), ("m.kind", "kind"), ("u.login", "user"),
+    if f.get("kind"):       # putaway is a move too (21.12.2026): the filter Move shows both
+        if f["kind"] == "move":
+            where.append("m.kind IN ('move', 'putaway')")
+        else:
+            where.append("m.kind = %(kind)s")
+            p["kind"] = f["kind"]
+    for col, name in (("m.warehouse_id", "warehouse"), ("u.login", "user"),
                       ("p.code", "project"), ("m.reason_code", "reason")):
         if f.get(name):
             where.append(f"{col} = %({name})s")
@@ -440,6 +446,12 @@ def _stock_rows(request, **f):
     return api(RD.stock, request, limit=RD.MAX_LIMIT, **f)["rows"]
 
 
+def _roll_sheet(c, wh):
+    """One label of an item or a location: on the roll the warehouse prints on (label_sheet), else 62 × 40 mm."""
+    s = setting(c, wh, "label_sheet") if wh is not None else None
+    return s if s and s.startswith("roll_") else "roll_62x40"
+
+
 @router.get("/item/{item_id}")
 def item_page(request: Request, item_id: int):
     me = current_user(request)
@@ -464,6 +476,7 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
         whs = warehouses(c)
         tz = zone_of(whs, None)
         recent, more = moves(c, {"item_id": item_id}, tz, 50)
+        roll = _roll_sheet(c, whs[0].id if whs else None)
     if form is None:
         form = {"pack_qty": "" if it.pack_qty is None else format(Decimal(str(it.pack_qty)).normalize(), "f"),
                 "critical": "1" if it.critical else ""}
@@ -471,7 +484,7 @@ def item_view(request, me, item_id, status=200, errors=None, form=None):
                 stock=_stock_rows(request, item_id=item_id),
                 whs={w.id: w for w in whs}, recent=recent, more=more, where=_where, tz=tz,
                 editable=bool(own) and bool(request.state.who.roles & set(ROLES["save_item"])),
-                errors=errors or [], form=form, step=str(uuid.uuid4()),
+                errors=errors or [], form=form, step=str(uuid.uuid4()), roll=roll,
                 done={"item_created": Msg("The item is created."), "item_saved": Msg("The item is saved."),
                       "handling_saved": Msg("Picking of the item is saved.")}.get(request.query_params.get("done")))
 
@@ -495,6 +508,7 @@ SELECT l.id, l.code, l.kind, l.warehouse_id, l.is_active, l.parent_id, p.code AS
             return page(request, "notfound.html", me, status=404, what=Msg("Location {id} does not exist.", id=location_id))
         tz = zone_of(warehouses(c), loc.warehouse_id)
         recent, more = moves(c, {"location_id": location_id}, tz, 50)
-    return page(request, "location.html", me, loc=loc, is_tag=loc.kind == "tag",
+        roll = _roll_sheet(c, loc.warehouse_id)
+    return page(request, "location.html", me, loc=loc, is_tag=loc.kind == "tag", roll=roll,
                 stock=_stock_rows(request, location_id=location_id),
                 recent=recent, more=more, where=_where, tz=tz)

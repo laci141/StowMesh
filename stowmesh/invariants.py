@@ -118,19 +118,6 @@ SELECT l.id FROM {S}.{t}_line l JOIN {S}.{t}_order o ON o.id = l.order_id
    AND (SELECT COUNT(*) FROM {S}.erp_item_ref r
          WHERE r.erp_system_id = o.erp_system_id AND r.erp_code = l.erp_item_code) = 1"""
        for t, states in (("inbound", "'expected', 'receiving', 'received'"), ("outbound", "'new', 'allocated', 'short'"))},
-    # M24: unallocated goods on a cart without a live run (goods go onto a cart only by collecting of a run with an allocation).
-    # Allowed are states of the flow: a cancellation during collecting (the last run of the cart cancelled, or U2: done when
-    # only part of its orders was cancelled — the goods wait to be returned to the shelf; start_run does not accept a non-empty cart) and a
-    # shortage on the cart (the recount of the cart is not done yet).
-    "15_cart_free_goods": f"""
-SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
- WHERE l.kind = 'cart' AND s.qty > s.allocated_qty
-   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id
-                    AND r.status IN ('open', 'assigned', 'in_progress'))
-   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status IN ('cancelled', 'done')
-                    AND r.id = (SELECT MAX(r2.id) FROM {S}.pick_run r2 WHERE r2.cart_location_id = l.id))
-   AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id
-                    AND cl.status IN ('pending', 'counting'))""",
     # M24: a shipment belongs only to a released order (a returned wave releases it)
     "16_shipment_unreleased_order": f"""
 SELECT o.id FROM {S}.outbound_order o
@@ -170,6 +157,8 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
  WHERE o.status = 'short' AND st.hold_code IS NULL AND st.qty > st.allocated_qty
    AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1
    AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL) AND lt.best_before IS NULL
+   AND NOT EXISTS (SELECT 1 FROM {S}.setting rs WHERE rs.warehouse_id = o.warehouse_id
+                     AND rs.name = 'receipt_location' AND rs.value = le.effective_code)
    AND st.updated_at < {limit} AND (lt.erp_confirmed_at IS NULL OR lt.erp_confirmed_at < {limit})
    AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
                      AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
@@ -253,6 +242,25 @@ SELECT a.id FROM {S}.allocation a
  WHERE a.status = 'open' AND le.effective_kind = 'cart'
    AND (r.id IS NULL OR r.cart_location_id IS NULL OR r.cart_location_id <> le.effective_id
         OR r.status NOT IN ('open', 'assigned', 'in_progress'))""",
+    # #2 A26 (replaces M24 after Z92 made a cart an ordinary place of a move): a cart with a live run holds only what the run
+    # collected. start_run takes an empty cart and goods_target refuses every other movement onto it, so a row with free
+    # goods (an order cancelled during collecting, a replan) is never more than the run brought onto it (and a count or
+    # an unpick back onto the cart) minus what left the row since — goods brought there another way are an error.
+    "15_cart_free_goods": f"""
+SELECT s.id FROM {S}.stock s
+  JOIN {S}.location_effective le ON le.id = s.location_id
+  JOIN {S}.pick_run r ON r.cart_location_id = le.effective_id AND r.status IN ('open', 'assigned', 'in_progress')
+ WHERE le.effective_kind = 'cart' AND s.parcel_id IS NULL AND s.qty > s.allocated_qty
+   AND s.qty > COALESCE((SELECT SUM(m.qty) FROM {S}.stock_movement m
+                          WHERE m.stock_to_id = s.id
+                            AND (m.task_id IN (SELECT t.id FROM {S}.task t WHERE t.pick_run_id = r.id)
+                                 OR (m.kind IN ('count', 'unpick') AND m.id > (
+                                     SELECT MIN(f.id) FROM {S}.stock_movement f JOIN {S}.task ft ON ft.id = f.task_id
+                                      WHERE f.stock_to_id = s.id AND ft.pick_run_id = r.id)))), 0)
+             - COALESCE((SELECT SUM(m.qty) FROM {S}.stock_movement m
+                          WHERE m.stock_from_id = s.id AND m.id > (
+                                SELECT MIN(f.id) FROM {S}.stock_movement f JOIN {S}.task ft ON ft.id = f.task_id
+                                 WHERE f.stock_to_id = s.id AND ft.pick_run_id = r.id)), 0)""",
     "16_cart_one_live_run": f"""
 SELECT r.cart_location_id FROM {S}.pick_run r
  WHERE r.cart_location_id IS NOT NULL AND r.status IN ('open', 'assigned', 'in_progress')
@@ -343,6 +351,20 @@ SELECT l.id FROM {S}.loan l
                     SUM(CASE WHEN kind = 'issue' THEN qty ELSE 0 END) AS lost
                FROM {S}.stock_movement WHERE loan_id IS NOT NULL GROUP BY loan_id) m ON m.loan_id = l.id
  WHERE l.qty <> COALESCE(m.lent, 0) OR l.returned_qty <> COALESCE(m.back, 0) OR l.lost_qty <> COALESCE(m.lost, 0)""",
+    # Z86, review v19 T14: processed new goods have a place, a receipt and its receipt movement of the item
+    "23_new_goods_done_movement": f"""
+SELECT g.id FROM {S}.new_goods g
+ WHERE g.status = 'done' AND (g.location_id IS NULL OR g.receipt_id IS NULL OR NOT EXISTS (
+   SELECT 1 FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id
+    WHERE l.order_id = g.receipt_id AND m.item_id = g.item_id AND m.kind = 'receipt'))""",
+    # review v19 T11: the receipt location of a warehouse is its active location (renamed, removed or deactivated outside
+    # Stowmesh = receiving would refuse goods without a scanned place)
+    "24_receipt_location": {d: f"""
+SELECT st.warehouse_id FROM {S}.setting st
+ WHERE st.name = 'receipt_location' AND st.value <> ''
+   AND NOT EXISTS (SELECT 1 FROM {S}.location l WHERE l.warehouse_id = st.warehouse_id AND l.code = st.value
+                     AND l.kind NOT IN ('tag', 'cart', 'loan') AND l.is_active = {true})"""
+        for d, true in (("postgresql", "true"), ("mssql", "1"), ("mariadb", "1"))},
     # Z32: a tag in a round belongs to the round of its parent in the same count
     "11_tag_round_parent": f"""
 SELECT cl.id FROM {S}.count_location cl JOIN {S}.count_location p ON p.id = cl.parent_id

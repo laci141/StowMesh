@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/stow_theme.dart';
@@ -12,7 +15,15 @@ import '../widgets/work_steps.dart';
 enum FreeStage { place, item, qty }
 
 typedef FreeLine = ({
-  int locationId, String place, int itemId, String sku, String uom, String qty, bool perPiece, String? tag,
+  int locationId,
+  String place,
+  int itemId,
+  String sku,
+  String uom,
+  String qty,
+  bool perPiece,
+  String? tag,
+  bool adopt, // tag is a code of the label shape confirmed as a new label (AI review v19 #2 A3)
 });
 
 /// Receipt without a document in a warehouse without an ERP (receive_free, Z70): place – item – count for every
@@ -31,7 +42,14 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   ({int id, String code, int warehouseId})? _place;
   Map<String, dynamic>? _item;
   String? _tag;
+  bool _adopt = false;
   final List<FreeLine> _lines = [];
+
+  /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
+  /// person after a lost answer keeps it as the first line of the next list.
+  FreeLine? _carry;
+  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+  List<FreeLine> get _draftLines => _inStep ? [?_carry] : _lines;
   List<String> _newTags = const [];
   final _qty = TextEditingController();
   final _supplier = TextEditingController();
@@ -42,7 +60,25 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     super.initState();
     _supplier.addListener(_fieldsChanged);
     _note.addListener(_fieldsChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => offerDraft());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final p = _receiptPlace();
+      if (p != null && _place == null) {
+        setState(() {
+          _place = p;
+          _stage = FreeStage.item;
+        });
+      }
+      offerDraft();
+    });
+  }
+
+  /// Z92: the receipt location of the warehouse (setting receipt_location) — goods go there without a scanned place;
+  /// another place can still be scanned. With more warehouses the place says which one, so it is scanned.
+  ({int id, String code, int warehouseId})? _receiptPlace() {
+    final s = App.of(context).session;
+    final all = s.receiptLocations;
+    // review v19 V11: one ramp of two warehouses is not the ramp of the goods in hand
+    return all.length == 1 && (s.warehouses ?? 1) <= 1 ? all.single : null;
   }
 
   String _kept = '';
@@ -58,14 +94,23 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   String get draftName => 'receive_free';
 
   @override
-  Map<String, Object?>? draftNow() => _lines.isEmpty
+  Map<String, Object?>? draftNow() => _draftLines.isEmpty
       ? null
       : {
           'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
           'lines': [
-            for (final l in _lines)
-              {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
-                'qty': l.qty, 'per_piece': l.perPiece, 'tag': l.tag},
+            for (final l in _draftLines)
+              {
+                'location_id': l.locationId,
+                'place': l.place,
+                'item_id': l.itemId,
+                'sku': l.sku,
+                'uom': l.uom,
+                'qty': l.qty,
+                'per_piece': l.perPiece,
+                'tag': l.tag,
+                if (l.adopt) 'adopt': true,
+              },
           ],
           'supplier': _supplier.text,
           'note': _note.text,
@@ -80,12 +125,21 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       ..addAll([
         for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
           (
-            locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
-            uom: '${l['uom'] ?? ''}', qty: '${l['qty']}', perPiece: l['per_piece'] == true, tag: l['tag'] as String?,
+            locationId: l['location_id'] as int,
+            place: '${l['place']}',
+            itemId: l['item_id'] as int,
+            sku: '${l['sku']}',
+            uom: '${l['uom'] ?? ''}',
+            qty: '${l['qty']}',
+            perPiece: l['per_piece'] == true,
+            tag: l['tag'] as String?,
+            adopt: l['adopt'] == true,
           ),
       ]);
     _supplier.text = '${d['supplier'] ?? ''}';
     _note.text = '${d['note'] ?? ''}';
+    _carry = null;
+    _inStep = false;
     _item = null;
     _tag = null;
     _stage = _place == null ? FreeStage.place : FreeStage.item;
@@ -116,23 +170,39 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     // the work goes on from the scan: the keypad types the count again, not the supplier typed before
     FocusManager.instance.primaryFocus?.unfocus();
     final code = scan.code.trim();
-    final upper = code.toUpperCase();
-    switch (_stage) {
-      case FreeStage.place:
-        guard(() => _scanPlace(upper));
-      case FreeStage.item:
-        if (tagRe.hasMatch(upper)) return fail(t('rcf.item_first'));
-        guard(() => _scanItem(code));
-      case FreeStage.qty:
-        if (!tagRe.hasMatch(upper)) {
-          guard(() => _scanItem(code));
-        } else if (_perPiece) {
-          fail(t('rcf.pieces'));
-        } else {
-          setState(() => _tag = upper);
-          ok();
-        }
+    guard(() => _stage == FreeStage.place ? _scanPlace(code) : _scanGoods(code));
+  }
+
+  /// The server says what the code is (review v19 H1).
+  Future<Scanned> _scan(String code, String context) =>
+      scanHere(_get, code, context: context, warehouseId: _place?.warehouseId);
+
+  /// The goods step: an item; a tag only for the goods counted now (not before an item, not for a piece-tracked item).
+  Future<void> _scanGoods(String code) async {
+    final s = await _scan(code, 'item');
+    if (s.kind == 'item') return _typed ? unawaited(_switchItem(s.items.first)) : _setItem(s.items.first);
+    if (!s.isTag && !s.adoptable) {
+      return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
     }
+    if (_stage != FreeStage.qty) return fail(t('rcf.item_first'));
+    if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+    if (_perPiece) return fail(t('rcf.pieces'));
+    if (s.adoptable) return unawaited(_adoptTag(s.code)); // asked after the scan step, not under its busy bar
+    setState(() {
+      _tag = s.code;
+      _adopt = false;
+    });
+    ok();
+  }
+
+  /// AI review v19 #2 A3: a code of the label shape is the tag of the line only after the person says it is a new label.
+  Future<void> _adoptTag(String code) async {
+    if (!await askAdopt(code) || !mounted || _stage != FreeStage.qty) return;
+    setState(() {
+      _tag = code;
+      _adopt = true;
+    });
+    ok();
   }
 
   /// Keypad: the quantity and Enter = add the line.
@@ -143,11 +213,11 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   }
 
   Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    final s = await _scan(code, 'place');
+    final loc = s.kind == 'location' ? s.location! : null;
+    if (loc == null) return fail(t('pick.unknown_place', {'code': code.toUpperCase()}));
     setState(() {
-      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
+      _place = (id: loc['location_id'] as int, code: s.code, warehouseId: loc['warehouse_id'] as int? ?? 1);
       _item = null;
       _stage = FreeStage.item;
       _newTags = const [];
@@ -155,10 +225,25 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     ok();
   }
 
-  Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+  /// AI review v19 S6: the next item while a count is typed asks first — add the started line, or drop it on purpose.
+  /// ESC leaves the started line as it is.
+  Future<void> _switchItem(Map<String, dynamic> next) async {
+    final qty = _qty.text.trim();
+    final add = await askYesNo(
+      t('lines.unfinished_q', {'sku': '${_item!['sku']}', 'qty': qty}),
+      escapeNo: false,
+      yes: t('lines.unfinished_add', {'qty': qty}),
+      no: t('lines.unfinished_drop'),
+    );
+    if (add == null || !mounted) return;
+    if (add) {
+      await _add();
+      if (_item != null || !mounted) return; // not added (a bad count, a full list): the started line stays
+    }
+    _setItem(next);
+  }
+
+  void _setItem(Map<String, dynamic> item) {
     _qty.clear();
     setState(() {
       _item = item;
@@ -175,8 +260,15 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     if (_perPiece && q != q.roundToDouble()) return fail(t('rcf.whole'));
     final item = _item!;
     final FreeLine line = (
-      locationId: _place!.id, place: _place!.code, itemId: item['item_id'] as int, sku: '${item['sku']}',
-      uom: '${item['uom'] ?? ''}', qty: qtyText(q), perPiece: _perPiece, tag: _tag,
+      locationId: _place!.id,
+      place: _place!.code,
+      itemId: item['item_id'] as int,
+      sku: '${item['sku']}',
+      uom: '${item['uom'] ?? ''}',
+      qty: qtyText(q),
+      perPiece: _perPiece,
+      tag: _tag,
+      adopt: _tag != null && _adopt,
     );
     // one step takes at most 100 lines: the person may send these first, this line then starts the next list
     // (review v17 S4, v18 M3)
@@ -202,28 +294,45 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       if (yes != true || !mounted) return;
     }
     final supplier = _supplier.text.trim(), note = _note.text.trim();
-    await _send(WorkStep('receive_free', {
-      'warehouse_id': _place!.warehouseId,
-      'receipt_lines': [
-        for (final l in _lines)
-          {'item_id': l.itemId, 'qty': l.qty, 'location_id': l.locationId, 'tag_code': ?l.tag},
-      ],
-      if (supplier.isNotEmpty) 'supplier': supplier,
-      if (note.isNotEmpty) 'delivery_note': note,
-    }), carry: carry);
+    await _send(
+      WorkStep('receive_free', {
+        'warehouse_id': _place!.warehouseId,
+        'receipt_lines': [
+          for (final l in _lines)
+            {
+              'item_id': l.itemId,
+              'qty': l.qty,
+              'location_id': l.locationId,
+              'tag_code': ?l.tag,
+              if (l.adopt) 'adopt': true,
+            },
+        ],
+        if (supplier.isNotEmpty) 'supplier': supplier,
+        if (note.isNotEmpty) 'delivery_note': note,
+      }),
+      carry: carry,
+    );
   }
 
   /// [carry]: the line that did not fit into the sent ones — after the answer it is the first line of the next list,
   /// with the same supplier and delivery note at the same place.
   Future<void> _send(WorkStep step, {FreeLine? carry}) async {
     Map<String, dynamic>? r;
-    dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
+    if (carry != null) _carry = carry;
+    _inStep = true;
+    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
     await guard(() async => r = await run(step));
     if (!mounted) return;
     if (r == null) {
-      if (pending == null && _lines.isNotEmpty) keepDraft(); // refused: the lines are still only on the reader
+      if (pending == null) {
+        _inStep = false;
+        keepDraft(); // refused: the lines are still only on the reader
+      }
       return;
     }
+    _inStep = false;
+    carry = _carry;
+    _carry = null;
     setState(() {
       _lines.clear();
       _item = null;
@@ -235,8 +344,8 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       } else {
         _supplier.clear();
         _note.clear();
-        _place = null;
-        _stage = FreeStage.place;
+        _place = _receiptPlace();
+        _stage = _place == null ? FreeStage.place : FreeStage.item;
       }
     });
     if (carry != null) keepDraft();
@@ -245,14 +354,29 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
   /// (systematic flow test: Back dropped them without a word).
+  /// The started line counts too (AI review v19 S6): an item with a typed count, not yet added.
   Future<void> _leave() async {
-    final drop = await askYesNo(t('iss.leave_q', {'n': t.n('iss.lines', _lines.length)}), icon: Icons.delete_outline,
-        careful: true, detail: t('rcf.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    final open = _lines.length + (_carry == null ? 0 : 1) + (_typed ? 1 : 0);
+    if (open == 0) return Navigator.pop(context);
+    final drop = await askYesNo(
+      t('iss.leave_q', {'n': t.n('iss.lines', open)}),
+      icon: Icons.delete_outline,
+      careful: true,
+      detail: t('rcf.leave_detail'),
+      yes: t('iss.leave_yes'),
+      no: t('iss.leave_no'),
+    );
     if (drop != true || !mounted) return;
-    setState(_lines.clear);
+    setState(() {
+      _lines.clear();
+      _carry = null;
+      _item = null;
+    });
     dropDraft();
     Navigator.pop(context);
   }
+
+  bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
 
   ScanBar _scanBar() => switch (_stage) {
         FreeStage.place => ScanBar(prompt: t('rcf.scan_place'), kind: ScanKind.location),
@@ -266,7 +390,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     final muted = theme.colorScheme.onSurfaceVariant;
     final item = _item;
     return PopScope(
-      canPop: _lines.isEmpty,
+      canPop: _lines.isEmpty && _carry == null && _item == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !blocked) _leave();
       },

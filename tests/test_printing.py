@@ -258,3 +258,36 @@ def test_api_preview_jobs_and_job_pdf(world, zebra):
 def test_upgrade_labels(world):
     """A database installed from today's schema already has it; a rerun changes nothing."""
     assert upgrade_labels(world.db) == []
+
+
+def test_zpl_tag_codes_pass_the_pdf_check(world, zebra):
+    """AI review v19 S7: a tag code with a right check digit but never given out nor adopted is refused for the ZPL of
+    a printer exactly as for the PDF — no label comes out that a scan then refuses."""
+    w = world
+    from stowmesh.core import tag_code
+    code = tag_code(900000001)
+    with pytest.raises(DomainError) as e:
+        w.do("print_labels", w.clerk_ctx, warehouse_id=w.wh, kind="tag", codes=[code])
+    assert e.value.code == "bad_tag" and not zebra.sent
+    issued = w.do("print_tags", w.clerk_ctx, warehouse_id=w.wh, count=1)["codes"]
+    w.do("print_labels", w.clerk_ctx, warehouse_id=w.wh, kind="tag", codes=issued)
+    assert len(zebra.sent) == 1 and issued[0] in zebra.sent[0][1]
+
+
+def test_reprint_keeps_the_resolution_of_the_job(world, zebra):
+    """AI review v19 S8: the ZPL of a job is in dots of the resolution it was made in — after the same printer is set
+    to another resolution, a reprint is refused (print anew) instead of coming out smaller."""
+    w = world
+    opts = dict(warehouse_id=w.wh, kind="location", codes=["A-01"])
+    job = w.do("print_labels", w.clerk_ctx, **opts)
+    assert _job(w, job["job_id"]).dpi == 203
+    w.do("upsert_printer", w.clerk_ctx, warehouse_id=w.wh, code="ZT230", name="Zebra expedícia", address="10.0.0.5",
+         dpi=300)
+    sent = len(zebra.sent)
+    with pytest.raises(DomainError) as e:
+        w.do("reprint_job", w.clerk_ctx, job_id=job["job_id"])
+    assert e.value.code == "bad_printer" and len(zebra.sent) == sent
+    new = w.do("print_labels", w.clerk_ctx, **opts)          # a new print is made in 300 dpi and reprints as it is
+    assert _job(w, new["job_id"]).dpi == 300
+    w.do("reprint_job", w.clerk_ctx, job_id=new["job_id"])
+    assert zebra.sent[-1][1] == zebra.sent[-2][1]

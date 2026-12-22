@@ -9,7 +9,7 @@ whole, damaged (into quarantine) or lost (issued with a reason).
 
 ## Issue
 
-Code: [`app/lib/screens/issue.dart`](../../app/lib/screens/issue.dart) — `_scanPlace`, `_scanItem`, `_add`,
+Code: [`app/lib/screens/issue.dart`](../../app/lib/screens/issue.dart) — `_scanPlace`, `_itemFirst`, `_scanItem`, `_add`,
 `_issue`, `_send`, `_leave`, `retry`.
 
 <!-- code: app/lib/screens/issue.dart IssueStage -->
@@ -18,6 +18,8 @@ stateDiagram-v2
     [*] --> place
     place --> item : scan the place
     place --> qty : scan a tag, its item is known
+    place --> qty : scan the item, it lies free in one place
+    place --> qty : scan the item free in more places, tap one (iss.where.#42;)
     item --> qty : scan the item
     item --> place : another place (iss.other_place)
     qty --> place : another place
@@ -35,6 +37,12 @@ stateDiagram-v2
     qty --> ask_full : ADD with 100 lines already
     ask_full --> item : issue these now; the line in progress starts the next list
     ask_full --> qty : wait, the line is not added
+
+    state "SKU: N typed, not added. Add it? (lines.unfinished_q)" as ask_unfinished
+    qty --> ask_unfinished : scan another item with a count typed
+    ask_unfinished --> qty : add N, the next item is set
+    ask_unfinished --> qty : drop it, the next item is set
+    ask_unfinished --> qty : ESC, the started line stays
 
     state "Discard N lines and leave? (iss.leave_q)" as ask_leave
     place --> scr_home : Back, no lines

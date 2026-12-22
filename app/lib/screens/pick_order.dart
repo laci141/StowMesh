@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../sound.dart';
 import '../steps.dart';
@@ -173,7 +174,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       case PickStage.parcel:
         _scanParcel(code);
       case PickStage.place:
-        _scanPlace(code.toUpperCase());
+        _scanPlace(code);
       case PickStage.item:
       case PickStage.qty: // another item or place corrects the step before it
         _scanItem(code, scan.manual);
@@ -364,37 +365,42 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   Future<void> _scanPlace(String code) async {
-    if (tagRe.hasMatch(code)) {
-      _atTag(code);
-      return;
-    }
     if (ssccOf(code) != null) {
       // pilot 16.12.: eight parcel labels in a row at "scan the place", each "place 0200… is not in the system"
       fail(t('pick.label_at_place', {'place': _current!.placeCode}));
       return;
     }
     await guard(() async {
-      final place = await _findPlace(code);
-      if (place != null) {
-        await _atPlace(place);
-        return;
-      }
+      final s = await _scan(code, 'place');
+      if (!mounted || await _tagOrPlace(s) || !mounted) return;
       // the item before the place (pilot 16.12.: "place <EAN> is not in the system")
-      if (!mounted) return;
-      final items = await withSession(context, (s) => s.api!.get('/v1/items', token: s.token, query: {'code': code}));
-      if (!mounted) return;
-      if ((items['rows'] as List).isNotEmpty) {
+      if (s.matches.contains('item')) {
         fail(t('pick.item_at_place', {'place': _current!.placeCode}));
       } else {
-        fail(isWebLink(code) ? t('scan.web_link') : t('pick.unknown_place', {'code': code}));
+        fail(isWebLink(code) ? t('scan.web_link') : t('pick.unknown_place', {'code': code.toUpperCase()}));
       }
     });
   }
 
-  Future<Map<String, dynamic>?> _findPlace(String code) async {
-    final r = await withSession(context, (s) => s.api!.get('/v1/locations', token: s.token, query: {'code': code}));
-    final rows = r['rows'] as List;
-    return rows.isEmpty ? null : rows.first as Map<String, dynamic>;
+  /// The server says what the code is (review v19 H1): one call per scan.
+  Future<Scanned> _scan(String code, String context) => scanHere(
+    (p, q) => withSession(this.context, (s) => s.api!.get(p, token: s.token, query: q)),
+    code,
+    context: context,
+  );
+
+  /// A tag (also a sticker of another system) or a place was scanned: the row goes on from it. False = neither.
+  Future<bool> _tagOrPlace(Scanned s) async {
+    if (s.kind == 'bad_tag') {
+      fail(t('err.bad_tag'));
+    } else if (s.isTag) {
+      _atTag(s.code);
+    } else if (s.kind == 'location') {
+      await _atPlace(s.location!);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   void _atTag(String code) {
@@ -478,24 +484,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// The item — or a place / tag scanned instead (the picker corrects the place before the item).
   Future<void> _scanItem(String code, bool manual) async {
-    if (tagRe.hasMatch(code.toUpperCase())) {
-      _atTag(code.toUpperCase());
-      return;
-    }
     if (ssccOf(code) != null) {
       fail(t('pick.label_at_item', {'sku': _current!.sku}));
       return;
     }
     await guard(() async {
-      final r = await withSession(context, (s) => s.api!.get('/v1/items', token: s.token, query: {'code': code}));
-      final ids = {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id']};
-      if (ids.isEmpty) {
-        final place = await _findPlace(code.toUpperCase());
-        if (place != null && mounted) {
-          await _atPlace(place);
-          return;
-        }
-      }
+      final s = await _scan(code, 'item');
+      if (!mounted) return;
+      final ids = s.itemIds;
+      if (ids.isEmpty && await _tagOrPlace(s)) return;
+      if (!mounted) return;
       var row = _current!;
       String? text;
       if (!ids.contains(row.itemId)) {

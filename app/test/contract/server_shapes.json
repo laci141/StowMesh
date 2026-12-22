@@ -1,0 +1,240 @@
+{
+ "auth_me": {
+  "path": "/v1/auth/me",
+  "shape": {
+   "commands": [
+    "string"
+   ],
+   "device_id": "number",
+   "erp_system_id": "null",
+   "prefs": {},
+   "receipt_locations": [],
+   "roles": [
+    "string"
+   ],
+   "server_commit": "string",
+   "session_id": "number",
+   "tag_patterns": [],
+   "ui_events": "bool",
+   "user": {
+    "display_name": "string",
+    "lang": "null",
+    "login": "string"
+   },
+   "user_id": "number",
+   "warehouse_ids": [
+    "number"
+   ]
+  }
+ },
+ "items_by_code": {
+  "path": "/v1/items",
+  "shape": {
+   "rows": [
+    {
+     "is_active": "bool",
+     "item_id": "number",
+     "name": "string",
+     "owner_id": "number",
+     "sku": "string",
+     "tag_tracked": "bool",
+     "uom": "string"
+    }
+   ]
+  }
+ },
+ "locations_by_code": {
+  "path": "/v1/locations",
+  "shape": {
+   "code": "string",
+   "corrected_from": "null",
+   "issued": "null",
+   "rows": [
+    {
+     "code": "string",
+     "is_active": "bool",
+     "kind": "string",
+     "location_id": "number",
+     "parent_code": "null",
+     "parent_id": "null",
+     "tag_item_id": "null",
+     "tag_item_name": "null",
+     "tag_sku": "null",
+     "tag_uom": "null",
+     "walk_seq": "null",
+     "warehouse_id": "number"
+    }
+   ]
+  }
+ },
+ "scan_item": {
+  "path": "/v1/scan",
+  "shape": {
+   "adopt": "bool",
+   "code": "string",
+   "corrected_from": "null",
+   "gs1": "null",
+   "issued": "null",
+   "items": [
+    {
+     "is_active": "bool",
+     "item_id": "number",
+     "name": "string",
+     "owner_id": "number",
+     "sku": "string",
+     "tag_tracked": "bool",
+     "uom": "string"
+    }
+   ],
+   "kind": "string",
+   "location": "null",
+   "matches": [
+    "string"
+   ],
+   "other_warehouse": "bool",
+   "reason": "null",
+   "suggested": "null",
+   "suggestion": "null",
+   "warehouses": []
+  }
+ },
+ "scan_place": {
+  "path": "/v1/scan",
+  "shape": {
+   "adopt": "bool",
+   "code": "string",
+   "corrected_from": "null",
+   "gs1": "null",
+   "issued": "null",
+   "items": [],
+   "kind": "string",
+   "location": {
+    "code": "string",
+    "is_active": "bool",
+    "kind": "string",
+    "location_id": "number",
+    "parent_code": "null",
+    "parent_id": "null",
+    "tag_item_id": "null",
+    "tag_item_name": "null",
+    "tag_sku": "null",
+    "tag_uom": "null",
+    "walk_seq": "null",
+    "warehouse_id": "number"
+   },
+   "matches": [
+    "string"
+   ],
+   "other_warehouse": "bool",
+   "reason": "null",
+   "suggested": "null",
+   "suggestion": "null",
+   "warehouses": [
+    "number"
+   ]
+  }
+ },
+ "work_putaway": {
+  "path": "/v1/work/putaway",
+  "shape": {
+   "rows": [
+    {
+     "allocated_qty": "string",
+     "erp_doc_no": "string",
+     "erp_pending": "bool",
+     "hold_code": "null",
+     "item_id": "number",
+     "item_name": "string",
+     "location_code": "string",
+     "location_id": "number",
+     "location_kind": "string",
+     "lot_id": "number",
+     "order_id": "number",
+     "place_code": "string",
+     "place_id": "number",
+     "place_kind": "string",
+     "qty": "string",
+     "received_at": "string",
+     "sku": "string",
+     "stock_id": "number",
+     "suggestion": {
+      "location_code": "string",
+      "location_id": "number",
+      "others": [
+       {
+        "location_code": "string",
+        "location_id": "number",
+        "qty": "string"
+       }
+      ],
+      "rule": "string"
+     },
+     "uom": "string",
+     "warehouse_id": "number"
+    }
+   ],
+   "total": "number"
+  }
+ },
+ "work_putaway_hold": {
+  "path": "/v1/work/putaway/hold",
+  "shape": {
+   "stock_id": "number",
+   "suggestion": {
+    "held": "bool",
+    "location_code": "string",
+    "location_id": "number",
+    "others": [
+     {
+      "location_code": "string",
+      "location_id": "number",
+      "qty": "string"
+     }
+    ],
+    "rule": "string"
+   }
+  }
+ },
+ "work_putaway_item": {
+  "path": "/v1/work/putaway",
+  "shape": {
+   "rows": [
+    {
+     "allocated_qty": "string",
+     "erp_doc_no": "string",
+     "erp_pending": "bool",
+     "hold_code": "null",
+     "item_id": "number",
+     "item_name": "string",
+     "location_code": "string",
+     "location_id": "number",
+     "location_kind": "string",
+     "lot_id": "number",
+     "order_id": "number",
+     "place_code": "string",
+     "place_id": "number",
+     "place_kind": "string",
+     "qty": "string",
+     "received_at": "string",
+     "sku": "string",
+     "stock_id": "number",
+     "suggestion": {
+      "location_code": "string",
+      "location_id": "number",
+      "others": [
+       {
+        "location_code": "string",
+        "location_id": "number",
+        "qty": "string"
+       }
+      ],
+      "rule": "string"
+     },
+     "uom": "string",
+     "warehouse_id": "number"
+    }
+   ],
+   "total": "number"
+  }
+ }
+}

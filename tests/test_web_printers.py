@@ -58,6 +58,13 @@ def test_printer_settings_template_and_jobs(wp):
     with w.db.connect() as c:
         assert [setting(c, w.wh, n) for n in ("label_printer", "release_labels", "sscc_prefix")] == \
             ["ZT1", "1", "0858000"]
+    page = w.c.get("/web/printers").text                # Z94: the format of label PDFs from the web
+    assert '<option value="a4_3x8" selected>' in page
+    assert _post(w, "/web/printers", page, what="sheet", label_sheet="a5").status_code == 400
+    r = _post(w, "/web/printers", w.c.get("/web/printers").text, what="sheet", label_sheet="roll_62x40")
+    assert r.status_code == 303, r.text
+    assert '<option value="roll_62x40" selected>' in w.c.get("/web/labels").text
+    w.set("label_sheet", "a4_3x8")
 
     page = w.c.get("/web/printers?tpl=parcel").text
     body = json.loads(re.search(r'<textarea name="body"[^>]*>(.*?)</textarea>', page, re.S).group(1)

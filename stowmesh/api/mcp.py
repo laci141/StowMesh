@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from ..core import S, DomainError, in_list
+from ..core import S, DomainError, in_list, setting
 from ..domain import run
 from ..new_goods import _erp_kinds, _waiting_same, known_item
 from . import new_goods as NG
@@ -145,6 +145,11 @@ def _preview(request, args):
                 raise ToolError(f"Receipt line {line_id} is for another item")
             if ln.warehouse_id != g.warehouse_id:
                 raise ToolError(f"Receipt {ln.erp_doc_no} is for another warehouse")
+            rest = ln.qty_expected - ln.qty_received
+            if ln.qty_expected > 0 and g.qty > rest:          # #2 A17, as resolve_new_goods (receipt_line_full)
+                raise ToolError(f"Line {ln.line_no} of receipt {ln.erp_doc_no} still takes {max(rest, 0).normalize():f}, the "
+                                f"new goods are {g.qty.normalize():f} — perhaps received on it from the ramp; check the place, reject the "
+                                "row or choose another line")
             item_id = ln.item_id
         if item_id is not None:
             it = c.one(f"SELECT id, sku, name, is_active FROM {S}.item WHERE id = %(i)s", {"i": item_id})
@@ -163,12 +168,16 @@ def _preview(request, args):
         rows = c.all(f"SELECT g.id, g.qty, g.tag_code, l.code AS place FROM {S}.new_goods g LEFT JOIN {S}.location l "
                      f"ON l.id = g.location_id WHERE g.id IN ({in_list('g', ids, p)}) ORDER BY g.id", p)
         erp_only = line_id is None and item_id is not None and _erp_kinds(c, item_id) == (False, True)
-        if erp_only and g.item_id is not None and g.location_id is not None:
+        if erp_only and g.item_id is not None:
             raise ToolError("The item belongs to a warehouse with an ERP — give inbound_line_id, one of the row's "
                             "receipt_lines from new_goods_queue")
+        fallback = setting(c, g.warehouse_id, "receipt_location") or None     # Z92: a row without a place goes here
+        if fallback is None and any(r.place is None for r in rows):
+            raise ToolError("A row has no place and the warehouse has no receipt location (setting receipt_location) "
+                            "— it cannot be processed")
     out = {"preview": True, "item": item, "barcode_learned": g.barcode,
            "rows": [{"new_goods_id": r.id, "qty": r.qty, "tag_code": r.tag_code,
-                     "received_on": None if erp_only else r.place, "waits_for_erp_receipt": erp_only and r.place is not None,
+                     "received_on": None if erp_only else r.place or fallback, "waits_for_erp_receipt": erp_only,
                      "photos_to_item": True} for r in rows],
            "note": "Nothing written. Call again with mode=apply to do it."}
     if line_id is not None:

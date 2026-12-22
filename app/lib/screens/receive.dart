@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../widgets/scan_bar.dart';
@@ -178,6 +179,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   RecvStage _stage = _rampId == null ? RecvStage.place : RecvStage.item;
   RecvLine? _line;
   String? _tag;
+  bool _adopt = false; // _tag is a code of the label shape confirmed as a new label (A3)
   DateTime? _fifo;
   DateTime? _bestBefore; // expiry date from the package, per item (the line)
   bool _damaged = false; // this scan arrived damaged: into quarantine, on hold (Z67)
@@ -219,6 +221,13 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
         _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];
         _quarantines = [for (final x in r['quarantine_places'] as List? ?? const []) '$x'];
+        // Z92: the warehouse receives without a scanned place onto its receipt location (another place can be scanned)
+        final rl = r['receipt_location'] as Map<String, dynamic>?;
+        if (_rampId == null && rl != null) {
+          _rampId = rl['location_id'] as int;
+          _rampCode = '${rl['code']}';
+          if (_stage == RecvStage.place) _stage = RecvStage.item;
+        }
       });
       return true;
     } catch (e) {
@@ -243,18 +252,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
     switch (_stage) {
       case RecvStage.place:
-        guard(() => _scanPlace(code.toUpperCase()));
-      case RecvStage.item:
-        guard(() => _scanItem(code));
-      case RecvStage.qty:
-        if (tagRe.hasMatch(code.toUpperCase())) {
-          setState(() => _tag = code.toUpperCase());
-          ok();
-        } else {
-          guard(() => _scanItem(code));
-        }
+        guard(() => _scanPlace(code));
+      case RecvStage.item || RecvStage.qty:
+        guard(() => _scanGoods(code));
       case RecvStage.quarantine:
-        guard(() => _scanQuarantine(code.toUpperCase()));
+        guard(() => _scanQuarantine(code));
     }
   }
 
@@ -267,52 +269,63 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   /// " (e.g. PRIJEM-1)" after a prompt, when the warehouse has such places.
   String _eg(List<String> codes) => codes.isEmpty ? '' : t('recv.eg', {'codes': codes.join(', ')});
 
-  Future<Map<String, dynamic>?> _findPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    return (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
-  }
+  /// The server says what the code is (review v19 H1): one call per scan.
+  Future<Scanned> _scan(String code, String context) => scanHere(_get, code, context: context);
 
   /// Not a place: an item scanned first is said so (pilot test 20.12.: an EAN at "scan the ramp" got "place … is
   /// not in the system").
-  Future<void> _notAPlace(String code, String itemKey, List<String> places) async {
+  void _notAPlace(String code, Scanned s, String itemKey, List<String> places) {
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    final items = await _get('/v1/items', {'code': code});
-    if ((items['rows'] as List).isNotEmpty) return fail(t(itemKey, {'eg': _eg(places)}));
-    fail(t('pick.unknown_place', {'code': code}));
+    if (s.matches.contains('item')) return fail(t(itemKey, {'eg': _eg(places)}));
+    fail(t('pick.unknown_place', {'code': code.toUpperCase()}));
   }
 
   Future<void> _scanPlace(String code) async {
-    final loc = await _findPlace(code);
-    if (loc == null) return _notAPlace(code, 'recv.item_at_place', _ramps);
-    if (loc['kind'] == 'quarantine') return fail(t('recv.quarantine_at_place', {'eg': _eg(_ramps)}));
-    _rampId = loc['location_id'] as int;
-    _rampCode = code;
+    final s = await _scan(code, 'place');
+    if (s.kind != 'location') return _notAPlace(code, s, 'recv.item_at_place', _ramps);
+    if (s.location!['kind'] == 'quarantine') return fail(t('recv.quarantine_at_place', {'eg': _eg(_ramps)}));
+    _rampId = s.locationId;
+    _rampCode = s.code;
     _stage = RecvStage.item;
     ok();
   }
 
   Future<void> _scanQuarantine(String code) async {
-    final loc = await _findPlace(code);
-    if (loc == null) return _notAPlace(code, 'recv.item_at_quarantine', _quarantines);
-    if (loc['kind'] != 'quarantine') {
-      return fail('${t('ret.need_quarantine', {'code': code})}${_eg(_quarantines)}');
+    final s = await _scan(code, 'place');
+    if (s.kind != 'location') return _notAPlace(code, s, 'recv.item_at_quarantine', _quarantines);
+    if (s.location!['kind'] != 'quarantine') {
+      return fail('${t('ret.need_quarantine', {'code': s.code})}${_eg(_quarantines)}');
     }
-    _quarId = loc['location_id'] as int;
-    _quarCode = code;
+    _quarId = s.locationId;
+    _quarCode = s.code;
     setState(() => _stage = RecvStage.qty);
     if (!_confirmAfterPlace) return ok(); // only the place changed
     _confirmAfterPlace = false;
     await _confirm();
   }
 
-  Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final found = (r['rows'] as List).cast<Map<String, dynamic>>();
-    final ids = {for (final x in found) x['item_id']};
+  /// The goods step: an item of the receipt; a tag only for the goods counted now.
+  Future<void> _scanGoods(String code) async {
+    final s = await _scan(code, 'item');
+    if (!mounted) return;
+    if (s.isTag) {
+      if (_stage != RecvStage.qty) return fail(t('recv.tag_at_item'));
+      if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+      setState(() {
+        _tag = s.code;
+        _adopt = false;
+      });
+      return ok();
+    }
+    // a code of the warehouse's label shape: in the count a new label after a yes (A3); in the item step it is not a
+    // tag, so unknown goods can be captured as new goods (A20)
+    if (s.adoptable && _stage == RecvStage.qty && _line != null) return unawaited(_adoptTag(s.code));
+    final found = s.items; // the context "item": a code of an item is the item, not a place of the same code
+    final ids = s.itemIds;
     final lines = (_lines ?? const <RecvLine>[]).where((l) => l.usable && ids.contains(l.itemId)).toList()
       ..sort((a, b) => (a.received >= a.expected ? 1 : 0).compareTo(b.received >= b.expected ? 1 : 0));
-    if (lines.isNotEmpty) return _select(lines.first);
-    if (found.isEmpty) return _unknownCode(code);
+    if (lines.isNotEmpty) return _select(lines.first, bestBefore: s.bestBefore);
+    if (found.isEmpty) return _unknownCode(code, s);
     // a known item the receipt does not have (Z90): put it aside as goods not on a receipt, the office pairs it
     final item = found.where((x) => x['is_active'] != false).firstOrNull;
     if (item == null || !mounted || !App.of(context).session.can('receive_unexpected')) {
@@ -323,12 +336,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// A code no item has (pilot test 20.12.: "item … is not on this receipt" for a made-up EAN, and nothing next):
   /// a place or a tag is said so; other goods are offered as new goods with photos, lying on the ramp.
-  Future<void> _unknownCode(String code) async {
-    final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper)) return fail(t('recv.tag_at_item'));
+  void _unknownCode(String code, Scanned s) {
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    if (await _findPlace(upper) != null) return fail(t('recv.place_at_item', {'code': upper}));
-    if (!mounted) return;
+    if (s.kind == 'location') return fail(t('recv.place_at_item', {'code': s.code}));
     if (!App.of(context).session.can('capture_new_goods')) return fail(t('recv.unknown_code', {'code': code}));
     unawaited(_askNewGoods(code)); // asked after the scan step, not under its busy bar
   }
@@ -343,6 +353,16 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     if (saved is String && mounted) ok(saved);
   }
 
+  Future<void> _adoptTag(String code) async {
+    final line = _line;
+    if (!await askAdopt(code) || !mounted || _line != line || _stage != RecvStage.qty) return;
+    setState(() {
+      _tag = code;
+      _adopt = true;
+    });
+    ok();
+  }
+
   Future<void> _askUnexpected(Map<String, dynamic> item) async {
     final yes = await askYesNo(t('recv.unexpected_q', {'sku': item['sku'], 'name': item['name'] ?? ''}));
     if (yes != true || !mounted) return;
@@ -350,10 +370,12 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     setState(() {});
   }
 
-  void _select(RecvLine l) {
+  /// [bestBefore]: the expiry date read from the GS1 code of the package (#2 A11) — shown, the person may change it.
+  void _select(RecvLine l, {DateTime? bestBefore}) {
     _line = l;
     _tag = null;
-    _bestBefore = null;
+    _adopt = false;
+    _bestBefore = bestBefore;
     _damaged = false;
     _qty.clear(); // count what came, do not confirm the paper
     _stage = RecvStage.qty;
@@ -376,28 +398,34 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     if (l.unexpected) {
-      return _send(WorkStep('receive_unexpected', {
-        'item_id': l.itemId,
-        'qty': qtyText(q),
-        'location_id': _rampId,
-        'tag_code': ?_tag,
-        'inbound_order_id': widget.orderId, // a hint for the office: the goods came with this receipt
-      }));
+      return _send(
+        WorkStep('receive_unexpected', {
+          'item_id': l.itemId,
+          'qty': qtyText(q),
+          'location_id': _rampId,
+          'tag_code': ?_tag,
+          if (_tag != null && _adopt) 'adopt': true,
+          'inbound_order_id': widget.orderId, // a hint for the office: the goods came with this receipt
+        }),
+      );
     }
     if (_damaged && _quarId == null) {
       _confirmAfterPlace = true;
       setState(() => _stage = RecvStage.quarantine);
       return ok();
     }
-    await _send(WorkStep('receive', {
-      'inbound_line_id': l.id,
-      'qty': qtyText(q),
-      'location_id': _damaged ? _quarId : _rampId,
-      if (_damaged) 'condition': 'damaged',
-      'tag_code': ?_tag,
-      if (_fifo != null) 'fifo_date': isoDate(_fifo!),
-      if (_bestBefore != null) 'best_before': isoDate(_bestBefore!),
-    }));
+    await _send(
+      WorkStep('receive', {
+        'inbound_line_id': l.id,
+        'qty': qtyText(q),
+        'location_id': _damaged ? _quarId : _rampId,
+        if (_damaged) 'condition': 'damaged',
+        'tag_code': ?_tag,
+        if (_tag != null && _adopt) 'adopt': true,
+        if (_fifo != null) 'fifo_date': isoDate(_fifo!),
+        if (_bestBefore != null) 'best_before': isoDate(_bestBefore!),
+      }),
+    );
   }
 
   Future<void> _undo() async {

@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Goods on carts and ramps") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Goods on carts and ramps") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Goods on carts and ramps"), _("Goods on their way to places: on a cart without a picking run, on a ramp or on the receipt location. A forgotten cart stops the next run. The longest untouched first.")) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, wh) }}
+    {{ ui.filter_submit() }}
+</form>
+{% if cut %}{{ ui.notice(_("Only the first {n} places are shown.", n=cut)) }}{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Place")) }}{{ ui.th(_("Where")) }}{{ ui.th(_("Untouched")) }}{{ ui.th(_("Since")) }}{{ ui.th(_("Items")) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for g in places %}
+            <tr id="place-{{ g.place_id }}" class="hover:bg-surface align-top">
+                <td class="px-3 py-2">{{ ui.place(g.place_code, None, g.place_id) }}</td>
+                <td class="px-3 py-2">{{ _(waiting_kind.get(g.place_kind, waiting_kind['receipt'])) }}</td>
+                <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ duration(g.since, now) }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ g.since|when(tz) }}</td>
+                <td class="px-3 py-2">
+                    <ul class="space-y-0.5">
+                        {% for i in items.get(g.place_id, []) %}<li><a href="/web/item/{{ i.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ i.sku }}</a> {{ i.item_name }} — {{ i.qty|num }} {{ i.uom or '' }}</li>{% endfor %}
+                    </ul>
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5">{{ ui.empty(_("No goods wait on a cart or ramp.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

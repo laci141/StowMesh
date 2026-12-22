@@ -5,7 +5,7 @@ import 'fake_server.dart';
 import 'review_helpers.dart';
 import 'zebra_screen.dart';
 
-/// Info on the reader (Stowmesh-private P3.2, with P3.3): scan goods or a place — where the goods lie
+/// Info on the reader (P3.2, with P3.3): scan goods or a place — where the goods lie
 /// and how many, what lies on the place, the last movements. Only reading.
 void main() {
   setUpAll(loadRealFonts);
@@ -28,7 +28,7 @@ void main() {
         findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const Key('info.move.1')), 100,
         scrollable: find.descendant(of: find.byKey(const Key('info.list')), matching: find.byType(Scrollable)));
-    expect(find.text('Zaskladnenie'), findsOneWidget);
+    expect(find.text('Presun'), findsOneWidget, reason: 'putaway is a move');
     expect(find.text('RAMPA → B-05-01'), findsOneWidget);
     expect(find.text('— → RAMPA'), findsOneWidget);
     expect(server.commands, isEmpty, reason: 'Info writes nothing');

@@ -79,7 +79,7 @@ SELECT a.*, s.location_id, le.effective_id, a.qty - a.picked_qty - a.short_qty A
             raise DomainError("nothing_to_move", "Task {id} has all its goods on the cart already", id=t.id)
     want_loc = want_eff = None
     if tag_code:
-        tag = find_tag(c, parse_tag(c, tag_code))
+        tag = find_tag(c, parse_tag(c, tag_code, wh=t.warehouse_id, lookup=True))
         if tag is not None and tag.warehouse_id != t.warehouse_id:      # U6: a tag of another warehouse as with M20
             raise DomainError("wrong_location", "The scanned tag belongs to another warehouse",
                               data={"task_id": t.id, "location_id": rows[0].location_id})

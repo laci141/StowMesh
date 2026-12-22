@@ -16,7 +16,8 @@ from starlette.concurrency import run_in_threadpool
 from ..core import S, insert
 from ..db import MS, MY, PG, DatabaseError, is_unique_violation
 from ..i18n import Msg
-from . import WEB_ROLES, logged_in, open_web_session, refuse, render, router, safe_next
+from ..api import auth as A
+from . import WEB_ROLES, client_ip, logged_in, open_web_session, refuse, render, router, safe_next
 
 AUDIENCE = "stowmesh"
 SKEW = 30           # s — clock difference between the servers
@@ -109,6 +110,10 @@ def _sso_login(request, token):
     cfg, db = request.app.state.web, request.app.state.db
     if not (cfg.sso_secret and cfg.sso_issuer):
         return None, Msg("Single sign-on is not switched on on this server. Sign in with your name and PIN.")
+    ip = client_ip(request)
+    source, subject = f"ip:{ip}", f"sso:{ip}"
+    if A._take_attempt(db, None, None, subject=subject, source=source, kind="web") is not None:
+        return None, Msg("Too many failed sign-ins — try again in {n} minutes.", n=A.PIN_LOCK_MINUTES)
     try:
         claims = verify_pass(token, cfg.sso_secret, cfg.sso_issuer)
     except PassError as e:
@@ -130,6 +135,8 @@ def _sso_login(request, token):
     if not roles & WEB_ROLES:
         refuse(request, u.id, "no_role", extra)
         return None, Msg("Only the office and the warehouse supervisor may use the warehouse web.")
+    with db.begin() as c:
+        A.forgive_attempt(c, None, source, subject=subject)
     return open_web_session(request, u.id, u.login, "sso", extra={"issuer": cfg.sso_issuer}), None
 
 

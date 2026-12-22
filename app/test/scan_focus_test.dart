@@ -47,14 +47,14 @@ void main() {
     await typeByHand(tester, '4');
     expect(qty(tester, 'put.qty'), '4');
 
-    await typeScan(tester, 'TG0000000099');
-    expect(find.text('Do novej nálepky TG0000000099'), findsOneWidget);     // same as from the built-in scanner
+    await typeScan(tester, 'TG0000000091');
+    expect(find.text('Do novej nálepky TG0000000091'), findsOneWidget);     // same as from the built-in scanner
     expect(qty(tester, 'put.qty'), '4');
     await tester.tap(find.byKey(const Key('put.confirm')));
     await tester.pumpAndSettle();
     final step = server.sent('putaway').single;
     expect(step, containsPair('qty', '4'));
-    expect(step, containsPair('tag_code', 'TG0000000099'));
+    expect(step, containsPair('tag_code', 'TG0000000091'));
   });
 
   testWidgets('pick: a keyboard scan in the quantity step is not typed into the quantity', (tester) async {

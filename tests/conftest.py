@@ -1,5 +1,6 @@
 """Shared fixtures: each test module gets its own clean database on PostgreSQL and SQL Server.
 The invariant checker runs after the module — any deviation = test failure."""
+import os
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal
@@ -10,9 +11,44 @@ from stowmesh.db import MS, MY, PG
 from stowmesh.ddl import install
 from stowmesh.domain import Ctx, _insert, run
 from stowmesh.invariants import check
-from tests.dbs import fresh_db
+from tests.dbs import CREATED, drop_db, fresh_db
 
 DIALECTS = (PG, MS, MY)
+
+
+def pytest_sessionfinish(session):
+    """Test databases are dropped at the end of the run so they do not fill the Docker disk
+    (~150 databases, ~10 GB on SQL Server); STOWMESH_KEEP_TEST_DBS=1 keeps them for inspection (0, empty or unset
+    drops them — AI review v19 N2). A database that could not be dropped is named at the end, never kept silently."""
+    if keep_test_dbs(os.environ.get("STOWMESH_KEEP_TEST_DBS")):
+        return
+    left = []
+    for dialect, db in sorted(CREATED):
+        try:
+            drop_db(dialect, db)
+        except Exception as e:   # a server that is down must not turn a green run red, but the run says what is left
+            left.append(f"{dialect} {db}: {type(e).__name__}")
+    if left:
+        tr = session.config.pluginmanager.get_plugin("terminalreporter")
+        text = "test databases not dropped:\n  " + "\n  ".join(left)
+        tr.write_line(text, yellow=True) if tr else print(text)
+
+
+def keep_test_dbs(value):
+    """STOWMESH_KEEP_TEST_DBS: 1/true/yes/on keeps the test databases, 0/false/no/off/empty drops them; any other
+    value is a typo the run refuses rather than guessing."""
+    v = (value or "").strip().lower()
+    if v in ("", "0", "false", "no", "off"):
+        return False
+    if v in ("1", "true", "yes", "on"):
+        return True
+    raise pytest.UsageError(f"STOWMESH_KEEP_TEST_DBS={value!r}: use 1 (keep) or 0 (drop)")
+
+
+def pytest_configure(config):
+    keep_test_dbs(os.environ.get("STOWMESH_KEEP_TEST_DBS"))     # a typo stops the run before it, not after
+
+
 S = "stowmesh"
 
 
@@ -89,13 +125,14 @@ class World:
                       {"l": location_id, "i": item_id})
         return sum((x.qty for x in r), Decimal(0)), sum((x.allocated_qty for x in r), Decimal(0))
 
-    def received_stock(self, item_code, qty, *, to=None, hold=None, confirm=True, tag_code=None):
-        """Receipt to the dock, ERP confirmation of the receipt part (Z35) and (optionally) putaway to a location."""
+    def received_stock(self, item_code, qty, *, to=None, hold=None, confirm=True, tag_code=None, adopt=False):
+        """Receipt to the dock, ERP confirmation of the receipt part (Z35) and (optionally) putaway to a location;
+        adopt = a code of the foreign label shape confirmed as a new label (A3)."""
         doc = self.next_doc("PRI")
         o = self.do("create_inbound_order", warehouse_id=self.wh, erp_system_id=self.erp, erp_doc_id=doc,
                     erp_doc_no=doc, lines=[("1", item_code, qty)], hold_on_receipt=hold)
         r = self.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=qty, location_id=self.dock,
-                    tag_code=tag_code)
+                    tag_code=tag_code, adopt=adopt)
         if confirm:
             part = self.do("close_receipt_part", order_id=o["order_id"])["part_id"]
             self.do("ack_receipt_part", part_id=part)

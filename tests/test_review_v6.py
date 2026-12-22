@@ -8,6 +8,7 @@ M3/M4: goods to the loan location or cart outside lending/collection; recount of
 M5–M8, M17, M18: races and states in the ERP integration.
 M9–M11, M19, M20, M23: waves, cart runs, allocation swaps, domain details.
 """
+import os
 import re
 import subprocess
 import uuid
@@ -298,7 +299,8 @@ def test_M2_pending_writeoff_not_used_for_pick_elsewhere(world):
 # ------------------------------------------------------------------ M3, M4
 
 def test_M3_goods_only_to_allowed_places(world, places):
-    """unpick, receipt, initial stock and move never put goods on the loan location or on a cart."""
+    """unpick, receipt, initial stock and move never put goods on the loan location (Z92: a cart without a run is an
+    ordinary location of a move)."""
     w = world
     iid = _item(w, "V6M3")
     L = _loc(w, "V6M3-01", 10)
@@ -306,7 +308,7 @@ def test_M3_goods_only_to_allowed_places(world, places):
     oid, (line,), pid = _order(w, [("1", "V6M3", 2)])
     w.do("pick", task_id=_task(w, line), qty=2, parcel_id=pid)
     assert w.do("cancel_order", ctx=w.clerk_ctx, order_id=oid, reason="storno")["status"] == "cancel_pending"
-    for where in (places["loan"], places["cart"]):
+    for where in (places["loan"],):
         with pytest.raises(DomainError) as e:
             w.do("unpick", parcel_id=pid, item_id=iid, qty=2, location_id=where)
         assert e.value.code == "bad_location"
@@ -315,17 +317,17 @@ def test_M3_goods_only_to_allowed_places(world, places):
     o = w.do("create_inbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
              lines=[("1", "V6M3", 1)])
     with pytest.raises(DomainError) as e:
-        w.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=1, location_id=places["cart"])
+        w.do("receive", inbound_line_id=o["lines"][0]["line_id"], qty=1, location_id=places["loan"])
     assert e.value.code == "bad_location"
     with pytest.raises(DomainError) as e:
-        w.do("opening", ctx=w.boss_ctx, location_id=places["cart"], item_id=iid, qty=1, migration_id="V6M3")
+        w.do("opening", ctx=w.boss_ctx, location_id=places["loan"], item_id=iid, qty=1, migration_id="V6M3")
     assert e.value.code == "bad_location"
     with pytest.raises(DomainError) as e:
-        w.do("putaway", stock_id=_stock_id(w, L, iid), to_location_id=places["cart"], qty=1, reason="x")
+        w.do("putaway", stock_id=_stock_id(w, L, iid), to_location_id=places["loan"], qty=1, reason="x")
     assert e.value.code == "bad_location"
     (tag,) = w.tags()
     w.received_stock("V6M3", 1, tag_code=tag, to=L)
-    for where in (places["loan"], places["cart"]):
+    for where in (places["loan"],):
         with pytest.raises(DomainError) as e:
             w.do("tag_move", tag_code=tag, to_location_id=where)
         assert e.value.code == "bad_location"
@@ -664,19 +666,6 @@ def test_M23_rejected_step_with_new_data_writes_signals(world):
     _clean(w)
 
 
-def test_M24_checker_sees_free_goods_on_cart_and_issue_without_message(own):
-    """New checks: unallocated goods on a cart without a run, ERP issue without a message, loan history."""
-    w = own
-    cart = _loc(w, "V6-VOZ-X", kind="cart")
-    with w.db.begin() as c:
-        lot = c.scalar(f"SELECT MIN(id) FROM {S}.lot")
-    w.received_stock("X100", 1, to=w.a1)
-    _x(w, f"UPDATE {S}.stock SET location_id = %(v)s WHERE location_id = %(l)s", v=cart, l=w.a1)
-    with w.db.connect() as c:
-        assert "15_cart_free_goods" in check(c)
-    assert lot is None or lot
-
-
 # ------------------------------------------------------------------ M19, M20
 
 def test_M19_two_foreign_swaps_merge(world):
@@ -912,6 +901,36 @@ def _tracked():
     return [f for f in out.splitlines() if f.endswith((".py", ".sql", ".md", ".dart", ".yml", ".kts", ".xml", ".cmd"))]
 
 
+def _text_files():
+    """Every tracked text file (html, txt, json, sh, arb … too — AI review v19 A23): a file that is UTF-8 without a
+    zero byte; binaries (images, fonts, APK) are left out."""
+    try:
+        out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
+                             capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("bez gitu")
+    files = {}
+    for f in out.splitlines():
+        try:
+            raw = (ROOT / f).read_bytes()
+        except OSError:          # listed but deleted in the working tree
+            continue
+        if b"\0" in raw:
+            continue
+        try:
+            files[f] = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+    return files
+
+
+def _private_names():
+    """Names of real people that must not be in the public tree: the author's first name (composed so it is not in the
+    text) and the list in STOWMESH_PRIVATE_NAMES (comma separated, kept outside the public repository)."""
+    names = ["Pe" + "ter"] + [n.strip() for n in os.environ.get("STOWMESH_PRIVATE_NAMES", "").split(",") if n.strip()]
+    return re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b", re.I)
+
+
 def _defined_codes():
     text = (ROOT / "docs" / "decisions.md").read_text(encoding="utf-8")
     codes = {m.group(0) for m in CODE.finditer(text)}
@@ -923,17 +942,83 @@ def _defined_codes():
 def test_public_tree_has_no_dead_references():
     """Ch. 5: no references to unpublished documents, no author name outside NOTICE; every decision or finding
     code in the code, schema and tools has an explanation in docs/decisions.md."""
-    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b|\b" + "Pe" + r"ter\b", re.I)   # Y14: name is composed so it does not appear in the text
+    dead = re.compile(r"design/(?!schema\.|`)|recenzi|\b(0\d|1[0-4]) kap\.|\bv4[a-f]\b", re.I)
+    names = _private_names()                      # Y14, AI review v19 A23: in every text file, the list kept privately
     defined, bad, unknown = _defined_codes(), [], set()
-    for f in _tracked():
-        for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
-            if dead.search(line) and f != "tests/test_review_v6.py":
+    for f, text in _text_files().items():
+        for i, line in enumerate(text.splitlines(), 1):
+            if f != "tests/test_review_v6.py" and (dead.search(line) or (names.search(line) and f != "NOTICE")):
                 bad.append(f"{f}:{i}: {line.strip()[:100]}")
-            if f.startswith(("stowmesh/", "design/", "tools/")):
+            if f.startswith(("stowmesh/", "design/", "tools/")) and f.endswith(
+                    (".py", ".sql", ".md", ".dart", ".yml", ".kts", ".xml", ".cmd")):
                 unknown |= {m.group(0) for m in CODE.finditer(line)
                             if m.group(1) in FAMILIES and m.group(0) not in defined | NOT_CODES}
     assert bad == []
     assert sorted(unknown) == []
+
+
+def test_public_tree_has_no_private_paths():
+    """Review v19 T9: no imports from the private repository, no 'do not commit' scratch files, no absolute
+    sys.path entries - CI cannot collect such a file and it leaks local paths."""
+    private = re.compile(r"Stowmesh-" + "private|necommit|do not " + "commit|sys\\.path\\.insert\\([^)]*['\"][A-Za-z]:", re.I)
+    # AI review v19 A23: every text file, and no exception — a private place comes only from an environment variable
+    bad = [f"{f}:{i}: {line.strip()[:100]}" for f, text in _text_files().items() if f != "tests/test_review_v6.py"
+           for i, line in enumerate(text.splitlines(), 1) if private.search(line)]
+    assert bad == []
+
+
+def test_tests_use_invented_domains():
+    """AI review v19 A23: an e-mail address or a web address in tests is of a reserved domain (example.com, .test …),
+    never a real company's."""
+    addr = re.compile(r"[\w.%+-]+@([\w-]+(?:\.[\w-]+)+)|https?://([\w-]+(?:\.[\w-]+)+)")
+    ok = re.compile(r"(^|\.)(example\.(com|org|net)|[\w-]+\.(test|example|invalid|localhost)|localhost|127\.0\.0\.1"
+                    r"|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+"
+                    r"|schemas\.openxmlformats\.org|www\.w3\.org|purl\.org)$", re.I)    # XML namespaces: names only
+    bad = [f"{f}:{i}: {m.group(0)}" for f, text in _text_files().items()
+           if f.startswith(("tests/", "app/test/", "app/integration_test/")) and f != "tests/test_review_v6.py"
+           for i, line in enumerate(text.splitlines(), 1) for m in addr.finditer(line)
+           if not ok.search(m.group(1) or m.group(2))]
+    assert bad == [], "\n".join(bad)
+
+
+def test_tests_have_no_dates_near_today():
+    """Review v19 T8: a date literal within 60 days of today goes into the past soon (nightly CI 21.12.2026: a loan due
+    date '20.12.' failed) — tests compute dates from today; a date needed as a fixed fact goes to the exceptions."""
+    from datetime import date, timedelta
+    today = date.today()
+    pats = (re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b"), re.compile(r"\b(\d{1,2})\.\s?(\d{1,2})\.\s?(20\d\d)\b"))
+    literal = re.compile(r"'[^']*'|\"[^\"]*\"")
+    bad = []
+    for f in _tracked():
+        if not (f.startswith(("tests/", "app/test/")) and f.endswith((".py", ".dart"))) or f == "tests/test_review_v6.py":
+            continue
+        doc = False                                     # inside a docstring: a date there describes, it is not data
+        for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").splitlines(), 1):
+            s = line.strip()
+            starts_doc = s.startswith(('"""', "r\"\"\""))
+            if doc or starts_doc or s.startswith(("#", "//")):
+                if s.count('"""') % 2 == 1:
+                    doc = not doc
+                continue
+            code = " ".join(literal.findall(line.split(" # ")[0].split(" // ")[0]))
+            for k, rx in enumerate(pats):
+                for m in rx.finditer(code):
+                    y, mo, d = (m.groups() if k == 0 else m.groups()[::-1])
+                    try:
+                        when = date(int(y), int(mo), int(d))
+                    except ValueError:
+                        continue
+                    if abs(when - today) <= timedelta(days=60) and "fixed date" not in line:
+                        bad.append(f"{f}:{i}: {line.strip()[:100]}")
+    assert bad == [], "\n".join(bad)
+
+
+def test_every_default_setting_has_a_checker():
+    """Review v19 T10 (M5, H2): every key of core.DEFAULTS is changed by set_setting with a checker, or is written by
+    the system itself (waves.INTERNAL_SETTINGS); nothing is left for a hand-written SQL."""
+    from stowmesh import core, waves
+    assert set(core.DEFAULTS) == set(waves.SETTINGS) | set(waves.INTERNAL_SETTINGS)
+    assert not set(waves.SETTINGS) & set(waves.INTERNAL_SETTINGS)
 
 
 def test_public_ci_is_locked_down():
@@ -945,3 +1030,12 @@ def test_public_ci_is_locked_down():
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), uses
     assert "--release" not in ci and "app-release" not in ci
     assert "isolated network" in (ROOT / "README.md").read_text(encoding="utf-8")     # demo without login
+
+
+def test_keep_test_dbs_reads_the_value_not_its_presence():
+    """AI review v19 N2: STOWMESH_KEEP_TEST_DBS=0 drops the test databases like an unset one; a typo stops the run."""
+    from tests.conftest import keep_test_dbs
+    assert [keep_test_dbs(v) for v in (None, "", "0", "false", "Off", "1", "yes", " TRUE ")] == [
+        False, False, False, False, False, True, True, True]
+    with pytest.raises(pytest.UsageError):
+        keep_test_dbs("keep")

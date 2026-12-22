@@ -1,0 +1,148 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Count differences") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Count differences") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Count differences"), _("A count difference corrects the stock in the warehouse at once. To the ERP it never goes by itself: create a batch, check it, give the lines a category and confirm it — only then one message goes to the ERP. A cancelled batch gives its differences back to the next one.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+{% macro diff_cells(d) %}
+<td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ d.created_at|when(tz) }}</td>
+<td class="px-3 py-2">{{ ui.place(d.location_code, None, d.location_id) }}</td>
+<td class="px-3 py-2"><a href="/web/item/{{ d.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ d.sku }}</a> <span>{{ d.item_name }}</span></td>
+<td class="px-3 py-2 text-right tabular-nums">{{ d.expected_qty|num }}</td>
+<td class="px-3 py-2 text-right tabular-nums">{{ d.counted_qty|num }}</td>
+<td class="px-3 py-2 text-right tabular-nums font-semibold {{ 'text-rose-700' if d.delta < 0 else 'text-emerald-700' }}">{{ '+' if d.delta > 0 else '' }}{{ d.delta|num }} <span class="text-xs text-text-mute">{{ d.uom }}</span></td>
+<td class="px-3 py-2 text-xs">{{ d.counted_name or '—' }}</td>
+{% endmacro %}
+{% macro diff_head() %}{{ ui.th(_("Time")) }}{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Expected"), True) }}{{ ui.th(_("Counted"), True) }}{{ ui.th(_("Difference"), True) }}{{ ui.th(_("Who")) }}{% endmacro %}
+
+{% macro sum_table(head) %}
+<table class="min-w-full text-sm">
+    <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ ui.th(head) }}{{ ui.th(_("Lines"), True) }}{{ ui.th(_("Difference"), True) }}</tr></thead>
+    <tbody class="divide-y divide-border">{{ caller() }}</tbody>
+</table>
+{% endmacro %}
+
+{% for b in batches if b.status == 'draft' %}
+{% set v = lines[b.id] %}
+<section id="batch-{{ b.id }}" class="card mb-6">
+    <h2 class="mb-1 text-sm font-semibold text-text">{{ _("Batch {id} for {erp} — in progress", id=b.id, erp=b.erp_code) }}</h2>
+    <p class="mb-3 text-xs text-text-mute">{{ b.created_at|when(tz) }} · {{ b.created_name or '—' }}{% if b.note %} · {{ b.note }}{% endif %}
+        · {{ _("{n} lines", n=b.line_count) }} · <a href="/web/differences/{{ b.id }}/export?format=xlsx" class="text-primary hover:underline">XLSX</a> · <a href="/web/differences/{{ b.id }}/export?format=csv" class="text-primary hover:underline">CSV</a></p>
+    <div class="mb-3 grid gap-3 md:grid-cols-2">
+        <div class="overflow-x-auto rounded-lg border border-border">
+            {% call sum_table(_("Category")) %}
+            {% for r in v.by_cat %}<tr><td class="px-3 py-1">{{ r.category or '—' }}</td><td class="px-3 py-1 text-right tabular-nums">{{ r.n }}</td><td class="px-3 py-1 text-right tabular-nums">{{ r.qty|num }}</td></tr>{% endfor %}
+            {% endcall %}
+        </div>
+        <div class="max-h-72 overflow-auto rounded-lg border border-border">
+            {% call sum_table(_("Item")) %}
+            {% for r in v.by_item %}<tr><td class="px-3 py-1"><span class="font-mono text-xs">{{ r.sku }}</span> {{ r.name }}</td><td class="px-3 py-1 text-right tabular-nums">{{ r.n }}</td><td class="px-3 py-1 text-right tabular-nums">{{ r.qty|num }} <span class="text-xs text-text-mute">{{ r.uom }}</span></td></tr>{% endfor %}
+            {% endcall %}
+            {% if v.items_cut %}{{ ui.notice(_("Only the first {n} items — the whole batch is in the export.", n=v.by_item|length)) }}{% endif %}
+        </div>
+    </div>
+    <form method="post">
+        {{ ui.step_fields(csrf, step) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="batch" value="{{ b.id }}">
+        <input type="hidden" name="version" value="{{ v.version }}">
+        {% if v.after or v.next %}
+        <p class="mb-2 text-xs text-text-mute">{{ _("{shown} of {n} lines on this page", shown=v.lines|length, n=b.line_count) }}
+            {% if v.after %} · <a href="?warehouse={{ wh }}#batch-{{ b.id }}" class="text-primary hover:underline">{{ _("first page") }}</a>{% endif %}
+            {% if v.next %} · <a href="?warehouse={{ wh }}&batch={{ b.id }}&after={{ v.next }}#batch-{{ b.id }}" class="text-primary hover:underline">{{ _("next page") }}</a>{% endif %}</p>
+        {% endif %}
+        <div class="mb-3 overflow-x-auto rounded-lg border border-border">
+            <table class="min-w-full text-sm">
+                <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ diff_head() }}{{ ui.th(_("Category")) }}</tr></thead>
+                <tbody class="divide-y divide-border">
+                    {% for d in v.lines %}
+                    <tr>{{ diff_cells(d) }}
+                        <td class="px-3 py-2">{% if can_batch %}<input name="cat_{{ d.id }}" value="{{ d.category or '' }}" maxlength="20" class="input w-32" aria-label="{{ _("Category") }}">{% else %}{{ d.category or '' }}{% endif %}</td></tr>
+                    {% else %}
+                    <tr><td colspan="8">{{ ui.empty(_("The batch has no line.")) }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if can_batch %}
+        <div class="flex flex-wrap items-end gap-3">
+            <button type="submit" name="action" value="categories" class="btn btn-md btn-secondary">{{ _("Save categories") }}</button>
+            <button type="submit" name="action" value="confirm" class="btn btn-md btn-primary">{{ _("Save categories, confirm and send to the ERP") }}</button>
+            {% call ui.field(_("Reason of cancelling")) %}<input name="reason" maxlength="200" class="input w-56">{% endcall %}
+            <button type="submit" name="action" value="cancel" class="btn btn-md btn-ghost">{{ _("Cancel the batch") }}</button>
+        </div>
+        {% endif %}
+    </form>
+</section>
+{% endfor %}
+
+<section id="free" class="mb-6">
+    <div class="mb-2 flex flex-wrap items-end justify-between gap-3">
+        <h2 class="text-sm font-semibold text-text">{{ _("Differences not in a batch ({n})", n=free|length) }}</h2>
+        {% if can_batch and free %}
+        <form method="post" class="flex flex-wrap items-end gap-3">
+            {{ ui.step_fields(csrf, step) }}
+            <input type="hidden" name="warehouse" value="{{ wh }}">
+            <input type="hidden" name="action" value="create">
+            {% if systems|length > 1 %}
+            {% call ui.field(_("ERP")) %}<select name="erp" class="input">{% for e in systems %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select>{% endcall %}
+            {% endif %}
+            {% call ui.field(_("Note")) %}<input name="note" maxlength="500" class="input w-56">{% endcall %}
+            <button type="submit" class="btn btn-md btn-primary">{{ _("Create a batch") }}</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if cut %}{{ ui.notice(_("Only the first {n} are shown.", n=free|length)) }}{% endif %}
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide"><tr>{{ diff_head() }}{{ ui.th(_("ERP")) }}</tr></thead>
+            <tbody class="divide-y divide-border">
+                {% for d in free %}
+                <tr id="diff-{{ d.id }}" class="hover:bg-surface">{{ diff_cells(d) }}<td class="px-3 py-2 text-xs">{{ d.erp_code }}</td></tr>
+                {% else %}
+                <tr><td colspan="8">{{ ui.empty(_("Every count difference is in a batch.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section id="batches">
+    <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Batches") }}</h2>
+    <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+                <tr>{{ ui.th(_("Batch")) }}{{ ui.th(_("ERP")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Lines"), True) }}{{ ui.th(_("Created")) }}{{ ui.th(_("Confirmed")) }}</tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+                {% for b in batches %}
+                <tr class="hover:bg-surface">
+                    <td class="px-3 py-2 tabular-nums">{% if b.status == 'draft' %}<a href="#batch-{{ b.id }}" class="text-primary hover:underline">{{ b.id }}</a>{% else %}{{ b.id }}{% endif %}</td>
+                    <td class="px-3 py-2 text-xs">{{ b.erp_code }}</td>
+                    <td class="px-3 py-2">{{ _(batch_status[b.status]) }}{% if b.cancel_reason %} <span class="text-xs text-text-mute">({{ b.cancel_reason }})</span>{% endif %}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ b.line_count }}</td>
+                    <td class="px-3 py-2 text-xs whitespace-nowrap">{{ b.created_at|when(tz) }} · {{ b.created_name or '—' }}</td>
+                    <td class="px-3 py-2 text-xs whitespace-nowrap">{% if b.confirmed_at %}{{ b.confirmed_at|when(tz) }} · {{ b.confirmed_name or '—' }}{% else %}—{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6">{{ ui.empty(_("No batch yet.")) }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

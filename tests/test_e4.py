@@ -527,7 +527,7 @@ def _clean(w):
 
 def test_cart_stock_belongs_to_live_run_of_that_cart(world):
     """G8: reserved goods on a cart belong to the live run with that cart; a cart has one live run; goods go onto a
-    cart only by collection; a cancel during collection leaves goods free on the cart until the worker returns them."""
+    cart of a live run only by collection (Z92: a cart without a run is an ordinary location); a cancel during collection leaves goods free on the cart until the worker returns them."""
     w = world
     g = _item(w, "E4G8")
     l1 = _loc(w, "E4-G8", 9510)
@@ -538,7 +538,7 @@ def test_cart_stock_belongs_to_live_run_of_that_cart(world):
     w.do("start_run", run_id=r1, cart_code="VZ-G8A")
     w.do("move_allocated", task_id=t1, qty=2)
     assert w.stock(ca, g) == (2, 2) and _clean(w) == {}
-    _err("bad_location", w.do, "putaway", stock_id=src, qty=1, to_location_id=cb)    # no cart outside collection
+    _err("cart_busy", w.do, "putaway", stock_id=src, qty=1, to_location_id=ca)       # the cart of a live run: only collection
 
     w.do("leave_run", run_id=r1)                                    # the cart with goods stays with the run
     w.do("assign_run", w.boss_ctx, run_id=r1, user_id=w.worker)

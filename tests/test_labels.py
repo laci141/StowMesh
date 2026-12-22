@@ -67,6 +67,67 @@ def test_roll_label_one_per_page():
     assert re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)[0] == (b"175.75", b"113.39")
 
 
+def _text_pos(stream):
+    m = re.search(rb"/F\d ([\d.]+) Tf ([\d.]+) ([\d.]+) Td", stream)
+    return float(m.group(1)), float(m.group(2)), float(m.group(3))
+
+
+def _qr_box(stream):
+    r = [[float(v) for v in m] for m in re.findall(rb"([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re", stream)]
+    return min(x for x, *_ in r), min(y for _, y, *_ in r), max(x + w for x, _, w, _ in r), max(y + h for _, y, _, h in r)
+
+
+def test_roll_tag_code_under_qr():
+    """An unused tag on a 62 × 40 roll (21.12.2026): the QR at the top in the middle, the code under it bigger and
+    across the width; a tag with goods (more lines) keeps the text beside the QR, and so does an A4 sheet."""
+    one = [Label("TG0000000018", [Line("TG0000000018", 11, True)])]
+    s = parse(render(one, cols=1, rows=1, page=(62, 40), margin=(1, 1)))[0][0]
+    size, tx, ty = _text_pos(s)
+    x1, y1, x2, y2 = _qr_box(s)
+    assert size >= 14 and ty < y1                                 # bigger, under the QR
+    assert abs((x1 + x2) / 2 - 175.75 / 2) < 3                    # QR in the middle of the label
+    assert x2 - x1 > 22 * 72 / 25.4                               # the QR stays big (dark modules > 22 mm)
+    more = [Label("TG0000000019", [Line("TG0000000019", 11, True), Line("SKU-1", 9)])]
+    s = parse(render(more, cols=1, rows=1, page=(62, 40), margin=(1, 1)))[0][0]
+    assert _text_pos(s)[1] > _qr_box(s)[2]                        # beside: the text right of the QR
+    s = parse(render(one, cols=3, rows=8))[0][0]
+    assert _text_pos(s)[1] > _qr_box(s)[2]
+
+
+def test_roll_labels_as_ods():
+    """A roll printer prints a browser's PDF on a fixed paper of the driver (turned, scaled); OpenOffice Calc sends its own
+    page size (Dielňa 21.12.2026). One label = one page of the roll's size: a row with a manual page break."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from stowmesh.labels_ods import render as render_ods
+    labels = [Label("TG0000000018", [Line("TG0000000018", 11, True)]),
+              Label("TG0000000019", [Line("TG0000000019", 11, True), Line("SKU-1", 9), Line("Ťažný čep & <ľavý>", 8, wrap=2)]),
+              Label(None, [Line("BEZ QR", 20, True)])]
+    z = zipfile.ZipFile(io.BytesIO(render_ods(labels, page=(62, 29), margin=(1, 1), border=True)))
+    first = z.infolist()[0]
+    assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+    assert z.read("mimetype") == b"application/vnd.oasis.opendocument.spreadsheet"
+    ns = {"table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0", "fo": "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0",
+          "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0", "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+          "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0"}
+    content = ET.fromstring(z.read("content.xml"))
+    rows = content.findall(".//table:table-row", ns)
+    assert len(rows) == 3
+    brk = {s.get(f"{{{ns['style']}}}name"): s.find("style:table-row-properties", ns).get(f"{{{ns['fo']}}}break-before")
+           for s in content.findall(".//style:style[@style:family='table-row']", ns)}
+    assert [brk[r.get(f"{{{ns['table']}}}style-name")] for r in rows] == ["auto", "page", "page"]
+    assert len(content.findall(".//draw:image", ns)) == 2 == len([n for n in z.namelist() if n.startswith("Pictures/")])
+    assert z.read("Pictures/qr1.png")[:8] == b"\x89PNG\r\n\x1a\n"
+    said = ["".join(p.itertext()) for p in rows[1].findall(".//text:p", ns) if "".join(p.itertext())]
+    assert said[:2] == ["TG0000000019", "SKU-1"] and said[2].startswith("Ťažný čep & <ľavý")
+    page = ET.fromstring(z.read("styles.xml")).find(".//style:page-layout-properties", ns)
+    assert (page.get(f"{{{ns['fo']}}}page-width"), page.get(f"{{{ns['fo']}}}page-height")) == ("62.00mm", "29.00mm")
+    manifest = z.read("META-INF/manifest.xml").decode()
+    assert "Pictures/qr2.png" in manifest and "Pictures/qr3.png" not in manifest
+
+
 def test_layout_limits():
     for kw in ({"cols": 0}, {"rows": 41}, {"cols": 20, "margin": (100, 5)}):
         with pytest.raises(ValueError):

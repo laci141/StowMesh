@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
@@ -28,9 +30,17 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   List<Map<String, dynamic>> _projects = const [];
   String? _project;
   IssueStage _stage = IssueStage.place;
-  ({int id, String code, int warehouseId})? _place;
+  ({int id, String code, int warehouseId, bool tag})? _place;
   Map<String, dynamic>? _item;
+  List<Map<String, dynamic>> _where = const []; // places of the item scanned instead of a place (21.12.)
   final List<IssueLine> _lines = [];
+
+  /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
+  /// person after a lost answer keeps it as the first line of the next list.
+  IssueLine? _carry;
+  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+  List<IssueLine> get _draftLines => _inStep ? [?_carry] : _lines;
+  bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
   final _qty = TextEditingController();
   final _recipient = TextEditingController();
 
@@ -58,14 +68,25 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   String get draftName => 'issue';
 
   @override
-  Map<String, Object?>? draftNow() => _lines.isEmpty
+  Map<String, Object?>? draftNow() => _draftLines.isEmpty
       ? null
       : {
-          'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
+          'place': _place == null ? null : {
+                  'id': _place!.id,
+                  'code': _place!.code,
+                  'warehouse_id': _place!.warehouseId,
+                  'tag': _place!.tag,
+                },
           'lines': [
-            for (final l in _lines)
-              {'location_id': l.locationId, 'place': l.place, 'item_id': l.itemId, 'sku': l.sku, 'uom': l.uom,
-                'qty': l.qty},
+            for (final l in _draftLines)
+              {
+                'location_id': l.locationId,
+                'place': l.place,
+                'item_id': l.itemId,
+                'sku': l.sku,
+                'uom': l.uom,
+                'qty': l.qty,
+              },
           ],
           'reason': _reason,
           'project': _project,
@@ -75,7 +96,14 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   @override
   void restoreDraft(Map<String, dynamic> d) {
     final p = d['place'];
-    _place = p is Map ? (id: p['id'] as int, code: '${p['code']}', warehouseId: p['warehouse_id'] as int? ?? 1) : null;
+    _place = p is Map
+        ? (
+            id: p['id'] as int,
+            code: '${p['code']}',
+            warehouseId: p['warehouse_id'] as int? ?? 1,
+            tag: p['tag'] as bool? ?? tagRe.hasMatch('${p['code']}'), // a draft kept before the kind was kept
+          )
+        : null;
     _lines
       ..clear()
       ..addAll([
@@ -89,8 +117,10 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
+    _carry = null;
+    _inStep = false;
     _item = null;
-    _stage = _place == null || tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+    _stage = _place == null || _place!.tag ? IssueStage.place : IssueStage.item;
   }
 
   @override
@@ -146,10 +176,10 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final code = scan.code.trim();
     switch (_stage) {
       case IssueStage.place:
-        guard(() => _scanPlace(code.toUpperCase()));
+        guard(() => _scanPlace(code));
       case IssueStage.item:
       case IssueStage.qty:
-        guard(() => tagRe.hasMatch(code.toUpperCase()) ? _scanPlace(code.toUpperCase()) : _scanItem(code));
+        guard(() => _scanItem(code));
     }
   }
 
@@ -160,27 +190,106 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     qtyKey(key, _qty, () async => _add());
   }
 
+  /// A place or a tag; the item itself also works (the person does not know the place or it has no label, Dielňa
+  /// 21.12.): the app then finds where the item lies.
   Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    final s = await scanHere(_get, code, context: 'place');
+    if (s.isPlace) {
+      _takePlace(s.location!, s.code);
+      return ok();
+    }
+    if (s.kind == 'item') return _itemFirst(s.items.first);
+    if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
+    fail(isWebLink(code) ? t('scan.web_link') : t('iss.unknown_code', {'code': code}));
+  }
+
+  void _takePlace(Map<String, dynamic> loc, String code, [Map<String, dynamic>? item]) {
     final tag = loc['kind'] == 'tag';
     suggestQty(_qty, tag ? '1' : '');
     setState(() {
-      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
+      _where = const [];
+      _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1, tag: tag);
       // a tag names the exact piece: its item is known, only the count is left
-      _item = tag
-          ? {'item_id': loc['tag_item_id'], 'sku': loc['tag_sku'], 'name': loc['tag_item_name'], 'uom': loc['tag_uom']}
-          : null;
-      _stage = tag ? IssueStage.qty : IssueStage.item;
+      _item = item ??
+          (tag
+              ? {'item_id': loc['tag_item_id'], 'sku': loc['tag_sku'], 'name': loc['tag_item_name'], 'uom': loc['tag_uom']}
+              : null);
+      _stage = _item != null ? IssueStage.qty : IssueStage.item;
     });
-    ok();
+  }
+
+  /// The item scanned first: one place with its free stock = that place; more = the person taps the one in hand.
+  Future<void> _itemFirst(Map<String, dynamic> item) async {
+    final s = await _get('/v1/stock', {'item_id': item['item_id'], 'limit': 200});
+    final free = <int, Map<String, dynamic>>{};
+    for (final row in (s['rows'] as List).cast<Map<String, dynamic>>()) {
+      final q = (num.tryParse('${row['qty']}') ?? 0) - (num.tryParse('${row['allocated_qty']}') ?? 0);
+      if (row['hold_code'] != null || q <= 0 || !_issuable.contains(row['location_kind'])) continue;
+      final id = row['location_id'] as int;
+      final had = free[id];
+      free[id] = {...row, 'free': (had == null ? 0 : had['free'] as num) + q};
+    }
+    final places = free.values.toList()..sort((a, b) => '${a['location_code']}'.compareTo('${b['location_code']}'));
+    if (places.isEmpty) return fail(t('iss.nowhere', {'sku': item['sku']}));
+    // review v19 S5: one place on the first page of 200 rows is not the only place when more rows follow
+    if (places.length == 1 && s['next_after_id'] == null) {
+      _pickWhere(places.single, item);
+      return ok(t('iss.found', {'sku': item['sku'], 'place': _whereName(places.single)}));
+    }
+    setState(() {
+      _where = places;
+      _item = item;
+    });
+    warn(t('iss.where', {'sku': item['sku'], 'n': '${places.length}'}));
+  }
+
+  static const _issuable = {'storage', 'pick', 'quarantine', 'receiving', 'tag'};
+
+  String _whereName(Map<String, dynamic> w) => w['location_kind'] == 'tag' && w['place_code'] != w['location_code']
+      ? '${w['location_code']} · ${w['place_code']}'
+      : '${w['location_code']}';
+
+  void _pickWhere(Map<String, dynamic> w, Map<String, dynamic> item) {
+    _takePlace({'location_id': w['location_id'], 'kind': w['location_kind'], 'warehouse_id': w['warehouse_id']},
+        '${w['location_code']}', item);
   }
 
   Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+    final s = await scanHere(_get, code, context: 'item');
+    final item = s.kind == 'item' ? s.items.first : null;
+    if (item == null) {
+      // a tag (also a sticker of another system, Dielňa KOD 12036U3I, 21.12.) or a place: the place names the goods
+      if (s.isPlace) {
+        _takePlace(s.location!, s.code);
+        return ok();
+      }
+      if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
+      return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+    }
+    if (_typed) return unawaited(_switchItem(item));
+    _setItem(item);
+  }
+
+  /// AI review v19 S6: the next item while a count is typed asks first — add the started line, or drop it on purpose.
+  /// ESC leaves the started line as it is.
+  Future<void> _switchItem(Map<String, dynamic> next) async {
+    final qty = _qty.text.trim();
+    final add = await askYesNo(
+      t('lines.unfinished_q', {'sku': '${_item!['sku']}', 'qty': qty}),
+      escapeNo: false,
+      yes: t('lines.unfinished_add', {'qty': qty}),
+      no: t('lines.unfinished_drop'),
+    );
+    if (add == null || !mounted) return;
+    if (add) {
+      await _add();
+      // not added (a bad count, a full list): the started line stays; after a tag the next piece needs its own tag
+      if (_item != null || !mounted || _stage == IssueStage.place) return;
+    }
+    _setItem(next);
+  }
+
+  void _setItem(Map<String, dynamic> item) {
     _qty.clear();
     setState(() {
       _item = item;
@@ -209,7 +318,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       _lines.add(line);
       _item = null;
       // the next item is usually from the same place; after a tag, the next piece has its own tag
-      _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+      _stage = _place!.tag ? IssueStage.place : IssueStage.item;
     });
     keepDraft();
     ok();
@@ -241,19 +350,27 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   /// with the same reason, project and recipient.
   Future<void> _send(WorkStep step, {IssueLine? carry}) async {
     Map<String, dynamic>? r;
-    dropDraft(); // the lines are in the step now: a step without an answer is kept by the session with its id
+    if (carry != null) _carry = carry;
+    _inStep = true;
+    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
     await guard(() async => r = await run(step));
     if (!mounted) return;
     if (r == null) {
-      if (pending == null && _lines.isNotEmpty) keepDraft(); // refused: the lines are still only on the reader
+      if (pending == null) {
+        _inStep = false;
+        keepDraft(); // refused: the lines are still only on the reader
+      }
       return;
     }
+    _inStep = false;
+    carry = _carry;
+    _carry = null;
     setState(() {
       _lines.clear();
       _item = null;
       if (carry != null) {
         _lines.add(carry);
-        _stage = tagRe.hasMatch(_place!.code) ? IssueStage.place : IssueStage.item;
+        _stage = _place!.tag ? IssueStage.place : IssueStage.item;
       } else {
         _recipient.clear();
         _reason = null;
@@ -268,20 +385,33 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
   /// (systematic flow test: system Back dropped them without a word).
+  /// The started line counts too (AI review v19 S6): an item with a typed count, not yet added.
   Future<void> _leave() async {
-    if (_lines.isNotEmpty) {
-      final args = {'n': t.n('iss.lines', _lines.length)};
-      final drop = await askYesNo(t('iss.leave_q', args),
-          icon: Icons.delete_outline, careful: true, detail: t('iss.leave_detail'), yes: t('iss.leave_yes'), no: t('iss.leave_no'));
+    final open = _lines.length + (_carry == null ? 0 : 1) + (_typed ? 1 : 0);
+    if (open > 0) {
+      final args = {'n': t.n('iss.lines', open)};
+      final drop = await askYesNo(
+        t('iss.leave_q', args),
+        icon: Icons.delete_outline,
+        careful: true,
+        detail: t('iss.leave_detail'),
+        yes: t('iss.leave_yes'),
+        no: t('iss.leave_no'),
+      );
       if (drop != true || !mounted) return;
-      setState(_lines.clear);
+      setState(() {
+        _lines.clear();
+        _carry = null;
+        _item = null;
+      });
       dropDraft();
     }
     if (mounted) Navigator.pop(context);
   }
 
   ScanBar _scanBar() => switch (_stage) {
-        IssueStage.place => ScanBar(prompt: t('iss.scan_place'), kind: ScanKind.location),
+        IssueStage.place =>
+          ScanBar(prompt: t('iss.scan_place'), kind: ScanKind.location, hint: t('iss.hint_place')),
         IssueStage.item => ScanBar(prompt: t('iss.scan_item'), kind: ScanKind.article),
         IssueStage.qty => ScanBar(prompt: t('iss.qty'), kind: ScanKind.count, label: t('scan.l.count'), title: t('iss.qty')),
       };
@@ -294,7 +424,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final reasons = _reasons;
     final item = _item;
     return PopScope(
-      canPop: _lines.isEmpty,
+      canPop: _lines.isEmpty && _carry == null && _item == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !blocked) _leave();
       },
@@ -329,6 +459,22 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
               const SizedBox(height: 10),
               QtyField(controller: _qty, uom: '${item['uom'] ?? ''}', fieldKey: const Key('iss.qty'), small: true),
             ]),
+          if (_where.isNotEmpty && _stage == IssueStage.place && item != null) ...[
+            ListHeader(t('iss.where_title', {'sku': '${item['sku']}'})),
+            for (final w in _where)
+              ListCard(
+                key: Key('iss.where.${w['location_code']}'),
+                onTap: blocked
+                    ? null
+                    : () {
+                        _pickWhere(w, item);
+                        ok();
+                      },
+                trailing: CountOf(value: formatQty('${w['free']}'), label: '${w['uom'] ?? ''}'),
+                child: Text(_whereName(w), style: monoStyle(context, 20, context.stowColors.locationText)),
+              ),
+            const SizedBox(height: 12),
+          ],
           if (reasons != null && reasons.isEmpty)
             Text(t('iss.no_reasons'), key: const Key('iss.no_reasons'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: context.stowColors.error)),

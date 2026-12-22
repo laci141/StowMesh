@@ -1,0 +1,98 @@
+"""Users on the web (review v19 #287, Z80): the administrator (role admin) sees the users with their roles, creates and
+changes one (save_user — name, roles, may work) and gives a new PIN. A PIN does not go through a command (a command keeps
+a fingerprint of its arguments; a PIN only as a PBKDF2 hash) and logs the user out of all devices. Service accounts
+(role integration) are changed only from the server command line."""
+import logging
+import uuid
+from urllib.parse import quote
+
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+
+from ..admin import ASSIGNABLE
+from ..api import auth
+from ..core import S
+from ..i18n import Msg
+from . import csrf_ok, current_user, render, router, to_login
+from .orders import EXPIRED, back, do, posted
+
+log = logging.getLogger("stowmesh.web")
+
+ROLE = {"picker": Msg("Picker"), "receiver": Msg("Receiving"), "counter": Msg("Counting"), "packer": Msg("Packing"),
+        "supervisor": Msg("Supervisor"), "office": Msg("Office"), "lender": Msg("Loans"),
+        "locations": Msg("Locations"), "admin": Msg("Administrator")}
+DONE = {"saved": Msg("The user is saved."), "pin": Msg("The PIN is set — the user is signed out of all devices.")}
+FORBIDDEN = Msg("Users are managed only by the role admin.")
+
+
+def _admin(me):
+    return "admin" in me.who.roles
+
+
+def _page(request, me, status=200, errors=None, form=None, edit=None):
+    q = request.query_params
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT id, login, display_name, is_active, "
+                     "CASE WHEN pin_hash IS NULL THEN 0 ELSE 1 END AS has_pin, "
+                     f"CASE WHEN badge IS NULL THEN 0 ELSE 1 END AS has_badge FROM {S}.app_user "
+                     "WHERE login <> 'scheduler' ORDER BY display_name, id")
+        roles = {}
+        for r in c.all(f"SELECT user_id, role FROM {S}.user_role ORDER BY role"):
+            roles.setdefault(r.user_id, []).append(r.role)
+    edit = edit or (q.get("edit") if form is None else form.get("login"))
+    current = next((r for r in rows if r.login == edit), None)
+    if form is None:
+        form = {"login": current.login, "name": current.display_name, "roles": roles.get(current.id, []),
+                "active": "1" if current.is_active else ""} if current else {"active": "1", "roles": []}
+    return render(request, "users.html", status, me=me, rows=rows, roles=roles, role_names=ROLE,
+                  assignable=ASSIGNABLE, form=form, editing=current is not None, errors=errors or [],
+                  step=str(uuid.uuid4()), pin_min=auth.PIN_MIN_LEN, done=DONE.get(q.get("done")))
+
+
+@router.get("/users")
+def users_page(request: Request):
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    if not _admin(me):
+        return render(request, "message.html", 403, me=me, title=Msg("Users"), errors=[FORBIDDEN], back="/web/")
+    return _page(request, me)
+
+
+def _save(request, me, form):
+    roles = form.get("roles") or []
+    _, err = do(request, me, "save_user", form.get("step"), login=(form.get("login") or "").strip(),
+                name=form.get("name") or "", roles=[r for r in roles if r], is_active=bool(form.get("active")))
+    if err:
+        return _page(request, me, 409, [err], {**form, "roles": roles})
+    return back(f"/web/users?edit={quote((form.get('login') or '').strip())}", "saved")
+
+
+def _pin(request, me, form):
+    login, pin = (form.get("login") or "").strip(), (form.get("pin") or "").strip()
+    with request.app.state.db.connect() as c:
+        u = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+        service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
+                                             "AND role = 'integration'", {"u": u.id})
+    err = (Msg("User {login} does not exist", login=login) if u is None else
+           Msg("{login} is a service account — it has no PIN", login=login) if service else
+           Msg("A PIN has {n} to 32 digits", n=auth.PIN_MIN_LEN)
+           if not (pin.isdigit() and auth.PIN_MIN_LEN <= len(pin) <= 32) else None)
+    if err:
+        return _page(request, me, 400, [err], edit=login)
+    auth.set_pin(request.app.state.db, login, pin)
+    log.info("PIN set on the web: %s (administrator %s)", login, me.who.user_id)
+    return back(f"/web/users?edit={quote(login)}", "pin")
+
+
+@router.post("/users")
+async def users_action(request: Request):
+    me, form = await posted(request, multi=("roles",))
+    if me is None:
+        return to_login(request)
+    if not _admin(me):
+        return render(request, "message.html", 403, me=me, title=Msg("Users"), errors=[FORBIDDEN], back="/web/")
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_page, request, me, 400, [EXPIRED])
+    fn = _pin if form.get("action") == "pin" else _save
+    return await run_in_threadpool(fn, request, me, form)

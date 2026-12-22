@@ -24,6 +24,11 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
   stays; `revoke` ends both and the device must be connected again with a new code.
 - Logging in ends any open session on the device. `POST /v1/auth/logout` ends the session; `GET /v1/auth/me` says who
   you are and which commands you may call.
+- `GET /v1/health` (no token) answers `{"status": "ok", "commit": "c8e9bd2"}` when the server and the database run;
+  `commit` (also `server_commit` in `GET /v1/auth/me`) is the commit of the code the server runs: `STOWMESH_COMMIT`,
+  otherwise the one `git archive` wrote into `stowmesh/COMMIT`, otherwise the git checkout it runs from (`…-dirty` when
+  tracked files were changed), `null` when nothing says it. `python -m tools.app_gate --verify app.apk --server URL`
+  lets an APK go only to a server that runs a clean commit of `main` containing the app's commit.
 - `PUT /v1/auth/me/lang {"lang": "de"}` sets the language of the logged-in person (ISO 639 code, 2–3 lowercase
   letters; `null` = the language of the device). The app shows it on every device the person logs in on.
 - `PUT /v1/auth/me/prefs {"sound": {"error": "chyba_1", "ok": null, "done": "hotovo_1", "attention": null,
@@ -100,7 +105,7 @@ Commands by area (the generated description has the fields and roles of each):
 | Picking | `allocate`, `release`, `open_parcel`, `pick`, `pick_short`, `pick_later`, `process_replan`, `answer_check`, `move_allocated`, `collect_stop`, `sort_item`, `drop_cart`, `merge_order` |
 | Shipping | `close_parcel`, `reopen_parcel`, `cancel_parcel`, `pack_order`, `ship_order`, `ship_shipment`, `unpick` |
 | Counting and signals | `create_count`, `count_scan`, `finish_location`, `recount_list`, `report_signal`, `found_here`, `create_difference_batch`, `set_difference_category`, `confirm_difference_batch`, `cancel_difference_batch` |
-| Waves and runs | `set_pick_rules`, `upsert_wave_template`, `set_carrier_departures`, `upsert_cart_type`, `set_work_scope`, `create_wave`, `release_wave`, `unrelease_wave`, `cancel_wave`, `wave_tick`, `take_next_run`, `start_run`, `leave_run`, `assign_run` |
+| Waves and runs | `set_pick_rules`, `upsert_wave_template`, `set_carrier_departures`, `upsert_cart_type`, `set_work_scope`, `create_wave`, `release_wave`, `unrelease_wave`, `cancel_wave`, `wave_tick`, `take_next_run`, `start_run`, `leave_run`, `assign_run`, `unassign_run` |
 | Spatial model | `upsert_travel_mode`, `import_space_model`, `generate_layout`, `derive_walk_seq` |
 
 `ship_order` and `ship_shipment` take optional parcel tracking numbers as `"tracking": {"<parcel_id>": "<number>"}`:
@@ -132,7 +137,9 @@ All reads are `GET`, need a session (or service) token and never lock anything. 
 | `/v1/projects` | active projects (`code`, `name`) to choose from at an issue (Z74) |
 | `/v1/issue-lines?after_id=` | issue movements one by one, oldest first (Z78): issue, reason, `project` + `project_ref`, item with `erp_item_code`, `from_location_code` / `from_location_kind` / `tag_source`, quantity (no price, Z85); filters `erp_system_id`, `warehouse_id`, `project`; an ERP adapter token sees only its own system |
 | `/v1/work/pick`, `/v1/work/tasks/{id}` | what to pick (places of open tasks in walk order; with `order_id` also `places: {done, total}` of the whole document, so a progress counter goes on after coming back); one task and its current places |
-| `/v1/work/putaway`, `/v1/work/count`, `/v1/work/count/{id}` | what to put away; what to count |
+| `/v1/work/putaway`, `/v1/work/count`, `/v1/work/count/{id}` | what to put away (a page of `limit` rows, default 30, with a suggested place, only reads; `total` = all rows waiting); what to count |
+| `/v1/work/putaway/count` | only `{total}` of the rows waiting to be moved (the ramp or `location_id`), one count without suggestions — the home tile (review v19 #2 A4) |
+| `POST /v1/work/putaway/hold` `{stock_id}` | the worker takes a row of a move: the suggestion of its item from where it lies; a suggested empty place is held for the item `putaway_reserve_min` minutes, `held` says whether it is (review v19 V5) |
 | `/v1/work/run`, `/v1/work/merge`, `/v1/runs`, `/v1/runs/{id}`, `/v1/runs/{id}/sort` | my run, merging, runs, sorting from a cart |
 | `/v1/waves`, `/v1/waves/{id}`, `POST /v1/waves/preview` | waves; how the rules would split the pool into runs |
 | `/v1/pick-rules`, `/v1/wave-templates`, `/v1/settings` | configuration |

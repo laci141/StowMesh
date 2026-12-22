@@ -417,6 +417,42 @@ class Operator {
       return true;
     },
   };
+
+  /// T1 (review v19 H1): the matrix code × screen — every kind of code a reader meets, scanned in every state of a
+  /// flow. [flowMatrix] checks that the screen asks GET /v1/scan once and never decides by itself. [place] = the
+  /// place of the flow's own work (another place taken would be a different work, not the same one finished).
+  static Map<String, Future<bool> Function(Operator)> codeMatrix({String? place}) => {
+    for (final MapEntry(:key, :value) in scanMatrixCodes.entries)
+      'code $key': (o) async {
+        o.server.tagPatterns = const [kodPattern];
+        await o.scan(key == 'place' ? place ?? value : value);
+        return true;
+      },
+  };
+}
+
+/// The label of the workshop (Dielňa): date + tenths of a second; a valid EAN-8 may have the same shape (H2).
+const kodPattern = r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}';
+
+/// The codes of T1 in the fake world, one table for every screen (the server says what each one is).
+const scanMatrixCodes = {
+  'own tag': 'TG0000000026',
+  'adopted KOD': '1127D1LD',
+  'KOD not adopted': '1127D1LF',
+  'EAN-13': '8580000000001',
+  'EAN-8 of the KOD shape': '21011238',
+  'SKU': 'BRZ-100',
+  'place': 'A-01-02',
+  'unknown code': 'ZZZ-1',
+};
+
+/// What a scan of a T1 code asked the server: once /v1/scan at most, no /v1/items or /v1/locations of the screen's
+/// own (review v19 H1, M7). Null = right.
+String? scanAskProblem(List<String> asked) {
+  final own = asked.where((c) => c == 'GET /v1/items' || c == 'GET /v1/locations').toList();
+  if (own.isNotEmpty) return 'the screen decided by itself what the code is: $own';
+  final scans = asked.where((c) => c == 'GET /v1/scan').length;
+  return scans > 1 ? 'one scan asked /v1/scan $scans times' : null;
 }
 
 /// Systematic flows (18.12.2026 after test #70: the random simulator found the lost order in 2 runs of 300,
@@ -441,7 +477,7 @@ void flowMatrix<T extends Operator>({
         if (zebra) useZebraScreen(tester, fontScale: 1.15);
         final op = await start(tester);
         expect(await reach(op, state), isTrue, reason: 'could not reach "$state"\n${op.report}');
-        final before = op.server.commands.length;
+        final before = op.server.commands.length, asked = op.server.calls.length;
         op.log.add('--- $action');
         if (!await act(op)) {
           flowNotOffered(flow, state, action, zebra);
@@ -449,6 +485,9 @@ void flowMatrix<T extends Operator>({
         }
         flowOffered(flow, state, action, zebra);
         expect(tester.takeException() ?? op.exception, isNull, reason: op.report);
+        if (action.startsWith('code ')) {
+          expect(scanAskProblem(op.server.calls.sublist(asked)), isNull, reason: op.report);
+        }
         checkMove?.call(op, before);
         expect(op.violation, isNull, reason: op.report);
         op.log.add('--- careful operator');

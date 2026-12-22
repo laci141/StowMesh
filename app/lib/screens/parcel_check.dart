@@ -134,8 +134,8 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
       return sscc == _sscc ? ok(t('pcheck.same_parcel')) : fail(t('pcheck.other_parcel', {'sscc': _end(sscc)}));
     }
     if (!_items.containsKey(code)) {
-      final rows = (await _get('/v1/items', {'code': code}))['rows'] as List;
-      _items[code] = rows.isEmpty ? null : rows.first as Map<String, dynamic>;
+      final s = await scanHere(_get, code, context: 'item'); // the server says what the code is (review v19 H1)
+      _items[code] = s.kind == 'item' ? s.items.first : null;
     }
     final it = _items[code];
     if (it == null) {

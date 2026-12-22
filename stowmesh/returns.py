@@ -94,7 +94,7 @@ def _return_line(c, ctx, order, item_id, reason, condition):
 
 
 def receive_return(c, ctx, *, order_id, item_id, qty, location_id, reason, condition, fifo_date=None,
-                   best_before=None, tag_code=None):
+                   best_before=None, tag_code=None, adopt=False):
     """A scan of returned goods: item, count, reason and condition. Sellable goes to the chosen place, damaged only into
     quarantine and held. Applies to a return from the ERP and one created in the warehouse."""
     q = quantity(qty)
@@ -117,5 +117,5 @@ def receive_return(c, ctx, *, order_id, item_id, qty, location_id, reason, condi
         hold = order.hold_on_receipt
     line = _return_line(c, ctx, order, item_id, reason, condition)
     r = receive_line(c, ctx, order, line, q, location_id, fifo_date=fifo_date, best_before=best_before, tag_code=tag_code,
-                     hold=hold)
+                     hold=hold, adopt=bool(adopt))
     return {**r, "line_id": line.id, "reason": reason, "condition": condition}

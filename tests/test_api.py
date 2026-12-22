@@ -14,6 +14,7 @@ from stowmesh.api.commands import PARAMS, ROLES
 from stowmesh.core import S
 from stowmesh.db import DatabaseError
 from stowmesh.domain import COMMANDS, _insert
+from stowmesh.server_commit import server_commit
 
 ALL_ROLES = {"picker", "receiver", "counter", "packer", "supervisor", "office", "admin", "integration", "lender", "locations"}
 
@@ -65,12 +66,12 @@ def test_connect_link():
 
 
 def test_health_and_openapi(api):
-    assert api.client.get("/v1/health").json() == {"status": "ok"}
+    assert api.client.get("/v1/health").json() == {"status": "ok", "commit": server_commit()}
     paths = TestClient(create_app(api.w.db, docs=True)).get("/openapi.json").json()["paths"]   # serve --docs
     assert "/v1/commands/pick" in paths and "/v1/auth/login" in paths
     quiet = api.client                                                    # M22: no API docs by default
     assert [quiet.get(p).status_code for p in ("/docs", "/redoc", "/openapi.json")] == [404, 404, 404]
-    assert quiet.get("/v1/health").json() == {"status": "ok"}
+    assert quiet.get("/v1/health").json()["status"] == "ok"
 
 
 def test_tokens_and_login(api):
@@ -86,6 +87,7 @@ def test_tokens_and_login(api):
     me = api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).json()
     assert me["user"]["login"] == "jano" and me["device_id"] == api.w.device
     assert "pick" in me["commands"] and "create_outbound_order" not in me["commands"]
+    assert me["server_commit"] == server_commit()                        # review v19 #2 A15
 
 
 def test_login_records_app_version(api, caplog):
@@ -173,6 +175,35 @@ def test_close_receipt_with_difference_over_http(api):
     assert r.json()["data"]["lines"] == [{"line_no": 1, "expected": "6.000", "received": "5.000"}]
     r = api.cmd("close_receipt", jano, order_id=o.json()["order_id"], confirm_discrepancies=True)
     assert (r.status_code, r.json()["status"]) == (200, "closed"), r.text
+
+
+@pytest.mark.parametrize("code,status", [("bad_qty", 422), ("cart_not_empty", 409), ("not_found", 404)])
+def test_T7_domain_error_data_of_every_kind_goes_over_http(api, monkeypatch, code, status):
+    """Review v19 T7: a refusal whose data or message carries Decimal, date, datetime, UUID, a tuple, nesting or None
+    reaches the scanner as JSON through the real app — never 500 (cf79096: Decimal in the data of close_receipt)."""
+    from datetime import date, datetime, timezone
+    from decimal import Decimal
+
+    from stowmesh import domain
+    from stowmesh.core import DomainError
+
+    step = uuid.uuid4()
+    data = {"qty": Decimal("2.500"), "day": date(2026, 3, 9), "at": datetime(2026, 3, 9, 8, 30, tzinfo=timezone.utc),
+            "none": None, "codes": ("A", "B"), "step": step, "ok": False,
+            "lines": [{"line_no": 1, "expected": Decimal("6"), "received": Decimal("5.250"), "best_before": None}]}
+
+    def refuse(c, ctx, **kw):
+        raise DomainError(code, "{qty} is not free on {day}", qty=Decimal("2.500"), day=date(2026, 3, 9), data=data)
+
+    monkeypatch.setitem(domain.COMMANDS, "mark_full", refuse)
+    jano = api.login(api.rf1, "jano", "123456")
+    r = api.cmd("mark_full", jano, location_id=api.w.a1, item_id=api.w.x)
+    assert r.status_code == status, r.text
+    body = r.json()
+    assert body["error"] == code and "2" in body["message"] and "2026" in body["message"]
+    assert body["data"] == {"qty": "2.500", "day": "2026-03-09", "at": "2026-03-09T08:30:00+00:00", "none": None,
+                            "codes": ["A", "B"], "step": str(step), "ok": False,
+                            "lines": [{"line_no": 1, "expected": "6", "received": "5.250", "best_before": None}]}
 
 
 def test_damaged_receipt_over_http(api):

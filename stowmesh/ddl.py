@@ -315,6 +315,15 @@ def upgrade_new_goods(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        # review v19 T14: a row processed by an older version without a place keeps none although its receipt put the goods
+        # on a place — the row gets the place of its receipt movement
+        fixed = c.execute("""UPDATE stowmesh.new_goods SET location_id = (
+    SELECT MIN(CASE WHEN x.kind = 'tag' THEN x.parent_id ELSE x.id END) FROM stowmesh.stock_movement m
+      JOIN stowmesh.inbound_line l ON l.id = m.inbound_line_id JOIN stowmesh.location x ON x.id = m.to_location_id
+     WHERE l.order_id = new_goods.receipt_id AND m.item_id = new_goods.item_id AND m.kind = 'receipt')
+ WHERE status = 'done' AND location_id IS NULL AND receipt_id IS NOT NULL""")
+        if fixed:
+            done.append(f"new_goods.location_id: {fixed}")
     return done
 
 
@@ -332,6 +341,33 @@ def upgrade_short_release(db):
             c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
                       "VALUES (%(e)s, %(f)s, %(t)s)", p)
             done.append("outbound_order: short -> released")
+    return done
+
+
+def upgrade_putaway(db):
+    """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
+    and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93); the setting label_sheet (Z94);
+    the table putaway_reserve and the setting putaway_reserve_min (review v19 M3).
+    Repeating changes nothing. Returns a list of changes."""
+    text = FILES[db.dialect].read_text(encoding="utf-8")
+    done = []
+    with db.begin() as c:
+        if c.scalar(HAS_TABLE[db.dialect], {"t": "putaway_cart"}):
+            c.execute("DROP TABLE stowmesh.putaway_cart")
+            done.append("-putaway_cart")
+        for table in ("putaway_full", "putaway_reserve"):                            # Z91, review v19 M3
+            if c.scalar(HAS_TABLE[db.dialect], {"t": table}):
+                continue
+            c.execute(_statement(text, f"CREATE TABLE stowmesh.{table} "))
+            done.append(table)
+            if db.dialect == PG:
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        for name in ("receipt_location", "foreign_tag_pattern", "label_sheet", "putaway_reserve_min"):  # Z92–Z94, M3
+            if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
+                done.append(f"setting.{name}")
     return done
 
 
@@ -394,7 +430,9 @@ def upgrade_erp_versions(db):
 
 def upgrade_dispatch_queue(db):
     """An existing database: who took a print job or a carrier request and when (claimed_at, claimed_by), and the
-    handover list a shipped parcel is on (parcel.handover_request_id, filled from the lists made so far) — review v18.
+    handover list a shipped parcel is on (parcel.handover_request_id, filled from the lists made so far) — review v18;
+    the resolution a print job was made in (print_job.dpi, AI review v19 S8; NULL = before, 203 dpi) and the one print
+    the number runs of new tags belong to (tag_print.batch_id, S10; NULL = a run before, a print of its own).
     Repeating changes nothing. Returns a list of changes."""
     ts = {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect]
     vc = "NVARCHAR(100) NULL" if db.dialect == MS else "VARCHAR(100)"
@@ -405,6 +443,11 @@ def upgrade_dispatch_queue(db):
                 if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": col}):
                     c.execute(f"ALTER TABLE stowmesh.{table} ADD {col} {kind}")
                     done.append(f"{table}.{col}")
+        for table, col, kind in (("print_job", "dpi", "INTEGER"),          # AI review v19 S8
+                                 ("tag_print", "batch_id", "BIGINT")):     # AI review v19 S10
+            if not c.scalar(HAS_COLUMN[db.dialect], {"t": table, "c": col}):
+                c.execute(f"ALTER TABLE stowmesh.{table} ADD {col} {kind}{' NULL' if db.dialect == MS else ''}")
+                done.append(f"{table}.{col}")
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "parcel", "c": "handover_request_id"}):
             c.execute(f"ALTER TABLE stowmesh.parcel ADD handover_request_id {'BIGINT NULL' if db.dialect == MS else 'BIGINT'}")
             done.append("parcel.handover_request_id")

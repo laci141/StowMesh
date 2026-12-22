@@ -173,11 +173,19 @@ def test_U2_cancel_during_batch_collect_is_not_an_alarm(world):
         w.do("start_run", run_id=rid, cart_code="V7U2-VZ")
         w.do("collect_stop", run_id=rid, item_id=iid, qty=5, location_id=L)
         w.do("cancel_order", order_id=o1, reason="zákazník zrušil")
+        # #2 A26: the free 3 of the cancelled order on the cart of the live run are what the run collected — no alarm;
+        # a piece that got onto the cart another way is
+        with w.db.connect() as c:
+            assert "15_cart_free_goods" not in check(c)
+        for d in (1, -1):
+            with w.db.begin() as c:
+                c.execute(f"UPDATE stowmesh.stock SET qty = qty + %(d)s WHERE id = %(s)s",
+                          {"d": d, "s": _stock_id(w, cart, iid)})
+                if d == 1:
+                    assert "15_cart_free_goods" in check(c)
         pid = w.do("open_parcel", order_id=o2, sscc=_sscc())["parcel_id"]
         assert w.do("sort_item", run_id=rid, item_id=iid, parcel_id=pid, qty=2)["order_status"] == "picked"
         assert _status(w, "pick_run", rid) == "done" and w.stock(cart, iid) == (Decimal(3), Decimal(0))
-        with w.db.connect() as c:
-            assert "15_cart_free_goods" not in check(c)
         w.do("putaway", stock_id=_stock_id(w, cart, iid), to_location_id=L, qty=3)
         _clean(w)
         w.do("cancel_order", order_id=o2, reason="koniec testu")

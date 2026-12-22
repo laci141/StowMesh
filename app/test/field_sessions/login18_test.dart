@@ -18,7 +18,7 @@ void main() {
   FakeServer pilot() => FakeServer()
     ..strictFilters = true
     ..userCommands = ['pick', 'pick_later', 'pick_short', 'open_parcel', 'close_parcel', 'reopen_parcel',
-        'finish_parcel_check', 'tag_move', 'lend', 'return_loan'];
+        'finish_parcel_check', 'putaway', 'tag_move', 'lend', 'return_loan'];
 
   /// The PIN as the person types it: the login (soft keyboard, not in the record), the PIN field, digit by digit.
   Future<void> pinLogin(FieldSession s, String pin) async {
@@ -108,7 +108,7 @@ void main() {
 
     for (final (at, key, name) in [
       ('15:09', 'menu.history', 'Moja história'),
-      ('15:10', 'menu.tag_store', 'Presun'),
+      ('15:10', 'menu.putaway', 'Presun'),
       ('15:10', 'menu.loans', 'Výpožičky'),
       ('15:10', 'menu.info', 'Info'),
     ]) {

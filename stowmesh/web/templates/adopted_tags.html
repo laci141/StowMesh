@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Adopted labels") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Adopted labels") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Adopted labels"), _("Codes of labels printed outside Stowmesh that a storekeeper confirmed as a new label. A code that was a maker's code or a typo can be taken back while nothing lies in it and no movement went through it.")) }}
+{{ ui.done(done) }}
+{{ ui.errors([error] if error else []) }}
+
+{% if not rows %}
+    {{ ui.empty(_("No code has been adopted by a scan.")) }}
+{% else %}
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Adopted")) }}{{ ui.th(_("Code")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Quantity"), True) }}{{ ui.th(_("Who")) }}{{ ui.th('') }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            <tr class="hover:bg-surface">
+                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ r.imported_at|when(tz) }}</td>
+                <td class="px-3 py-2 font-mono">{% if r.tag_id %}{{ ui.place(r.code, None, r.tag_id) }}{% else %}{{ r.code }}{% endif %}</td>
+                <td class="px-3 py-2 font-mono">{{ r.sku or '—' }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ (r.on_tag or 0)|num }}</td>
+                <td class="px-3 py-2">{{ r.user_name or '' }}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                    {% if can_undo and not r.on_tag and not r.used %}
+                        <form method="post" data-confirm="{{ _("Take back {code}? It is no longer a label and may become a barcode of an item.", code=r.code) }}">
+                            {{ ui.step_fields(csrf, steps[r.code]) }}<input type="hidden" name="code" value="{{ r.code }}">
+                            <button class="btn btn-secondary text-xs">{{ _("Take back") }}</button>
+                        </form>
+                    {% elif r.on_tag or r.used %}
+                        <span class="text-xs text-text-mute">{{ _("in use") }}</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+{% endblock %}

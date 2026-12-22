@@ -24,6 +24,7 @@ stateDiagram-v2
     [*] --> item : the receiving place is known
     place --> item : scan the receiving place
     item --> place : change the place
+    item --> item : Refresh (recv.refresh), what colleagues received meanwhile
     item --> qty : scan an item of the receipt
     qty --> qty : scan a new tag for the pieces, or another item
     qty --> qty : damaged on or off (recv.damaged), dates (recv.fifo, recv.best_before)
@@ -51,7 +52,7 @@ stateDiagram-v2
     ask_undo --> item : yes, the last receipt is taken back
     ask_undo --> item : no
 
-    state "Close with these differences?" as ask_differences
+    state "Close with these differences? (recv.diff_q)" as ask_differences
     item --> scr_list : Close the receipt (recv.close), nothing differs
     item --> ask_differences : Close, the server lists the differences
     place --> ask_differences : Close
@@ -110,6 +111,12 @@ stateDiagram-v2
     qty --> ask_full : ADD with 100 lines already
     ask_full --> item : send these now, received; the line in progress starts the next list
     ask_full --> qty : wait, the line is not added
+
+    state "SKU: N typed, not added. Add it? (lines.unfinished_q)" as ask_unfinished
+    qty --> ask_unfinished : scan another item with a count typed
+    ask_unfinished --> qty : add N, the next item is set
+    ask_unfinished --> qty : drop it, the next item is set
+    ask_unfinished --> qty : ESC, the started line stays
 
     state "Drop N lines? (iss.leave_q)" as ask_leave
     item --> ask_leave : Back or system Back with lines

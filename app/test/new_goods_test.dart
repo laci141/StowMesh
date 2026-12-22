@@ -48,13 +48,36 @@ void main() {
   testWidgets('the same barcode already waiting needs no photo; without a place nothing is sent for it', (tester) async {
     final (server, hub) = await open(tester, ['capture_new_goods'], 'menu.new_goods');
     server.newGoods.add({'new_goods_id': 5, 'barcode': '4006381333931', 'status': 'waiting'});
+    final before = server.calls.length;
     await scan(tester, hub, '4006381333931');
     expect(find.byKey(const Key('ng.same')), findsOneWidget);
+    expect(server.calls.skip(before), ['GET /v1/scan']); // #2 A21: one call for a scan, the waiting rows come with it
     await tap(tester, 'ng.save');
     final sent = server.sent('capture_new_goods').single;
     expect((sent['barcode'], sent['qty']), ('4006381333931', '1'));
     expect(sent['photos'], isEmpty);
     expect(sent.containsKey('location_id'), isFalse);
+  });
+
+  testWidgets('AI review v19 #2 A3: a code of the label shape is our new label only after a yes, else the maker\'s code',
+      (tester) async {
+    final (server, hub) = await open(tester, ['capture_new_goods'], 'menu.new_goods');
+    server.tagPatterns = const [r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}'];
+    await tap(tester, 'ng.take');
+    await tap(tester, 'ng.gallery');
+    await scan(tester, hub, '6C21K9B1');
+    expect(find.text('Je 6C21K9B1 nová nálepka, ktorú teraz lepíš?'), findsOneWidget);
+    await tap(tester, 'ask.no');                                          // the maker's code of the goods
+    expect(tester.widget<Text>(find.byKey(const Key('ng.barcode'))).data, '6C21K9B1');
+    expect(tester.widget<Text>(find.byKey(const Key('ng.tag'))).data, 'nenaskenované');
+
+    await scan(tester, hub, '6C21K9B2');
+    await tester.pump(const Duration(seconds: 1));                        // a careful question: too early is not taken
+    await tap(tester, 'ask.yes');
+    expect(tester.widget<Text>(find.byKey(const Key('ng.tag'))).data, '6C21K9B2');
+    await tap(tester, 'ng.save');
+    final sent = server.sent('capture_new_goods').single;
+    expect((sent['barcode'], sent['tag_code'], sent['adopt']), ('6C21K9B1', '6C21K9B2', true));
   });
 
   testWidgets('without the command there is no tile', (tester) async {

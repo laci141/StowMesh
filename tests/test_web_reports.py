@@ -147,9 +147,11 @@ def test_template_classes_exist_in_css():
     known = {re.sub(r"\\(.)", r"\1", s) for s in re.findall(r"\.((?:[\w-]|\\.)+)", css)}
     missing = set()
     for t in (web / "templates").glob("*.html"):
-        for attr in re.findall(r'class="([^"]*)"', t.read_text(encoding="utf-8")):
+        text = t.read_text(encoding="utf-8")
+        own = {s for block in re.findall(r"<style>(.*?)</style>", text, re.S) for s in re.findall(r"\.([\w-]+)", block)}
+        for attr in re.findall(r'class="([^"]*)"', text):
             attr = re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", attr)
-            missing |= {f"{t.name}: {k}" for k in attr.split() if k not in known}
+            missing |= {f"{t.name}: {k}" for k in attr.split() if k not in known | own}
     assert not missing, sorted(missing)
 
 
@@ -182,3 +184,18 @@ def test_movements_show_tag_moves_newest_first(rw):
                 break
             f = more
     assert len(seen) == total and len(set(seen)) == total
+
+
+def test_putaway_is_shown_and_filtered_as_a_move(rw):
+    """Putaway is a move (21.12.2026): history names it Presun, the filter Move finds it, it has no own option."""
+    with rw.db.connect() as c:
+        stock = c.scalar(f"SELECT id FROM {S}.stock WHERE item_id = %(i)s AND location_id = %(l)s",
+                         {"i": rw.lano, "l": rw.a2})
+    rw.do("putaway", stock_id=stock, qty=1, to_location_id=rw.a3)
+    with rw.db.connect() as c:                     # shelf -> shelf is a move (review v19 H3)
+        assert c.scalar(f"SELECT kind FROM {S}.stock_movement WHERE id = (SELECT MAX(id) FROM {S}.stock_movement)"
+                        ) == "move"
+    rows = table(ok(rw, "/web/movements", format="csv", item="LANO", kind="move"))[1:]
+    assert [(x[1], x[4], x[6], x[7]) for x in rows] == [("Presun", "1", "A-02", "A-03")]
+    page = ok(rw, "/web/movements").text
+    assert "Zaskladnenie" not in page and '<option value="putaway"' not in page

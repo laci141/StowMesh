@@ -13,6 +13,7 @@ import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_test.dart' show openOrder;
+import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -54,7 +55,8 @@ const _doneText = 'Doklad VY-001 je vychystaný';
 
 /// The document: what each task wants, where the goods lie and which tag holds which item.
 const _qtyOf = {7: 2, 8: 1}, _placeOf = {7: 101, 8: 102}, _itemOf = {7: 40, 8: 41};
-const _tagItem = {'TG0000000026': 40, 'TG0000000034': 41};
+// a sticker of another system is a tag like an own one (review v19 H1)
+const _tagItem = {'TG0000000026': 40, 'TG0000000034': 41, '1127D1LD': 40, '1127D1LE': 41};
 
 FakeServer _warehouse() => FakeServer()
   ..itemPlaces = {
@@ -791,6 +793,13 @@ final _flowActions = <String, Future<bool> Function(_Run)>{
     if (!r.onOrder) await r.reopen();
     return true;
   },
+  // T1 (review v19 H1): every kind of code in every state, the screen asks /v1/scan once (checked in _flowMatrix)
+  for (final MapEntry(:key, :value) in scanMatrixCodes.entries)
+    'code $key': (r) async {
+      r.server.tagPatterns = const [kodPattern];
+      await r.scan(value);
+      return true;
+    },
 };
 
 void _flowMatrix(bool zebra) {
@@ -803,7 +812,7 @@ void _flowMatrix(bool zebra) {
         addTearDown(hub.dispose);
         final run = _Run(tester, server, hub, 0)..strictDone = true;
         expect(await _reach(run, state), isTrue, reason: 'could not reach "$state": ${run.state}\n${run.report}');
-        final refusedBefore = server.refused;
+        final refusedBefore = server.refused, asked = server.calls.length;
         run.log.add('--- $action');
         if (!await act(run)) {
           flowNotOffered('picking', state, action, zebra);
@@ -811,6 +820,9 @@ void _flowMatrix(bool zebra) {
         }
         flowOffered('picking', state, action, zebra);
         expect(tester.takeException(), isNull, reason: run.report);
+        if (action.startsWith('code ')) {
+          expect(scanAskProblem(server.calls.sublist(asked)), isNull, reason: run.report);
+        }
         expect(run.violation, isNull, reason: run.report);
         if (!run.onOrder && run.openParcelLeft) {
           // test #70 R2: left with the parcel open — not when all is picked (the screen says close the parcel), and

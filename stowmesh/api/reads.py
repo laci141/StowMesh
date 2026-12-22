@@ -4,12 +4,14 @@ Every logged-in user may read (a session or a service account), a device token a
 Lists are paged by id (after_id + limit): the answer carries next_after_id while there are more rows.
 Quantities go as text ("5.000"), so that precision is not lost; times in ISO 8601.
 """
+import re
 from datetime import date, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..core import S, barcode_candidates, in_list, normalize_code, raw_scan, scanned_code
+from ..core import (S, barcode_candidates, foreign_tag_shape, gtin_valid, in_list, normalize_code, raw_scan,
+                    scanned_code)
 from ..items import code_key
 from ..db import MY, PG
 from .auth import Principal, staff, user
@@ -104,15 +106,21 @@ def stock(request: Request, who: Principal = Depends(user),
 
 @router.get("/items", summary="An item by code or barcode (exact match)")
 def items(request: Request, code: str = Query(..., min_length=1), who: Principal = Depends(user)):
-    p = {"c": raw_scan(code)}
-    bcs = in_list("bc", barcode_candidates(code), p)
     with request.app.state.db.connect() as c:
-        rows = c.all(f"""
+        rows = find_items(c, code)
+    return {"rows": [row_out(r) for r in rows]}
+
+
+def find_items(c, code):
+    """Items of a scanned code: the SKU as scanned or in upper case (review v19 S4: the same rule as new goods, also on a
+    database comparing case) or a barcode (exact match, a GTIN also without leading zeros)."""
+    p = {"c": raw_scan(code), "u": normalize_code(raw_scan(code))}
+    bcs = in_list("bc", barcode_candidates(code), p)
+    return c.all(f"""
 SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_active
   FROM {S}.item i
- WHERE i.sku = %(c)s OR i.id IN (SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({bcs}))
+ WHERE i.sku IN (%(c)s, %(u)s) OR i.id IN (SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({bcs}))
  ORDER BY i.id""", p)
-    return {"rows": [row_out(r) for r in rows]}
 
 
 SEARCH_MAX = 50
@@ -182,28 +190,51 @@ def locations(request: Request, code: str = Query(..., min_length=1), warehouse_
     p, wh = {"c": asked}, ""
     if warehouse_id is not None:
         wh, p["wh"] = "AND l.warehouse_id = %(wh)s", warehouse_id
+    with request.app.state.db.connect() as c:
+        rows, found, corrected = find_locations(c, asked, p, wh, fuzzy=not exact_goods_code(c, code))
+        issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
+    return {"rows": [row_out(r) for r in rows], "code": found, "corrected_from": corrected,
+            "issued": row_out(issued) if issued is not None else None}
+
+
+def exact_goods_code(c, code):
+    """Review v19 V4: the code is goods exactly as scanned — a valid EAN/UPC/GTIN (also inside GS1 AI 01) or an SKU or
+    barcode of an item. Such a code is never "corrected" to a similar tag or place."""
+    return any(gtin_valid(x) for x in barcode_candidates(code)) or bool(find_items(c, code))
+
+
+def label_shape(c, code, wh=None):
+    """#2 A2: the code has the shape of a label — an own tag (TG + 10 digits) or a foreign label of the warehouse wh
+    (Z93; wh=None = of any warehouse). Old labels of one batch differ in one character (6C21K8B0 next to 6C21K8BO), so such a code
+    is never corrected to another one."""
+    return bool(re.fullmatch(r"TG[0-9]{10}", code)) or foreign_tag_shape(c, code, wh)
+
+
+def find_locations(c, asked, p, wh="", fuzzy=None):
+    """Locations and tags of the code asked (p["c"]), else of the only code with the confusion O/0 or I/1 — only when
+    the code is not goods exactly (exact_goods_code; fuzzy=False skips it, None = decide here).
+    Returns (rows, the code found, the code asked if corrected)."""
     sql = f"""
 SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code AS parent_code, l.tag_item_id,
        l.walk_seq, l.is_active, ti.sku AS tag_sku, ti.name AS tag_item_name, ti.uom AS tag_uom
   FROM {S}.location l LEFT JOIN {S}.location p ON p.id = l.parent_id LEFT JOIN {S}.item ti ON ti.id = l.tag_item_id
  WHERE l.code = %(c)s {wh}
  ORDER BY l.warehouse_id, l.id"""
-    found, corrected = asked, None
-    with request.app.state.db.connect() as c:
-        rows = c.all(sql, p)
-        if not rows and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p):
-            alts = typo_variants(asked)
-            if alts:
-                q = {}
-                lst = in_list("a", alts, q)
-                hits = set(c.column(f"SELECT code FROM {S}.location WHERE code IN ({lst}) UNION "
-                                    f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", q))
-                if len(hits) == 1:
-                    found, corrected = hits.pop(), asked
-                    rows = c.all(sql, {**p, "c": found})
-        issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
-    return {"rows": [row_out(r) for r in rows], "code": found, "corrected_from": corrected,
-            "issued": row_out(issued) if issued is not None else None}
+    rows = c.all(sql, p)
+    # #2 A2: a code taken over (tag_import) or of the shape of a label is a label as it is — never read as another code
+    if not rows and not c.scalar(f"SELECT COUNT(*) FROM {S}.tag_issued WHERE code = %(c)s", p) and not c.scalar(
+            f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", p) and not label_shape(c, asked, p.get("wh")) and (
+            fuzzy if fuzzy is not None else not exact_goods_code(c, asked)):
+        alts = typo_variants(asked)
+        if alts:
+            q = {}
+            lst = in_list("a", alts, q)
+            hits = set(c.column(f"SELECT code FROM {S}.location WHERE code IN ({lst}) UNION "
+                                f"SELECT code FROM {S}.tag_issued WHERE code IN ({lst})", q))
+            if len(hits) == 1:
+                found = hits.pop()
+                return c.all(sql, {**p, "c": found}), found, asked
+    return rows, asked, None
 
 
 @router.get("/zones", summary="Zones of warehouses with the number of locations and the last created location (Z80)")

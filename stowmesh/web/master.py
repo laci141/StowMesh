@@ -6,7 +6,14 @@ create_locations — from a list of codes or a rack layout, with a preview befor
 (tags, items, locations) are PDFs from the same functions as /v1/labels; new tag numbers are given out by the command
 print_tags — sending the same form again prints the same numbers again and takes no new ones.
 """
+import json
+import os
+import re
+import stat
+import tempfile
+import time
 import uuid
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import Request
@@ -17,13 +24,14 @@ from .. import labels as LB
 from ..admin import KINDS as LOC_KINDS
 from ..admin import MAX_BULK
 from ..api.reads import LIMIT, TOP
-from ..core import NO_ERP, S, DomainError, barcode_candidates, in_list, raw_scan, scanned_code
+from ..core import LABEL_SHEETS, NO_ERP, S, DomainError, setting, barcode_candidates, in_list, raw_scan, scanned_code, tag_code
 from ..i18n import Msg
 from ..items import code_key
+from ..labels_ods import render as render_ods
 from ..labels_pdf import A4, MAX_LABELS, render as render_pdf
 from . import csrf_ok, current_user, render, router, say, to_login
 from .orders import EXPIRED, can, do, posted
-from .reports import _int, _like, _text, item_view, warehouses
+from .reports import _int, _like, _text, item_view, warehouses, zone_of
 
 LIST_MAX = 500
 LOC_MAX = 1000
@@ -36,9 +44,12 @@ SHEETS = {   # key: (text, sheet mm, columns, rows, margin mm)
     "a4_3x8": ("A4, 3 × 8 (70 × 37 mm)", A4, 3, 8, (0.0, 0.5)),
     "a4_2x7": ("A4, 2 × 7 (105 × 42 mm)", A4, 2, 7, (0.0, 1.5)),
     "a4_4x10": ("A4, 4 × 10 (52 × 29 mm)", A4, 4, 10, (1.0, 3.5)),
+    "roll_62x29": (Msg("Roll {size}", size="62 × 29 mm"), (62.0, 29.0), 1, 1, (1.0, 1.0)),
     "roll_62x40": (Msg("Roll {size}", size="62 × 40 mm"), (62.0, 40.0), 1, 1, (1.0, 1.0)),
+    "roll_62x60": (Msg("Roll {size}", size="62 × 60 mm"), (62.0, 60.0), 1, 1, (1.0, 1.0)),
     "roll_100x50": (Msg("Roll {size}", size="100 × 50 mm"), (100.0, 50.0), 1, 1, (2.0, 2.0)),
 }
+assert tuple(SHEETS) == LABEL_SHEETS
 UOMS = ("ks", "m", "kg", "l", "bal", "pár", "súprava", "m2", "m3")      # data: units of measure as stored
 
 
@@ -179,9 +190,12 @@ def _save(request, me, form, item_id):
     if err:
         return None, [err]
     skipped = result.get("skipped_barcodes")
-    return result["item_id"], ([Msg("Barcodes not saved (bad form or they belong to another code): {codes}",
-                                    codes=", ".join(skipped))]
-                               if skipped else [])
+    notes = ([Msg("Barcodes not saved (bad form or they belong to another code): {codes}", codes=", ".join(skipped))]
+             if skipped else [])
+    if result.get("sku_clash"):       # AI review v19 #2 A10: a scan of the SKU is also a label or a place
+        notes.append(Msg("SKU {sku} is also the code of a label or a place — the scanner will ask which one is meant",
+                         sku=result["sku"]))
+    return result["item_id"], notes
 
 
 @router.get("/items-new")
@@ -401,15 +415,110 @@ async def short_reasons_submit(request: Request):
     return await run_in_threadpool(_short_reason_save, request, me, form)
 
 
+def _issue_reasons_page(request, me, status=200, errors=None, form=None):
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT code, name, project_required FROM {S}.issue_reason ORDER BY name")
+    return render(request, "issue_reasons.html", status, me=me, rows=rows, errors=errors or [], form=form or {},
+                  step=str(uuid.uuid4()), can_edit=can(me, "upsert_issue_reason"),
+                  saved=request.query_params.get("done") == "saved")
+
+
+@router.get("/issue-reasons")
+def issue_reasons_page(request: Request):
+    """Reasons of an issue without a document: without one the scanner cannot issue anything (Dielňa 21.12.)."""
+    me = current_user(request)
+    if me is None:
+        return to_login(request)
+    return _issue_reasons_page(request, me)
+
+
+def _issue_reason_save(request, me, form):
+    _, err = do(request, me, "upsert_issue_reason", form.get("step"), code=form.get("code") or "",
+                name=form.get("name") or "", project_required=form.get("project_required") == "1")
+    if err is None:
+        return RedirectResponse("/web/issue-reasons?done=saved", status_code=303)
+    return _issue_reasons_page(request, me, 400, [err], form)
+
+
+@router.post("/issue-reasons")
+async def issue_reasons_submit(request: Request):
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_issue_reasons_page, request, me, 400, [EXPIRED], form)
+    return await run_in_threadpool(_issue_reason_save, request, me, form)
+
+
 # ------------------------------------------------------------------ labels
 
+SERIES_SHOWN = 10
+_KEPT_PDF = re.compile(r"[0-9a-f]{32}/[\w.-]{1,80}\.(pdf|ods)")
+
+
+def _series(c):
+    """The last prints of new tag numbers: every number is given out once (tag_code_seq) and written here. One print is
+    one row (AI review v19 S10) even when another print at the same moment split its numbers into more runs."""
+    return c.all(f"""
+SELECT {TOP[c.dialect]} b.id, w.code AS warehouse, b.first_no, b.last_no, b.pieces, b.runs, t.printed_at, u.display_name
+  FROM (SELECT COALESCE(batch_id, id) AS id, MIN(first_no) AS first_no, MAX(last_no) AS last_no,
+               SUM(last_no - first_no + 1) AS pieces, COUNT(*) AS runs
+          FROM {S}.tag_print GROUP BY COALESCE(batch_id, id)) b
+  JOIN {S}.tag_print t ON t.id = b.id
+  JOIN {S}.warehouse w ON w.id = t.warehouse_id
+  LEFT JOIN {S}.app_user u ON u.id = t.printed_by
+ ORDER BY b.id DESC {LIMIT[c.dialect]}""", {"limit": SERIES_SHOWN})
+
+
+def _batch_codes(c, batch):
+    """(warehouse, codes) of one print of new tags — all its runs in order of the numbers, or None."""
+    runs = c.all(f"SELECT first_no, last_no, warehouse_id FROM {S}.tag_print WHERE id = %(b)s OR batch_id = %(b)s "
+                 "ORDER BY first_no", {"b": batch})
+    if not runs:
+        return None
+    return runs[0].warehouse_id, [tag_code(n) for r in runs for n in range(r.first_no, r.last_no + 1)]
+
+
+def _wh_sheet(c, whs, wh):
+    """Z94: the sheet the warehouse prints on (setting label_sheet) — of the chosen warehouse, otherwise the first."""
+    wh = wh if any(w.id == wh for w in whs) else (whs[0].id if whs else None)
+    s = setting(c, wh, "label_sheet") if wh is not None else None
+    return s if s in SHEETS else "a4_3x8"
+
+
 def _labels_form(request, me, status=200, errors=None, form=None):
+    q = request.query_params
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
-    form = form or {"kind": request.query_params.get("kind") or "tags", "sheet": "a4_3x8", "count": "24"}
+        series = _series(c)
+        sheet = _wh_sheet(c, whs, _int((form or {}).get("warehouse")))
+        if form is None and _int(q.get("series")):       # "Print again" of a series: its known codes
+            b = _batch_codes(c, _int(q.get("series")))
+            if b is not None:
+                form = {"kind": "tags", "sheet": _wh_sheet(c, whs, b[0]), "codes": "\n".join(b[1][:MAX_LABELS])}
+    new_ok = can(me, "print_tags")
+    form = form or {"kind": "tags", "sheet": sheet}
+    form.setdefault("count", "24")
+    done = q.get("pdf") if _KEPT_PDF.fullmatch(q.get("pdf") or "") else None
     return render(request, "labels.html", status, me=me, whs=whs, form=form, errors=errors or [], kinds=LABEL_KINDS,
                   sheets=SHEETS, step=form.get("step") or str(uuid.uuid4()), max_labels=MAX_LABELS,
-                  can_new=can(me, "print_tags"))
+                  can_new=new_ok, series=series, tz=zone_of(whs, None), done=done, done_n=_int(q.get("n")),
+                  tag_code=tag_code)
+
+
+def _tags_given(db, me, step):
+    """The numbers a new-tags form already gave out (the same form sent again — e.g. Back in the browser), or None."""
+    try:
+        step_id = uuid.UUID(step)
+    except (TypeError, ValueError):
+        return None
+    with db.connect() as c:
+        r = c.one(f"SELECT command, result FROM {S}.client_command WHERE step_scope = %(d)s "
+                  "AND client_step_id = %(s)s AND final = %(t)s", {"d": me.who.device_id, "s": step_id, "t": True})
+    if r is None or r.command != "print_tags":
+        return None
+    result = json.loads(r.result) if isinstance(r.result, str) else r.result
+    return (result or {}).get("codes") or None
 
 
 @router.get("/labels")
@@ -421,9 +530,13 @@ def labels_page(request: Request):
 
 
 def _labels_pdf(request, me, form):
-    """(PDF, None) or (None, errors)."""
+    """(PDF or ODS, None) or (None, errors). fmt=ods: a spreadsheet for OpenOffice, one label per page of the roll —
+    a roll printer prints it 1:1, while a PDF from a browser gets a fixed paper of the driver (Dielňa 21.12.2026)."""
     kind = form.get("kind")
     sheet = SHEETS.get(form.get("sheet")) or SHEETS["a4_3x8"]
+    ods = form.get("fmt") == "ods"
+    if ods and (sheet[2], sheet[3]) != (1, 1):
+        return None, [Msg("The file for OpenOffice is only for a roll (one label per page) — choose a roll.")]
     with request.app.state.db.connect() as c:
         whs = warehouses(c)
         wh = _int(form.get("warehouse")) or (whs[0].id if len(whs) == 1 else None)
@@ -434,10 +547,20 @@ def _labels_pdf(request, me, form):
                     return None, [Msg("The number of new tags is 1 to {n}.", n=MAX_LABELS)]
                 if not any(w.id == wh for w in whs):
                     return None, [Msg("Choose the warehouse.")]
-                result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
-                if err:
-                    return None, [err]
-                items = LB.tag_labels(c, result["codes"])
+                given = _tags_given(request.app.state.db, me, form.get("step"))
+                if given and _step_token(me, form.get("step")) is None:
+                    form.pop("step", None)
+                    return None, [Msg("This form already gave out the numbers {first} – {last} ({n} pcs). New numbers: "
+                                      "press Print new tags again now. The same sheet once more: Print again at the "
+                                      "series below.", first=given[0], last=given[-1], n=len(given))]
+                if given:       # V14: the same step sent again later (lost answer, Back) — its batch, never new numbers
+                    form["count"] = str(len(given))
+                    items = LB.tag_labels(c, given)
+                else:
+                    result, err = do(request, me, "print_tags", form.get("step"), warehouse_id=wh, count=n)
+                    if err:
+                        return None, [err]
+                    items = LB.tag_labels(c, result["codes"])
             elif kind == "locations":
                 if not any(w.id == wh for w in whs):
                     return None, [Msg("Choose the warehouse.")]
@@ -454,11 +577,19 @@ def _labels_pdf(request, me, form):
                     ids = [i for i in (_int(x) for x in form.get("item_id", [])) if i is not None]
                     if codes:
                         p = {}
-                        found = {r.sku.upper(): r.id for r in c.all(
-                            f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)})", p)}
+                        found, more = {}, []
+                        for r in c.all(f"SELECT id, sku FROM {S}.item WHERE UPPER(sku) IN ({in_list('s', codes, p)}) "
+                                       "ORDER BY id", p):
+                            if r.sku.upper() in found and r.sku.upper() not in more:
+                                more.append(r.sku.upper())
+                            found.setdefault(r.sku.upper(), r.id)
                         missing = [x for x in codes if x not in found]
                         if missing:
                             return None, [Msg("No items with these SKUs: {codes}", codes=", ".join(missing[:20]))]
+                        if more:        # AI review v19 S9: one SKU of two owners — never guess whose label it is
+                            return None, [Msg("These SKUs belong to items of more owners: {codes} — tick the right "
+                                              "item in Items and print its label from there.",
+                                              codes=", ".join(more[:20]))]
                         ids += [found[x] for x in codes]
                     items = LB.item_labels(c, ids)
             else:
@@ -466,6 +597,8 @@ def _labels_pdf(request, me, form):
         except DomainError as e:
             return None, [say(e)]
     try:
+        if ods:
+            return render_ods(items, page=sheet[1], margin=sheet[4], border=form.get("border") == "1"), None
         pdf = render_pdf(items, cols=sheet[2], rows=sheet[3], page=sheet[1], margin=sheet[4],
                          border=form.get("border") == "1")
     except ValueError as e:
@@ -485,5 +618,80 @@ async def labels_submit(request: Request):
     if errors:
         return await run_in_threadpool(_labels_form, request, me, 400, errors, form)
     kind = form.get("kind") if form.get("kind") in LABEL_KINDS else "labels"
-    return Response(pdf, media_type="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="stitky-{kind}.pdf"', "Cache-Control": "no-store"})
+    # The browser's "Save" of a PDF that came from a POST fetches the address again with GET and would store the form
+    # page — so the PDF is kept for a while and shown from its own address, which saves as the PDF.
+    ext = "ods" if form.get("fmt") == "ods" else "pdf"
+    token = await run_in_threadpool(_keep_pdf, pdf, ext,
+                                    _step_token(me, form.get("step")) if kind == "new_tags" else None)
+    name = f"stitky-{kind.replace('_', '-')}-{datetime.now():%Y%m%d-%H%M}.{ext}"
+    if kind == "new_tags":      # back to a fresh form (a new step): the next press gives out further numbers
+        return RedirectResponse(f"/web/labels?pdf={token}/{name}&n={_int(form.get('count'))}", status_code=303)
+    return RedirectResponse(f"/web/labels/pdf/{token}/{name}", status_code=303)
+
+
+PDF_DIR = os.path.join(tempfile.gettempdir(), "stowmesh-labels")
+PDF_KEEP_S = 24 * 3600
+
+
+def _step_token(me, step):
+    """The file of new tags is named after the form's step (AI review v19 V14): the same form sent twice at once gives
+    out its numbers once and both answers show that one file — never two sheets of one series."""
+    try:
+        return uuid.uuid5(uuid.NAMESPACE_URL, f"stowmesh-labels:{me.who.device_id}:{uuid.UUID(step)}").hex
+    except (TypeError, ValueError):
+        return None
+
+
+def _pdf_dir():
+    """The folder of kept label files: only the server's own user may read it (0700) — the temp folder is shared."""
+    os.makedirs(PDF_DIR, mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        st = os.lstat(PDF_DIR)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise RuntimeError(f"{PDF_DIR} is not a folder of this user")
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            os.chmod(PDF_DIR, 0o700)
+
+
+def _keep_pdf(pdf, ext="pdf", token=None):
+    _pdf_dir()
+    old = time.time() - PDF_KEEP_S
+    for f in os.listdir(PDF_DIR):
+        p = os.path.join(PDF_DIR, f)
+        try:
+            if os.path.getmtime(p) < old:
+                os.remove(p)
+        except OSError:
+            pass
+    token = token or uuid.uuid4().hex
+    path = os.path.join(PDF_DIR, f"{token}.{ext}")
+    if os.path.exists(path):       # the same step already kept its file (the same numbers)
+        return token
+    tmp = f"{path}.{uuid.uuid4().hex}.part"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as fh:
+        fh.write(pdf)
+    try:
+        os.replace(tmp, path)      # a reader never gets half a file of the other answer
+    except OSError:                # Windows: the other answer of the same step is putting the same file there now
+        os.remove(tmp)
+        if not os.path.exists(path):
+            raise
+    return token
+
+
+@router.get("/labels/pdf/{token}/{name}")
+def labels_pdf_file(request: Request, token: str, name: str):
+    if current_user(request) is None:
+        return to_login(request)
+    ext = name.rsplit(".", 1)[-1]
+    p = os.path.join(PDF_DIR, f"{token}.{ext}")
+    if not re.fullmatch(r"[0-9a-f]{32}", token) or not re.fullmatch(r"[\w.-]{1,80}\.(pdf|ods)", name) \
+            or not os.path.isfile(p):
+        return RedirectResponse("/web/labels", status_code=303)
+    with open(p, "rb") as fh:
+        data = fh.read()
+    if ext == "ods":            # a download: OpenOffice opens it and prints with the page size of the roll
+        return Response(data, media_type="application/vnd.oasis.opendocument.spreadsheet", headers={
+            "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, max-age=86400"})
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "private, max-age=86400"})

@@ -10,8 +10,10 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict
 
-from ..core import S, in_list, setting
+from .. import putaway as putaway_mod
+from ..core import S, in_list, receipt_location_id, setting
 from ..parts import help_places
 from .auth import Principal, staff, user
 from .errors import ApiError
@@ -73,6 +75,11 @@ SELECT {TOP[c.dialect]} t.id AS task_id, t.status AS task_status, t.assigned_to,
         OR EXISTS (SELECT 1 FROM {S}.order_part op WHERE op.outbound_order_id = o.id AND op.picker_id = %(me)s))
    AND a.qty > a.picked_qty + a.short_qty
    AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.allocation_id = a.id AND r.status = 'open')
+   AND (t.pick_run_id IS NULL
+        OR NOT EXISTS (SELECT 1 FROM {S}.setting st WHERE st.warehouse_id = o.warehouse_id
+                        AND st.name = 'pick_assign' AND st.value = 'push')
+        OR EXISTS (SELECT 1 FROM {S}.pick_run pr WHERE pr.id = t.pick_run_id AND pr.assigned_to = %(me)s
+                    AND pr.status IN ('assigned', 'in_progress')))
    {' '.join(where)}
  ORDER BY CASE WHEN o.picker_id = %(me)s THEN 0 ELSE 1 END, CASE WHEN t.later_at IS NULL THEN 0 ELSE 1 END,
           t.later_at, o.priority DESC, {_last('o.due_at')}, a.order_id, {_last('t.stop_seq')},
@@ -436,44 +443,115 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
     return {**row_out(t), "places": [row_out(r) for r in places]}
 
 
-@router.get("/putaway", summary="What to put away: stock on receiving locations with a suggestion where the item already lies")
-def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
-            limit: int = Query(200, ge=1, le=MAX)):
-    p, wh = {"limit": limit}, ""
+PUTAWAY_PAGE = 30     # rows of a move list with suggestions (review v19 #2 A4: the shown page, not 200 rows)
+
+
+def _waiting(c, p, warehouse_id, location_id, item_id):
+    """WHERE of the stock waiting to be moved: the ramp (receiving places and the receipt location of a warehouse —
+    received without a scanned place) or one source location; the parameters go into p."""
+    if location_id is not None:
+        where, p["src"] = "le.effective_id = %(src)s", location_id
+    else:
+        rl = [x for x in (receipt_location_id(c, w) for w in c.column(f"SELECT id FROM {S}.warehouse")) if x]
+        where = f"(le.effective_kind = 'receiving' OR le.effective_id IN ({in_list('rl', rl, p)}))" if rl \
+            else "le.effective_kind = 'receiving'"
     if warehouse_id is not None:
-        wh, p["wh"] = "AND s.warehouse_id = %(wh)s", warehouse_id
+        where += " AND s.warehouse_id = %(wh)s"
+        p["wh"] = warehouse_id
+    if item_id:
+        where += f" AND s.item_id IN ({in_list('it', item_id, p)})"
+    return where
+
+
+def _count_waiting(c, where, p):
+    return c.scalar(f"""
+SELECT COUNT(*) FROM {S}.stock s
+  JOIN {S}.location_effective le ON le.id = s.location_id
+ WHERE s.qty > 0 AND {where}""", p)
+
+
+@router.get("/putaway/count", summary="How many stock rows wait to be moved (the home tile): one COUNT, no suggestions "
+                                       "(review v19 #2 A4)")
+def putaway_count(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
+                  location_id: int | None = None):
+    p = {}
     with request.app.state.db.connect() as c:
+        return {"total": _count_waiting(c, _waiting(c, p, warehouse_id, location_id, None), p)}
+
+
+@router.get("/putaway", summary="What to move: stock on the ramp (or on one source location — a cart, a place) with "
+                                 "the suggested place, in the route order of the suggestions (Z91, Z92)")
+def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
+            location_id: int | None = None, item_id: list[int] | None = Query(None),
+            limit: int = Query(PUTAWAY_PAGE, ge=1, le=MAX)):
+    """item_id = only these items: the scanned item is found also on a source with more rows than the limit (the
+    receipt location of Dielňa holds 1600 rows of the take-over). Suggestions only for the rows of the answer (review
+    v19 #2 A4: 20 workers reading 200 rows each at once took 37 s on SQL Server); the count = GET putaway/count."""
+    p = {}
+    with request.app.state.db.connect() as c:
+        where = _waiting(c, p, warehouse_id, location_id, item_id)
+        p_rows = {**p, "limit": limit}
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
-       s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
-       s.hold_code, s.qty,
+       s.location_id, le.code AS location_code, le.kind AS location_kind, le.effective_id AS place_id,
+       le.effective_code AS place_code, le.effective_kind AS place_kind, s.hold_code, s.qty, s.allocated_qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
-       lt.received_at
+       lt.received_at, il.order_id, io.erp_doc_no
   FROM {S}.stock s
   JOIN {S}.item i ON i.id = s.item_id
   JOIN {S}.lot lt ON lt.id = s.lot_id
-  JOIN {S}.location l ON l.id = s.location_id
-  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
- WHERE s.qty > 0 AND COALESCE(pl.kind, l.kind) = 'receiving' {wh}
- ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p)
-        items = sorted({r.item_id for r in rows})
-        places = {}
-        if items:
-            names = {f"i{k}": v for k, v in enumerate(items)}
-            for r in c.all(f"""
-SELECT s.item_id, s.warehouse_id, COALESCE(pl.id, l.id) AS location_id, COALESCE(pl.code, l.code) AS location_code,
-       SUM(s.qty) AS qty
-  FROM {S}.stock s
-  JOIN {S}.location l ON l.id = s.location_id
-  LEFT JOIN {S}.location pl ON pl.id = l.parent_id
- WHERE s.qty > 0 AND COALESCE(pl.kind, l.kind) IN ('storage', 'pick')
-   AND s.item_id IN ({', '.join(f'%({n})s' for n in names)})
- GROUP BY s.item_id, s.warehouse_id, COALESCE(pl.id, l.id), COALESCE(pl.code, l.code)
- ORDER BY s.item_id, SUM(s.qty) DESC, COALESCE(pl.code, l.code)""", names):
-                places.setdefault((r.item_id, r.warehouse_id), []).append(
-                    {"location_id": r.location_id, "location_code": r.location_code, "qty": str(r.qty)})
-    return {"rows": [{**row_out(r), "erp_pending": bool(r.erp_pending),
-                      "suggested": places.get((r.item_id, r.warehouse_id), [])[:3]} for r in rows]}
+  LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
+  LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
+  JOIN {S}.location_effective le ON le.id = s.location_id
+ WHERE s.qty > 0 AND {where}
+ ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p_rows)
+        # all rows waiting, not only the listed ones (Dielňa: 1600 rows on the receipt location)
+        total = len(rows) if len(rows) < limit else _count_waiting(c, where, p)
+        # by the warehouse, the source and the item (review v19 S1: one item on two ramps keeps the place nearest to
+        # each); only reads — the place is held when the worker takes the row (POST putaway/hold, review v19 V5)
+        sug, walk = {}, {}
+        for wh in sorted({r.warehouse_id for r in rows}):
+            got = putaway_mod.suggest_from(c, wh, [(r.item_id, r.place_id) for r in rows if r.warehouse_id == wh],
+                                           exclude=location_id)
+            for (item, src), v in got.items():
+                walk[(wh, item, src)] = v.pop("walk")
+                sug[(wh, item, src)] = v
+    key = lambda r: (r["warehouse_id"], r["item_id"], r["place_id"])   # noqa: E731
+    out = [{**row_out(r), "erp_pending": bool(r.erp_pending)} for r in rows]
+    for x in out:
+        x["suggestion"] = sug[key(x)]
+    # the walk order of the suggested places; rows without a suggestion last (in the order of receiving)
+    out.sort(key=lambda x: (walk[key(x)] is None, walk[key(x)] or ()))
+    return {"rows": out, "total": total}
+
+
+class HoldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stock_id: int
+
+
+@router.post("/putaway/hold", summary="The worker takes a row of a move: its suggestion, an empty place held for the "
+                                      "item a while (review v19 V5, M3)")
+def putaway_hold(body: HoldRequest, request: Request, who: Principal = Depends(user)):
+    """The list (GET putaway) only reads; this short write holds the suggested empty place for the item so another
+    worker does not get it for another item. held = false: a place of the item (nothing to hold), holding is off
+    (putaway_reserve_min 0), or the place could not be secured — then no empty place is suggested."""
+    with request.app.state.db.connect() as c:
+        s = c.one(f"""
+SELECT s.warehouse_id, s.item_id, le.effective_id AS place_id FROM {S}.stock s
+  JOIN {S}.location_effective le ON le.id = s.location_id WHERE s.id = %(s)s AND s.qty > 0""", {"s": body.stock_id})
+        if s is None:
+            raise ApiError(404, "not_found", "Stock {id} not found", id=body.stock_id)
+        got = putaway_mod.hold(c, s.warehouse_id, s.item_id, s.place_id, who.user_id)
+    got.pop("walk")
+    return {"stock_id": body.stock_id, "suggestion": got}
+
+
+@router.get("/putaway-carts", summary="Carts without a picking run that carry goods (goods on their way to places)")
+def putaway_carts(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
+    with request.app.state.db.connect() as c:
+        rows = putaway_mod.carts(c, warehouse_id)
+    return {"rows": [row_out(r) for r in rows]}
 
 
 LEAD_ROLES = frozenset(("supervisor", "office"))

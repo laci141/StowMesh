@@ -11,6 +11,7 @@ from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.ddl import upgrade_new_goods
 from stowmesh.domain import DomainError, _insert
+from stowmesh.invariants import check
 from tests.test_web import SK
 
 S = "stowmesh"
@@ -75,13 +76,23 @@ def test_capture_waits_then_new_item_with_place_is_received(ng):
     assert e.value.code == "known_item" and e.value.data["sku"] == "DB-HYDRO-13"
 
 
-def test_without_place_nothing_is_received(ng):
+def test_without_place_goes_to_the_receipt_location(ng):
     w = ng
     g = capture(w, qty=5, barcode="4006381333931", photos=[photo()])
-    r = resolve(w, g["new_goods_id"], item_id=w.kotva)
-    assert not r["created"] and r["rows"][0]["receipt_id"] is None
+    with pytest.raises(DomainError) as e:            # Z92: never processed off the stock — without the setting refused
+        resolve(w, g["new_goods_id"], item_id=w.kotva)
+    assert e.value.code == "place_required" and row(w, g["new_goods_id"]).status == "waiting"
+    with pytest.raises(DomainError) as e:
+        w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="receipt_location", value="NIKDE")
+    assert e.value.code == "bad_setting"
+    w.do("set_setting", ctx=w.boss_ctx, warehouse_id=w.wh, name="receipt_location", value=" prijem ")
+    try:
+        r = resolve(w, g["new_goods_id"], item_id=w.kotva)
+    finally:
+        w.set("receipt_location", "")
+    assert not r["created"] and r["rows"][0]["receipt_no"].startswith("PR") and r["rows"][0]["location_id"] == w.dock
+    assert w.stock(w.dock, w.kotva) == (5, 0) and row(w, g["new_goods_id"]).location_id == w.dock
     with w.db.connect() as c:
-        assert c.scalar(f"SELECT COUNT(*) FROM {S}.stock WHERE item_id = %(i)s", {"i": w.kotva}) == 0
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE item_id = %(i)s AND barcode = '4006381333931'",
                         {"i": w.kotva}) == 1
     with w.db.connect() as c:
@@ -143,9 +154,12 @@ def test_capture_refusals_and_reject(ng):
     with pytest.raises(DomainError) as e:
         resolve(w, g["new_goods_id"], item_id=w.kotva)
     assert e.value.code == "bad_state"
-    # an item from the ERP does not learn a code (Z75, Z90): the office adds it in the ERP, without a place nothing is received
-    r = resolve(w, capture(w, barcode="5900000000777", photos=[photo()])["new_goods_id"], item_id=w.x)
-    assert (r["barcode_added"], r["barcode_to_erp"], r["rows"][0]["receipt_id"]) == (False, True, None)
+    # an item from the ERP does not learn a code (Z75, Z90): the office adds it in the ERP; the goods wait for its receipt
+    g = capture(w, barcode="5900000000777", location_id=w.a2, photos=[photo()])
+    r = resolve(w, g["new_goods_id"], item_id=w.x)
+    assert (r["barcode_added"], r["barcode_to_erp"], r["rows"][0]["receipt_id"], r["rows"][0]["waiting"]) == \
+        (False, True, None, True)
+    w.do("reject_new_goods", ctx=w.clerk_ctx, new_goods_id=g["new_goods_id"], note="test")
     with w.db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE barcode = '5900000000777'") == 0
 
@@ -222,8 +236,17 @@ def test_web_queue(ng):
     assert row(w, a["new_goods_id"]).status == "done" and w.stock(w.a2, w.kotva)[0] >= 2
     hits = cl.get("/web/new-goods", params={"for": b["new_goods_id"], "q": "kotva oceľová"}).text
     assert "Kotva oceľová" in hits
+    assert "nastav skladu miesto príjmu" in cl.get("/web/new-goods").text               # b has no place
     r = post(b["new_goods_id"], action="create", sku="WEB-NEW", name="Nový z webu", uom="ks", category="")
-    assert r.status_code == 303 and row(w, b["new_goods_id"]).status == "done" and row(w, b["new_goods_id"]).receipt_id is None
+    assert r.status_code == 409 and row(w, b["new_goods_id"]).status == "waiting"
+    w.set("receipt_location", "PRIJEM")
+    try:
+        assert "miesto príjmu PRIJEM" in cl.get("/web/new-goods").text
+        r = post(b["new_goods_id"], action="create", sku="WEB-NEW", name="Nový z webu", uom="ks", category="")
+    finally:
+        w.set("receipt_location", "")
+    assert r.status_code == 303 and row(w, b["new_goods_id"]).status == "done"
+    assert row(w, b["new_goods_id"]).location_id == w.dock and row(w, b["new_goods_id"]).receipt_id is not None
     r = post(c_["new_goods_id"], action="reject", note="Duplicita")
     assert r.status_code == 303 and row(w, c_["new_goods_id"]).status == "rejected"
     done = cl.get("/web/new-goods?status=done").text
@@ -296,3 +319,74 @@ def test_upgrade_new_goods(ng):
     assert upgrade_new_goods(w.db) == ["new_goods", "new_goods_photo"]
     assert upgrade_new_goods(w.db) == []
     assert capture(w, photos=[photo()])["status"] == "waiting"
+
+
+def test_upgrade_gives_an_old_processed_row_its_place(ng):
+    """Review v19 T14: a row processed by an older version without a place breaks the invariant „processed new goods have
+    a movement“; upgrade-new-goods gives it the place of its receipt movement, a rerun changes nothing."""
+    w = ng
+    g = capture(w, qty=2, location_id=w.a1, photos=[photo()])
+    resolve(w, g["new_goods_id"], item_id=w.kotva)
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.new_goods SET location_id = NULL WHERE id = %(g)s", {"g": g["new_goods_id"]})
+    with w.db.connect() as c:
+        assert check(c)["23_new_goods_done_movement"] == [g["new_goods_id"]]
+    assert upgrade_new_goods(w.db) == ["new_goods.location_id: 1"]
+    assert upgrade_new_goods(w.db) == []
+    assert row(w, g["new_goods_id"]).location_id == w.a1
+    with w.db.connect() as c:
+        assert "23_new_goods_done_movement" not in check(c)
+
+
+def test_V2_a_companion_rejected_meanwhile_is_not_received(ng, monkeypatch):
+    """AI review v19 V2: a row of the same code rejected by another transaction between finding and locking it stays
+    rejected and gives no stock."""
+    from stowmesh import new_goods
+    w = ng
+    g = capture(w, barcode="BOX-DUP-19", location_id=w.a1, photos=[photo()])
+    other = capture(w, barcode="BOX-DUP-19", location_id=w.a2, qty=4)["new_goods_id"]
+    before = w.stock(w.a2, w.kotva)[0]
+    found = new_goods._waiting_same
+
+    def rejected_meanwhile(*args, **kwargs):
+        ids = found(*args, **kwargs)
+        if other in ids:
+            w.do("reject_new_goods", ctx=w.boss_ctx, new_goods_id=other, note="Returned")
+        return ids
+
+    monkeypatch.setattr(new_goods, "_waiting_same", rejected_meanwhile)
+    try:
+        resolve(w, g["new_goods_id"], item_id=w.kotva)
+    except DomainError:
+        pass
+    assert (row(w, other).status, w.stock(w.a2, w.kotva)[0] - before) == ("rejected", 0)
+
+
+def test_S4_a_known_sku_beats_the_foreign_tag_pattern_in_scan_and_new_goods(ng):
+    from stowmesh.api.scan import classify
+    w = ng
+    item = w.do("save_item", ctx=w.clerk_ctx, erp_system_id=w.none, sku="TEST8AB1", name="Test")["item_id"]
+    w.set("foreign_tag_pattern", "[A-Z0-9]{8}")
+    try:
+        with w.db.connect() as c:
+            assert classify(c, "TEST8AB1", w.wh)["kind"] == "item"
+        with pytest.raises(DomainError) as e:
+            capture(w, barcode="TEST8AB1", photos=[photo()])
+        assert (e.value.code, e.value.data["item_id"]) == ("known_item", item)
+    finally:
+        w.set("foreign_tag_pattern", "")
+
+
+def test_S3_http_receipt_without_a_place_uses_the_receipt_location(ng):
+    from uuid import uuid4
+    from tests.test_putaway import _client
+    w = ng
+    w.set("receipt_location", "PRIJEM")
+    try:
+        client, headers = _client(w)
+        r = client.post("/v1/commands/receive_free", headers=headers, json={
+            "step_id": str(uuid4()), "warehouse_id": w.wh, "receipt_lines": [{"item_id": w.kotva, "qty": "1"}]})
+        assert r.status_code == 200, r.text
+        assert r.json()["lines"][0]["location_id"] == w.dock
+    finally:
+        w.set("receipt_location", "")

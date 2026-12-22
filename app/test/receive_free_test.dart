@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
 
+import 'fake_server.dart';
 import 'loans_test.dart' show open, scan, tap, message;
 import 'review_helpers.dart' show typeOnKeypad;
 
@@ -40,6 +43,28 @@ void main() {
     expect(find.byKey(const Key('rcf.line.0')), findsNothing);
     await scan(tester, hub, 'A-01-02');                                    // the next receipt starts
     expect(find.byKey(const Key('rcf.tags')), findsNothing);
+  });
+
+  testWidgets('AI review v19 #2 A3: a code of the label shape is the tag of the line only after a yes', (tester) async {
+    final (server, hub) = await open(tester, ['receive_free'], 'menu.receive_free');
+    server.tagPatterns = const [r'[0-9A-V][1-9A-C](0[1-9]|[12][0-9]|3[01])[0-9A-Q][0-9A-V]{3}'];
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '5');
+    await scan(tester, hub, '6C21K9B1');
+    expect(find.text('Je 6C21K9B1 nová nálepka, ktorú teraz lepíš?'), findsOneWidget);
+    await tap(tester, 'ask.no');
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.how'))).data, isNot(contains('6C21K9B1')));
+    await scan(tester, hub, '6C21K9B1');
+    await tester.pump(const Duration(seconds: 1));                         // a careful question: too early is not taken
+    await tap(tester, 'ask.yes');
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.how'))).data, 'Nálepka: 6C21K9B1');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('receive_free').single['receipt_lines'], [
+      {'item_id': 40, 'qty': '5', 'location_id': 102, 'tag_code': '6C21K9B1', 'adopt': true},
+    ]);
   });
 
   testWidgets('a place is needed first, a tag before the item is refused, a refusal keeps the lines', (tester) async {
@@ -104,5 +129,38 @@ void main() {
   testWidgets('without the command there is no tile', (tester) async {
     await open(tester, ['issue_stock'], 'menu.issue');
     expect(find.byKey(const Key('menu.receive_free'), skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('Z92: the warehouse receives onto its receipt location without a scanned place; another place can be scanned',
+      (tester) async {
+    final server = FakeServer()
+      ..userCommands = ['receive_free']
+      ..receiptLocations = [{'warehouse_id': 1, 'location_id': 150, 'code': 'NEZARADENE'}];
+    final session = newSession(server);
+    final hub = ScanHub()..startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive_free');
+
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.place'))).data, 'NEZARADENE');
+    await scan(tester, hub, '8580000000001');                              // straight to the item
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.other_place');
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'rcf.add');
+    await tap(tester, 'rcf.send');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('receive_free').single['receipt_lines'], [
+      {'item_id': 40, 'qty': '2', 'location_id': 150},
+      {'item_id': 40, 'qty': '1', 'location_id': 102},
+    ]);
+    expect(tester.widget<Text>(find.byKey(const Key('rcf.place'))).data, 'NEZARADENE');   // the next receipt too
   });
 }

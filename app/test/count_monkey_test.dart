@@ -399,6 +399,7 @@ void main() {
     states: flowStates,
     actions: {
       ...Operator.commonFlowActions('/v1/work/count/'),
+      ...Operator.codeMatrix(),
       'Cancel': (o) async {
         if (!o.enabled('count.cancel')) return false;
         await o.tap('count.cancel');

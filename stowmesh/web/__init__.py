@@ -28,6 +28,7 @@ from ..i18n import DECIMAL_POINT, DEFAULT_LANG, Msg, tr
 from ..api import auth as A
 from ..api.errors import request_lang
 from .icons import icon
+from .headers import WebHeaders
 from .prefix import WebPrefix, clean_prefix
 
 log = logging.getLogger("stowmesh.web")
@@ -97,13 +98,23 @@ NAV = [   # (section, [(path, text, icon)])
                         ("/web/to-order", Msg("To reorder"), "alert-triangle"),
                         ("/web/movements", Msg("Movements"), "clock"), ("/web/issues", Msg("Issues"), "file-text"),
                         ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
-                        ("/web/new-goods", Msg("New goods"), "folder")]),
+                        ("/web/new-goods", Msg("New goods"), "folder"),
+                        ("/web/counts", Msg("Counts"), "file-text"),
+                        ("/web/differences", Msg("Count differences"), "alert-triangle"),
+                        ("/web/holds", Msg("Held stock"), "lock")]),
     (Msg("Picking"), [("/web/picking", Msg("Board"), "bar-chart"), ("/web/orders", Msg("Orders"), "inbox"),
-                      ("/web/waves", Msg("Waves"), "truck"), ("/web/pick-areas", Msg("Areas"), "map-pin")]),
+                      ("/web/waves", Msg("Waves"), "truck"), ("/web/runs", Msg("Runs"), "clock"),
+                      ("/web/replans", Msg("Replans"), "rotate-ccw"),
+                      ("/web/waiting-goods", Msg("Carts and ramps"), "package"),
+                      ("/web/pick-areas", Msg("Areas"), "map-pin")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
+                          ("/web/adopted-tags", Msg("Adopted labels"), "tag"),
                           ("/web/printers", Msg("Label printers"), "printer"),
-                          ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle")]),
+                          ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
+                          ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
+    (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
+                             ("/web/users", Msg("Users"), "user")]),
 ]
 
 
@@ -209,12 +220,13 @@ def to_login(request):
 
 
 def open_web_session(request, user_id, login_name, via, source=None, extra=None):
-    """Creates the browser device and a session; writes web_login. Returns the session token."""
+    """Creates the browser device and a session; writes web_login. Returns the session token. The web has its own PIN
+    counter of the login (wrong PINs on the web do not lock the scanner) and one of the IP address."""
     st = request.app.state
     with st.db.begin() as c:
         dev = insert(c, "device", dict(code=f"web-{secrets.token_hex(8)}", kind="pc"))
         token, sid = A.open_session(c, user_id=user_id, login_name=login_name, device_id=dev,
-                                    hours=st.session_hours, idle=st.idle_minutes, source=source)
+                                    hours=st.session_hours, idle=st.idle_minutes, source=source, kind="web")
         payload = {"via": via, "ip": client_ip(request), "app": A._app_agent(request)} | (extra or {})
         insert(c, "event_log", dict(event_type="web_login", user_id=user_id, device_id=dev, session_id=sid,
                                     payload=json.dumps(payload, ensure_ascii=False)), returning=False)
@@ -243,7 +255,7 @@ def _pin_login(request, login_name, pin):
     """(token, None) or (None, error text)."""
     db = request.app.state.db
     source = f"ip:{client_ip(request)}"
-    locked = A._take_attempt(db, login_name, None, source=source)
+    locked = A._take_attempt(db, login_name, None, source=source, kind="web")
     if locked is not None:
         log.warning("web login locked (%s): login=%r %s", locked, login_name, source)
         return None, Msg("Too many wrong PINs — try again in {n} minutes.", n=A.PIN_LOCK_MINUTES)
@@ -257,7 +269,7 @@ def _pin_login(request, login_name, pin):
         roles = set(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
     if not roles & WEB_ROLES:
         with db.begin() as c:                        # the PIN was right: it does not count against the guessing limit
-            A.forgive_attempt(c, u.login, source)
+            A.forgive_attempt(c, u.login, source, "web")
         refuse(request, u.id, "no_role", {"via": "pin"})
         return None, Msg("Only the office and the warehouse supervisor may use the warehouse web.")
     return open_web_session(request, u.id, u.login, "pin", source=source), None
@@ -322,7 +334,9 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import master, new_goods, orders, picking, printers, reports, sso, tag_returns   # noqa: F401 — register their pages
+    from . import (counts, holds, master, new_goods, orders, picking, printers, replans, reports, runs,  # noqa: F401
+                   settings, sso, tag_returns, users)
     app.include_router(router)
+    app.add_middleware(WebHeaders)
     app.add_middleware(WebPrefix)
     app.mount("/web/static", StaticFiles(directory=HERE / "static"), name="web-static")

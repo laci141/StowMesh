@@ -1,7 +1,7 @@
 """Orders and waves on the web (W5): a manual order in a warehouse without ERP, an ERP order read-only, allocation,
 a wave from selected orders, release, return and cancellation, permissions and repeated form submission."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -102,7 +102,7 @@ def test_english_browser_gets_english_pages(wo):
 
 def test_manual_order_created_once_and_allocated(wo):
     form, r = new_order(wo, "lano-12 5\n8590000000017;2,5\nSENZ 1", customer="Hala Senec", priority="80",
-                        due="2026-12-20")
+                        due=(datetime.now().date() + timedelta(days=7)).isoformat())
     assert r.status_code == 303 and r.headers["location"].endswith("?done=created")
     rows = orders_of(wo, wo.local)
     assert len(rows) == 1 and re.fullmatch(r"V\d{6}-001", rows[0].erp_doc_no)

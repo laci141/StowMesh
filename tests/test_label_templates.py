@@ -49,8 +49,22 @@ def test_parcel_codes_carry_the_sscc_as_gs1():
     assert [m.symbology for m in mats] == ["gs1-datamatrix"]
     zpl = label_zpl.label(lay)
     assert f"^BCN,128,Y,N,N,D^FH\\^FD(00){SSCC}^FS" in zpl           # GS1-128 (UCC/EAN mode)
-    assert f"^FD_100{SSCC}^FS" in zpl                                 # Data Matrix starts with FNC1
+    assert f"^FH\\^FD#100{SSCC}^FS" in zpl                            # Data Matrix starts with FNC1
     assert "Note:" not in zpl                                          # "if": order.note — empty
+
+
+def test_gs1_values_take_only_the_gs1_character_set():
+    t = {"kind": "parcel", "size_mm": [100, 50],
+         "blocks": [{"type": "code", "at": [5, 5], "symbology": "gs1-datamatrix", "data": "(400){order.doc_no}"}]}
+    for bad in ("X^XZ^XA^JUF^XZ", "A~JR", "A\\5EXZ", "A B", "A#1"):
+        with pytest.raises(L.TemplateError, match="GS1 character set"):
+            L.layout(t, {**DATA, "order": {**DATA["order"], "doc_no": bad}})
+        with pytest.raises(ValueError):
+            barcodes.gs1_flat(f"(400){bad}")
+    lay = L.layout(t, {**DATA, "order": {**DATA["order"], "doc_no": "OP26/04_127"}})
+    zpl = label_zpl.label(lay)
+    assert "^BXN" in zpl and "^FH\\^FD#1400OP26/04_127^FS" in zpl
+    assert zpl.count("^XA") == 1 and zpl.count("^XZ") == 1
 
 
 def test_check_names_the_place_of_the_mistake():

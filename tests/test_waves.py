@@ -236,7 +236,8 @@ def test_settings_are_validated(ww):
     w = ww
     assert w.do("set_setting", w.office, warehouse_id=w.wh, name="pick_abandon_min", value="45")["value"] == "45"
     for name, value in (("pick_abandon_min", "-1"), ("pick_grouping", "box"), ("pick_group_key", "colour"),
-                        ("route_start", "NIKDE"), ("live", "1")):
+                        ("route_start", "NIKDE"), ("live", "yes"), ("foreign_tag_pattern", "[0-9"),
+                        ("foreign_tag_pattern", "[0-9]*")):
         with pytest.raises(DomainError) as e:
             w.do("set_setting", w.office, warehouse_id=w.wh, name=name, value=value)
         assert e.value.code == "bad_setting", name
@@ -307,12 +308,125 @@ def test_take_next_run_respects_scope_priority_and_leave(ww):
     w.do("leave_run", w.ctx2, run_id=run_of[a])
     assert _run(w, run_of[a]).status == "open"
     assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_of[b]        # higher priority
+    with pytest.raises(DomainError) as e:                                         # the office does not pick
+        w.do("assign_run", Ctx(user_id=w.boss), run_id=run_of[a], user_id=w.clerk)
+    assert e.value.code == "not_picker" and _run(w, run_of[a]).assigned_to is None
     w.do("assign_run", Ctx(user_id=w.boss), run_id=run_of[a], user_id=w.picker2)
     assert _run(w, run_of[a]).assigned_to == w.picker2
     pa, pb = _parcel(w, a), _parcel(w, b)
     _pick_all(w, run_of[a], {a: pa})
     _pick_all(w, run_of[b], {b: pb})
     w.do("set_work_scope", Ctx(user_id=w.boss), user_id=w.picker2, warehouse_id=w.wh)
+
+
+def _work_runs(w, user_id):
+    from types import SimpleNamespace
+
+    from stowmesh.api.work import _pick_rows
+    with w.db.connect() as c:
+        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), w.wh, None, None, 500)
+    return {r.run_id for r in rows}
+
+
+def _work_tasks(w, user_id, run_id):
+    from types import SimpleNamespace
+
+    from stowmesh.api.work import _pick_rows
+    with w.db.connect() as c:
+        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), w.wh, None, run_id, 500)
+    return {r.task_id for r in rows}
+
+
+@pytest.mark.parametrize("mode", ["pull", "push"])
+def test_pick_assign_push_only_the_assigned_picker_picks(ww, mode):
+    """Setting pick_assign (review v19): pull = whoever scans the run takes it; push = only the picker
+    the supervisor assigned the run to sees and picks it (pick, short, later); the others neither see nor pick it."""
+    w = ww
+    _rules(w, [])
+    w.set("pick_assign", mode)
+    try:
+        oid = _order(w, [("1", "W2", 1), ("2", "W3", 1)])
+        run_id = w.do("release", w.office, order_id=oid)["runs"][0]
+        t1, t2 = _run_tasks(w, run_id)
+        pid = _parcel(w, oid)
+        if mode == "pull":
+            assert run_id in _work_runs(w, w.picker2)
+            w.do("pick", w.ctx2, task_id=t1.id, qty=1, parcel_id=pid)            # the first scan takes the run
+            assert (_run(w, run_id).status, _run(w, run_id).assigned_to) == ("in_progress", w.picker2)
+            with w.db.connect() as c:
+                later = c.scalar(f"SELECT {NOW[w.dialect]}") + timedelta(days=1)
+            assert run_id in w.do("wave_tick", w.office, warehouse_id=w.wh, now=later)["abandoned"]
+            assert w.do("take_next_run", warehouse_id=w.wh)["run_id"] == run_id     # Jano takes the left run
+            assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+            w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)
+            assert _run(w, run_id).status == "done"
+            return
+        for who in (w.worker, w.picker2):
+            assert run_id not in _work_runs(w, who)                               # not assigned: nobody sees it
+        for cmd, kw in (("pick", dict(qty=1, parcel_id=pid)), ("pick_short", {}), ("pick_later", {})):
+            with pytest.raises(DomainError) as e:
+                w.do(cmd, w.ctx2, task_id=t1.id, **kw)
+            assert e.value.code == "not_your_run"
+        assert (_run(w, run_id).status, _run(w, run_id).assigned_to) == ("open", None)
+        w.do("assign_run", Ctx(user_id=w.boss), run_id=run_id, user_id=w.picker2)
+        assert run_id in _work_runs(w, w.picker2) and run_id not in _work_runs(w, w.worker)
+        with pytest.raises(DomainError) as e:
+            w.do("pick", task_id=t1.id, qty=1, parcel_id=pid)                    # Jano: the run is Fero's
+        assert e.value.code == "not_your_run"
+        w.do("pick", w.ctx2, task_id=t1.id, qty=1, parcel_id=pid)
+        assert (_run(w, run_id).status, _run(w, run_id).assigned_to) == ("in_progress", w.picker2)
+        with w.db.connect() as c:
+            later = c.scalar(f"SELECT {NOW[w.dialect]}") + timedelta(days=1)
+        r = w.do("wave_tick", w.office, warehouse_id=w.wh, now=later)             # push: reported, not taken away
+        assert run_id in r["stale"] and run_id not in r["abandoned"]
+        assert _run(w, run_id).assigned_to == w.picker2
+        w.do("assign_run", Ctx(user_id=w.boss), run_id=run_id, user_id=w.worker)  # the supervisor hands it over
+        # the started order goes with the run: the new picker's list shows its rest, the old picker's does not
+        assert run_id in _work_runs(w, w.worker) and run_id not in _work_runs(w, w.picker2)
+        assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == w.worker
+        with pytest.raises(DomainError):
+            w.do("pick", w.ctx2, task_id=t2.id, qty=1, parcel_id=pid)
+        w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)
+        assert _run(w, run_id).status == "done"
+    finally:
+        w.set("pick_assign", "pull")
+
+
+@pytest.mark.parametrize("way", ["leave", "unassign", "abandon"])
+def test_started_run_back_in_the_pool_goes_with_its_order_to_the_assigned_picker(ww, way):
+    """Review v19 #287 (capability review 228): a started run that went back to 'open' (the picker left it, the
+    supervisor took it on the web, or pull abandoned it) and is then given by name — the started order goes with it."""
+    w = ww
+    _rules(w, [])
+    w.set("pick_assign", "pull" if way == "abandon" else "push")
+    try:
+        oid = _order(w, [("1", "W2", 1), ("2", "W3", 1)])
+        run_id = w.do("release", w.office, order_id=oid)["runs"][0]
+        t1, t2 = _run_tasks(w, run_id)
+        pid = _parcel(w, oid)
+        boss = Ctx(user_id=w.boss)
+        if way != "abandon":
+            w.do("assign_run", boss, run_id=run_id, user_id=w.picker2)
+        w.do("pick", w.ctx2, task_id=t1.id, qty=1, parcel_id=pid)
+        if way == "leave":
+            w.do("leave_run", w.ctx2, run_id=run_id)
+        elif way == "unassign":
+            w.do("unassign_run", boss, run_id=run_id)
+        else:
+            with w.db.connect() as c:
+                later = c.scalar(f"SELECT {NOW[w.dialect]}") + timedelta(days=1)
+            assert run_id in w.do("wave_tick", w.office, warehouse_id=w.wh, now=later)["abandoned"]
+        assert _run(w, run_id).status == "open"
+        w.do("assign_run", boss, run_id=run_id, user_id=w.worker)
+        assert _work_tasks(w, w.worker, run_id) == {t2.id} and not _work_tasks(w, w.picker2, run_id)
+        with w.db.connect() as c:
+            assert c.scalar(f"SELECT picker_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": oid}) == w.worker
+        w.do("pick", task_id=t2.id, qty=1, parcel_id=pid)
+        assert _run(w, run_id).status == "done"
+    finally:
+        w.set("pick_assign", "pull")
 
 
 def test_tick_abandons_and_releases_scheduled_and_count(ww):

@@ -28,7 +28,6 @@ import 'info.dart';
 import 'parcel_check.dart';
 import 'shelf_check.dart';
 import 'sound_settings.dart';
-import 'tag_store.dart';
 import 'users.dart';
 
 class _Entry {
@@ -92,11 +91,13 @@ final _entries = [
     Icons.forklift,
     'putaway',
     (_) => const PutawayScreen(),
-    (s) => _rows(s, '/v1/work/putaway'),
+    (s) async {
+      // everything waiting: one COUNT on the server, no list and no suggestions (review v19 V5, #2 A4)
+      final r = await s.api!.get('/v1/work/putaway/count', token: s.token);
+      return r['total'] as int;
+    },
     'home.putaway',
   ),
-  _Entry('menu.tag_store', StowActivity.putaway, Icons.inventory_2_outlined, 'tag_move',
-      (_) => const TagStoreScreen()),
   _Entry(
     'menu.count',
     StowActivity.count,
@@ -280,7 +281,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
           // the kept step with its own id (review v17 V5); a new step would write it twice if the first one passed
-          if (code == 'unsent_unknown' && s.unsent != null)
+          if ((code == 'unsent_unknown' || code == 'unsent_left') && s.unsent != null)
             TextButton(
               key: const Key('home.notice_retry'),
               style: TextButton.styleFrom(foregroundColor: fg),
@@ -460,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                   Badge.count(
                     key: Key('${e.label}.badge'),
                     count: n,
-                    maxCount: 999,
+                    maxCount: 99999, // the real number (Dielňa: 1600 rows to put away), not "999+"
                     backgroundColor: Colors.white,
                     textColor: a.color,
                   ),

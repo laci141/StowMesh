@@ -140,7 +140,7 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
     parent = _start(c, ctx, doc, row)
     target = parent
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, wh=doc.warehouse_id, lookup=True)   # a count never adopts a code (A3)
         tag = find_tag(c, code)
         if tag is None:
             raise DomainError("unknown_tag", "Tag {code} is not in the system — count the goods without the tag",
@@ -261,6 +261,20 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
     delta = counted - e.expected_qty
     eff = effective(c, cl.location_id)
     held = deferred = Decimal(0)
+    # review v19 K1: the expected count holds goods not on a receipt waiting in the queue of new goods (Z90) — they are
+    # not booked stock. A shortage falls on them first (they shrink, none left = rejected): the booked stock and the
+    # ERP lose only what is missing beyond them, and pairing later receives only what really lies there.
+    waiting = locked(c, "new_goods", "status = 'waiting' AND location_id = %(l)s AND item_id = %(i)s",
+                     {"l": cl.location_id, "i": e.item_id}) if cl.parent_id is None else []
+    waiting_qty = sum((g.qty for g in waiting), Decimal(0))
+    booked_expected = e.expected_qty - waiting_qty
+    if delta < 0 and waiting_qty:
+        short = min(-delta, waiting_qty)
+        _shrink_waiting(c, ctx, doc, sorted(waiting, key=lambda g: -g.id), short)
+        delta += short
+        counted_booked = counted - waiting_qty + short
+    else:
+        counted_booked = counted - waiting_qty
     here = sorted((r for r in rows if r.location_id == cl.location_id and r.item_id == e.item_id),
                   key=lambda r: r.id, reverse=True)
     if delta > 0:
@@ -296,8 +310,8 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
             deferred = missing
     if delta != 0:
         insert(c, "stock_difference", dict(warehouse_id=doc.warehouse_id, count_location_id=cl.id,
-                                           location_id=cl.location_id, item_id=e.item_id, expected_qty=e.expected_qty,
-                                           counted_qty=counted, delta=delta, edited=e.entries > 1,
+                                           location_id=cl.location_id, item_id=e.item_id, expected_qty=booked_expected,
+                                           counted_qty=counted_booked, delta=delta, edited=e.entries > 1,
                                            held_qty=held, deferred_qty=deferred, user_id=ctx.user_id))
         signal(c, ctx, doc.warehouse_id, eff.effective_id, e.item_id, "count_difference", note=str(delta),
                count_location_id=cl.id)
@@ -309,6 +323,24 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
     # the worker did not know the difference)
     return {"location_id": cl.location_id, "item_id": e.item_id, "delta": delta, "held": held, "deferred": deferred,
             "expected": e.expected_qty, "counted": counted}
+
+
+def _shrink_waiting(c, ctx, doc, rows, short):
+    """K1: `short` pieces of waiting goods not on a receipt were not found by count doc — the newest rows shrink first;
+    a row with nothing left is rejected with the reason. Recorded in the event log of new goods."""
+    from .new_goods import _log
+    for g in rows:
+        if short <= 0:
+            break
+        x = min(g.qty, short)
+        short -= x
+        if x == g.qty:
+            update(c, "new_goods", g.id, {"status": "rejected", "resolved_by": ctx.user_id, "resolved_at": DBNOW,
+                                          "resolve_note": f"Count {doc.id}: not found on the place"})
+        else:
+            update(c, "new_goods", g.id, {"qty": g.qty - x})
+        _log(c, ctx, {"new_goods_id": g.id, "action": "count_shortage", "count_id": doc.id, "qty": str(x),
+                      "left": str(g.qty - x)})
 
 
 def _verdict(e, check):

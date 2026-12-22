@@ -48,7 +48,7 @@
             <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
                 <tr>
                     <th class="px-3 py-2"><input type="checkbox" aria-label="{{ _("Select all") }}"
-                        onclick="for (const b of this.form.querySelectorAll('input[name=codes]')) b.checked = this.checked"></th>
+                        data-check-all="codes"></th>
                     {{ ui.th(_("Code")) }}{{ ui.th(_("Zone")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Stock rows"), True) }}{{ ui.th(_("State")) }}
                 </tr>
             </thead>

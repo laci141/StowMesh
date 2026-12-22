@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/activity.dart';
@@ -58,17 +59,23 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
     Map<String, dynamic>? who;
     List<Map<String, dynamic>>? mine;
     await guard(() async {
-      final b = await _get('/v1/borrowers', {'ident': code});
-      who = (b['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+      // #2 A21: one call — the borrower of a card comes with the answer of /v1/scan
+      final s = await scanHere(_get, code, context: 'item', extra: const {'borrower': true});
+      if (s.data.containsKey('borrower')) {
+        who = s.borrower;
+      } else {
+        // a server before 0.2.0+50 does not know `borrower`
+        final b = await _get('/v1/borrowers', {'ident': code});
+        who = (b['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+      }
       if (who != null) return;
-      if (tagRe.hasMatch(code.toUpperCase())) {                // the tag of a lent piece: exactly its loan
-        mine = (_rows ?? const <Map<String, dynamic>>[])
-            .where((l) => l['from_location_code'] == code.toUpperCase()).toList();
+      if (s.isTag) {
+        // the tag of a lent piece: exactly its loan
+        mine = (_rows ?? const <Map<String, dynamic>>[]).where((l) => l['from_location_code'] == s.code).toList();
         if (mine!.isEmpty) fail(t('loan.not_lent', {'code': code}));
         return;
       }
-      final r = await _get('/v1/items', {'code': code});
-      final ids = {for (final i in (r['rows'] as List).cast<Map<String, dynamic>>()) i['item_id']};
+      final ids = s.itemIds;
       if (ids.isEmpty) return fail(t('loan.unknown', {'code': code}));
       mine = (_rows ?? const <Map<String, dynamic>>[]).where((l) => ids.contains(l['item_id'])).toList();
       if (mine!.isEmpty) fail(t('loan.not_lent', {'code': code}));
@@ -183,7 +190,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   late ({int? id, String ident, String name})? _who = widget.borrower == null
       ? null
       : (id: widget.borrower!['borrower_id'] as int, ident: '${widget.borrower!['ident']}', name: '${widget.borrower!['name']}');
-  ({int id, String code})? _place;
+  ({int id, String code, bool tag})? _place;
   Map<String, dynamic>? _item;
   DateTime? _due;
   final _qty = TextEditingController();
@@ -213,10 +220,10 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
       case LendStage.borrower:
         _scanBorrower(code);
       case LendStage.place:
-        guard(() => _scanPlace(code.toUpperCase()));
+        guard(() => _scanPlace(code));
       case LendStage.item:
       case LendStage.qty:
-        guard(() => tagRe.hasMatch(code.toUpperCase()) ? _scanPlace(code.toUpperCase()) : _scanItem(code));
+        guard(() => _scanItem(code));
     }
   }
 
@@ -295,13 +302,17 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   }
 
   Future<void> _scanPlace(String code) async {
-    final r = await _get('/v1/locations', {'code': code});
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    final s = await scanHere(_get, code, context: 'place');
+    if (!s.isPlace) return fail(t('pick.unknown_place', {'code': s.code}));
+    _takePlace(s);
+  }
+
+  void _takePlace(Scanned s) {
+    final loc = s.location!;
     final tag = loc['kind'] == 'tag';
     if (tag) suggestQty(_qty, '1');
     setState(() {
-      _place = (id: loc['location_id'] as int, code: code);
+      _place = (id: loc['location_id'] as int, code: s.code, tag: tag);
       // a tag names the exact piece: its item is known, only the count is left
       _item = tag
           ? {'item_id': loc['tag_item_id'], 'sku': loc['tag_sku'], 'name': loc['tag_item_name'], 'uom': loc['tag_uom']}
@@ -312,9 +323,14 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   }
 
   Future<void> _scanItem(String code) async {
-    final r = await _get('/v1/items', {'code': code});
-    final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (item == null) return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+    final s = await scanHere(_get, code, context: 'item');
+    final item = s.kind == 'item' ? s.items.first : null;
+    if (item == null) {
+      // a tag (also a sticker of another system, Dielňa KOD, 21.12.) or a place: the place names the goods
+      if (s.isPlace) return _takePlace(s);
+      if (s.isTag) return fail(t('pick.unknown_place', {'code': s.code}));
+      return fail(isWebLink(code) ? t('scan.web_link') : t('ret.unknown_item', {'code': code}));
+    }
     suggestQty(_qty, '1');
     setState(() {
       _item = item;
@@ -352,7 +368,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
       _who = (id: r!['borrower_id'] as int, ident: who.ident, name: who.name);
       _item = null;
       // more things for the same person, usually from the same place; a lent tag is empty now
-      _stage = tagRe.hasMatch(_place!.code) ? LendStage.place : LendStage.item;
+      _stage = _place!.tag ? LendStage.place : LendStage.item;
     });
     ok(t('loan.lent', {
       'qty': step.args['qty'], 'uom': item['uom'] ?? '', 'sku': item['sku'], 'name': who.name, 'no': r!['loan_no'],
@@ -515,8 +531,12 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
 
   Future<void> _scanPlace(String code) async {
     if (parseQty(_qty.text) == null) return fail(t('pick.bad_qty'));
-    final r = await withSession(context, (s) => s.api!.get('/v1/locations', token: s.token, query: {'code': code}));
-    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
+    final s = await scanHere(
+      (p, q) => withSession(context, (s) => s.api!.get(p, token: s.token, query: q)),
+      code,
+      context: 'place',
+    );
+    final loc = s.isPlace ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final tag = loc['kind'] == 'tag'; // back into its tag; where the tag lies, the server checks
     if (tag && loc['tag_item_id'] != widget.loan['item_id']) return fail(t('loan.wrong_tag', {'code': code}));
@@ -584,7 +604,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
           : ScanBar(
               prompt: damaged
                   ? t('ret.scan_quarantine')
-                  : tagRe.hasMatch('${l['from_location_code']}')
+                  : (l['from_location_kind'] ?? (tagRe.hasMatch('${l['from_location_code']}') ? 'tag' : null)) == 'tag'
                       ? t('loan.scan_back_tag', {'code': l['from_location_code']})
                       : t('loan.scan_back'),
               kind: ScanKind.location),

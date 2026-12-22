@@ -122,6 +122,7 @@ void main() {
     states: const ['borrower', 'name', 'place', 'item', 'qty'],
     actions: {
       ...Operator.commonFlowActions('/v1/loans'),
+      ...Operator.codeMatrix(),
       'Lend': (o) => tapIf(o, 'loan.confirm'),
       'Done': (o) => tapIf(o, 'loan.done'),
       'Other place': (o) => tapIf(o, 'loan.other_place'),

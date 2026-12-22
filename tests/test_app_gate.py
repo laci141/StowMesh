@@ -9,9 +9,20 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_ci_runs_the_pinned_flutter():
-    pinned = (ROOT / "app" / ".flutter-version").read_text(encoding="utf-8").strip()
     ci = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
-    assert re.findall(r'flutter-version:\s*"([^"]+)"', ci) == [pinned]
+    assert re.findall(r'flutter-version:\s*(.+)', ci) == ["${{ steps.flutter.outputs.version }}"]
+    assert "< app/.flutter-version)" in ci                               # review v19 #2 A16: not written by hand
+
+
+def test_A16_ci_runs_the_gate_2017_on_every_branch_and_actions_pinned_to_a_commit():
+    flows = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / ".github" / "workflows").glob("*.yml")}
+    assert "python -m tools.app_gate --no-apk --seeds 200" in flows["tests.yml"]
+    assert re.search(r"(?m)^  push:\n  pull_request:", flows["mssql2017.yml"])      # not only main
+    for name, text in flows.items():
+        for use in re.findall(r"uses:\s*(\S+)", text):
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use), (name, use)
+    gate = (ROOT / "tools" / "app_gate.py").read_text(encoding="utf-8")
+    assert '"pub", "get", "--enforce-lockfile"' in gate
 
 
 def test_skip_is_found_but_not_skip_false():
@@ -90,3 +101,40 @@ def test_verify_refuses_an_apk_the_gate_did_not_stamp_fully(tmp_path, monkeypatc
     stamp.write_text(json.dumps(good), encoding="utf-8")
     monkeypatch.setenv("STOWMESH_APK_SIGNER", "cd" * 32)
     assert "debug or foreign key" in app_gate.verify(apk)
+
+
+def test_A15_the_server_says_its_commit(monkeypatch, tmp_path):
+    """review v19 #2 A15: STOWMESH_COMMIT, otherwise stowmesh/COMMIT written by git archive, otherwise the checkout."""
+    from stowmesh import server_commit as sc
+    monkeypatch.setenv("STOWMESH_COMMIT", "AB12CD3")
+    assert sc.server_commit() == "ab12cd3"
+    monkeypatch.setenv("STOWMESH_COMMIT", "not a commit")
+    assert sc.server_commit() is None
+    monkeypatch.delenv("STOWMESH_COMMIT")
+    assert (ROOT / "stowmesh" / "COMMIT").read_text(encoding="ascii").strip() == "$Format:%h$"
+    assert "stowmesh/COMMIT export-subst" in (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    head = app_gate.git("rev-parse", "--short", "HEAD")
+    assert sc.server_commit().split("-")[0] == head                       # this checkout (-dirty while developing)
+    archive = tmp_path / "stowmesh"                                       # an installation from git archive
+    archive.mkdir()
+    (archive / "COMMIT").write_text("c8e9bd2\n", encoding="ascii")
+    monkeypatch.setattr(sc, "_HERE", archive)
+    assert sc.server_commit() == "c8e9bd2"
+    (archive / "COMMIT").write_text("$Format:%h$\n", encoding="ascii")    # copied without git archive, no checkout
+    assert sc.server_commit() is None
+
+
+def test_A15_verify_with_the_server_wants_main_with_the_apps_commit(monkeypatch):
+    main = app_gate.git("rev-parse", "--short", "origin/main")
+    older = app_gate.git("rev-parse", "--short", "origin/main~1")
+    for says, why in [(None, "does not say"), (main + "-dirty", "code changed"), ("0000000", "not on origin/main"),
+                      (older, "update the server first")]:
+        monkeypatch.setattr(app_gate, "server_commit", lambda _url, c=says: c)
+        assert why in " ".join(app_gate.server_problems("https://wms.example.com", main)), says
+    monkeypatch.setattr(app_gate, "server_commit", lambda _url: main)
+    assert app_gate.server_problems("https://wms.example.com", older) == []
+
+    def down(_url):
+        raise RuntimeError("timed out")
+    monkeypatch.setattr(app_gate, "server_commit", down)
+    assert "did not answer" in app_gate.server_problems("https://wms.example.com", main)[0]

@@ -44,7 +44,7 @@ def collect_stop(c, ctx, *, run_id, item_id, qty, location_id=None, tag_code=Non
     q = quantity(qty)
     run = cart_run(c, ctx, run_id, Msg("Run {id} is not your run in progress", id=run_id))
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, lookup=True)
         tag = find_tag(c, code)
         if tag is None:
             raise DomainError("unknown_tag", "Tag {code} is not in the system", code=code)

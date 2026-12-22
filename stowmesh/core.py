@@ -26,6 +26,8 @@ SECONDS_AGO = {PG: "now() - make_interval(secs => %(age)s)", MS: "DATEADD(second
 LOCK_AFTER_TABLE = {PG: "", MS: " WITH (UPDLOCK, ROWLOCK)", MY: ""}
 LOCK_AT_END = {PG: " FOR NO KEY UPDATE", MS: "", MY: " FOR UPDATE"}   # K17, Z16: does not clash with KEY SHARE of the FK check on INSERT
 
+LABEL_SHEETS = ("a4_3x8", "a4_2x7", "a4_4x10", "roll_62x29", "roll_62x40", "roll_62x60", "roll_100x50")    # Z94: sheets of label PDFs (web)
+
 DEFAULTS = {          # warehouse settings (table setting) when the customer has not set them
     "pick_count_pct": "0",          # Z30: percentage of picks with a cycle count on the location where the picker stands
     "pick_count_cooldown_days": "90",  # Z30: a whole location is offered during picking if nobody counted it this many days
@@ -51,6 +53,12 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "sscc_prefix": "0000000",       # Z88: extension digit + GS1 company prefix of parcel codes printed by the system
     "release_labels": "0",          # Z88: parcel labels printed at release: 0 = no, N per order, auto = estimate
     "label_printer": "",            # Z88: printer (code) of parcel labels printed at release
+    "receipt_location": "",         # Z92: location of goods received without a scanned place ("" = the place is scanned)
+    "foreign_tag_pattern": "",      # Z93: regular expression (whole code) of labels printed outside Stowmesh — such a code
+                                    # becomes a tag on its first use, like an adopted one (Z72); "" = only TG… and adopted
+    "label_sheet": "a4_3x8",        # Z94: sheet of label PDFs from the web offered first (the printer of the warehouse)
+    "putaway_reserve_min": "15",    # review v19 M3: an empty place suggested to an item is held for it this many minutes
+                                    # (another item does not get it); 0 = not held
     # docs/behaviour.md 3.5: picking (waves, runs, grouping, route)
     "pick_grouping": "none",        # highest level of grouping shipments: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # what makes a shipment (fields of the order, attrs.X)
@@ -420,8 +428,9 @@ def effective(c, location_id):
 
 def goods_target(c, loc, wh):
     """M3: may goods go here by an ordinary movement (receipt, putaway, move, return from a parcel, initial stock)?
-    An active location of the same warehouse; not a loan location (only lending goes there) nor a cart (only the
-    collection of a run), nor a tag on them. Returns the effective location (for a tag its parent; U15: it must be active)."""
+    An active location of the same warehouse; not a loan location (only lending goes there) nor a cart of a live picking
+    run (only its collection), nor a tag on them. Z92: a cart without a run is an ordinary location of a move (goods on
+    the way to their places). Returns the effective location (for a tag its parent; U15: it must be active)."""
     if not loc.is_active or loc.warehouse_id != wh:
         raise DomainError("bad_location", "Location {code} is not an active location of this warehouse", code=loc.code)
     eff = effective(c, loc.id)
@@ -430,7 +439,10 @@ def goods_target(c, loc, wh):
     if eff.effective_kind == "loan":
         raise DomainError("bad_location", "{code} is a loan location — goods go there only by lending", code=loc.code)
     if eff.effective_kind == "cart":
-        raise DomainError("bad_location", "{code} is a cart — goods go there only by collecting a run", code=loc.code)
+        lock(c, "location", eff.effective_id, Msg("Cart"))       # start_run locks the cart too: one of them waits
+        if c.scalar(f"SELECT COUNT(*) FROM {S}.pick_run WHERE cart_location_id = %(l)s "
+                    "AND status IN ('open', 'assigned', 'in_progress')", {"l": eff.effective_id}):
+            raise DomainError("cart_busy", "Cart {code} has a picking run in progress", code=eff.effective_code)
     return eff
 
 
@@ -440,6 +452,36 @@ def setting(c, wh, name):
         return ov[(wh, name)]
     v = c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": wh, "n": name})
     return v if v is not None else DEFAULTS[name]
+
+
+def receipt_location_id(c, wh):
+    """Z92: the location of goods received without a scanned place (setting receipt_location), None = not set — or no
+    longer an active location of the warehouse (review v19 #2 A27: deactivated, renamed outside Stowmesh; the callers
+    refuse with the reason, lost_receipt_location)."""
+    code = setting(c, wh, "receipt_location")
+    return c.scalar(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(c)s AND is_active = %(t)s "
+                    "AND kind NOT IN ('tag', 'cart', 'loan')", {"w": wh, "c": code, "t": True}) if code else None
+
+
+def receipt_place(c, wh, location_id):
+    """Z92: the place of a receipt — the scanned one, or without a scan the receipt location of the warehouse."""
+    if location_id is not None:
+        return location_id
+    got = receipt_location_id(c, wh)
+    if got is None:
+        lost_receipt_location(c, wh)
+        raise DomainError("place_required", "Scan the place of the goods — the warehouse has no receipt location "
+                          "(setting receipt_location)")
+    return got
+
+
+def lost_receipt_location(c, wh):
+    """Review v19 T11: the setting names a location the warehouse no longer has (renamed or removed outside Stowmesh) —
+    refused with the reason instead of silently asking for a scanned place."""
+    code = setting(c, wh, "receipt_location")
+    if code:
+        raise DomainError("bad_setting", "The receipt location {code} (setting receipt_location) is no longer a location "
+                          "of the warehouse — fix the setting", code=code)
 
 
 MAX_DEPTH = 64           # Y6: JSON nesting (recursive processing would crash at ~1 000 levels — 500)
@@ -475,7 +517,6 @@ def normalize_code(code):
 
 
 _AIM = re.compile(r"^\][A-Za-z][0-9A-Za-z]")             # symbology identifier, e.g. ]E0, ]C1, ]d2
-_GS1_GTIN = re.compile(r"^(?:\(01\)|01)(\d{14})")
 
 
 def raw_scan(code):
@@ -491,11 +532,13 @@ def scanned_code(code):
 def barcode_candidates(code):
     """Forms under which a scanned item barcode may be stored.
 
-    GS1 with AI 01 → GTIN-14; a GTIN is compared also without leading zeros (EAN-8, UPC-A, EAN-13, GTIN-14 are one number)."""
+    GS1 data (#2 A11: AI 01 or 02 in any order, Digital Link) → its GTIN-14; an 11-digit UPC-A without the leading zero;
+    a GTIN is compared also without leading zeros (EAN-8, UPC-A, EAN-13, GTIN-14 are one number)."""
+    from . import gs1
     s = raw_scan(code)
     out = [s]
-    m = _GS1_GTIN.match(s)
-    digits = m.group(1) if m and len(s) >= 16 else s
+    data = gs1.parse(code)
+    digits = (data and data["gtin"]) or gs1.gtin_of_upc11(s) or s
     if digits.isdigit() and len(digits) in (8, 12, 13, 14):
         g = digits.zfill(14)
         for n in (14, 13, 12, 8):
@@ -524,13 +567,119 @@ def tag_code(n):
     return "TG" + n9 + tag_check_digit(n9)
 
 
-def parse_tag(c, code):
+def gtin_valid(code):
+    """An EAN-8, UPC-A, EAN-13 or GTIN-14 with a correct GS1 check digit."""
+    s = str(code)
+    if not (s.isascii() and s.isdigit() and len(s) in (8, 12, 13, 14)):
+        return False
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(s[:-1])))
+    return (10 - total % 10) % 10 == int(s[-1])
+
+
+_P_ATOM = re.compile(r"\\[dw.-]|\[(?:\\[dw-]|[^\]\\\[])+\]|[A-Za-z0-9-]|\.")
+_P_QUANT = re.compile(r"[?*+]|\{[0-9]{1,2}(?:,[0-9]{1,2})?\}")
+PATTERN_LIMITS = {"repeats": 8, "open": 2, "groups": 6, "branches": 16}
+
+
+def simple_pattern(v):
+    """The pattern of foreign labels is a simple shape — characters, classes [..], \\d, \\w, one
+    character repeated (?, *, +, {m}, {m,n}), groups and | only without a repeat after a group (a repeated group is how
+    a pattern gets slow), a few repeats and branches. Anything else (back references, look-arounds, flags) is refused."""
+    i, depth, n = 0, 0, dict.fromkeys(PATTERN_LIMITS, 0)
+    while i < len(v):
+        if v.startswith("(?:", i) or v[i] == "(":
+            i += 3 if v.startswith("(?:", i) else 1
+            depth += 1
+            n["groups"] += 1
+            continue
+        if v[i] == ")":
+            i += 1
+            depth -= 1
+            if depth < 0 or _P_QUANT.match(v, i):
+                return False
+            continue
+        if v[i] == "|":
+            i += 1
+            n["branches"] += 1
+            continue
+        if v[i] in "^$" and i in (0, len(v) - 1):
+            i += 1
+            continue
+        m = _P_ATOM.match(v, i)
+        if m is None:
+            return False
+        i = m.end()
+        q = _P_QUANT.match(v, i)
+        if q:
+            i = q.end()
+            n["repeats"] += 1
+            n["open"] += q.group() in ("*", "+")
+            if _P_QUANT.match(v, i):                    # a*? a** a*+
+                return False
+    return depth == 0 and all(n[k] <= PATTERN_LIMITS[k] for k in n)
+
+
+def foreign_tag_patterns(c, wh=None):
+    """Z93: the patterns of labels printed outside Stowmesh — setting foreign_tag_pattern of the warehouse wh (review v19
+    H2: a setting of one warehouse does not apply in another); wh=None = of all warehouses (the scanner's quick guess)."""
+    out = []
+    sql = f"SELECT DISTINCT value FROM {S}.setting WHERE name = 'foreign_tag_pattern'"
+    for v in (c.column(sql + " AND warehouse_id = %(w)s", {"w": wh}) if wh is not None else c.column(sql)):
+        try:
+            if v and simple_pattern(v):     # set_setting refuses others; an old value written before is ignored
+                out.append(re.compile(v))
+        except re.error:
+            pass
+    return out
+
+
+def foreign_tag_shape(c, code, wh=None):
+    """Z93 + review v19 H2: the code has the shape of a foreign label of the warehouse and is not a valid EAN/GTIN (a
+    maker's barcode with a correct check digit is never taken for a label automatically). Only a code that can be a
+    label (_FOREIGN_CODE, at most 20 characters) is compared."""
+    return (_FOREIGN_CODE.fullmatch(code) is not None and not gtin_valid(code)
+            and any(p.fullmatch(code) for p in foreign_tag_patterns(c, wh)))
+
+
+_FOREIGN_CODE = re.compile(r"[A-Z0-9-]{1,20}")    # tag_import_ck1
+
+
+def adopt_foreign_tag(c, ctx, code, wh=None):
+    """Z93: a code of the shape of labels printed outside Stowmesh (of the warehouse wh) is adopted on its first use
+    (tag_import, source 'scan') — unless it is a location, a barcode, an SKU (a scan would not be unambiguous) or a valid
+    EAN/GTIN. True = adopted."""
+    if ctx is None or ctx.user_id is None or not _FOREIGN_CODE.fullmatch(code) or re.fullmatch(r"TG[0-9]{10}", code):
+        return False
+    if not foreign_tag_shape(c, code, wh):
+        return False
+    p = {"c": code}
+    if (c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE kind <> 'tag' AND code = %(c)s", p)
+            or c.scalar(f"SELECT COUNT(*) FROM {S}.item_barcode WHERE barcode = %(c)s", p)
+            or c.scalar(f"SELECT COUNT(*) FROM {S}.item WHERE sku = %(c)s", p)):
+        return False
+    insert(c, "tag_import", dict(code=code, source="scan", imported_by=ctx.user_id), returning=False)
+    return True
+
+
+def parse_tag(c, code, ctx=None, wh=None, lookup=False, adopt=False):
     """Checks the form, the check digit and that the code was printed (Z31); an adopted foreign code (Z72) must be in
-    tag_import. Returns the tag code."""
+    tag_import. A code of the shape of labels printed outside Stowmesh (of the warehouse wh) is adopted only when the
+    person said it is a new label stuck now (adopt, with ctx — AI review v19 #2 A3: a misread maker's code must not
+    become a tag for good); without it the step is refused with adopt_needed, the app asks and sends it again.
+    lookup = the caller only looks an existing tag up: a code of the foreign shape not adopted yet is returned too,
+    so the caller says "not in the system" like with any other tag (review v19 M6). Returns the tag code."""
     code = normalize_code(code)
     if len(code) != 12 or not code.startswith("TG") or not code[2:].isdigit():
         if code and c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = %(c)s", {"c": code}):
             return code
+        foreign = bool(_FOREIGN_CODE.fullmatch(code)) and foreign_tag_shape(c, code, wh)
+        if foreign and lookup:
+            return code
+        if foreign and adopt and adopt_foreign_tag(c, ctx, code, wh):
+            return code
+        if foreign and not adopt:
+            raise DomainError("adopt_needed", "{code} is not a label of the warehouse yet — confirm it as a new label",
+                              code=code)
         raise DomainError("bad_tag", "{code} is not a tag code", code=code)
     if tag_check_digit(code[2:11]) != code[11]:
         raise DomainError("bad_tag", "Tag {code} has a wrong check digit", code=code)
@@ -542,6 +691,13 @@ def parse_tag(c, code):
 
 def find_tag(c, code):
     return c.one(f"SELECT * FROM {S}.location WHERE code = %(c)s AND kind = 'tag'", {"c": code})
+
+
+def refuse_waiting_tag(c, code):
+    """Review v19 V1: a tag of goods waiting in the queue of new goods is claimed by that row — no other receipt, move
+    or return creates it (pairing takes it over by the row; the row is no longer waiting then)."""
+    if c.scalar(f"SELECT COUNT(*) FROM {S}.new_goods WHERE tag_code = %(t)s AND status = 'waiting'", {"t": code}):
+        raise DomainError("tag_used", "Tag {tag} already waits in the queue of new goods — stick a new one", tag=code)
 
 
 # ------------------------------------------------------------------ allocations

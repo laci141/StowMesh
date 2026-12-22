@@ -30,7 +30,7 @@ const _start = {'1127D1LD': 109, '1127D1LE': 109, 'TG0000000034': 103}; // NEZAR
 final _states = StateTable('tag store simulator', const ['place', 'tags', 'retry']);
 
 Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
-  final server = FakeServer()..userCommands = ['tag_move'];
+  final server = FakeServer()..userCommands = ['putaway', 'tag_move'];
   server.stock.add(FakeServer.stockRow(204, 40, '1127D1LD', 'NEZARADENE', '1.000'));
   server.stock.add(FakeServer.stockRow(205, 41, '1127D1LE', 'NEZARADENE', '2.000'));
   final session = newSession(server);
@@ -40,7 +40,9 @@ Future<(FakeServer, ScanHub)> _open(WidgetTester tester) async {
   await session.login('jano', '1234');
   await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('menu.tag_store')));
+  await tester.tap(find.byKey(const Key('menu.putaway'))); // one Presun tile, the series inside (21.12.)
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('put.batch')));
   await tester.pumpAndSettle();
   hub.startKeyboard();
   addTearDown(hub.dispose);
@@ -80,14 +82,17 @@ class _Storekeeper extends Operator {
   String anyPlace() => const ['A-01-02', 'B-05-01', 'NEZARADENE', 'A-01-03'][rnd.nextInt(4)];
 
   List<(int, Future<void> Function())> moves() {
-    if (!onScreen) return [(1, () => tap('menu.tag_store'))];
-    final retry = [if (enabled('work.retry')) (5, () => tap('work.retry'))];
+    if (!onScreen) return [(1, () => tap(has('put.batch') ? 'put.batch' : 'menu.putaway'))];
+    final retry = [
+      if (enabled('work.retry')) (5, () => tap('work.retry')),
+      if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
+    ];
     final common = <(int, Future<void> Function())>[
       ...networkMoves('/v1/locations'),
       (1, back),
       (1, () => scan('XYZ-${rnd.nextInt(99)}')),                       // unknown
       (1, () => scan('https://example.com/p')),                        // a web link
-      (1, () => scan('8580000000001')),                                // an item barcode, not a tag
+      (1, () => scan('8580000000001')),                                // an item barcode: the item goes there too
       (1, () => type('${rnd.nextInt(10)}')),
       (1, () => enter()),
       (1, () => key(LogicalKeyboardKey.escape)),
@@ -133,7 +138,9 @@ class _Storekeeper extends Operator {
       if (has('work.retry')) {
         await tap('work.retry');
       } else if (!onScreen) {
-        await tap('menu.tag_store');
+        await tap(has('put.batch') ? 'put.batch' : 'menu.putaway');
+      } else if (has('ask.no')) {
+        await tap('ask.no'); // a question open (the Back question #2 A28): stay
       } else if (place != 'B-05-01') {
         await scan('B-05-01');
       } else {
@@ -177,7 +184,15 @@ void main() {
       for (final t in _tags) {
         expect(run.serverPlace(t), 'B-05-01', reason: '$t at the end\n${run.report}');
       }
-      expect(find.text('Uložené na B-05-01: 3'), findsOneWidget, reason: run.report);
+      // all three tags listed; an item barcode scanned on the way moved the item too (bulk move, 21.12.)
+      expect(run.listed.toSet(), _tags.toSet(), reason: run.report);
+      final items = find
+          .byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('ts.item.'),
+              skipOffstage: false)
+          .evaluate()
+          .length;
+      final head = find.textContaining('Uložené na B-05-01:').evaluate().map((e) => (e.widget as Text).data).toList();
+      expect(head, ['Uložené na B-05-01: ${3 + items}'], reason: run.report);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }

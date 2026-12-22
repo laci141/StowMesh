@@ -25,7 +25,7 @@ def tr(world):
     return w
 
 
-def line(code, sku="UHOLNIK-90", qty=10, day="2022-01-20", to="Bezemek P. - súkromná spotreba"):
+def line(code, sku="UHOLNIK-90", qty=10, day="2022-01-20", to="Zamestnanec 17 - súkromná spotreba"):
     return {"code": code, "item_code": sku, "qty": qty, "issued_on": day, "issued_to": to}
 
 
@@ -50,7 +50,7 @@ def test_register_imports_once_and_refuses_bad_lines(tr):
     assert imp(w, [line("1C22C8AK"), line("1C22C8AG")]) == {"imported": 1, "skipped": ["1C22C8AK"], "refused": {}}
     got = cand(w, "1c22c8ak")
     assert (got["item_id"], got["qty"], got["issued_on"], got["issued_to"], got["tag_id"]) == (
-        w.uhol, Decimal("10.000"), date(2022, 1, 20), "Bezemek P. - súkromná spotreba", None)
+        w.uhol, Decimal("10.000"), date(2022, 1, 20), "Zamestnanec 17 - súkromná spotreba", None)
     with w.db.connect() as c:                       # the code is taken over as a foreign label (Z72)
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.tag_import WHERE code = '1C22C8AG'") == 1
     # a bad line does not stop the others: it is in refused and the good one is taken over

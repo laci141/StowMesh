@@ -29,7 +29,7 @@
                     {% if r.cancelled_at %}
                         <span class="text-xs">{{ _("Cancelled {t}", t=r.cancelled_at|when(tz)) }} · {{ r.cancelled_name }}</span>
                     {% elif can_cancel and (r.on_tag or 0) >= r.qty %}
-                        <form method="post" onsubmit="return confirm('{{ _("Cancel the put-back for tag {tag}? The goods disappear from the warehouse and the tag is issued again.", tag=r.tag_code) }}')">
+                        <form method="post" data-confirm="{{ _("Cancel the put-back for tag {tag}? The goods disappear from the warehouse and the tag is issued again.", tag=r.tag_code) }}">
                             {{ ui.step_fields(csrf, steps[r.id]) }}<input type="hidden" name="tag_return_id" value="{{ r.id }}">
                             <button class="btn btn-secondary text-xs">{{ _("Cancel the put-back") }}</button>
                         </form>

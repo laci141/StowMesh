@@ -3,7 +3,7 @@
 {% block title %}{{ _("New goods") }} · {{ app_name }}{% endblock %}
 {% block crumb %}{{ _("New goods") }}{% endblock %}
 {% block content %}
-{{ ui.header(_("New goods"), _("Goods the warehouse does not know yet — the picker photographed and scanned them in the app. Assign an existing item or create a new one: the maker's code and the photos go to the item and goods with a place are received to that place at once. Without a place the picker stocks them later in Receipt without a document.")) }}
+{{ ui.header(_("New goods"), _("Goods the warehouse does not know yet — the picker photographed and scanned them in the app. Assign an existing item or create a new one: the maker's code and the photos go to the item and goods with a place are received to that place at once. Goods without a place are received on the receipt location of the warehouse.")) }}
 {{ ui.done(done) }}
 {% if error and not error_for %}{{ ui.errors([error]) }}{% endif %}
 
@@ -36,7 +36,7 @@
             <div class="text-base font-semibold">{{ _("Line {n} · {qty} pcs", n=gid, qty=r.qty|num) }}</div>
             {% if r.barcode %}<div>{{ _("Maker's code") }} <span class="font-mono">{{ r.barcode }}</span>{% if r.same_barcode_waiting %} <span class="badge badge-primary">{{ _("the same code waits {n}× more, it is processed with it", n=r.same_barcode_waiting) }}</span>{% endif %}</div>{% endif %}
             {% if r.tag_code %}<div>{{ _("Our label") }} <span class="font-mono">{{ r.tag_code }}</span></div>{% endif %}
-            <div>{{ _("Place") }} {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — {{ _("it is received when processed") }}{% else %}<span class="text-text-mute">{{ _("not given — after processing stock it in Receipt without a document") }}</span>{% endif %}</div>
+            <div>{{ _("Place") }} {% if r.location_code %}<span class="font-mono">{{ r.location_code }}</span> — {{ _("it is received when processed") }}{% elif r.status != 'waiting' %}<span class="text-text-mute">{{ _("not given") }}</span>{% elif receipt_places.get(r.warehouse_id) %}<span class="text-text-mute">{{ _("not given — it is received on the receipt location {code} when processed", code=receipt_places[r.warehouse_id]) }}</span>{% else %}<span class="text-rose-700">{{ _("not given — set the receipt location of the warehouse to process it") }}</span>{% endif %}</div>
             {% if r.status == 'waiting' and r.item_id %}
             <div><span class="badge badge-primary">{{ _("Not on a receipt") }}</span> <a href="/web/item/{{ r.item_id }}" class="font-mono text-primary hover:underline">{{ r.sku }}</a> {{ r.item_name }}{% if r.receipt_no %} · {{ _("came with receipt {doc}", doc=r.receipt_no) }}{% endif %}</div>
             <div class="text-text-mute">{{ _("The goods lie blocked on the place, the stock and the ERP do not change until you pair them with a line of a receipt from the ERP.") }}</div>
@@ -65,7 +65,7 @@
             <li class="flex flex-wrap items-center gap-2 py-1">
                 <span class="font-mono">{{ ln.erp_doc_no }}</span>
                 <span>{{ _("line {no}", no=ln.line_no) }}</span>
-                <span class="flex-1 text-text-mute">{{ _("expected {e}, received {r}", e=ln.qty_expected|num, r=ln.qty_received|num) }}{% if ln.supplier_ref %} · {{ ln.supplier_ref }}{% endif %}{% if ln.order_id == r.receipt_id %} · {{ _("the goods came with it") }}{% endif %}</span>
+                <span class="flex-1 text-text-mute">{{ _("expected {e}, received {r}", e=ln.qty_expected|num, r=ln.qty_received|num) }}{% if ln.remaining is not none %}<span class="{{ 'text-rose-700' if ln.remaining|float < r.qty|float else '' }}">{{ _(" · still takes {n}", n=ln.remaining|num) }}</span>{% endif %}{% if ln.supplier_ref %} · {{ ln.supplier_ref }}{% endif %}{% if ln.order_id == r.receipt_id %} · {{ _("the goods came with it") }}{% endif %}</span>
                 <form method="post" action="/web/new-goods#g{{ gid }}">
                     {{ ui.step_fields(csrf, steps[gid]) }}<input type="hidden" name="new_goods_id" value="{{ gid }}"><input type="hidden" name="action" value="pair"><input type="hidden" name="inbound_line_id" value="{{ ln.inbound_line_id }}">
                     <button class="btn btn-secondary text-xs">{{ _("Pair and receive") }}</button>

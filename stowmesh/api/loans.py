@@ -115,7 +115,7 @@ def borrowers(request: Request, _: Principal = Depends(loan_reader), ident: str 
 LOAN = """n.id AS loan_id, n.loan_no, n.warehouse_id, n.status, n.borrower_id, b.ident, b.name AS borrower_name,
        n.item_id, it.sku, it.name AS item_name, it.uom, n.qty, n.returned_qty, n.lost_qty,
        n.qty - n.returned_qty - n.lost_qty AS outstanding_qty, n.from_location_id, l.code AS from_location_code,
-       n.due_on, CASE WHEN n.status = 'open' AND n.due_on < %(today)s THEN 1 ELSE 0 END AS overdue, n.note,
+       l.kind AS from_location_kind, n.due_on, CASE WHEN n.status = 'open' AND n.due_on < %(today)s THEN 1 ELSE 0 END AS overdue, n.note,
        n.created_by, u.display_name AS created_by_name, n.created_at, n.closed_at"""
 LOAN_FROM = f"""FROM {S}.loan n JOIN {S}.borrower b ON b.id = n.borrower_id JOIN {S}.item it ON it.id = n.item_id
   JOIN {S}.location l ON l.id = n.from_location_id JOIN {S}.app_user u ON u.id = n.created_by"""

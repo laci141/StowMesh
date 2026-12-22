@@ -62,18 +62,34 @@ def mssql_server():
     return r.major, r.version, r.collation
 
 
+CREATED = set()   # (dialect, db) made by fresh_db in this process; the test session drops them at its end (conftest)
+
+
+def drop_db(dialect, db):
+    with SERVERS[dialect].connect(autocommit=True) as c:
+        _drop(c, dialect, db)
+
+
+def _drop(c, dialect, db):
+    if dialect == PG:
+        c.execute(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+    elif dialect == MY:
+        c.execute(f"DROP DATABASE IF EXISTS {db}")
+    else:
+        c.execute(f"IF DB_ID('{db}') IS NOT NULL BEGIN "
+                  f"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db}; END")
+
+
 def fresh_db(dialect, db=DB):
     """Drops and recreates an empty database; returns a Database for it."""
+    CREATED.add((dialect, db))
     with SERVERS[dialect].connect(autocommit=True) as c:
+        _drop(c, dialect, db)
         if dialect == PG:
-            c.execute(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
             c.execute(f"CREATE DATABASE {db}")
         elif dialect == MY:
-            c.execute(f"DROP DATABASE IF EXISTS {db}")
             c.execute(f"CREATE DATABASE {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
         else:
-            c.execute(f"IF DB_ID('{db}') IS NOT NULL BEGIN "
-                      f"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db}; END")
             c.execute(f"CREATE DATABASE {db}")
             c.execute(f"ALTER DATABASE {db} SET READ_COMMITTED_SNAPSHOT ON")
             c.execute(f"ALTER DATABASE {db} SET ALLOW_SNAPSHOT_ISOLATION ON")

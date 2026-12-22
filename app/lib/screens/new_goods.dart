@@ -63,7 +63,9 @@ class NewGoodsScreen extends StatefulWidget {
 class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, WorkSteps {
   ({int id, String code})? _place;
   String? _barcode;
+  ({String code, int n})? _waitingOf; // waiting rows of new goods of the last scanned code (from /v1/scan, #2 A21)
   String? _tag;
+  String? _adopted; // a code of the label shape the person confirmed as a new label (AI review v19 #2 A3)
   Map<String, dynamic>? _item; // a known item: goods not on a receipt (Z90) instead of new goods
   bool _sameWaiting = false;
   final List<Uint8List> _photos = [];
@@ -98,12 +100,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (blocked) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final code = scan.code.trim();
-    final upper = code.toUpperCase();
-    if (tagRe.hasMatch(upper)) {
-      setState(() => _tag = upper);
-      return ok();
-    }
-    guard(() => _scanCode(code, upper));
+    guard(() => _scanCode(code));
   }
 
   @override
@@ -112,23 +109,61 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     qtyKey(key, _qty, () async => _save());
   }
 
-  Future<void> _scanCode(String code, String upper) async {
-    final locs = await _get('/v1/locations', {'code': upper});
-    final place = locs['corrected_from'] == null
-        ? (locs['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull
-        : null;
-    if (place != null) {
-      setState(() => _place = (id: place['location_id'] as int, code: upper));
+  /// The server says what the code is (review v19 H1): a tag for the goods, a place, a known item or a new barcode.
+  /// A place only as scanned — a barcode the server reads as a place after a typo correction stays a barcode.
+  Future<void> _scanCode(String code) async {
+    final s = await scanHere(_get, code, extra: const {'new_goods': true});
+    final waiting = s.data['new_goods_waiting'];
+    _waitingOf = waiting is int ? (code: code, n: waiting) : null;
+    if (s.kind == 'bad_tag') return fail(t('err.bad_tag'));
+    if (s.isTag) {
+      setState(() => _tag = s.code);
+      return ok();
+    }
+    if (s.kind == 'location') {
+      setState(() => _place = (id: s.locationId!, code: s.code));
       return ok();
     }
     if (isWebLink(code)) return fail(t('scan.web_link'));
-    final items = await _get('/v1/items', {'code': code});
-    final known = (items['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
-    if (known != null) return unawaited(_known(known)); // asked after the scan step, not under its busy bar
-    final waiting = await _get('/v1/new-goods', {'barcode': code});
+    if (s.adoptable) return unawaited(_adoptOrBarcode(s.code, code)); // asked after the scan step, not under its busy bar
+    if (s.matches.contains('item')) return unawaited(_known(s.items.first)); // asked after the scan step, not under its busy bar
+    final item = _item;
+    // AI review v19 V13: one choice at a time — a new code instead of the known item only after a yes, never both
+    if (item != null) return unawaited(_itemToBarcode(item, code));
+    await _setBarcode(code);
+  }
+
+  /// A code of the shape of the warehouse's labels: a new label stuck now only after a yes; otherwise it is the maker's
+  /// code of the goods (A3).
+  Future<void> _adoptOrBarcode(String tag, String code) async {
+    if (await askAdopt(tag)) {
+      if (!mounted) return;
+      setState(() => _tag = _adopted = tag);
+      return ok();
+    }
+    if (!mounted) return;
+    final item = _item;
+    if (item != null) return _itemToBarcode(item, code);
+    await guard(() => _setBarcode(code));
+  }
+
+  Future<void> _itemToBarcode(Map<String, dynamic> item, String code) async {
+    final yes = await askYesNo(t('ng.replace_item_q', {'sku': item['sku'], 'code': code}), careful: true);
+    if (yes != true || !mounted) return fail(t('ng.kept_item', {'sku': item['sku']}));
+    await guard(() => _setBarcode(code));
+  }
+
+  Future<void> _setBarcode(String code) async {
+    final known = _waitingOf;
+    // #2 A21: the waiting rows came with the scan; a server before 0.2.0+50 is asked on its own
+    final same = known != null && known.code == code
+        ? known.n > 0
+        : ((await _get('/v1/new-goods', {'barcode': code}))['rows'] as List).isNotEmpty;
+    if (!mounted) return;
     setState(() {
+      _item = null;
       _barcode = code;
-      _sameWaiting = (waiting['rows'] as List).isNotEmpty;
+      _sameWaiting = same;
     });
     ok(_sameWaiting ? t('ng.waiting') : null);
   }
@@ -176,6 +211,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
         'qty': qtyText(q),
         'location_id': _place!.id,
         'tag_code': ?_tag,
+        if (_tag != null && _tag == _adopted) 'adopt': true,
         if (note.isNotEmpty) 'note': note,
       }));
     }
@@ -183,6 +219,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
       'qty': qtyText(q),
       'barcode': ?_barcode,
       'tag_code': ?_tag,
+      if (_tag != null && _tag == _adopted) 'adopt': true,
       'location_id': ?_place?.id,
       if (note.isNotEmpty) 'note': note,
       'photos': [

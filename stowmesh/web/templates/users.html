@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Users") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Users") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Users"), _("Who may work and what. A user without the role sees nothing of it; an inactive user cannot sign in and is signed out at once.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+<div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Name")) }}{{ ui.th(_("Login")) }}{{ ui.th(_("Roles")) }}{{ ui.th(_("PIN")) }}{{ ui.th(_("Card")) }}{{ ui.th("") }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for u in rows %}
+            {% set rs = roles.get(u.id, []) %}
+            <tr id="user-{{ u.id }}" class="hover:bg-surface align-middle {{ '' if u.is_active else 'text-text-faint' }}">
+                <td class="px-3 py-2">{{ u.display_name }}{% if not u.is_active %} <span class="badge">{{ _("inactive") }}</span>{% endif %}</td>
+                <td class="px-3 py-2 font-mono text-xs">{{ u.login }}</td>
+                <td class="px-3 py-2">{% for r in rs %}{{ role_names.get(r, r) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+                <td class="px-3 py-2">{{ _("yes") if u.has_pin else _("no") }}</td>
+                <td class="px-3 py-2">{{ _("yes") if u.has_badge else _("no") }}</td>
+                <td class="px-3 py-2">{% if 'integration' in rs %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>{% else %}<a href="/web/users?edit={{ u.login|urlencode }}#form" class="text-primary hover:underline">{{ _("Edit") }}</a>{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<section id="form" class="mb-6 grid gap-4 lg:grid-cols-2">
+<form method="post" class="card space-y-3">
+    <h2 class="text-lg font-semibold text-text">{{ _("Change the user") if editing else _("New user") }}</h2>
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="action" value="save">
+    {% call ui.field(_("Login")) %}
+    {% if editing %}<input type="hidden" name="login" value="{{ form.login }}"><div class="font-mono">{{ form.login }}</div>
+    {% else %}<input type="text" name="login" value="{{ form.login or '' }}" maxlength="64" class="input font-mono" autocomplete="off">{% endif %}
+    {% endcall %}
+    {% call ui.field(_("Name")) %}<input type="text" name="name" value="{{ form.name or '' }}" maxlength="200" class="input">{% endcall %}
+    <fieldset>
+        <legend class="mb-1 text-sm font-medium text-text">{{ _("Roles") }}</legend>
+        <div class="flex flex-wrap gap-x-4 gap-y-1">
+        {% for r in assignable %}<label class="flex items-center gap-1 text-sm"><input type="checkbox" name="roles" value="{{ r }}" {% if r in form.roles %}checked{% endif %}> {{ role_names.get(r, r) }}</label>{% endfor %}
+        </div>
+    </fieldset>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="active" value="1" {% if form.active %}checked{% endif %}> {{ _("May work (can sign in)") }}</label>
+    <div class="flex gap-2">
+        <button type="submit" class="btn btn-md btn-primary">{{ _("Save") }}</button>
+        {% if editing %}<a href="/web/users#form" class="btn btn-md btn-ghost">{{ _("New user") }}</a>{% endif %}
+    </div>
+</form>
+
+{% if editing %}
+<form method="post" id="pin" class="card space-y-3">
+    <h2 class="text-lg font-semibold text-text">{{ _("New PIN") }}</h2>
+    <p class="text-sm text-text-mute">{{ _("{n} to 32 digits. The user is signed out of all devices and signs in with the new PIN.", n=pin_min) }}</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="pin">
+    <input type="hidden" name="login" value="{{ form.login }}">
+    {% call ui.field(_("PIN")) %}<input type="password" name="pin" inputmode="numeric" autocomplete="new-password" maxlength="32" class="input w-40">{% endcall %}
+    <button type="submit" class="btn btn-md btn-secondary">{{ _("Set the PIN") }}</button>
+</form>
+{% endif %}
+</section>
+{% endblock %}

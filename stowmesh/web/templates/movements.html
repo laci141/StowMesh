@@ -10,7 +10,7 @@
     {% call ui.field(_("Kind")) %}
     <select name="kind" class="input">
         <option value="">{{ _("All") }}</option>
-        {% for k, label in kinds.items() if k != 'tag_move' %}<option value="{{ k }}" {% if f.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for k, label in kinds.items() if k not in ('tag_move', 'putaway') %}<option value="{{ k }}" {% if f.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     {% endcall %}
     {% call ui.field(_("Item (code)")) %}<input name="item" value="{{ f.item or '' }}" class="input">{% endcall %}

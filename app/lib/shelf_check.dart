@@ -1,5 +1,3 @@
-import 'widgets/work_steps.dart';
-
 /// A row of stock at the checked place: an item lying loose, or an item in a tag.
 class PlaceStock {
   const PlaceStock(this.itemId, this.sku, [this.tagCode]);
@@ -43,17 +41,19 @@ class ShelfCheck {
 
 /// Compares the codes read from the shelf with the stock of the place. Only labels are compared, not quantities:
 /// a tag is checked by its own code, a loose item by any of its codes (an item in a tag needs only the tag).
+/// [tags] = the scanned codes the server says are tags (review v19 H1: not guessed from the shape of the code).
 /// [items] maps each scanned non-tag code to the items it belongs to (empty = unknown code).
-ShelfCheck compareShelf(List<PlaceStock> stock, Set<String> codes, Map<String, List<ItemRef>> items) {
-  final tags = <String, PlaceStock>{for (final s in stock) if (s.tagCode != null) s.tagCode!: s};
+ShelfCheck compareShelf(List<PlaceStock> stock, Set<String> codes, Map<String, List<ItemRef>> items,
+    {required Set<String> tags}) {
+  final atPlace = <String, PlaceStock>{for (final s in stock) if (s.tagCode != null) s.tagCode!: s};
   final loose = <int, String>{for (final s in stock) if (s.tagCode == null) s.itemId: s.sku};
   final here = <int>{for (final s in stock) s.itemId};
   final ok = <ShelfLine>[], extra = <ShelfLine>[], unknown = <String>[];
   final seenItems = <int>{};
 
   for (final code in codes.toList()..sort()) {
-    if (tagRe.hasMatch(code)) {
-      final s = tags[code];
+    if (tags.contains(code) || atPlace.containsKey(code)) {
+      final s = atPlace[code];
       if (s != null) {
         ok.add(ShelfLine(code, s.sku, isTag: true));
       } else {
@@ -76,7 +76,7 @@ ShelfCheck compareShelf(List<PlaceStock> stock, Set<String> codes, Map<String, L
   final missing = <ShelfLine>[
     for (final e in loose.entries)
       if (!seenItems.contains(e.key)) ShelfLine(e.value, e.value),
-    for (final e in tags.entries)
+    for (final e in atPlace.entries)
       if (!codes.contains(e.key)) ShelfLine(e.key, e.value.sku, isTag: true),
   ];
   return ShelfCheck(ok, missing, extra, unknown);

@@ -8,7 +8,7 @@ from . import parts, route, runs, shipments, waves
 from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Msg, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
-                   open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
+                   open_writeoff, parse_tag, quantity, receipt_location_id, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update, j)
 from .counting import _new_count_location, ensure_recount
 from .printing import label_order
@@ -34,6 +34,8 @@ def _candidates(c, wh, items, exclude_eff=(), extra_free=None):
     p = {"wh": wh}
     extra = {sid: q for sid, q in (extra_free or {}).items() if q > 0}
     own = f"OR st.id IN ({in_list('e', sorted(extra), p)})" if extra else ""
+    # review v19 #2 A5: goods on the receipt location (a shelf place too) wait for the move — not allocated
+    exclude_eff = set(exclude_eff) | ({receipt_location_id(c, wh)} - {None})
     excl = f"AND le.effective_id NOT IN ({in_list('x', sorted(exclude_eff), p)})" if exclude_eff else ""
     fresh = fresh_from(c, wh, setting(c, wh, "pick_min_life_days"))
     rows = c.all(f"""
@@ -471,7 +473,7 @@ def _scan_target(c, a0, tag_code, location_id):
     """The location the picker really takes from (Layer 1: a scan of a tag / location)."""
     alloc_loc = c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s", {"s": a0.stock_id})
     if tag_code:
-        code = parse_tag(c, tag_code)
+        code = parse_tag(c, tag_code, wh=a0.warehouse_id, lookup=True)
         tag = find_tag(c, code)
         eff = effective(c, alloc_loc).effective_id
         if tag is None:
@@ -547,6 +549,7 @@ def _split_at_location(c, task_id, q, location_id):
 
 def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_method, once=True):
     task, a0 = task_allocation(c, task_id, qty=q, location_id=location_id, tag_code=tag_code)
+    own_run(c, ctx, task, a0.warehouse_id)
     p0, stock_order = shipments.parcel_for(c, parcel_id, a0.order_id)
     if p0.status != "open":
         raise DomainError("bad_parcel", "The parcel is not an open parcel of this order")
@@ -558,7 +561,8 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
 
     swap_rows, others = [], []
     if scan_loc != alloc_loc:
-        if eff_scan.effective_kind not in PICKABLE or not eff_scan.is_active:          # K16
+        if (eff_scan.effective_kind not in PICKABLE or not eff_scan.is_active               # K16; #2 A5: not put away
+                or eff_scan.effective_id == receipt_location_id(c, a0.warehouse_id)):
             raise DomainError("not_pickable", "This place is not picked from (quarantine, returns or an inactive "
                               "place) — take the goods from the place in the task", data={"location_id": scan_loc})
         swap_rows = _usable_rows(c, a0.warehouse_id, scan_loc, a0.item_id)
@@ -672,6 +676,17 @@ def move_allocated(c, ctx, *, task_id, qty, location_id=None, tag_code=None, ent
         signal(c, ctx, a0.warehouse_id, effective(c, scan_loc).effective_id, a0.item_id, "manual_entry",
                note="move_allocated")
     return out
+
+
+def own_run(c, ctx, task, wh):
+    """pick_assign=push (review v19): the run is picked only by the picker the supervisor assigned it to
+    (assign_run also hands it over); with pull the first scan takes a free run (runs.flush)."""
+    if task.pick_run_id is None or setting(c, wh, "pick_assign") != "push":
+        return
+    r = c.one(f"SELECT status, assigned_to FROM {S}.pick_run WHERE id = %(r)s", {"r": task.pick_run_id})
+    if r.status not in ("assigned", "in_progress") or r.assigned_to != ctx.user_id:
+        raise DomainError("not_your_run", "Task {id} is not in your run", id=task.id,
+                          data={"task_id": task.id, "run_id": task.pick_run_id})
 
 
 def cart_run(c, ctx, run_id, msg):
@@ -853,6 +868,7 @@ def pick_short(c, ctx, *, task_id, location_id=None, reason="not_found", short_r
                         {"r": short_reason, "a": True}):
             raise DomainError("bad_reason", "Shortage reason {reason} is not in the code list", reason=short_reason)
     task, a0 = task_allocation(c, task_id, location_id=location_id, exact=True)
+    own_run(c, ctx, task, a0.warehouse_id)
     order = lock(c, "outbound_order", a0.order_id, Msg("Order"))
     if order.status not in ("released", "picking"):
         raise DomainError("bad_state", "Order {doc} is {status}", doc=order.erp_doc_no, status=order.status)
@@ -915,6 +931,7 @@ def pick_later(c, ctx, *, task_id, location_id=None):
     """"Later" at the place of the task: the task goes to the end of the list (later_at) without a flag; from N different people in 24 h
     = a signal and a recount (Z22)."""
     task, a = task_allocation(c, task_id, location_id=location_id, exact=True)
+    own_run(c, ctx, task, a.warehouse_id)
     eff = a.effective_id
     update(c, "task", task.id, {"later_at": DBNOW})
     if task.pick_run_id is not None:
@@ -1031,7 +1048,12 @@ def process_replan(c, ctx, *, request_id):
             c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s WHERE id = %(id)s",
                       {"q": x, "id": a.outbound_line_id})
             touched[a.outbound_line_id] = a.order_id
-    set_status(c, ctx, "replan_request", req.id, "open", "done", extra={"done_at": DBNOW})
+    if req.reason == "count_shortage" and need > 0:
+        # review v19 K1: a write-off with no stock left to take is not "done" — the part not written is said
+        set_status(c, ctx, "replan_request", req.id, "open", "cancelled", extra={"done_at": DBNOW},
+                   reason=f"Written off {written} of {req.writeoff_qty}: {need} had no stock on the place")
+    else:
+        set_status(c, ctx, "replan_request", req.id, "open", "done", extra={"done_at": DBNOW})
     result_lines = []
     for line_id, order_id in sorted(touched.items()):
         order = orders[order_id]
@@ -1041,7 +1063,8 @@ def process_replan(c, ctx, *, request_id):
                              "line_status": _settle_line(c, ctx, order, line_id)})
     for order in orders.values():
         _order_progress(c, ctx, lock(c, "outbound_order", order.id, Msg("Order")))
-    return {"request_id": req.id, "status": "done", "written_off": written, "lines": result_lines}
+    return {"request_id": req.id, "status": "cancelled" if req.reason == "count_shortage" and need > 0 else "done",
+            "written_off": written, "lines": result_lines}
 
 
 def _process_swap(c, ctx, r0):

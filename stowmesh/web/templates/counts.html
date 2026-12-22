@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Counts") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Counts") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Counts"), _("Count rounds of the warehouse. A round from the office or the daily recount list goes to the counters' scanners; a difference corrects the stock at once and waits for a batch to the ERP (Differences).")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+{% if whs|length > 1 %}
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Warehouse")) %}
+    <select name="warehouse" class="input">
+        {% for w in whs %}<option value="{{ w.id }}" {% if wh == w.id %}selected{% endif %}>{{ w.code }} — {{ w.name }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% endif %}
+
+{% if can_count or can_recount %}
+<div class="mb-6 grid gap-4 lg:grid-cols-2">
+    {% if can_count %}
+    <section id="new-count" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">{{ _("New count round") }}</h2>
+        <form method="post" class="flex flex-col gap-3">
+            {{ ui.step_fields(csrf, step) }}
+            <input type="hidden" name="warehouse" value="{{ wh }}">
+            <input type="hidden" name="action" value="count">
+            {% call ui.field(_("Places (codes separated by a space, comma or new line)")) %}
+            <textarea name="codes" rows="3" class="input font-mono text-xs">{{ form.get('codes', '') }}</textarea>
+            {% endcall %}
+            {% call ui.field(_("Kind")) %}
+            <select name="kind" class="input">
+                <option value="cyclic"{% if form.get('kind') != 'adhoc' %} selected{% endif %}>{{ _(kinds['cyclic']) }}</option>
+                <option value="adhoc"{% if form.get('kind') == 'adhoc' %} selected{% endif %}>{{ _(kinds['adhoc']) }}</option>
+            </select>
+            {% endcall %}
+            <div><button type="submit" class="btn btn-md btn-primary">{{ _("Create the round") }}</button></div>
+        </form>
+    </section>
+    {% endif %}
+    {% if can_recount %}
+    <section id="recount" class="card">
+        <h2 class="mb-2 text-sm font-semibold text-text">{{ _("Recount of suspicious places") }}</h2>
+        <p class="mb-3 text-xs text-text-mute">{{ _("The places with the highest suspicion from everyday work (Not found, shortage, Later), the rest of the daily capacity the longest uncounted places. Places being counted are skipped.") }} <a href="/web/settings?warehouse={{ wh }}#s-recount_daily" class="text-primary hover:underline">{{ _("Warehouse settings") }}</a></p>
+        <form method="post">
+            {{ ui.step_fields(csrf, step) }}
+            <input type="hidden" name="warehouse" value="{{ wh }}">
+            <input type="hidden" name="action" value="recount">
+            <button type="submit" class="btn btn-md btn-secondary">{{ _("Make today's recount list") }}</button>
+        </form>
+    </section>
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Round")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Places done"), True) }}{{ ui.th(_("Created")) }}{{ ui.th(_("Who")) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rounds %}
+            <tr id="count-{{ r.id }}" class="hover:bg-surface">
+                <td class="px-3 py-2 tabular-nums">{{ r.id }}</td>
+                <td class="px-3 py-2">{{ _(kinds[r.kind]) if r.kind in kinds else r.kind }}</td>
+                <td class="px-3 py-2">{{ _(round_status[r.status]) if r.status in round_status else r.status }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.places_done }} / {{ r.places }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.created_at|when(tz) }}</td>
+                <td class="px-3 py-2 text-xs">{{ r.created_name or '—' }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("No count round yet.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -3,24 +3,28 @@ import re
 from decimal import Decimal
 
 from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
-                   goods_target, in_list, insert, normalize_code,
-                   lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, require_role,
+                   goods_target, in_list, insert, normalize_code, receipt_location_id,
+                   lock, lock_ids, lock_stock, locked, move, one, open_writeoff, parse_tag, quantity, refuse_waiting_tag,
+                   repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
+from .putaway import release_reserve
 
-COMMANDS = ("putaway", "print_tags", "import_tags", "tag_move", "opening")
+COMMANDS = ("putaway", "print_tags", "import_tags", "undo_tag_adoption", "tag_move", "opening")
 
 _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_ck1
 _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
 
 
-def _target_tag(c, code, item_id, parent_id, wh):
-    """An existing or new tag (the first scan creates it under the parent)."""
-    code = parse_tag(c, code)
+def _target_tag(c, ctx, code, item_id, parent_id, wh, adopt=False):
+    """An existing or new tag (the first scan creates it under the parent); adopt = a foreign code confirmed as a new
+    label (A3)."""
+    code = parse_tag(c, code, ctx, wh, adopt=adopt)
     tag = find_tag(c, code)
     if tag is None:
         parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, Msg("Location"))
         if parent.kind == "tag":
             raise DomainError("bad_location", "A tag cannot be in a tag")
+        refuse_waiting_tag(c, code)
         tid = insert(c, "location", dict(warehouse_id=wh, code=code, kind="tag", parent_id=parent.id,
                                          parent_kind=parent.kind, tag_item_id=item_id))
         return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": tid}, Msg("Tag"))
@@ -31,9 +35,17 @@ def _target_tag(c, code, item_id, parent_id, wh):
 
 
 def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None, tag_code=None,
-            entry_method="scan"):
+            entry_method="scan", adopt=False):
     """A stock move (putaway from receiving, move; reason optional — Z10). tag_code = into a tag:
-    marking unmarked stock (E11) — allocations on the moved part go with it automatically."""
+    marking unmarked stock (E11) — allocations on the moved part go with it automatically. adopt = the person confirmed
+    a code of the foreign label shape as a new label stuck now (A3)."""
+    return put(c, ctx, stock_id=stock_id, qty=qty, to_location_id=to_location_id, reason=reason, task_id=task_id,
+               tag_code=tag_code, entry_method=entry_method, adopt=adopt)
+
+
+def put(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=None, tag_code=None, entry_method="scan",
+        kind=None, adopt=False):
+    """putaway; kind = the kind of the movement instead of the derived one."""
     q = quantity(qty)
     src0 = one(c, f"SELECT * FROM {S}.stock WHERE id = %(id)s", {"id": stock_id}, Msg("Stock {id}", id=stock_id))
     if src0.location_id is None:
@@ -41,7 +53,7 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
     src_eff = effective(c, src0.location_id)
     if tag_code:
         parent = to_location_id if to_location_id is not None else src_eff.effective_id
-        tgt_loc = _target_tag(c, tag_code, src0.item_id, parent, src0.warehouse_id)
+        tgt_loc = _target_tag(c, ctx, tag_code, src0.item_id, parent, src0.warehouse_id, adopt=bool(adopt))
     else:
         if to_location_id is None:
             raise DomainError("bad_location", "The move target is missing")
@@ -52,12 +64,16 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
         raise DomainError("bad_location", "The target is the same location")
     if src_eff.effective_kind == "loan":                                # Z64: only lending and returning
         raise DomainError("bad_location", "Goods move to and from a loan location only by lending and returning")
-    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)              # M3: cart and loans too
+    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)   # M3: loans and the cart of a run too
     tagging = tgt_loc.kind == "tag" and tgt_eff.effective_id == src_eff.effective_id
+    # review v19 #2 A5: goods on the receipt location are not allocated; an allocation made there before goes with the
+    # goods to their place (as when marking), and leaving it is a putaway (refill_short below)
+    from_rl = src_eff.effective_id == receipt_location_id(c, src0.warehouse_id)
+    carry = tagging or (from_rl and tgt_eff.effective_kind in PICKABLE)
 
     # E11: when marking on the same location the allocated part may go too — the allocations are locked before the stock
     allocs = []
-    if tagging and q > src0.qty - src0.allocated_qty:
+    if carry and q > src0.qty - src0.allocated_qty:
         allocs = list(lock_ids(c, "allocation", c.column(
             f"SELECT id FROM {S}.allocation WHERE stock_id = %(s)s AND status = 'open' ORDER BY id",
             {"s": src0.id})).values())
@@ -75,7 +91,7 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
         if q > free:
             raise DomainError("insufficient_stock", "The location has {free} free, not {q} — a shortage write-off of {wo} "
                               "from a count is pending", free=free, q=q, wo=wo, data={"available": free, "writeoff": wo})
-    if q > src.qty or (q > free and not tagging):
+    if q > src.qty or (q > free and not carry):
         raise DomainError("insufficient_stock", "The location has {have} free, not {q}", have=free, q=q)
     to_id = add_stock(c, ctx, src.warehouse_id, src.item_id, src.lot_id, q, location_id=tgt_loc.id,
                       hold=src.hold_code)
@@ -91,16 +107,19 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
     if need > 0:                            # K26: allocations read without a lock changed meanwhile — again
         raise Retry()
     take_stock(c, src.id, q)
-    kind = "tag" if tagging else ("putaway" if reason is None and task_id is None else "move")
+    # review v19 H3: a putaway is goods leaving receiving (a ramp or the receipt location); any other move is a move
+    kind = kind or ("tag" if tagging else ("putaway" if from_rl or src_eff.effective_kind == "receiving" else "move"))
     move(c, ctx, kind, src.warehouse_id, src.item_id, src.lot_id, q, from_location_id=src.location_id,
          to_location_id=tgt_loc.id, from_hold=src.hold_code, to_hold=src.hold_code,
          reason_code=(reason or None) and str(reason)[:20], task_id=task_id, stock_from_id=src.id, stock_to_id=to_id,
          entry_method=entry_method)
     if entry_method == "manual":
         signal(c, ctx, src.warehouse_id, tgt_eff.effective_id, src.item_id, "manual_entry", note="putaway")
+    if tgt_eff.effective_kind in ("storage", "pick"):              # review v19 M3: the held empty place is taken
+        release_reserve(c, src.warehouse_id, tgt_eff.effective_id, src.item_id)
     refilled = []
     if (src.hold_code is None and tgt_eff.effective_kind in ("storage", "pick")
-            and src_eff.effective_kind not in ("storage", "pick")):        # P4: goods put away can be allocated
+            and (src_eff.effective_kind not in ("storage", "pick") or from_rl)):  # P4: goods put away can be allocated
         from .outbound import refill_short
         refilled = refill_short(c, ctx, src.warehouse_id, [src.item_id])
     return {"from_stock_id": src.id, "to_stock_id": to_id, "to_location_id": tgt_loc.id, "qty": q,
@@ -123,10 +142,14 @@ def print_tags(c, ctx, *, warehouse_id, count):
             start = x
         prev = x
     runs.append((start, prev))
+    batch = None          # AI review v19 S10: the runs of one print (two prints at once interleave) are one batch
     for a, b in runs:
-        insert(c, "tag_print", dict(warehouse_id=warehouse_id, first_no=a, last_no=b, printed_by=ctx.user_id,
-                                    device_id=ctx.device_id))
-    return {"codes": [tag_code(x) for x in nums]}
+        rid = insert(c, "tag_print", dict(warehouse_id=warehouse_id, first_no=a, last_no=b, printed_by=ctx.user_id,
+                                          device_id=ctx.device_id, batch_id=batch))
+        if batch is None:
+            batch = rid
+            c.execute(f"UPDATE {S}.tag_print SET batch_id = %(b)s WHERE id = %(b)s", {"b": batch})
+    return {"codes": [tag_code(x) for x in nums], "batch_id": batch}
 
 
 def import_tags(c, ctx, *, codes, source):
@@ -168,10 +191,42 @@ def take_over_codes(c, ctx, codes, source):
     return {"imported": len(added), "skipped": sorted(have)}
 
 
+def undo_tag_adoption(c, ctx, *, code):
+    """AI review v19 #2 A3: the office takes back a code adopted by a scan (source 'scan') that was a maker's code or a
+    typo — only while nothing lies in its tag, no movement went through it and no new goods wait with it; then the code
+    may become a barcode of an item again."""
+    require_role(c, ctx, "office", "supervisor")
+    code = normalize_code(code)
+    row = next(iter(locked(c, "tag_import", "code = %(c)s", {"c": code})), None)
+    if row is None:
+        raise DomainError("not_found", "{what} does not exist", what=Msg("Adopted label {code}", code=code))
+    if row.source != "scan":
+        raise DomainError("bad_state", "Label {code} was imported ({source}), not adopted by a scan", code=code,
+                          source=row.source)
+    tag = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(c)s AND kind = 'tag'", {"c": code})
+    p = {"t": tag, "c": code}
+    used = c.scalar(f"SELECT CASE WHEN EXISTS (SELECT 1 FROM {S}.stock WHERE location_id = %(t)s) "
+                    f"OR EXISTS (SELECT 1 FROM {S}.stock_movement WHERE from_location_id = %(t)s OR to_location_id = %(t)s) "
+                    f"OR EXISTS (SELECT 1 FROM {S}.new_goods WHERE tag_code = %(c)s AND status = 'waiting') "
+                    "THEN 1 ELSE 0 END", p)
+    if used:
+        raise DomainError("bad_state", "Label {code} already holds goods or has movements — it stays a label", code=code)
+    if tag is not None:
+        c.execute(f"DELETE FROM {S}.location WHERE id = %(t)s", p)
+    c.execute(f"DELETE FROM {S}.tag_import WHERE code = %(c)s", p)
+    return {"code": code, "undone": True}
+
+
 def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
     """Moving a whole tag: changes only its parent; neither stock nor allocations change (Z29, Z31).
     A move to a location that is not picked from is allowed and the allocations are replanned (E2)."""
-    code = parse_tag(c, tag_code)
+    return move_tag(c, ctx, tag_code=tag_code, to_location_id=to_location_id, reason=reason,
+                    count_location_id=count_location_id)
+
+
+def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
+    """tag_move."""
+    code = parse_tag(c, tag_code, lookup=True)
     t0 = find_tag(c, code)
     if t0 is None:
         raise DomainError("not_found", "Tag {code} is not in the system", code=code)
@@ -210,12 +265,12 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
     best_before = use-by date of the converted lot (P1)."""
     q = quantity(qty)
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
-    goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor a cart
+    goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor the cart of a run
     if setting(c, loc.warehouse_id, "live") == "1":
         raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
     target = loc
     if tag_code:
-        target = _target_tag(c, tag_code, item_id, loc.id, loc.warehouse_id)
+        target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id, adopt=True)  # the old system's labels
     lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before))
     sid = add_stock(c, ctx, loc.warehouse_id, item_id, lot_id, q, location_id=target.id)
     move(c, ctx, "opening", loc.warehouse_id, item_id, lot_id, q, to_location_id=target.id, stock_to_id=sid,

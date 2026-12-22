@@ -5,6 +5,8 @@ import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/session.dart';
 
+import 'scan_rule.dart';
+
 const deviceToken = 'dev-token';
 
 /// Minimal fake of the server: device token, one user (jano / 1234) with the picker role, one order to pick.
@@ -22,6 +24,8 @@ class FakeServer {
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
+  List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
+  List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
@@ -65,6 +69,7 @@ class FakeServer {
     'pick_later',
     'pick_short',
     'putaway',
+    'mark_full',
     'tag_move',
     'tag_return',
     'open_parcel',
@@ -119,7 +124,10 @@ class FakeServer {
         '${r['location_id']}/${r['item_id']}',
         () => {
           'location_id': r['location_id'],
+          'location_code': r['location_code'] ?? r['place_code'],
           'place_code': r['place_code'],
+          'location_kind': r['location_kind'] ?? 'storage', // a tag stop lies on the place place_id (review v19 V10)
+          'place_id': r['place_id'] ?? r['location_id'],
           'item_id': r['item_id'],
           'sku': r['sku'],
           'item_name': r['item_name'],
@@ -325,6 +333,7 @@ class FakeServer {
       'tag_item_name': 'Brzdové platničky',
       'tag_uom': 'ks',
     },
+    'VOZ-01': {'location_id': 112, 'kind': 'cart'}, // a cart: an ordinary location of a move (Z92)
     '1127D1LE': {
       'location_id': 111,
       'kind': 'tag',
@@ -337,6 +346,64 @@ class FakeServer {
     },
   };
   final Map<String, int> tagParents = {}; // tag code -> place it was moved to (tag_move)
+  bool moveToPlaces = false; // putaway also writes the stock at the target place (not only onto the cart)
+
+  /// Suggested places of a move (Z91): places of an item (best first); a place marked full for it is skipped.
+  final fullPlaces = <(int, int)>{};
+  final suggestPlaces = <int, List<int>>{40: [101, 102], 41: []};
+
+  /// Like putaway.suggest: the first place of the item that is neither full nor the source; the others with it.
+  Map<String, Object?> _suggestion(int itemId, int? exclude) {
+    final pl = [
+      for (final p in suggestPlaces[itemId] ?? const <int>[])
+        if (p != exclude && !fullPlaces.contains((p, itemId))) p,
+    ];
+    return {
+      'location_id': pl.firstOrNull,
+      'location_code': pl.isEmpty ? null : _codeOf(pl.first),
+      'rule': pl.isEmpty ? null : 'same_item',
+      'others': [for (final p in pl.skip(1)) {'location_id': p, 'location_code': _codeOf(p), 'qty': '3.000'}],
+    };
+  }
+
+  /// GET /v1/work/putaway: the ramp, or one source location (a place, a cart); rows by the route of the suggestions
+  /// (here by the code of the suggested place), rows without a suggestion last.
+  /// moveLimit = the limit of the list (the server gives at most 200 rows); itemIds = only these items.
+  int? moveLimit;
+
+  /// stock_id of every row the worker took (POST /v1/work/putaway/hold, review v19 V5).
+  final List<int> holds = [];
+
+  /// The answer of the hold instead of the suggestion of the list (another worker took that place meanwhile).
+  Map<String, Object?>? holdAnswer;
+
+  List<Map<String, Object?>> _moveRows(String? source, [List<String> itemIds = const []]) {
+    final rows = [
+      for (final s in _stockAt({}))
+        if ((source == null ? s['place_code'] == 'RAMPA' : '${locations[s['place_code']]!['location_id']}' == source) &&
+            (itemIds.isEmpty || itemIds.contains('${s['item_id']}')))
+          {
+            ...s,
+            'place_id': locations[s['place_code']]!['location_id'],
+            'place_kind': locations[s['place_code']]!['kind'],
+            'suggestion': _suggestion(s['item_id'] as int, source == null ? null : int.parse(source)),
+          },
+    ];
+    String key(Map<String, Object?> r) => '${(r['suggestion'] as Map)['location_code'] ?? '~'}';
+    rows.sort((a, b) => key(a).compareTo(key(b)));
+    return moveLimit == null || itemIds.isNotEmpty ? rows : rows.take(moveLimit!).toList();
+  }
+
+  /// "total" of GET /v1/work/putaway: all rows waiting, also those cut by moveLimit.
+  int _moveTotal(String? source) {
+    final limit = moveLimit;
+    moveLimit = null;
+    try {
+      return _moveRows(source).length;
+    } finally {
+      moveLimit = limit;
+    }
+  }
 
   /// Z82: tags issued long ago (in the former system) that may turn up on a shelf; tag_return puts one back.
   final Map<String, Map<String, Object?>> issuedTags = {
@@ -348,7 +415,7 @@ class FakeServer {
       'uom': 'ks',
       'qty': '10.000',
       'issued_on': '2022-01-20',
-      'issued_to': 'Bezemek P. – súkromná spotreba',
+      'issued_to': 'Zamestnanec 17 – súkromná spotreba',
     },
     '1B18FP0N': {
       'code': '1B18FP0N',
@@ -550,7 +617,7 @@ class FakeServer {
       'uom': 'ks',
       'qty': '2.000',
       'outstanding_qty': '2.000',
-      'due_on': '2026-12-01',
+      'due_on': '2026-12-01', // fixed date: long past = overdue
       'overdue': true,
     },
   ];
@@ -601,7 +668,6 @@ class FakeServer {
     String placeCode,
     String qty, {
     String allocated = '0.000',
-    List<Map<String, Object?>>? suggested,
   }) => {
     'stock_id': stockId,
     'item_id': itemId,
@@ -616,21 +682,11 @@ class FakeServer {
     'allocated_qty': allocated,
     'hold_code': null,
     'erp_pending': false,
-    'suggested': ?suggested,
   };
 
   /// Stock in the warehouse: on the ramp 10 brake pads, a tag with 4 filters; at B-05-01 3 brake pads (1 reserved).
   late List<Map<String, Object?>> stock = [
-    stockRow(
-      201,
-      40,
-      'RAMPA',
-      'RAMPA',
-      '10.000',
-      suggested: [
-        {'location_id': 101, 'location_code': 'A-01-02', 'qty': '6.000'},
-      ],
-    ),
+    stockRow(201, 40, 'RAMPA', 'RAMPA', '10.000'),
     stockRow(202, 41, 'TG0000000034', 'RAMPA', '4.000'),
     stockRow(203, 40, 'B-05-01', 'B-05-01', '3.000', allocated: '1.000'),
   ];
@@ -1035,15 +1091,17 @@ class FakeServer {
     return res;
   }
 
-  Future<http.Response> _handle(http.Request r) async {
-    calls.add('${r.method} ${r.url.path}');
-    if (latency > Duration.zero) await Future<void>.delayed(latency);
-    final fail = failNext;
+  /// [inner]: a lookup the fake server makes for itself (/v1/scan over /v1/locations and /v1/items) — not a request
+  /// of the app: not in [calls], no latency, no fault of the network.
+  Future<http.Response> _handle(http.Request r, {bool inner = false}) async {
+    if (!inner) calls.add('${r.method} ${r.url.path}');
+    if (latency > Duration.zero && !inner) await Future<void>.delayed(latency);
+    final fail = inner ? null : failNext;
     if (fail != null) {
       failNext = null;
       return http.Response(fail.$2, fail.$1);
     }
-    if (loseNextRequest && r.url.path.startsWith('/v1/commands/')) {
+    if (loseNextRequest && !inner && r.url.path.startsWith('/v1/commands/')) {
       loseNextRequest = false;
       throw http.ClientException('connection reset');
     }
@@ -1062,6 +1120,16 @@ class FakeServer {
       final open = countRows.any((r) => r['count_location_id'] == id); // finished rounds still answer, like work.py
       final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
       return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
+    }
+    if (path == '/v1/work/putaway/hold') {
+      // review v19 V5: the list only reads; taking a row holds its suggested place (here the suggestion of the list)
+      final id = (jsonDecode(r.body) as Map)['stock_id'] as int;
+      final s = _stockAt({}).where((x) => x['stock_id'] == id).firstOrNull;
+      if (s == null) return _json(404, {'error': 'not_found', 'message': 'Zásoba $id nie je'});
+      holds.add(id);
+      final place = s['place_code'] == 'RAMPA' ? null : locations[s['place_code']]!['location_id'] as int;
+      final sug = holdAnswer ?? _suggestion(s['item_id'] as int, place);
+      return _json(200, {'stock_id': id, 'suggestion': {...sug, 'held': sug['rule'] == 'empty_near'}});
     }
     if (path == '/v1/inbound-orders') {
       lastInboundQuery = {for (final e in r.url.queryParametersAll.entries) e.key: e.value.join(',')};
@@ -1146,6 +1214,9 @@ class FakeServer {
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
                 'ui_events': ?uiEvents,
                 'prefs': prefs,
+                'receipt_locations': receiptLocations,
+                'tag_patterns': tagPatterns,
+                'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
@@ -1276,6 +1347,47 @@ class FakeServer {
             if (runWaiting && !runTaken && pickRows.isNotEmpty) {'run_id': 12, 'status': 'open'},
           ],
         });
+      case '/v1/scan': // the rule of stowmesh/api/scan.py (scan_rule.dart, the shared matrix) over the fake world
+        final q = r.url.queryParameters;
+        final code = q['code']!.trim();
+        Future<Map<String, dynamic>> sub(String p, String c) async =>
+            jsonDecode((await _handle(http.Request('GET', r.url.replace(path: p, queryParameters: {'code': c}))
+                      ..headers.addAll(r.headers), inner: true))
+                    .body)
+                as Map<String, dynamic>;
+        final world = ScanWorld(
+          location: (c) async => (((await sub('/v1/locations', c))['rows'] as List).firstOrNull as Map<String, dynamic>?),
+          items: (c) async => (await sub('/v1/items', c))['rows'] as List,
+          codes: () => [...locations.keys, ...returnedTags.keys],
+          issued: issuedTags.keys.toSet(),
+          patterns: tagPatterns,
+          gs1: matrixGs1, // #2 A11: the GS1 codes of tests/scan_matrix.json, read as the server reads them
+        );
+        final answer = await classifyScan(world, code, q['context'] ?? 'any');
+        final asked = '${answer['code']}';
+        return _json(200, {
+          ...answer,
+          'issued': answer['kind'] == 'tag' || answer['kind'] == 'new_tag' || answer['kind'] == 'unknown'
+              ? (await sub('/v1/locations', asked))['issued']
+              : null,
+          if (q['borrower'] == 'true')
+            'borrower': borrowers.where((b) => b['ident'] == code.toUpperCase()).firstOrNull,
+          if (q['new_goods'] == 'true') 'new_goods_waiting': newGoods.where((g) => g['barcode'] == code).length,
+        });
+      case '/v1/scan/batch': // #2 A21: each code as /v1/scan, in the order asked, a repeated code once
+        final q = r.url.queryParametersAll;
+        final rows = <Map<String, dynamic>>[];
+        for (final c in {for (final x in q['code']!) x.trim()}) {
+          final one = await _handle(
+              http.Request('GET', r.url.replace(path: '/v1/scan', queryParameters: {
+                'code': c,
+                'context': q['context']?.first ?? 'any',
+              }))
+                ..headers.addAll(r.headers),
+              inner: true);
+          rows.add({'asked': c, ...jsonDecode(one.body) as Map<String, dynamic>});
+        }
+        return _json(200, {'rows': rows});
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;
         bool known(String c) => locations.containsKey(c) || issuedTags.containsKey(c) || returnedTags.containsKey(c);
@@ -1310,15 +1422,29 @@ class FakeServer {
           'corrected_from': code == asked ? null : asked,
           'issued': back == null ? issuedTags[code] : null,
         });
+      case '/v1/work/putaway/count': // the home tile: only the count (review v19 V5, #2 A4)
+        return _json(200, {'total': _moveTotal(r.url.queryParameters['location_id'])});
       case '/v1/work/putaway':
         return _json(200, {
+          'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
+          if ((r.url.queryParametersAll['item_id'] ?? const []).isEmpty)
+            'total': _moveTotal(r.url.queryParameters['location_id']),
+        });
+      case '/v1/work/putaway-carts':
+        final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};
+        return _json(200, {
           'rows': [
-            for (final s in _stockAt({}))
-              if (s['place_code'] == 'RAMPA') s,
+            if (onCart.isNotEmpty)
+              {'cart_location_id': 112, 'cart_code': 'VOZ-01', 'warehouse_id': 1, 'item_count': onCart.length},
           ],
         });
       case '/v1/stock':
-        return _json(200, {'rows': _stockAt(r.url.queryParameters), 'next_after_id': null});
+        return _json(200, {
+          'rows': [
+            for (final s in _stockAt(r.url.queryParameters)) {...s, 'place_id': locations[s['place_code']]!['location_id']},
+          ],
+          'next_after_id': null,
+        });
       case '/v1/items':
         final id = items[r.url.queryParameters['code']];
         return _json(200, {
@@ -1425,8 +1551,14 @@ class FakeServer {
       case 'collect_stop':
         final rows = [
           for (final x in pickRows)
-            if (x['item_id'] == b['item_id'] && x['location_id'] == b['location_id']) x,
+            if (x['item_id'] == b['item_id'] &&
+                (b['tag_code'] != null ? x['location_code'] == b['tag_code'] : x['location_id'] == b['location_id']))
+              x,
         ];
+        if (rows.any((x) => x['location_kind'] == 'tag') && b['tag_code'] == null) {
+          // the rule of the server: goods on a tag are taken only by the scan of the tag
+          return _json(409, {'error': 'tag_required', 'message': 'Naskenujte nálepku', 'data': {}});
+        }
         pickRows.removeWhere(rows.contains);
         onCart.addAll(rows);
         result = {'run_id': b['run_id'], 'item_id': b['item_id'], 'qty': b['qty']};
@@ -1613,11 +1745,19 @@ class FakeServer {
         final empty = ((p['units'] as num?) ?? 0) == 0;
         p['status'] = empty ? 'cancelled' : 'closed';
         result = {'parcel_id': b['parcel_id'], 'status': p['status']};
+      case 'mark_full':
+        fullPlaces.add((b['location_id'] as int, b['item_id'] as int));
+        result = {'location_id': b['location_id'], 'item_id': b['item_id'], 'qty_at_mark': '6.000'};
       case 'putaway':
         final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
         if (left < 0) return _json(409, {'error': 'insufficient_stock', 'message': 'Na lokácii je málo'});
         s['qty'] = '$left';
+        if (b['to_location_id'] == 112 || moveToPlaces) {
+          // onto the cart (Z92): goods on it are a source of the next move
+          final to = _codeOf(b['to_location_id'] as int);
+          stock.add(stockRow(400 + stock.length, s['item_id'] as int, to, to, '${b['qty']}'));
+        }
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
         final cond = b['condition'] ?? 'sellable';

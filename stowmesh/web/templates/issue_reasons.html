@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Issue reasons") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Issue reasons") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Issue reasons"), _("The scanner offers them in an issue without a document (damaged and thrown away, own consumption, a sample …). Without a reason nothing can be issued. A reason that needs a project asks for the project too. A reason is not deleted — it stays in old issues; rename it instead.")) }}
+{% if saved %}{{ ui.done(_("Saved.")) }}{% endif %}
+{{ ui.errors(errors) }}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Code")) }}{{ ui.th(_("Name on the scanner")) }}{{ ui.th(_("Needs a project")) }}{% if can_edit %}{{ ui.th('') }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            <tr class="hover:bg-surface align-middle">
+                {% if can_edit %}
+                <td class="px-3 py-2 font-mono text-xs">{{ r.code }}</td>
+                <td class="px-3 py-2" colspan="3">
+                    <form method="post" class="flex flex-wrap items-center gap-3">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="code" value="{{ r.code }}">
+                        <input name="name" value="{{ r.name }}" maxlength="200" class="input" aria-label="{{ _("Name of {code}", code=r.code) }}">
+                        <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="project_required" value="1" {% if r.project_required %}checked{% endif %}> {{ _("needs a project") }}</label>
+                        <button type="submit" class="btn btn-md btn-secondary">{{ _("Save") }}</button>
+                    </form>
+                </td>
+                {% else %}
+                <td class="px-3 py-2 font-mono text-xs">{{ r.code }}</td>
+                <td class="px-3 py-2">{{ r.name }}</td>
+                <td class="px-3 py-2 text-xs">{{ _("yes") if r.project_required else _("no") }}</td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="4">{{ ui.empty(_("The list is empty — the scanner cannot issue anything without a document.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% if can_edit %}
+<form method="post" class="card mt-4 flex flex-wrap items-end gap-3">
+    {{ ui.step_fields(csrf, step) }}
+    {% call ui.field(_("Code (A–Z, 0–9, up to 20 characters)")) %}<input name="code" value="{{ form.code or '' }}" maxlength="20" class="input font-mono">{% endcall %}
+    {% call ui.field(_("Name on the scanner")) %}<input name="name" value="{{ form.name or '' }}" maxlength="200" class="input">{% endcall %}
+    <label class="flex items-center gap-2 text-sm pb-2"><input type="checkbox" name="project_required" value="1" {% if form.project_required %}checked{% endif %}> {{ _("needs a project") }}</label>
+    <button type="submit" class="btn btn-md btn-primary">{{ _("Add a reason") }}</button>
+</form>
+{% endif %}
+{% endblock %}

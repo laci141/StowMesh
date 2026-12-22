@@ -102,6 +102,7 @@ void main() {
     states: const ['source', 'target', 'qty', 'place', 'tag'],
     actions: {
       ...Operator.commonFlowActions('/v1/work/putaway'),
+      ...Operator.codeMatrix(),
       'Cancel': (o) => tapIf(o, 'put.cancel'),
       'Confirm': (o) => tapIf(o, 'put.confirm'),
       'Close the place': (o) => tapIf(o, 'put.back'),
@@ -115,7 +116,7 @@ void main() {
       },
       'scan the same place as the source': (o) => scanIf(o, 'RAMPA', {'target', 'qty'}),
       'scan an unknown code': (o) => scanIf(o, 'NIC-TAKE', {'source', 'target', 'qty', 'item'}),
-      'scan a new tag before the place': (o) => scanIf(o, 'TG0000000099', {'target'}),
+      'scan a new tag before the place': (o) => scanIf(o, 'TG0000000091', {'target'}),
       'scan a tag of another item': (o) => scanIf(o, 'TG0000000026', {'target', 'qty'}),
       'scan goods not on the ramp': (o) => scanIf(o, '8580000000099', {'source'}),
     },
