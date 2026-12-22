@@ -28,6 +28,9 @@ class WorkStep {
   final String id;
   final DateTime at; // when the person did it, not when it reached the server
 
+  /// The same step (id, time of the scan) with corrected data — a refused step sent again (K26).
+  WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at);
+
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 
   /// Kept on the device for a step whose result is not known (review v17 V5): the same id after a restart.

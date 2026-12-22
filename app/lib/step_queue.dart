@@ -1,0 +1,206 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'api.dart';
+import 'session.dart' show Store;
+import 'steps.dart';
+
+/// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
+/// document and, after the server refused it, why.
+class QueuedStep {
+  QueuedStep(this.step, this.doc, {this.refused});
+
+  final WorkStep step;
+
+  /// The document the step belongs to ('receipt:12', 'count:7', 'run:3', 'task:5', 'tag:TG…'): a refused step holds
+  /// back only the later steps of its own document.
+  final String doc;
+
+  /// {status, code, message, lang} of the refusal; null = waits to be sent.
+  Map<String, Object?>? refused;
+
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (refused != null) 'refused': refused};
+
+  static QueuedStep? fromJson(Object? j) {
+    if (j is! Map || j['doc'] is! String) return null;
+    final step = WorkStep.fromJson(j['step']);
+    if (step == null) return null;
+    final r = j['refused'];
+    return QueuedStep(step, j['doc'] as String, refused: r is Map ? Map<String, Object?>.from(r) : null);
+  }
+}
+
+typedef StepSender = Future<Map<String, dynamic>> Function(WorkStep step);
+
+/// B2 offline (design 20, chapter 4): the steps of a person whose result the screen could foretell from the data of
+/// the task go here, and the screen goes on at once. The queue sends them in the background strictly in order, one
+/// at a time, each with its own id (the server writes a step at most once) and the time of its scan. Without an
+/// answer it tries again later (1 s … 30 s); a logout (401) waits for the login of the same person. A step the server
+/// refused stays here ("Not through") with its reason and holds back the later steps of its document only — the
+/// other documents go on. One queue for each server and person, kept on the device: it outlives a restart, a logout
+/// and an update of the app, and a colleague logging in meanwhile neither sees nor sends it (review v18 H4).
+class StepQueue extends ChangeNotifier {
+  StepQueue(this.store,
+      {this.maxSteps = 2000, this.maxAge = const Duration(hours: 8), DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
+  final Store store;
+
+  /// Limits of the warehouse (settings offline_max_steps, offline_max_hours): at the limit no new step goes into the
+  /// queue (the screen works online as before), from 80 % the app warns.
+  int maxSteps;
+  Duration maxAge;
+  final DateTime Function() _clock;
+
+  final _steps = <QueuedStep>[];
+  String? _key;
+
+  /// The last attempt reached the server (false = no network: the steps wait).
+  bool online = true;
+
+  /// The server logged the person out: the queue waits for the login of the same person.
+  bool waitsForLogin = false;
+
+  /// Called after the server took a step (the screen may want its answer, e.g. the id of a new row).
+  void Function(QueuedStep q, Map<String, dynamic> result)? onSent;
+
+  Future<void>? _flushing;
+  Timer? _retry;
+  int _failures = 0;
+
+  static String keyOf(String server, int who) => 'queue|$server|$who';
+
+  List<QueuedStep> get steps => List.unmodifiable(_steps);
+  int get length => _steps.length;
+  int get waiting => _steps.where((q) => q.refused == null).length;
+  List<QueuedStep> get refused => [for (final q in _steps) if (q.refused != null) q];
+
+  /// How long the oldest step has waited.
+  Duration get age => _steps.isEmpty ? Duration.zero : _clock().toUtc().difference(_steps.first.step.at);
+
+  bool get full => _steps.length >= maxSteps || age >= maxAge;
+  bool get nearLimit => _steps.length >= maxSteps * 0.8 || age >= maxAge * 0.8;
+
+  /// Something of [doc] still waits or was refused (e.g. a receipt is not closed before its queue is through).
+  bool hasDoc(String doc) => _steps.any((q) => q.doc == doc);
+
+  /// The queue of [who] on [server]; another person or server reads its own one.
+  Future<void> open(String server, int who) async {
+    _retry?.cancel();
+    _key = keyOf(server, who);
+    _steps.clear();
+    waitsForLogin = false;
+    _failures = 0;
+    final raw = await store.read(_key!);
+    if (raw != null) {
+      try {
+        for (final j in jsonDecode(raw) as List) {
+          final q = QueuedStep.fromJson(j);
+          if (q != null) _steps.add(q);
+        }
+      } catch (_) {
+        // a broken record is not a step to send
+      }
+    }
+    notifyListeners();
+  }
+
+  /// The person logged out: the queue stays on the device for their next login.
+  void close() {
+    _retry?.cancel();
+    _key = null;
+    _steps.clear();
+    notifyListeners();
+  }
+
+  Future<void> _save() async {
+    final key = _key;
+    if (key == null) return;
+    await store.write(key, _steps.isEmpty ? null : jsonEncode([for (final q in _steps) q.toJson()]));
+  }
+
+  /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full or
+  /// not open — the screen sends the step online as before.
+  Future<bool> add(WorkStep step, String doc) async {
+    if (_key == null || full) return false;
+    _steps.add(QueuedStep(step, doc));
+    await _save();
+    notifyListeners();
+    return true;
+  }
+
+  /// Sends what can be sent now; returns when the queue is through, the network is gone or the person logged out.
+  /// Without an answer it starts again by itself after a growing pause (1 s … 30 s).
+  Future<void> flush(StepSender send) => _flushing ??= _flush(send).whenComplete(() => _flushing = null);
+
+  Future<void> _flush(StepSender send) async {
+    _retry?.cancel();
+    while (_key != null) {
+      final held = <String>{};
+      QueuedStep? next;
+      for (final q in _steps) {
+        if (q.refused != null) {
+          held.add(q.doc);
+        } else if (!held.contains(q.doc)) {
+          next = q;
+          break;
+        }
+      }
+      if (next == null) return;
+      final key = _key;
+      try {
+        final r = await send(next.step);
+        if (_key != key) return; // another person meanwhile
+        _steps.remove(next);
+        online = true;
+        waitsForLogin = false;
+        _failures = 0;
+        onSent?.call(next, r);
+      } on ApiException catch (e) {
+        if (_key != key) return;
+        if (e.isUnanswered) {
+          online = false;
+          _failures++;
+          final pause = Duration(seconds: [1, 2, 4, 8, 15, 30][(_failures - 1).clamp(0, 5)]);
+          _retry = Timer(pause, () => flush(send));
+          notifyListeners();
+          return;
+        }
+        online = true;
+        if (e.status == 401) {
+          waitsForLogin = true;
+          notifyListeners();
+          return;
+        }
+        next.refused = {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang};
+      }
+      await _save();
+      notifyListeners();
+    }
+  }
+
+  /// A refused step is dropped (the person confirmed it; the server keeps its record of the refusal).
+  Future<void> discard(QueuedStep q) async {
+    _steps.remove(q);
+    await _save();
+    notifyListeners();
+  }
+
+  /// A refused step goes again with corrected data and the same id (the server takes a refused step with new data,
+  /// K26); it keeps its place in the order.
+  Future<void> resend(QueuedStep q, Map<String, Object?> args) async {
+    final i = _steps.indexOf(q);
+    if (i < 0) return;
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc);
+    await _save();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+}
