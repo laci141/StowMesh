@@ -4,6 +4,7 @@
 [admin]
 create_location
 create_locations
+delete_putaway_rule
 derive_walk_seq
 generate_layout
 import_issued_tags
@@ -11,6 +12,7 @@ import_space_model
 import_tags
 opening
 save_item
+save_putaway_rule
 save_user
 set_carrier_departures
 set_item_handling
@@ -83,6 +85,7 @@ create_difference_batch
 create_inbound_order
 create_outbound_order
 create_wave
+delete_putaway_rule
 finish_parcel_check
 hold_stock
 import_issued_tags
@@ -107,6 +110,7 @@ resolve_new_goods
 resolve_parcel_check
 return_loan
 save_item
+save_putaway_rule
 set_carrier_departures
 set_difference_category
 set_item_handling
@@ -232,6 +236,7 @@ create_count
 create_difference_batch
 create_return
 create_wave
+delete_putaway_rule
 derive_walk_seq
 drop_cart
 finish_location
@@ -274,6 +279,7 @@ request_carrier_labels
 resend_receipt_part
 resolve_parcel_check
 return_loan
+save_putaway_rule
 set_carrier_departures
 set_difference_category
 set_item_handling

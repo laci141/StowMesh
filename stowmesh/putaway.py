@@ -523,21 +523,20 @@ def _labels(c, wh, m, ids):
     AI review v19 #2 B1): the area under the root of the space model, without a model the zone of the place."""
     if not ids:
         return {}
-    locs = route_mod.locations(c, ids)
     if m is not None:
         roots = m.children.get(None, ())
         if len(roots) == 1 and len(m.children.get(roots[0], ())) > 1 or len(roots) > 1:
             out = {}
-            for i, loc in locs.items():
+            for i, loc in route_mod.locations(c, ids).items():
                 kind, b = _building(m, loc)
                 out[i] = m.spaces[b]["code"] if kind == "space" else None
             return out
     zones = {r.id: r.code for r in c.all(f"""
 SELECT z.id, z.code FROM {S}.zone z WHERE z.warehouse_id = %(w)s
    AND EXISTS (SELECT 1 FROM {S}.location l WHERE l.zone_id = z.id AND l.kind IN ('storage', 'pick'))""", {"w": wh})}
-    if len(zones) < 2:
+    if len(zones) < 2:                  # one building: no label and no read of the places (review v19 #2 A4 time)
         return {}
-    return {i: zones.get(loc["zone_id"]) for i, loc in locs.items()}
+    return {i: zones.get(loc["zone_id"]) for i, loc in route_mod.locations(c, ids).items()}
 
 
 def _from_source(m, modes, src, loc):
