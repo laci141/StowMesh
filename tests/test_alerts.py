@@ -140,8 +140,8 @@ def test_mail_config_and_smtp(monkeypatch):
     assert cfg == {"host": "smtp.example.com", "port": 587, "tls": "starttls", "user": "wms@example.com",
                    "password": "tajne", "sender": "wms@example.com"}
     assert alerts.mail_config({"STOWMESH_SMTP_HOST": "h", "STOWMESH_SMTP_TLS": "ssl",
-                               "STOWMESH_SMTP_FROM": "a@b.sk"})["port"] == 465
-    for bad in ({"STOWMESH_SMTP_HOST": "h"}, {"STOWMESH_SMTP_HOST": "h", "STOWMESH_SMTP_FROM": "a@b.sk",
+                               "STOWMESH_SMTP_FROM": "a@b.test"})["port"] == 465
+    for bad in ({"STOWMESH_SMTP_HOST": "h"}, {"STOWMESH_SMTP_HOST": "h", "STOWMESH_SMTP_FROM": "a@b.test",
                                               "STOWMESH_SMTP_TLS": "tls"}):
         with pytest.raises(ValueError):
             alerts.mail_config(bad)

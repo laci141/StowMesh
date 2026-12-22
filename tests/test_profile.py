@@ -142,7 +142,7 @@ def test_loans_switched_off_and_what_the_scanner_learns(clean):
     assert m["batch_move"] == "tags" and "lend" not in m["commands"] and "upsert_borrower" not in m["commands"]
     assert "return_loan" in m["commands"]                        # a loan made before still comes back
     with pytest.raises(DomainError) as e:
-        w.do("lend", ctx=w.boss_ctx, location_id=w.a1, item_id=w.x, qty=1, ident="P-1", name="Peter")
+        w.do("lend", ctx=w.boss_ctx, location_id=w.a1, item_id=w.x, qty=1, ident="P-1", name="Jana Testová")
     assert e.value.code == "loans_off"
     _set(w, "batch_move", "off")
     assert me()["batch_move"] == "off"
