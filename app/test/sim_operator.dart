@@ -285,7 +285,10 @@ class Operator {
     ..loseNextGet = null
     ..loseNextRequest = false
     ..failNext = null
-    ..latency = Duration.zero;
+    ..latency = Duration.zero
+    ..down = false
+    ..commandsDown = false
+    ..answersLost = false;
 
   /// Does one of the weighted moves.
   Future<void> oneOf(List<(int, Future<void> Function())> moves) async {

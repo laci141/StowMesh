@@ -77,6 +77,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, _load);
     if (_rows == null && !busy) _load();
   }
 

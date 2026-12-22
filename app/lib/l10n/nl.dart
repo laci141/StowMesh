@@ -1023,6 +1023,7 @@ const Map<String, String> nl = {
   'offline.full': 'de wachtrij is vol — verdere stappen alleen met netwerk',
   'offline.near_limit': 'de wachtrij is bijna vol — zoek netwerk',
   'offline.not_through': 'Niet door ({n})',
+  'offline.refused_here': 'Niet door: {label} — zie Niet door',
   'offline.send_now': 'Nu verzenden',
   'offline.act_count': 'Tel de locatie opnieuw.',
   'offline.act_pick': 'Leg de goederen terug op de locatie waar je ze vandaan hebt.',

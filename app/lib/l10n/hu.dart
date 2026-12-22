@@ -1023,6 +1023,7 @@ const Map<String, String> hu = {
   'offline.full': 'a sor megtelt — további lépések csak hálózattal',
   'offline.near_limit': 'a sor majdnem megtelt — keress hálózatot',
   'offline.not_through': 'Nem ment át ({n})',
+  'offline.refused_here': 'Nem ment át: {label} — lásd Nem ment át',
   'offline.send_now': 'Küldés most',
   'offline.act_count': 'Számold meg újra a helyet.',
   'offline.act_pick': 'Tedd vissza az árut arra a helyre, ahonnan elvetted.',

@@ -1040,6 +1040,7 @@ const Map<String, String> sk = {
   'offline.full': 'fronta je plná — ďalšie kroky len so sieťou',
   'offline.near_limit': 'fronta je takmer plná — nájdi sieť',
   'offline.not_through': 'Neprešlo ({n})',
+  'offline.refused_here': 'Neprešlo: {label} — pozri Neprešlo',
   'offline.send_now': 'Poslať teraz',
   'offline.act_count': 'Miesto spočítaj znova.',
   'offline.act_pick': 'Vráť tovar na miesto, odkiaľ si ho vzal.',

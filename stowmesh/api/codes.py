@@ -22,26 +22,22 @@ def task_codes(c, item_ids=(), location_ids=(), codes=()):
     has no rule of its own. At most CODES_MAX (a code beyond is asked when scanned, as before)."""
     found = {x for x in codes if x}
     items, places = sorted({i for i in item_ids if i is not None}), sorted({x for x in location_ids if x is not None})
-    for k in range(0, len(items), 500):
-        p = {}
-        ids = in_list("i", items[k:k + 500], p)
-        found.update(c.column(f"SELECT sku FROM {S}.item WHERE id IN ({ids}) "
-                              f"UNION ALL SELECT barcode FROM {S}.item_barcode WHERE item_id IN ({ids})", p))
     # Plain lookups joined by UNION ALL, not one with OR: SQL Server plans "id IN (…) OR parent_id IN (…)" over 500 ids
-    # as a scan (the workshop move list of 1 600 rows: 7.7 s on one statement); one round trip each (A4: 20 at once)
-    parents = set()
-    for k in range(0, len(places), 500):
-        p = {}
-        ids = in_list("l", places[k:k + 500], p)
-        for r in c.all(f"SELECT code, parent_id FROM {S}.location WHERE id IN ({ids}) "
-                       f"UNION ALL SELECT code, NULL FROM {S}.location WHERE parent_id IN ({ids})", p):
-            found.add(r.code)
-            if r.parent_id is not None:
-                parents.add(r.parent_id)
-    parents = sorted(parents - set(places))
-    for k in range(0, len(parents), 500):
-        p = {}
-        found.update(c.column(f"SELECT code FROM {S}.location WHERE id IN ({in_list('l', parents[k:k + 500], p)})", p))
+    # as a scan (the workshop move list of 1 600 rows: 7.7 s on one statement). One round trip for up to 500 items and
+    # 500 places: the move list read by 20 workers at once took twice as long with three (A4)
+    for k in range(0, max(len(items), len(places)), 500):
+        p, parts = {}, []
+        if items[k:k + 500]:
+            i = in_list("i", items[k:k + 500], p)
+            parts += [f"SELECT sku AS code FROM {S}.item WHERE id IN ({i})",
+                      f"SELECT barcode FROM {S}.item_barcode WHERE item_id IN ({i})"]
+        if places[k:k + 500]:
+            l = in_list("l", places[k:k + 500], p)  # noqa: E741
+            parts += [f"SELECT code FROM {S}.location WHERE id IN ({l})",
+                      f"SELECT code FROM {S}.location WHERE parent_id IN ({l})",        # the tags on the places
+                      f"SELECT x.code FROM {S}.location y JOIN {S}.location x ON x.id = y.parent_id "
+                      f"WHERE y.id IN ({l})"]                                             # the places they lie on
+        found.update(c.column(" UNION ALL ".join(parts), p))
     return sorted(found)[:CODES_MAX]
 
 

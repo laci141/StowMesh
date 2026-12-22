@@ -37,6 +37,7 @@ class FakeServer {
   static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
+  bool answersLost = false; // B2: flaky Wi-Fi — the commands reach the server and are written, every answer is lost
   List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
   bool prefsDown = false; // saving the settings fails
@@ -1108,6 +1109,7 @@ class FakeServer {
     if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
       await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
     }
+    if (answersLost && r.url.path.startsWith('/v1/commands/')) throw http.ClientException('connection reset');
     if (res.statusCode >= 400 && res.statusCode < 500 && r.url.path.startsWith('/v1/commands/')) {
       final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
       lastRefusal = b is Map ? '${b['message']}' : res.body;

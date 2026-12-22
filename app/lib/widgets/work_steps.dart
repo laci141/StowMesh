@@ -69,6 +69,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   void dispose() {
     final s = _session;
     if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.keptOnLeave();
+    if (_onQueue != null) _watched?.removeListener(_onQueue!);
     busyInputs.dispose();
     super.dispose();
   }
@@ -225,6 +226,25 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     } finally {
       unawaited(session.flushQueue());
     }
+  }
+
+  StepQueue? _watched;
+  VoidCallback? _onQueue;
+
+  /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
+  /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
+  /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
+  void watchRefusals(String doc, Future<void> Function() reload) {
+    if (_watched != null) return;
+    final queue = _watched = App.of(context).session.queue;
+    final seen = {for (final q in queue.refused) if (q.doc == doc) q.step.id};
+    queue.addListener(_onQueue = () {
+      final fresh = [for (final q in queue.refused) if (q.doc == doc && seen.add(q.step.id)) q];
+      if (fresh.isEmpty || !mounted) return;
+      reload().then((_) {
+        if (mounted) fail(t('offline.refused_here', {'label': fresh.first.label ?? fresh.first.step.command}));
+      });
+    });
   }
 
   /// Steps of the queue the server has written though their answer has not come (review run 256): not added again.

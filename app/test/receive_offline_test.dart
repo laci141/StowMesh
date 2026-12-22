@@ -114,6 +114,36 @@ void main() {
     expect(shown(), '7');                                 // the server's 7, nothing added twice
   });
 
+  // receive simulator with Wi-Fi outages, seed 11: a kept step the server refuses later (the tag holds another item)
+  // was still on the screen as received
+  testWidgets('a kept receipt the server refuses comes off the line at once, says so, and waits in Not through',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown(int line) => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(Key('recv.line.$line')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000099');
+    await scan(tester, hub, 'TG0000000026');              // the tag of the brake pads, not of the filter
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(shown(62), '3');                               // foretold
+    expect(session.queue.waiting, 1);
+
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(shown(62), '0');                               // the server has none
+    expect(find.byKey(const Key('work.error')), findsOneWidget);
+    expect(message(tester), contains('Neprešlo'));
+
+    await tap(tester, 'queue.badge');
+    await tap(tester, 'queue.discard');
+    await tap(tester, 'queue.discard.yes');
+    expect(session.queue.length, 0);
+  });
+
   // review run 256: a step the server has written but whose answer has not come (slow, or lost) is both in the
   // server's total and in the queue — a reload must count it once
   for (final lost in [false, true]) {

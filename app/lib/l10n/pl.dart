@@ -1057,6 +1057,7 @@ const Map<String, String> pl = {
   'offline.full': 'kolejka jest pełna — dalsze kroki tylko z siecią',
   'offline.near_limit': 'kolejka jest prawie pełna — znajdź sieć',
   'offline.not_through': 'Nie przeszło ({n})',
+  'offline.refused_here': 'Nie przeszło: {label} — zobacz Nie przeszło',
   'offline.send_now': 'Wyślij teraz',
   'offline.act_count': 'Policz miejsce jeszcze raz.',
   'offline.act_pick': 'Odłóż towar na miejsce, z którego go wziąłeś.',

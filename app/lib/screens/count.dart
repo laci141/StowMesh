@@ -255,6 +255,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, _load);
     if (_entries == null && !busy) _load();
   }
 

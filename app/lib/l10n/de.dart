@@ -1023,6 +1023,7 @@ const Map<String, String> de = {
   'offline.full': 'die Warteschlange ist voll — weitere Schritte nur mit Netz',
   'offline.near_limit': 'die Warteschlange ist fast voll — such Netz',
   'offline.not_through': 'Nicht durch ({n})',
+  'offline.refused_here': 'Nicht durch: {label} — siehe Nicht durch',
   'offline.send_now': 'Jetzt senden',
   'offline.act_count': 'Zähl den Platz noch einmal.',
   'offline.act_pick': 'Leg die Ware zurück auf den Platz, von dem du sie genommen hast.',

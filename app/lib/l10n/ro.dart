@@ -1040,6 +1040,7 @@ const Map<String, String> ro = {
   'offline.full': 'coada este plină — pașii următori doar cu rețea',
   'offline.near_limit': 'coada este aproape plină — găsește rețea',
   'offline.not_through': 'Nu a trecut ({n})',
+  'offline.refused_here': 'Nu a trecut: {label} — vezi Nu a trecut',
   'offline.send_now': 'Trimite acum',
   'offline.act_count': 'Numără din nou locația.',
   'offline.act_pick': 'Pune marfa înapoi în locația de unde ai luat-o.',

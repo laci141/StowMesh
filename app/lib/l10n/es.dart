@@ -1023,6 +1023,7 @@ const Map<String, String> es = {
   'offline.full': 'la cola está llena — más pasos solo con red',
   'offline.near_limit': 'la cola está casi llena — busca red',
   'offline.not_through': 'No pasó ({n})',
+  'offline.refused_here': 'No pasó: {label} — mira No pasó',
   'offline.send_now': 'Enviar ahora',
   'offline.act_count': 'Cuenta la ubicación otra vez.',
   'offline.act_pick': 'Devuelve la mercancía a la ubicación de donde la tomaste.',

@@ -195,6 +195,7 @@ class _Refused extends StatelessWidget {
                     'code': q.refused?['code'],
                   });
                   await queue.discard(q);
+                  await app.session.flushQueue(); // the later steps of its document it held back go now
                 },
                 child: Text(t('offline.discard')),
               ),

@@ -1057,6 +1057,7 @@ const Map<String, String> uk = {
   'offline.full': 'черга повна — наступні кроки лише з мережею',
   'offline.near_limit': 'черга майже повна — знайди мережу',
   'offline.not_through': 'Не пройшло ({n})',
+  'offline.refused_here': 'Не пройшло: {label} — див. Не пройшло',
   'offline.send_now': 'Надіслати зараз',
   'offline.act_count': 'Перерахуй місце ще раз.',
   'offline.act_pick': 'Поверни товар на місце, звідки ти його взяв.',

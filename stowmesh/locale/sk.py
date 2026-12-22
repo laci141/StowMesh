@@ -2065,6 +2065,7 @@ MESSAGES = {
     "Zones": "Zóny",
     "Places": "Miesta",
     "Empty": "Prázdne",
+    "A part is a number from 0 to {max}": "Časť je číslo od 0 do {max}",
     "The zone of a place is set with the locations (import or the app).":
         "Zóna miesta sa nastavuje pri lokáciách (import alebo aplikácia).",
 }

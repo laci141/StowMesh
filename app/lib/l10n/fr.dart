@@ -1023,6 +1023,7 @@ const Map<String, String> fr = {
   'offline.full': 'la file est pleine — les étapes suivantes seulement avec réseau',
   'offline.near_limit': 'la file est presque pleine — trouve du réseau',
   'offline.not_through': 'Pas passé ({n})',
+  'offline.refused_here': 'Pas passé : {label} — voir Pas passé',
   'offline.send_now': 'Envoyer maintenant',
   'offline.act_count': 'Recompte l\'emplacement.',
   'offline.act_pick': 'Remets la marchandise à l\'emplacement d\'où tu l\'as prise.',

@@ -1024,6 +1024,7 @@ const Map<String, String> en = {
   'offline.full': 'the queue is full — further steps only with network',
   'offline.near_limit': 'the queue is almost full — find network',
   'offline.not_through': 'Not through ({n})',
+  'offline.refused_here': 'Did not go through: {label} — see Not through',
   'offline.send_now': 'Send now',
   'offline.act_count': 'Count the place again.',
   'offline.act_pick': 'Put the goods back on the place you took them from.',

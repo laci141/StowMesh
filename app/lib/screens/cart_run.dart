@@ -37,6 +37,7 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, _load);
     if (_run == null && !busy) _load();
   }
 

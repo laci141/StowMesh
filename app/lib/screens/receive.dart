@@ -193,6 +193,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, () => _load(quiet: true));
     if (_lines == null && !busy) _load();
   }
 
