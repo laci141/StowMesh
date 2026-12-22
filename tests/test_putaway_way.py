@@ -147,6 +147,30 @@ def test_B1_2_the_suggestion_says_its_building(mw):
     assert got["building"] == "H1"
 
 
+def test_B1_3_in_a_mapped_zone_the_way_decides_not_the_first_codes(mw):
+    """Zone ZF has 40 empty places Z-01..Z-40 in hall 1, without a walk order. Z-40 is 1 m from the dock, the others
+    100 m and more. A new item of the zone's rule gets Z-40 — the way of the model, not the first 30 codes and their
+    neighbours in the walk order (capability review 251)."""
+    w = mw
+    with w.db.begin() as c:
+        h1 = c.scalar(f"SELECT id FROM {S}.space WHERE warehouse_id = %(w)s AND code = 'H1'", {"w": w.wh})
+        zf = _insert(c, "zone", dict(warehouse_id=w.wh, code="ZF", name="Zmapovaná zóna"))
+        z = [_insert(c, "location", dict(warehouse_id=w.wh, zone_id=zf, code=f"Z-{i:02d}", kind="storage", space_id=h1,
+                                         x=1 if i == 40 else 100 + i, y=0)) for i in range(1, 41)]
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        n = _insert(c, "item", dict(owner_id=owner, sku="WAY-N", name="Artikel N", category="ZFTEST"))
+    rule = w.do("save_putaway_rule", w.boss_ctx, warehouse_id=w.wh, seq=50, zone_code="ZF", category="ZFTEST")
+    putaway_mod._EMPTIES.clear()
+    try:
+        got = _one(w, n, w.L["W-DOCK"])
+        assert (got["location_code"], got["rule"]) == ("Z-40", "zone")
+    finally:
+        w.do("delete_putaway_rule", w.boss_ctx, rule_id=rule["rule_id"])
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.location WHERE id IN ({', '.join(str(x) for x in z)})")
+        putaway_mod._EMPTIES.clear()
+
+
 # ---- the size of warehouse A ----
 
 @pytest.fixture(scope="module", params=DIALECTS)
@@ -232,4 +256,10 @@ def test_B1_2_warehouse_A_with_a_model_within_a_second(db):
     zoned = [r["suggestion"] for r in body["rows"] if r["suggestion"]["rule"] == "zone"]
     assert zoned and len({s["location_id"] for s in zoned}) == len(zoned)
     assert all(s["location_code"].startswith("H1-") for s in zoned)
+    # the zone's places nearest to the ramp by the way (door at 0,0: x + y = 2·row + 3·aisle), none farther skipped
+    way = lambda code: 2 * int(code.split("-")[2]) + 3 * int(code.split("-")[1])     # noqa: E731
+    chosen = {s["location_code"] for s in zoned}
+    full = {by_code[x] for x in home.values()}
+    left = [way(x) for x in codes if x.startswith("H1-") and x not in full and x not in chosen]
+    assert max(way(x) for x in chosen) <= min(left), (sorted(chosen, key=way)[-3:], min(left))
     assert took < LIMIT_S, f"GET /work/putaway with zones took {took:.2f} s"

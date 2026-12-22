@@ -336,7 +336,7 @@ class Empties:
         self.m, self.modes = m, modes
         self.rows = {e.location_id: e for e in empty}
         self.loc = {e.location_id: _route_loc(e) for e in empty}
-        groups, self.by_space, self._spaces, self.by_zone, self._zones = {}, {}, {}, {}, {}
+        groups, self.by_space, self._spaces, self.by_zone, self._zones, self._zone_way = {}, {}, {}, {}, {}, {}
         for e in empty:
             loc = self.loc[e.location_id]
             groups.setdefault(_building(m, loc), []).append(e)
@@ -388,6 +388,18 @@ class Empties:
     def _mapped(self, src):
         return src is not None and self.m is not None and (src["node_id"] is not None or src["space_id"] in self.m.spaces)
 
+    def _by_way(self, zone, src):
+        """The empty places of the zone the model knows, by the way from the source — once per zone and source for the
+        readers of one moment (the walk order and the codes need not follow the route in a mapped hall)."""
+        key = (zone, src["effective_id"])
+        got = self._zone_way.get(key)
+        if got is None:
+            ways = ((self._way(src, e), _walk(e), e) for e in self.by_zone.get(zone, ()))
+            got = [e for w, _k, e in sorted((x for x in ways if x[0] < INF), key=lambda x: (x[0], x[1]))]
+            with self._lock:
+                self._zone_way[key] = got
+        return got
+
     def in_zone(self, zone, src, anchors, taken):
         """An empty place of the putaway zone (B1 variant 3): by the way from the source with a model; without it by the
         item's places (the common prefix of the codes), then the nearest to the source in the walk order — a new item
@@ -405,9 +417,12 @@ class Empties:
             cands += idx.candidates([a["code"] for a in pts], taken, WAY_CANDIDATES)
         for a in pts:
             cands += idx.beside(a, taken, WAY_NEIGHBOURS)
+        mapped = self._mapped(src)
+        if mapped:                                           # the mapped places of the zone nearest by the way
+            cands += [e for e in self._by_way(zone, src) if e.location_id not in taken][:WAY_CANDIDATES]
         if not cands:
             return None
-        codes, mapped = [a["code"] for a in anchors], self._mapped(src)
+        codes = [a["code"] for a in anchors]
         at = None if src is None or src["walk_seq"] is None else src["walk_seq"]
 
         def key(e):
