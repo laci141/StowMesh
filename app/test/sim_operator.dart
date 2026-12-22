@@ -8,6 +8,7 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
+import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
 import 'flow_skips.dart';
@@ -150,6 +151,16 @@ class Operator {
   bool get busy {
     final f = find.byType(WorkScaffold);
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.last).busy;
+  }
+
+  /// The work screen on top shows the copy of its document kept on the device (the server did not answer, review run
+  /// 263): it is the copy with the steps since, not what the server has now — the server is asked again in the
+  /// background.
+  bool get fromKept {
+    final f = find.byType(WorkScaffold);
+    if (f.evaluate().isEmpty) return false;
+    final s = f.last.evaluate().single.findAncestorStateOfType<State>();
+    return s is WorkSteps && s.fromKept != null;
   }
 
   /// The first fault of the app (an exception, an overflow) and the action after which it came.

@@ -1014,6 +1014,7 @@ const Map<String, String> it = {
   'ts.place_corrected_yes': 'Sì, riporre su {code}',
   'home.unsent_left': 'L\'ultimo passo non aveva risposta quando hai lasciato la schermata — controllalo o invialo di nuovo',
   'offline.doc_waits': 'I passi di questo documento salvati senza rete non sono ancora passati ({n}) — aspetta la rete',
+  'offline.kept_doc': 'Senza rete: il documento delle {time} salvato sul dispositivo — le scansioni vanno in coda',
   'offline.badge_refused': '{n} non passato',
   'offline.badge_waiting': '{n} in attesa',
   'offline.badge_offline': 'senza rete · {n}',

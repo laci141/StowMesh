@@ -171,7 +171,7 @@ class _Counter extends Operator {
   void checkLines() {
     if (!onPlace) touched.clear(); // a place opened again reads its entries
     // the entries show once the place is scanned
-    if (!outages || !onPlace || stage == 'place' || busy || has('work.retry') || has('ask.yes')) return;
+    if (!outages || !onPlace || stage == 'place' || busy || has('work.retry') || has('ask.yes') || fromKept) return;
     final expected = <String, (bool, num)>{
       for (final e in server.entries)
         _keyOf(e): (e['entered'] == true && e['needs_recount'] != true, num.parse('${e['qty_counted'] ?? 0}')),

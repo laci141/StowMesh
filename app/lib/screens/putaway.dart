@@ -116,33 +116,41 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) async {
+  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query, {bool learn = true}) async {
     Future<Map<String, dynamic>> read() => withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
     // the lists of stock lose the moves of the queue (_lessQueued): read while none is on the way (review run 256)
     final r = await (path == '/v1/work/putaway' || path == '/v1/stock' ? settled(null, read) : read());
-    if (path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
+    if (learn && path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
     return r;
   }
 
   Future<void> _loadRamp() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      final r = await _get('/v1/work/putaway', {});
-      if (!mounted) return;
-      // less the queue at once: a step sent after the reading and taken from the queue would not be subtracted
-      final ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
-      final carts = await _get('/v1/work/putaway-carts', {});
+      final r = await _lists();
       if (!mounted) return;
       setState(() {
-        _ramp = ramp;
-        _carts = (carts['rows'] as List).cast<Map<String, dynamic>>();
+        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+        _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
       });
+      if (fromKept == null) learnCodes(_get, r['codes']);
     } catch (e) {
       fail(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  /// The ramp and the carts, kept on the device (review run 264: after a restart without network the ramp opens from
+  /// its copy and the moves go on into the queue). The carts first: the ramp is less the queue right after its reading
+  /// (a step sent after it and taken from the queue would not be subtracted).
+  Future<Map<String, dynamic>> _lists() => loadDoc(_listDoc, () async {
+        final carts = await _get('/v1/work/putaway-carts', {});
+        final r = await _get('/v1/work/putaway', {}, learn: false); // learnt after the copy is kept (with its codes)
+        return {'rows': r['rows'], 'carts': carts['rows'], 'codes': r['codes']};
+      }, again: _loadRamp);
+
+  static const _listDoc = 'list:putaway';
 
   Future<List<PutRow>> _stock(Map<String, Object?> query) async {
     final r = await _get('/v1/stock', {...query, 'limit': 200});
@@ -408,6 +416,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     await guard(() async => r = _foretold(step) && !here
         ? await runQueued(step, doc, label: _label(step))
         : await runAfterQueue(step, doc));
+    // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
+    if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
     if (r != null && mounted) await _after(step, queued: r!['queued'] == true);
   }
 
@@ -520,8 +530,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   Future<void> _reload() async {
-    _ramp = await _rampRows();
-    _carts = ((await _get('/v1/work/putaway-carts', {}))['rows'] as List).cast<Map<String, dynamic>>();
+    final r = await _lists();
+    _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+    _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
+    if (fromKept == null) learnCodes(_get, r['codes']);
     if (_placeId != null && _stage == PutStage.item) _placeRows = await _rowsAt(_placeId!);
   }
 

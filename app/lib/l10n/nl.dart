@@ -1014,6 +1014,7 @@ const Map<String, String> nl = {
   'ts.place_corrected_yes': 'Ja, opslaan op {code}',
   'home.unsent_left': 'De laatste stap had geen antwoord toen je het scherm verliet — controleer hem of verstuur hem opnieuw',
   'offline.doc_waits': 'Stappen van dit document die zonder netwerk zijn bewaard, zijn nog niet door ({n}) — wacht op het netwerk',
+  'offline.kept_doc': 'Geen netwerk: het document van {time} bewaard op het apparaat — de scans gaan in de wachtrij',
   'offline.badge_refused': '{n} niet door',
   'offline.badge_waiting': '{n} wachten',
   'offline.badge_offline': 'geen netwerk · {n}',

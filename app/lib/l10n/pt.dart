@@ -1014,6 +1014,7 @@ const Map<String, String> pt = {
   'ts.place_corrected_yes': 'Sim, arrumar em {code}',
   'home.unsent_left': 'O último passo não tinha resposta quando saíste do ecrã — verifica-o ou envia-o de novo',
   'offline.doc_waits': 'Os passos deste documento guardados sem rede ainda não passaram ({n}) — espera pela rede',
+  'offline.kept_doc': 'Sem rede: o documento das {time} guardado no dispositivo — as leituras vão para a fila',
   'offline.badge_refused': '{n} não passou',
   'offline.badge_waiting': '{n} à espera',
   'offline.badge_offline': 'sem rede · {n}',

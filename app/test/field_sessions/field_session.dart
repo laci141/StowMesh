@@ -3,11 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/testing.dart';
-import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
-import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/update.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
@@ -34,7 +31,7 @@ class FieldSession {
     // a tap that hits something else (a panel over the button) did nothing for the person: the step fails
     WidgetController.hitTestWarningShouldBeFatal = true;
     addTearDown(() => WidgetController.hitTestWarningShouldBeFatal = false);
-    final session = Session(MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
+    final session = newSession(server); // no files in widget tests (the codes and documents kept in memory)
     final hub = ScanHub();
     await session.start();
     await session.connect('http://10.0.0.5:8080', deviceToken);

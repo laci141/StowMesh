@@ -109,7 +109,8 @@ void main() {
   // review run 260: a restart while the Wi-Fi is down (Android killed the app) — the person goes on counting from
   // what the device kept; a device left alone past the idle limit asks for the login; a session the server ended
   // in the meantime goes to the login when the network is back, and the counts wait for the same person
-  for (final after in ['network back', 'idle', 'session ended']) {
+  // review run 263: 'outage goes on' — the list and the place open from the copies kept on the device, no read answers
+  for (final after in ['network back', 'idle', 'session ended', 'outage goes on']) {
     testWidgets('a restart with no network at all: $after', (tester) async {
       final (server, hub, session) = await openCounting(tester);
       await scan(tester, hub, 'A-01-02');
@@ -157,14 +158,18 @@ void main() {
         expect(server.sent('count_scan').map((s) => s['qty']), ['5']);
         return;
       }
-      server.down = false;
-      server.commandsDown = true;                           // the reads load, the commands do not
+      if (after != 'outage goes on') server.down = false;
+      server.commandsDown = true;                           // the reads load (or nothing does), the commands do not
       await tester.tap(find.byKey(const Key('menu.count')));
       await tester.pumpAndSettle();
       await scan(tester, hub2, 'A-01-02');
       await scan(tester, hub2, '8580000000001');
+      expect(find.text('Doteraz zadané: 5 ks'), findsOneWidget); // the kept place and the 5 waiting
       await count(tester, '3', 'count.add');
+      expect(message(tester), 'BRZ-100: 8 ks');
       expect(again.queue.waiting, 2);
+      expect(server.sent('count_scan'), isEmpty);
+      server.down = false;
       server.commandsDown = false;
       await waitForQueue(tester);
       expect(again.queue.length, 0);

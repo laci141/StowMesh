@@ -123,6 +123,22 @@ class KnownCodes {
     }
   }
 
+  /// The answers learnt, for the copy of the document kept on the device (review run 263).
+  Map<String, dynamic> toJson() => {'warehouse_id': _warehouseId, 'answers': _answers};
+
+  /// The answers of a copy kept on the device: a scan of its codes needs no network after a restart either.
+  void restore(Map<String, dynamic> j) {
+    final answers = j['answers'];
+    if (answers is! Map) return;
+    _warehouseId = j['warehouse_id'] as int?;
+    _answers
+      ..clear()
+      ..addAll({for (final e in answers.entries) '${e.key}': Map<String, dynamic>.from(e.value as Map)});
+    _asked
+      ..clear()
+      ..addAll(_answers.keys);
+  }
+
   /// The kept answer for [code] in [warehouseId] (the warehouse the screen asks in), null = ask the server.
   Scanned? read(String code, int? warehouseId) {
     if (warehouseId != _warehouseId) return null;

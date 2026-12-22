@@ -1014,6 +1014,7 @@ const Map<String, String> fr = {
   'ts.place_corrected_yes': 'Oui, ranger sur {code}',
   'home.unsent_left': 'La dernière étape n\'avait pas de réponse quand tu as quitté l\'écran — vérifie-la ou renvoie-la',
   'offline.doc_waits': 'Les étapes de ce document gardées sans réseau ne sont pas encore passées ({n}) — attends le réseau',
+  'offline.kept_doc': 'Sans réseau : le document de {time} gardé sur l’appareil — les scans vont dans la file',
   'offline.badge_refused': '{n} pas passé',
   'offline.badge_waiting': '{n} en attente',
   'offline.badge_offline': 'sans réseau · {n}',

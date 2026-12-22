@@ -4,7 +4,8 @@ import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/session.dart';
-import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf;
+import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf, WorkScaffold;
+import 'package:stowmesh_scanner/widgets/work_steps.dart' show WorkSteps;
 
 import 'count_offline_test.dart' show waitForQueue;
 import 'fake_server.dart';
@@ -161,6 +162,118 @@ void main() {
     expect(again.queue.length, 0);
     expect(server.sent('receive').map((s) => s['qty']), ['4', '3', '2']);
     expect({for (final s in server.sent('receive')) s['step_id']}.length, 3);
+  });
+
+  // review run 263: the outage goes on after the restart — the list and the receipt open from the copies kept on the
+  // device (with what still waits in the queue) and the scans go on into the queue, with no request answered
+  testWidgets('a restart while the outage goes on opens the receipt from the device and the scans go on into the queue',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    for (final q in ['4', '3']) {
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, q);
+      await tap(tester, 'recv.confirm');
+    }
+    expect(session.queue.waiting, 2);
+
+    session.queue.close();
+    server.down = true;                                   // nothing answers from here on
+    final again = newSession(server, session.store as MemoryStore);
+    final hub2 = ScanHub()..startKeyboard();
+    addTearDown(hub2.dispose);
+    await tester.pumpWidget(const SizedBox());
+    forgetReceivingPlace();                               // a new process: the ramp chosen before is gone
+    await again.start();
+    expect(again.stage, Stage.loggedIn);
+    await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive');
+    expect(find.byKey(const Key('recv.order.7')), findsOneWidget);
+    await tap(tester, 'recv.order.7');
+    expect(shown(), '7');                                 // the kept 0 of 10 and the 4 + 3 waiting
+    expect(message(tester), contains('v zariadení'));
+    await scan(tester, hub2, 'RAMPA');                    // the label of the ramp, read from the kept codes
+    await scan(tester, hub2, '8580000000001');
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'recv.confirm');
+    expect(message(tester), contains('spolu 9 z 10'));
+    expect(again.queue.waiting, 3);
+    expect(server.sent('receive'), isEmpty);
+
+    server.down = false;
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(again.queue.length, 0);
+    expect(server.sent('receive').map((s) => s['qty']), ['4', '3', '2']);
+    expect({for (final s in server.sent('receive')) s['step_id']}.length, 3);
+    final state = find.byType(WorkScaffold).last.evaluate().single.findAncestorStateOfType<State>()! as WorkSteps;
+    expect(state.fromKept, isNull);                       // the server answered again: its receipt, not the copy
+    expect(shown(), '9');
+  });
+
+  // review run 263: steps written online after the copy was kept are in it after a restart, not received again
+  testWidgets('a receipt kept on the device counts the steps written after it was kept, once', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');                    // online: written, the receipt is not loaded again
+    expect(server.sent('receive').map((s) => s['qty']), ['4']);
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');                    // kept in the queue
+    server.commandsDown = false;
+    await waitForQueue(tester);                           // written from the queue
+    expect(session.queue.length, 0);
+
+    session.queue.close();
+    server.down = true;
+    final again = newSession(server, session.store as MemoryStore);
+    await tester.pumpWidget(const SizedBox());
+    await again.start();
+    final hub2 = ScanHub();
+    addTearDown(hub2.dispose);
+    await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    expect(shown(), '7');                                 // kept 0 + written 4 + written 3, not 0 and not 14
+  });
+
+  // receive simulator with Wi-Fi outages, seed 29: the server wrote a step of the queue (it said so) whose answer was
+  // lost, then the receipt did not load and opened from its copy — kept before that step, so the step is not in it
+  testWidgets('a receipt opened from its copy counts a waiting step the server wrote after the copy was kept',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');                    // the copy: 0 of 10
+    await scan(tester, hub, 'rampa');
+    server.answersLost = true;                            // written, every answer lost: the step stays in the queue
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    expect(session.queue.waiting, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    server.loseNextGet = '/v1/inbound-orders/7';          // the server says the step is written, the receipt is lost
+    await tap(tester, 'recv.order.7');
+    expect(message(tester), contains('v zariadení'));
+    expect(shown(), '4');                                 // not the 0 of the copy
+    server.answersLost = false;
+    await waitForQueue(tester);
+    expect(session.queue.length, 0);
+    expect({for (final s in server.sent('receive')) s['step_id']}.length, 1); // sent again, written once
+    expect(shown(), '4');
   });
 
   // receive simulator with Wi-Fi outages, seed 11: a kept step the server refuses later (the tag holds another item)

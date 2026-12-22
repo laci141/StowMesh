@@ -1048,6 +1048,7 @@ const Map<String, String> uk = {
   'ts.place_corrected_yes': 'Так, складати на {code}',
   'home.unsent_left': 'Останній крок не мав відповіді, коли ти вийшов з екрана — перевір його або надішли знову',
   'offline.doc_waits': 'Кроки цього документа, збережені без мережі, ще не пройшли ({n}) — зачекай на мережу',
+  'offline.kept_doc': 'Без мережі: документ станом на {time}, збережений у пристрої — скани йдуть у чергу',
   'offline.badge_refused': '{n} не пройшло',
   'offline.badge_waiting': '{n} чекає',
   'offline.badge_offline': 'без мережі · {n}',

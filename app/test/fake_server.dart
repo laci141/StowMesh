@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
+import 'package:stowmesh_scanner/kept_docs.dart';
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/warehouse_codes.dart';
 
@@ -2155,5 +2156,7 @@ class FakeServer {
 
 Session newSession(FakeServer server, [MemoryStore? store]) {
   codesDir = () async => throw UnsupportedError('the codes of the warehouse in memory only'); // no files in widget tests
+  keptDocsDir = () async => throw UnsupportedError('the documents kept in the memory of the process');
+  if (store == null) KeptDocs.memory.clear(); // a new device; the same store = the same device after a restart
   return Session(store ?? MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
 }

@@ -1014,6 +1014,7 @@ const Map<String, String> de = {
   'ts.place_corrected_yes': 'Ja, auf {code} einlagern',
   'home.unsent_left': 'Der letzte Schritt hatte keine Antwort, als du den Bildschirm verlassen hast — prüfen oder erneut senden',
   'offline.doc_waits': 'Ohne Netz gespeicherte Schritte dieses Belegs sind noch nicht durch ({n}) — warte auf das Netz',
+  'offline.kept_doc': 'Ohne Netz: der Beleg vom Stand {time}, im Gerät gespeichert — die Scans gehen in die Warteschlange',
   'offline.badge_refused': '{n} nicht durch',
   'offline.badge_waiting': '{n} warten',
   'offline.badge_offline': 'kein Netz · {n}',

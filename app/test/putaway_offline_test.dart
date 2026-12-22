@@ -135,6 +135,55 @@ void main() {
     expect(find.text('4 ks'), findsOneWidget);                  // the filters out of the tag, loose on the ramp
   });
 
+  // review run 264: a restart while the outage goes on opens the ramp from its copy kept on the device, less the moves
+  // written since and the moves still waiting, and the moves go on into the queue with no request answered
+  testWidgets('a restart while the outage goes on opens the ramp from the device and the moves go on into the queue',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    Future<void> move(ScanHub h, String qty) async {
+      await scan(tester, h, '8580000000001');
+      await scan(tester, h, 'a-01-02');
+      await typeOnKeypad(tester, qty);
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+    }
+
+    server.commandsDown = true;
+    await move(hub, '4');                                       // kept in the queue
+    server.commandsDown = false;
+    await waitForQueue(tester);                                 // written from the queue, after the copy was kept
+    expect(server.sent('putaway').map((s) => s['qty']), ['4']);
+    server.commandsDown = true;
+    await move(hub, '1');                                       // waits in the queue
+    expect(session.queue.waiting, 1);
+
+    session.queue.close();
+    server.down = true;                                         // nothing answers from here on
+    final again = newSession(server, session.store as MemoryStore);
+    final hub2 = ScanHub()..startKeyboard();
+    addTearDown(hub2.dispose);
+    await tester.pumpWidget(const SizedBox());
+    await again.start();
+    expect(again.stage, Stage.loggedIn);
+    await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await tester.pumpAndSettle();
+    expect(find.text('5 ks'), findsOneWidget);                  // kept 10 − written 4 − waiting 1
+    expect(message(tester), contains('v zariadení'));
+    await move(hub2, '2');
+    expect(again.queue.waiting, 2);
+    expect(find.text('3 ks'), findsOneWidget);
+    expect(server.sent('putaway'), hasLength(1));
+
+    server.down = false;
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(again.queue.length, 0);
+    expect(server.sent('putaway').map((s) => s['qty']), ['4', '1', '2']);
+    expect({for (final s in server.sent('putaway')) s['step_id']}.length, 3);
+  });
+
   testWidgets('putaway monkey: a kept move the server refuses reads the lists again and says so', (tester) async {
     final (server, hub, session) = await openQueued(tester);
     server.down = true;

@@ -1014,6 +1014,7 @@ const Map<String, String> hu = {
   'ts.place_corrected_yes': 'Igen, {code} helyre',
   'home.unsent_left': 'Az utolsó lépésre nem jött válasz, amikor kiléptél a képernyőről — ellenőrizd, vagy küldd újra',
   'offline.doc_waits': 'A bizonylat hálózat nélkül mentett lépései még nem mentek át ({n}) — várd meg a hálózatot',
+  'offline.kept_doc': 'Nincs hálózat: a bizonylat {time} állapota az eszközön — a beolvasások a sorba mennek',
   'offline.badge_refused': '{n} nem ment át',
   'offline.badge_waiting': '{n} vár',
   'offline.badge_offline': 'nincs hálózat · {n}',

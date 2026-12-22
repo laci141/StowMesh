@@ -1048,6 +1048,7 @@ const Map<String, String> pl = {
   'ts.place_corrected_yes': 'Tak, odkładać na {code}',
   'home.unsent_left': 'Ostatni krok nie miał odpowiedzi, gdy wyszedłeś z ekranu — sprawdź go albo wyślij ponownie',
   'offline.doc_waits': 'Kroki tego dokumentu zapisane bez sieci jeszcze nie przeszły ({n}) — poczekaj na sieć',
+  'offline.kept_doc': 'Bez sieci: dokument z {time} zapisany w urządzeniu — skany idą do kolejki',
   'offline.badge_refused': '{n} nie przeszło',
   'offline.badge_waiting': '{n} czeka',
   'offline.badge_offline': 'bez sieci · {n}',

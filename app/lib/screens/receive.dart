@@ -34,11 +34,11 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> with WorkSteps {
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      final r = await withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
+      final r = await loadDoc('list:receipts', () => withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
             'status': ['expected', 'receiving'],
             'kind': ['purchase', 'transfer_in'], // returns have their own screen (reason and condition)
             'limit': 200,
-          }));
+          })), again: _load);
       if (!mounted) return;
       setState(() => _rows = (r['rows'] as List).cast<Map<String, dynamic>>());
     } catch (e) {
@@ -210,7 +210,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      final r = await settled(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'));
+      final r = await loadDoc(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'), again: () => _load(quiet: true));
       if (!mounted) return false;
       if (r['status'] != 'expected' && r['status'] != 'receiving') {
         // closed (or cancelled) meanwhile, e.g. the answer to "close" got lost and the list did not reload: every

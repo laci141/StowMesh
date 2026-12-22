@@ -1015,6 +1015,7 @@ const Map<String, String> en = {
   'ts.place_corrected_yes': 'Yes, store on {code}',
   'home.unsent_left': 'The last step had no answer when you left the screen — check it, or send it again',
   'offline.doc_waits': 'Steps of this document kept without network have not gone through yet ({n}) — wait for the network',
+  'offline.kept_doc': 'No network: the document as of {time} kept on the device — the scans go into the queue',
   'offline.badge_refused': '{n} not through',
   'offline.badge_waiting': '{n} waiting',
   'offline.badge_offline': 'no network · {n}',

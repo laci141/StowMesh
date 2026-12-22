@@ -1031,6 +1031,7 @@ const Map<String, String> cs = {
   'ts.place_corrected_yes': 'Ano, ukládat na {code}',
   'home.unsent_left': 'Poslední krok neměl odpověď, když jsi odešel z obrazovky — zkontroluj ho, nebo ho pošli znovu',
   'offline.doc_waits': 'Kroky tohoto dokladu uložené bez sítě ještě neprošly ({n}) — počkej na síť',
+  'offline.kept_doc': 'Bez sítě: doklad z {time} uložený v zařízení — skeny jdou do fronty',
   'offline.badge_refused': '{n} neprošlo',
   'offline.badge_waiting': '{n} čeká',
   'offline.badge_offline': 'bez sítě · {n}',

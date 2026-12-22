@@ -69,7 +69,7 @@ class _CountListScreenState extends State<CountListScreen> with ScanListener, Wo
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      final r = await withSession(context, (s) => s.api!.get('/v1/work/count', token: s.token));
+      final r = await loadDoc('list:count', () => withSession(context, (s) => s.api!.get('/v1/work/count', token: s.token)), again: _load);
       if (!mounted) return;
       setState(() => _rows = [for (final x in r['rows'] as List) CountRow.fromJson(x as Map<String, dynamic>)]);
     } catch (e) {
@@ -297,7 +297,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   Future<void> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
-      final r = await settled(_doc, () => _get('/v1/work/count/${row.id}'));
+      final r = await loadDoc(_doc, () => _get('/v1/work/count/${row.id}'), again: _load);
       if (!mounted) return;
       if (r['status'] != 'pending' && r['status'] != 'counting') {
         // the round was finished meanwhile (e.g. the answer to "finish" got lost and the list did not reload): every

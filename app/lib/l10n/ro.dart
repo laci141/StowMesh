@@ -1031,6 +1031,7 @@ const Map<String, String> ro = {
   'ts.place_corrected_yes': 'Da, depozitează pe {code}',
   'home.unsent_left': 'Ultimul pas nu avea răspuns când ai ieșit din ecran — verifică-l sau trimite-l din nou',
   'offline.doc_waits': 'Pașii acestui document salvați fără rețea nu au trecut încă ({n}) — așteaptă rețeaua',
+  'offline.kept_doc': 'Fără rețea: documentul de la {time} salvat pe dispozitiv — scanările merg în coadă',
   'offline.badge_refused': '{n} nu a trecut',
   'offline.badge_waiting': '{n} așteaptă',
   'offline.badge_offline': 'fără rețea · {n}',

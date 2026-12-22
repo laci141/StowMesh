@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../app_scope.dart';
 import '../code_kind.dart';
+import '../kept_docs.dart';
 import '../scan.dart';
 import '../session.dart';
 import '../sound.dart';
@@ -70,6 +71,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     final s = _session;
     if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.keptOnLeave();
     if (_onQueue != null) _watched?.removeListener(_onQueue!);
+    _keptRetry?.cancel();
     busyInputs.dispose();
     super.dispose();
   }
@@ -159,6 +161,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       pending = null;
       session.unsent = null;
       error = null; // e.g. the network error before "Retry"
+      _keptWritten(session, step, doc, label, shown);
       return r;
     } on ApiException catch (e) {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
@@ -173,6 +176,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (!e.isUnanswered) {
         pending = null;
         if (e.status != 401) session.unsent = null; // refused; 401 = logged out, the step waits for the login
+      } else if (_keptDoc != null) {
+        // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
+        unawaited(session.kept.drop(_keptDoc!));
       }
       fail(e);
       if (mounted) await onRejected(e);
@@ -228,6 +234,90 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
   }
 
+  /// The document of the screen kept on the device ([loadDoc]).
+  String? _keptDoc;
+
+  /// The screen shows the copy kept on the device (the server did not answer); null = what the server answered.
+  KeptDoc? fromKept;
+  /// The document the server answered on this screen: a reload lost later keeps what the screen shows (as before).
+  String? _loadedDoc;
+  List<QueuedStep> _keptAfter = const [];
+  Timer? _keptRetry;
+
+  /// [settled] for the document of a work screen, kept on the device (review run 263): a restart while the network is
+  /// still down opens the same document from its copy, with the steps the server wrote after it ([waitingOf] adds
+  /// them as the steps still in the queue), and the scans go on into the queue. Only on a server with the queue.
+  /// [again] loads the document again (quietly) once the device is back online: the copy does not stay on the screen.
+  Future<Map<String, dynamic>> loadDoc(String doc, Future<Map<String, dynamic>> Function() load,
+      {Future<void> Function()? again}) async {
+    final session = App.of(context).session;
+    _keptDoc = doc;
+    if (session.queue.maxSteps <= 0 || !session.queue.isOpen) return settled(doc, load);
+    try {
+      final r = await settled(doc, load);
+      _loadedDoc = doc;
+      fromKept = null;
+      _keptAfter = const [];
+      _keptRetry?.cancel();
+      _keptRetry = null;
+      final included = {
+        for (final q in session.queue.steps)
+          if (KeptDocs.takes(doc, q.doc) && _written.contains(q.step.id)) q.step.id
+      };
+      unawaited(session.kept.keep(doc, r, included: included, warehouseId: session.scanWarehouseId));
+      return r;
+    } on ApiException catch (e) {
+      // the copy only opens a document the screen has not got (a restart while the network is down), a reload lost
+      // on an open screen says so and the screen goes on with what it shows (review v16 R2)
+      if (!e.isUnanswered || !mounted || (_loadedDoc == doc && fromKept == null)) rethrow;
+      final k = await session.kept.read(doc);
+      if (k == null || !mounted) rethrow;
+      final first = fromKept == null;
+      fromKept = k;
+      session.queue.online = false; // no answer: the steps go into the queue at once, the header says so
+      // the server is asked again in the background (no busy bar, the scans go on); once it answers, the screen loads
+      // the document from it and the copy is gone — also when one answer was lost and the network is fine
+      var asking = false;
+      _keptRetry ??= Timer.periodic(const Duration(seconds: 5), (_) async {
+        if (!mounted || fromKept == null || asking || busy || pending != null || again == null) return;
+        asking = true;
+        try {
+          await load();
+        } on Object {
+          return; // still no answer
+        } finally {
+          asking = false;
+        }
+        if (!mounted || fromKept == null) return;
+        session.queue.online = true;
+        await again();
+      });
+      // the totals of the copy hold only its own steps: a step the server wrote since (it said so) is not in them
+      // (receive monkey with outages, seed 29)
+      _written
+        ..clear()
+        ..addAll(k.included);
+      _keptAfter = [for (final q in k.after) if (!k.included.contains(q.step.id)) q];
+      final wh = k.warehouseId;
+      if (session.lastWarehouse == null && wh != null && session.warehouseIds.contains(wh)) session.lastWarehouse = wh;
+      if (k.codes != null) knownCodes.restore(k.codes!);
+      final at = k.at.toLocal();
+      // a refusal shown in red stays (it is why the screen loaded again)
+      if (first && error == null) warn(t('offline.kept_doc', {'time': '${at.hour}:${at.minute.toString().padLeft(2, '0')}'}));
+      return k.body;
+    }
+  }
+
+  /// A step the server wrote on this screen: the copy of its document takes it, another step drops the copy (the
+  /// screen does not foretell what it changed; the next load keeps a new one).
+  void _keptWritten(Session session, WorkStep step, String? doc, String? label, Map<String, Object?>? shown) {
+    final kept = _keptDoc;
+    if (kept == null) return;
+    unawaited(doc != null && KeptDocs.takes(kept, doc)
+        ? session.kept.written(QueuedStep(step, doc, label: label, shown: shown))
+        : session.kept.drop(kept));
+  }
+
   StepQueue? _watched;
   VoidCallback? _onQueue;
 
@@ -254,12 +344,16 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   final _written = <String>{};
 
   /// The steps of [doc] (null = of every document) still waiting in the queue (not refused, not written by the
-  /// server), in their order.
-  Iterable<QueuedStep> waitingOf(String? doc) => App.of(context)
-      .session
-      .queue
-      .steps
-      .where((q) => (doc == null || q.doc == doc) && q.refused == null && !_written.contains(q.step.id));
+  /// server), in their order — on a copy kept on the device first the steps the server wrote after it ([loadDoc]).
+  Iterable<QueuedStep> waitingOf(String? doc) {
+    final after = fromKept != null && (doc == null || doc == _keptDoc) ? _keptAfter : const <QueuedStep>[];
+    final ids = {for (final q in after) q.step.id};
+    return [
+      ...after,
+      ...App.of(context).session.queue.steps.where((q) =>
+          (doc == null || q.doc == doc) && q.refused == null && !_written.contains(q.step.id) && !ids.contains(q.step.id)),
+    ];
+  }
 
   /// The answer of [runQueued] when the step went into the queue.
   static const queued = <String, dynamic>{'queued': true};
@@ -355,7 +449,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// screen scans in ([scanHere]); a scan of them then needs no call and no network.
   void learnCodes(Getter get, Object? codes, {int? warehouseId}) {
     if (codes is! List || codes.isEmpty || !mounted) return;
-    unawaited(knownCodes.learn(get, codes, warehouseId: warehouseId ?? App.of(context).session.scanWarehouseId));
+    final session = App.of(context).session, doc = _keptDoc, live = fromKept == null;
+    unawaited(knownCodes.learn(get, codes, warehouseId: warehouseId ?? session.scanWarehouseId).then((_) {
+      // the answers go with the copy of the document: its codes are read after a restart without network too
+      if (doc != null && live && knownCodes.length > 0) unawaited(session.kept.keepCodes(doc, knownCodes.toJson()));
+    }));
   }
 
   /// AI review v19 #2 A3: a code of the shape of the warehouse's labels becomes a label only after this yes — a misread

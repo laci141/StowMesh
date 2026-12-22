@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'kept_docs.dart';
 import 'sound.dart';
 import 'step_queue.dart';
 import 'steps.dart';
@@ -326,6 +327,7 @@ class Session extends ChangeNotifier {
         }
         await store.write('draft_keys', null);
         await store.write('unsent_step', null);
+        await kept.dropAll();
       });
 
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
@@ -539,7 +541,12 @@ class Session extends ChangeNotifier {
   }
 
   /// B2 offline (design 20, chapter 4): the steps of the logged-in person kept on the device without network.
-  late final StepQueue queue = StepQueue(store, write: _put)..onOnline = (_) => Sounds.cue(Cue.attention);
+  late final StepQueue queue = StepQueue(store, write: _put)
+    ..onOnline = ((_) => Sounds.cue(Cue.attention))
+    ..sentListeners.add((q, _) => unawaited(kept.written(q)));
+
+  /// B2 offline (review run 263): the last loaded documents of the work screens, for a restart without network.
+  final kept = KeptDocs();
 
   /// Sends the queue in the background (also after a login and when the network is back).
   Future<void> flushQueue() => queue.flush((step) => runStep(this, step));
@@ -547,6 +554,7 @@ class Session extends ChangeNotifier {
   Future<void> _openQueue() async {
     await _drafts;
     await queue.open(api!.baseUrl, user!.id);
+    kept.open(api!.baseUrl, user!.id);
     unawaited(flushQueue());
     codes.open(api!.baseUrl);
     unawaited(syncCodes());
@@ -567,6 +575,7 @@ class Session extends ChangeNotifier {
 
   Future<void> _dropSession() async {
     queue.close(); // kept on the device for the next login of the same person
+    kept.close();
     _sessionToken = null;
     user = null;
     roles = {};
