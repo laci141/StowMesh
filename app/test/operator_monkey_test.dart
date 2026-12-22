@@ -53,6 +53,12 @@ const _regressionSeeds = <int>[
   405309, // 22.12.2026: "Close parcel" tapped again while the lost closing waited for Retry sent a new closing
 ];
 
+/// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
+const _outageRegressionSeeds = <int>[
+  775427, // 22.12.2026: the list read again while "save the count?" was open, then Yes wrote a pick without its place
+  775444, // 22.12.2026: a new parcel closed the open one before the picks waiting in the queue for it were sent
+];
+
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
 const _doneText = 'Doklad VY-001 je vychystaný';
 
@@ -1078,7 +1084,7 @@ void main() {
   for (final seed in seeds) {
     careless(seed);
   }
-  for (final seed in seeds.take(max(1, count ~/ 2))) {
+  for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
   }
 }

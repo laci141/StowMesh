@@ -548,7 +548,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     Map<String, dynamic>? r;
     await guard(() async => r = switch (step.command) {
           _ when _foretold(step) => await runQueued(step, _doc, label: _label(step)),
-          'pick' || 'pick_short' || 'close_parcel' => await runAfterQueue(step, _doc),
+          // a new parcel closes the open one (close_open): the picks still waiting for it go first (gate seed 775444)
+          'pick' || 'pick_short' || 'close_parcel' || 'open_parcel' || 'reopen_parcel' =>
+            await runAfterQueue(step, _doc),
           _ => await run(step),
         });
     if (r != null && mounted) await _after(step, r!);
@@ -643,6 +645,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       );
       if (pieces != true || !mounted) return;
     }
+    // the list was read again while a question was open (the queue sent its steps when the Wi-Fi came back): the
+    // place scanned is gone and the row may be another — never a pick without its place (gate seed 775427)
+    if (_stage != PickStage.qty || _current != row) return;
     final step = WorkStep('pick', {
       'task_id': row.taskId,
       'qty': qtyText(q),
@@ -670,6 +675,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         no: t('pick.leave_no'),
       );
       if (answer == null || !mounted) return;
+      // the list was read again meanwhile: the count asked about is no longer on the screen, stay (seed 775427)
+      if (answer && (_stage != PickStage.qty || _current != row)) return;
       if (answer) {
         await _confirm();
         if (!mounted || pending != null || error != null || _stage == PickStage.qty) return;
