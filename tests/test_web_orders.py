@@ -218,9 +218,10 @@ def test_p6_p7_orders_filters_and_export(wo):
     assert csv.splitlines()[0].startswith("Číslo;Zdroj;Odberateľ;Prišlo") and "ERP-W5-1" in csv
     future = wo.c.get("/web/orders", params={"view": "all", "since": "2099-01-01", "format": "xlsx"})
     assert len(_sheet(future.content)) == 1                                         # header only
-    from stowmesh.web.reports import warehouses, zone_of
+    from stowmesh.core import S
+    from stowmesh.web.reports import zone_of
     with wo.db.connect() as c:                       # the filter takes days of the warehouse, not of the test machine
-        today = datetime.now(zone_of(warehouses(c), None)).date().isoformat()
+        today = datetime.now(zone_of(c.all(f"SELECT id, time_zone FROM {S}.warehouse ORDER BY id"), None)).date().isoformat()
     assert "ERP-W5-1" in wo.c.get("/web/orders", params={"view": "all", "since": today, "until": today}).text
     with wo.db.connect() as c:
         nobody = c.scalar(f"SELECT MAX(id) FROM {S}.app_user") + 1
