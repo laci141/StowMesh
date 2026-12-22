@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'count_offline_test.dart' show waitForQueue;
 import 'fake_server.dart';
-import 'putaway_test.dart' show scan;
+import 'putaway_test.dart' show message, openPutaway, scan;
 import 'review_helpers.dart' show typeOnKeypad;
 
 void main() {
@@ -61,5 +63,93 @@ void main() {
     await waitForQueue(tester);
     expect(server.sent('putaway').map((s) => s['qty']), ['4', '1']);
     expect(session.queue.waiting, 0);
+  });
+
+  /// The put away screen with the queue of the device on and the codes of the moves kept on the device.
+  Future<(FakeServer, ScanHub, Session)> openQueued(WidgetTester tester) async {
+    final server = FakeServer()
+      ..userCommands = ['putaway', 'tag_move']
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..putawayCodes = ['8580000000001', 'A-01-02', 'RAMPA', 'TG0000000034'];
+    final session = newSession(server);
+    final hub = ScanHub()..startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await tester.pumpAndSettle();
+    return (server, hub, session);
+  }
+
+  testWidgets('putaway monkey: a written move whose lists do not read back keeps "Retry", never an empty ramp',
+      (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'A-01-02');
+    await typeOnKeypad(tester, '4');
+    server.loseNextGet = '/v1/work/putaway';
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway'), hasLength(1));
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    expect(find.byType(EmptyState), findsNothing);              // the ramp is not empty, it is not read
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    expect(find.text('6 ks'), findsOneWidget);
+    expect(server.sent('putaway'), hasLength(1));               // reading again, not moving again
+  });
+
+  testWidgets('putaway monkey: without network a quantity over the row is said at once, never kept in the queue',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.down = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '12');                          // 10 lie on the ramp
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
+    expect(session.queue.length, 0);
+    expect(find.byKey(const Key('put.confirm')), findsOneWidget); // the move stays to be corrected
+  });
+
+  testWidgets('putaway monkey: out of a tag onto the ramp needs the server (the ramp gains a row the screen cannot '
+      'foretell)', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server
+      ..moveToPlaces = true
+      ..down = true;
+    await scan(tester, hub, 'TG0000000034');
+    await scan(tester, hub, 'RAMPA');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.length, 0);
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    server.down = false;
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway'), hasLength(1));
+    expect(find.text('4 ks'), findsOneWidget);                  // the filters out of the tag, loose on the ramp
+  });
+
+  testWidgets('putaway monkey: a kept move the server refuses reads the lists again and says so', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.down = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '4');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.waiting, 1);
+    expect(find.text('6 ks'), findsOneWidget);
+    server.stock.firstWhere((s) => s['stock_id'] == 201)['qty'] = '2.000'; // another worker took 8 meanwhile
+    server.down = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(find.text('2 ks'), findsOneWidget);                  // the server's ramp, the refused move not taken off
+    expect(message(tester), startsWith('Neprešlo'));
   });
 }

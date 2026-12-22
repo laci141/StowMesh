@@ -234,12 +234,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
   /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
-  void watchRefusals(String doc, Future<void> Function() reload) {
+  void watchRefusals(String doc, Future<void> Function() reload) => watchRefusalsOf((d) => d == doc, reload);
+
+  /// [watchRefusals] for a screen whose lists many documents change (putaway: every stock row and tag moved).
+  void watchRefusalsOf(bool Function(String doc) mine, Future<void> Function() reload) {
     if (_watched != null) return;
     final queue = _watched = App.of(context).session.queue;
-    final seen = {for (final q in queue.refused) if (q.doc == doc) q.step.id};
+    final seen = {for (final q in queue.refused) if (mine(q.doc)) q.step.id};
     queue.addListener(_onQueue = () {
-      final fresh = [for (final q in queue.refused) if (q.doc == doc && seen.add(q.step.id)) q];
+      final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
       reload().then((_) {
         if (mounted) fail(t('offline.refused_here', {'label': fresh.first.label ?? fresh.first.step.command}));

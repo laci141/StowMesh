@@ -1,0 +1,364 @@
+import 'dart:math' show max;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/putaway.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart';
+
+import 'fake_server.dart';
+import 'sim_operator.dart';
+import 'zebra_screen.dart';
+
+/// Simulated careless storekeeper putting goods away from the ramp (Presun, PutawayScreen): a random run of mistakes
+/// (rows tapped, item barcodes, the tag on the ramp, a place as the source, another place as the target, the same
+/// place, a tag of the item as the target, "it is full", Cancel, a quantity typed over what lies there, Enter, ESC,
+/// Back and opening the screen again, a lost answer, a lost reload, a step lost on the way, a 500 page, slow Wi-Fi,
+/// impatient presses, a scan before the answer came), then a careful storekeeper takes over and puts all of the ramp
+/// away onto A-01-03.
+///
+/// After every move: no exception, every piece of goods is still somewhere on the server (a move takes what it puts),
+/// and the ramp the screen lists is the server's ramp less the moves still waiting in the queue of the device (B2).
+/// A move the queue kept is never refused for want of stock: the screen knew what lies on the row. At the end the
+/// ramp is empty on the server and on the screen.
+///
+/// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
+
+/// Seeds that once found a fault; they run in every gate.
+const _regressionSeeds = <int>[];
+
+/// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
+/// tag TG0000000034 on the ramp + 6 loose on the ramp.
+const _total = {40: 13, 41: 10};
+
+const _places = ['A-01-02', 'B-05-01', 'A-01-03', 'NEZARADENE', 'VOZ-01', 'RAMPA'];
+const _barcodes = ['8580000000001', '8580000000099', 'BRZ-100'];
+
+final _states = StateTable('putaway simulator', const ['source', 'target', 'qty', 'retry']);
+
+/// B2 offline: the runs with Wi-Fi outages (the queue of the device on) have their own table.
+final _outageStates = StateTable('putaway simulator, Wi-Fi outages', const ['source', 'target', 'qty', 'offline']);
+
+/// [outages]: a server with the queue of the device (B2) and the codes of the warehouse kept on the device, so the
+/// scans are read without network.
+Future<(FakeServer, Session)> _open(WidgetTester tester, ScanHub hub, {bool outages = false}) async {
+  final server = FakeServer()
+    ..userCommands = ['putaway', 'tag_move', 'mark_full']
+    ..moveToPlaces = true;
+  if (outages) {
+    server
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..warehouseIds = [1]
+      ..syncCodes = [..._places, 'TG0000000034', 'TG0000000026', '8580000000001', '8580000000099', 'BRZ-100'];
+  }
+  server.stock.add(FakeServer.stockRow(206, 41, 'RAMPA', 'RAMPA', '6.000'));
+  final session = newSession(server);
+  await session.start();
+  await session.connect('http://10.0.0.5:8080', deviceToken);
+  await session.login('jano', '1234');
+  await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('menu.putaway')));
+  await tester.pumpAndSettle();
+  hub.startKeyboard();
+  return (server, session);
+}
+
+num _num(Object? q) => num.tryParse('$q'.replaceAll(',', '.')) ?? 0;
+
+class _Storekeeper extends Operator {
+  _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false}) {
+    if (outages) session.queue.addListener(_noteQueued);
+  }
+
+  final Session session;
+
+  /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
+  final bool outages;
+
+  /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
+  final queued = <String>{};
+  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  @override
+  Set<String> get keptSteps => queued;
+
+  StateTable get table => outages ? _outageStates : _states;
+
+  bool get onScreen => find.byType(PutawayScreen).evaluate().isNotEmpty;
+
+  /// The stage of the screen: a row taken (target, qty), a place as the source (item), or the ramp (source).
+  String get stage => has('put.confirm')
+      ? 'qty'
+      : has('put.sku')
+          ? 'target'
+          : has('put.back')
+              ? 'item'
+              : 'source';
+
+  String get state {
+    if (!onScreen) return 'home';
+    return [stage, if (has('work.retry')) 'retry', if (offline) 'offline'].join('+');
+  }
+
+  /// The rows the screen lists: stock id → the quantity shown.
+  Map<int, num> get listed => {
+        for (final e in find
+            .byWidgetPredicate((w) => w is ListCard && w.key is ValueKey<String> &&
+                (w.key as ValueKey<String>).value.startsWith('put.row.'), skipOffstage: false)
+            .evaluate())
+          int.parse((e.widget.key as ValueKey<String>).value.substring('put.row.'.length)): _num(tester
+              .widget<QtyHero>(find.descendant(of: find.byWidget(e.widget), matching: find.byType(QtyHero)).first)
+              .qty),
+      };
+
+  /// The ramp on the server (free = on hand less reserved), less the moves still waiting in the queue of the device
+  /// and not written by the server (B2), as the screen should list it.
+  Map<int, num> get rampWithQueue {
+    final moved = <int, num>{}, tags = <String>{};
+    for (final q in session.queue.steps) {
+      if (q.refused != null || server.acceptedSteps.contains(q.step.id)) continue;
+      if (q.step.command == 'putaway') {
+        moved.update(q.step.args['stock_id'] as int, (v) => v + _num(q.step.args['qty']), ifAbsent: () => _num(q.step.args['qty']));
+      } else if (q.step.command == 'tag_move') {
+        tags.add('${q.step.args['tag_code']}');
+      }
+    }
+    return {
+      for (final s in server.stock)
+        if (s['place_code'] == 'RAMPA' && !(s['location_kind'] == 'tag' && tags.contains(s['location_code'])))
+          if (_num(s['qty']) - _num(s['allocated_qty']) - (moved[s['stock_id']] ?? 0) > 0.0005)
+            s['stock_id'] as int: _num(s['qty']) - _num(s['allocated_qty']) - (moved[s['stock_id']] ?? 0),
+    };
+  }
+
+  /// What lies on the server's ramp.
+  num get rampOnServer => server.stock.where((s) => s['place_code'] == 'RAMPA').fold<num>(0, (a, s) => a + _num(s['qty']));
+
+  /// "Not through" holds back a move: the person reads it and drops the steps.
+  Future<bool> resolveRefused() async {
+    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    log.add('open "Not through" and drop its steps');
+    await tap('queue.badge');
+    for (var k = 0; k < 5 && has('queue.discard'); k++) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    }
+    await tester.binding.handlePopRoute();
+    await settle();
+    return true;
+  }
+
+  Future<void> tapRow() async {
+    final rows = listed.keys.toList();
+    if (rows.isEmpty) return;
+    await tap('put.row.${rows[rnd.nextInt(rows.length)]}');
+  }
+
+  String anyPlace() {
+    final p = _places[rnd.nextInt(_places.length)];
+    return rnd.nextInt(4) == 0 ? p.toLowerCase() : p;
+  }
+
+  String anyBarcode() => _barcodes[rnd.nextInt(_barcodes.length)];
+
+  List<(int, Future<void> Function())> moves() {
+    final outage = outages ? wifiOutages() : const <(int, Future<void> Function())>[];
+    if (!onScreen) return [(1, () => tap('menu.putaway')), ...outage];
+    final retry = [
+      if (enabled('work.retry')) (5, () => tap('work.retry')),
+      if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
+      if (outages && session.queue.refused.isNotEmpty) (2, resolveRefused),
+    ];
+    final common = <(int, Future<void> Function())>[
+      ...networkMoves('/v1/work/putaway'),
+      (1, back),
+      (1, () => scan('XYZ-${rnd.nextInt(99)}')),                       // unknown
+      (1, () => scan('https://example.com/p')),                        // a web link
+      (1, () => type('${rnd.nextInt(10)}')),
+      (1, () => enter()),
+      (1, () => key(LogicalKeyboardKey.escape)),
+      ...outage,
+    ];
+    switch (stage) {
+      case 'source':
+        return [
+          ...retry, ...common,
+          (5, tapRow),
+          (4, () => scan(anyBarcode())),
+          (2, () => scan('TG0000000034')),                             // the tag on the ramp
+          (2, () => scan(anyPlace())),                                 // a place (or the cart) as the source
+          if (has('put.cart.112')) (1, () => tap('put.cart.112')),
+        ];
+      case 'item':
+        return [
+          ...retry, ...common,
+          (3, tapRow),
+          (3, () => scan(anyBarcode())),
+          (1, () => scan('TG0000000034')),
+          (2, () => tap('put.back')),
+          (1, () => scan(anyPlace())),
+        ];
+      case 'target':
+        return [
+          ...retry, ...common,
+          (6, () => scan(anyPlace())),
+          (1, () => scan('TG0000000026')),                             // a tag of the brake pads at A-01-02
+          (1, () => scan(anyBarcode())),                               // the item again
+          (1, () => tap('put.full')),
+          (1, () => tap('put.cancel')),
+        ];
+      default: // qty
+        final code = anyPlace();
+        return [
+          ...retry, ...common,
+          (5, () => tap('put.confirm')),
+          (2, () => type('${1 + rnd.nextInt(rnd.nextBool() ? 9 : 20)}')), // maybe more than lies there
+          (1, () => tap('put.whole_tag')),
+          (1, () => tap('put.cancel')),
+          (1, () => scan(code)),                                       // another target
+          (2, () => overlap([('tap put.confirm', () async => tester.tap(find.byKey(const Key('put.confirm')).first,
+                  warnIfMissed: false))],
+              [('tap put.confirm', () async {
+                 final f = find.byKey(const Key('put.confirm'));
+                 if (f.evaluate().isNotEmpty) await tester.tap(f.first, warnIfMissed: false);
+               }),
+               ('key Enter', () => tester.sendKeyEvent(LogicalKeyboardKey.enter)),
+               ('scan $code', () async => scan(code))], 'putaway')),
+          (1, () => impatient('put.confirm', code, 'putaway')),
+        ];
+    }
+  }
+
+  Future<void> mistake() async {
+    compound = false;
+    table.add(state);
+    await oneOf(moves());
+  }
+
+  /// One move: nothing lost or made on the server, the ramp listed = the server's ramp less the queue, and no move
+  /// of the queue refused for want of stock.
+  void checkMove() {
+    for (final MapEntry(key: item, value: total) in _total.entries) {
+      final now = server.stock.where((s) => s['item_id'] == item).fold<num>(0, (a, s) => a + _num(s['qty']));
+      if ((now - total).abs() > 0.0005) violation = 'item $item: $now in the warehouse, $total at the start';
+    }
+    for (final q in session.queue.refused) {
+      if (q.refused?['code'] == 'insufficient_stock') {
+        violation = 'the queue kept a move of more than lies there: ${q.label} (${q.step.args})';
+      }
+    }
+    if (!onScreen || stage != 'source' || has('work.retry') || busy || has('ask.yes')) return;
+    final shown = listed, want = rampWithQueue;
+    final bad = {
+      for (final id in {...shown.keys, ...want.keys})
+        if (((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
+    };
+    if (bad.isNotEmpty) {
+      violation = 'the ramp listed is not the server${outages ? ' less the queue' : ''}: $bad'
+          '${outages ? ' (queue: ${[for (final q in session.queue.steps) '${q.step.command} ${q.step.args} '
+              '${q.refused ?? ''}${server.acceptedSteps.contains(q.step.id) ? ' written' : ''}']})' : ''}';
+    }
+  }
+
+  /// The careful storekeeper: answers, retries, cancels a row half done, then puts each ramp row whole onto A-01-03.
+  Future<bool> finish() async {
+    for (var i = 0; i < 60; i++) {
+      if (has('ask.no')) {
+        await tap('ask.no'); // a question open (the Back question #2 A28, a new label): stay
+      } else if (has('work.retry')) {
+        await tap('work.retry');
+      } else if (!onScreen) {
+        await tap('menu.putaway');
+      } else if (has('put.sku')) {
+        await tap('put.cancel');
+      } else if (has('put.back')) {
+        await tap('put.back');
+      } else if (listed.isNotEmpty) {
+        await tap('put.row.${listed.keys.first}');
+        if (has('put.sku')) await scan('A-01-03');
+        if (has('put.confirm')) await tap('put.confirm');
+      } else if (rampOnServer > 0 || session.queue.length > 0) {
+        await back(); // the list read before the queue emptied: read it again
+        await tester.pump(const Duration(seconds: 31));
+        await settle();
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+void main() {
+  final env = SimEnv(_regressionSeeds);
+  const steps = 25;
+  if (env.zebra) setUpAll(loadRealFonts);
+  tearDownAll(() {
+    _states.report(env);
+    _outageStates.report(env);
+  });
+
+  // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
+  void careless(int seed, {bool outages = false}) {
+    testWidgets('careless putaway storekeeper${outages ? ' with Wi-Fi outages' : ''}, seed $seed'
+        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+      if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
+      final hub = ScanHub();
+      addTearDown(hub.dispose);
+      final (server, session) = await _open(tester, hub, outages: outages);
+      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages);
+      run.table.runs++;
+      for (var i = 0; i < steps; i++) {
+        final refusedBefore = server.refusalCodes.length, queuedBefore = run.queued.length;
+        await run.mistake();
+        if (run.onScreen) run.log.add('  -> ${run.state} ${run.listed} ${run.banner ?? ''}');
+        final e = tester.takeException() ?? run.exception;
+        expect(e, isNull, reason: 'exception $e\n${run.report}');
+        run.checkMove();
+        expect(run.violation, isNull, reason: run.report);
+        // a refused step of the screen says so in red; one of the queue goes to "Not through"
+        final fromQueue = session.queue.length > 0 || run.queued.length != queuedBefore;
+        if (server.refusalCodes.length > refusedBefore && run.onScreen && !run.compound && !fromQueue) {
+          expect(find.byKey(const Key('work.error')), findsOneWidget,
+              reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
+        }
+      }
+      run
+        ..calmNetwork()
+        ..log.add('--- careful storekeeper');
+      if (outages) {
+        // the network is back: the queue writes what it kept (it tries again after its pause)
+        for (var i = 0; i < 6 && session.queue.length > 0; i++) {
+          if (session.queue.refused.isNotEmpty) {
+            if (run.has('ask.no')) await run.tap('ask.no');
+            await run.resolveRefused();
+          }
+          await tester.pump(const Duration(seconds: 31));
+          await run.settle();
+        }
+        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+            reason: 'the queue did not empty when the network came back\n${run.report}');
+        run.checkMove();
+        expect(run.violation, isNull, reason: run.report);
+      }
+      expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
+      final e = tester.takeException() ?? run.exception;
+      expect(e, isNull, reason: 'exception $e\n${run.report}');
+      run.checkMove();
+      expect(run.violation, isNull, reason: run.report);
+      expect(run.rampOnServer, 0, reason: 'goods left on the ramp\n${run.report}');
+      expect(run.listed, isEmpty, reason: run.report);
+      await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
+    });
+  }
+
+  for (final seed in env.seeds) {
+    careless(seed);
+  }
+  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+    careless(seed, outages: true);
+  }
+}

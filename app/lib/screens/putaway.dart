@@ -96,6 +96,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   String? _sourceTag; // the item was picked up by scanning its tag
   int? _targetId;
   String? _targetCode;
+  String? _targetKind; // the kind of the target location ('receiving' = a ramp)
   String? _newTag;
   bool _adopt = false; // _newTag is a code of the label shape the person confirmed as a new label (A3)
   bool _manual = false;
@@ -104,6 +105,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey)
+    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () => guard(_readAgain));
     if (_ramp == null && !busy) _loadRamp();
   }
 
@@ -171,6 +174,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _sourceTag = null;
     _targetId = null;
     _targetCode = null;
+    _targetKind = null;
     _newTag = null;
     _adopt = false;
     _manual = false;
@@ -311,6 +315,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (loc['location_id'] == row.locationId) return fail(t('put.same_place'));
     _targetId = loc['location_id'] as int;
     _targetCode = code;
+    _targetKind = loc['kind'] as String?;
     _newTag = null;
     _adopt = false;
     _manual = _manual || manual;
@@ -344,6 +349,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final row = _row!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    // more than lies free on the row: the server refuses it — said here, never kept in the queue (putaway monkey)
+    if (q > (num.tryParse(row.qty) ?? 0) + 0.0005) return fail(t('err.insufficient_stock'));
     await _send(
       WorkStep('putaway', {
         'stock_id': row.stockId,
@@ -395,7 +402,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
     final doc = _docOf(step);
-    await guard(() async => r = _foretold(step)
+    // onto a ramp, or onto the place the goods lie on (out of a tag): a list of the screen gains a row it cannot
+    // foretell — such a move needs the server (putaway monkey)
+    final here = _targetKind == 'receiving' || (_targetCode != null && _targetCode == _row?.placeCode);
+    await guard(() async => r = _foretold(step) && !here
         ? await runQueued(step, doc, label: _label(step))
         : await runAfterQueue(step, doc));
     if (r != null && mounted) await _after(step, queued: r!['queued'] == true);
@@ -441,6 +451,11 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
             PutRow.fromJson({...r.json, 'qty': (num.tryParse(r.qty) ?? 0) - moved[r.stockId]!, 'allocated_qty': 0}),
     ];
   }
+
+  /// The lists did not load, or a written move was not read back (V9): the error keeps "Retry", which reads again
+  /// (putaway monkey: an empty ramp in red without a way to read it).
+  @override
+  bool get canReload => (_stale || _ramp == null) && !busy;
 
   @override
   Future<void> retry() async {
@@ -652,7 +667,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       ],
       if (_place != null) ListHeader(t('put.from_place', {'place': _place})),
       if (_place == null && rows.isNotEmpty) ListHeader('${t('put.on_ramp')} · ${rows.first.placeCode}'),
-      if (_place == null && _ramp != null && rows.isEmpty)
+      if (_place == null && _ramp != null && !_stale && rows.isEmpty)
         EmptyState(icon: Icons.forklift, title: t('put.ramp_empty')),
       for (final r in rows)
         ListCard(
