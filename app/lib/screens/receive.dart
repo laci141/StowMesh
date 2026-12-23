@@ -32,7 +32,7 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> with WorkSteps {
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await loadDoc('list:receipts', () => withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
             'status': ['expected', 'receiving'],
@@ -209,7 +209,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// Loads the lines; false when they did not come ([quiet]: the caller says why, no red error).
   Future<bool> _load({bool quiet = false}) async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await loadDoc(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'), again: () => _load(quiet: true));
       if (!mounted) return false;

@@ -89,7 +89,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// Loads the rows; false when it failed ([quiet]: without the red error — the caller says what happened).
   Future<bool> _load({bool quiet = false}) async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     final first = _rows == null;
     try {
       final r = await loadDoc(_doc, () => withSession(

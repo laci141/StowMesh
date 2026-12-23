@@ -33,7 +33,7 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await _get('/v1/loans', {'status': 'open', 'limit': 500});
       if (!mounted) return;

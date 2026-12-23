@@ -34,6 +34,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   int _busyCount = 0;
   bool get busy => _busyCount > 0;
   set busy(bool on) => _busyCount = on ? _busyCount + 1 : (_busyCount > 0 ? _busyCount - 1 : 0);
+
+  /// Starts a load (also from didChangeDependencies, where the build follows anyway): the screen is busy at once.
+  /// With only the flag, "Retry" of a failed load left the screen looking idle — a second Retry loaded twice and
+  /// "waiting for the server" came late (gate seed 211720).
+  void startBusy() => setState(() => busy = true);
   String? error;
   String? info;
   bool infoWarn = false; // the info is a warning (orange), not a success

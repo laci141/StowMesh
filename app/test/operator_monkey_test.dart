@@ -58,6 +58,7 @@ const _outageRegressionSeeds = <int>[
   775427, // 22.12.2026: the list read again while "save the count?" was open, then Yes wrote a pick without its place
   775444, // 22.12.2026: a new parcel closed the open one before the picks waiting in the queue for it were sent
   482434, 482572, // 22.12.2026: the simulator blamed on a scan under a question the steps the queue wrote meanwhile
+  211720, // 23.12.2026: Retry of a failed load left the screen looking idle; a second Retry loaded twice, no wait card
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};

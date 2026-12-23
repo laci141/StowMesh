@@ -125,7 +125,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   Future<void> _loadRamp() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await _lists();
       if (!mounted) return;

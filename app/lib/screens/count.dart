@@ -67,7 +67,7 @@ class _CountListScreenState extends State<CountListScreen> with ScanListener, Wo
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await loadDoc('list:count', () => withSession(context, (s) => s.api!.get('/v1/work/count', token: s.token)), again: _load);
       if (!mounted) return;
@@ -334,7 +334,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   /// Loads the entries of the place; false when they could not be loaded (the error is shown) or the round is gone.
   Future<bool> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await loadDoc(_doc, () => _get('/v1/work/count/${row.id}'), again: _load);
       if (!mounted) return false;
