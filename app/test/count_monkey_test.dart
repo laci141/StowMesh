@@ -41,6 +41,8 @@ const _regressionSeeds = <int>[
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
 const _outageRegressionSeeds = <int>[
   743153, 743167, 743299, 743384, // 22.12.2026: the simulator wanted "to count" from a count whose answer was lost
+  803572, // 23.12.2026: the simulator blamed on a scan under a question the step the queue wrote meanwhile
+  803767, // 23.12.2026: "finish" on a place opened without network sent the finish without its entries
 ];
 
 const _place = 'A-01-02', _locationId = 101;
