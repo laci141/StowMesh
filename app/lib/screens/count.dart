@@ -268,12 +268,43 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    watchRefusals(_doc, _load);
+    watchRefusals(_doc, _reloadRefused);
     if (_queue == null) (_queue = App.of(context).session.queue).sentListeners.add(_sentLater);
     if (_entries == null && !busy) _load();
   }
 
   StepQueue? _queue;
+
+  /// B2 offline: the entry as it was before a count the screen foretold (by step id; null = not on the list).
+  final _beforeKept = <String, CountEntry?>{};
+
+  /// B2 offline: a count of the queue the server refused loads the place again; when that load is lost too, the
+  /// screen takes back what it foretold of the refused count — a refused total is not shown as counted (gate
+  /// 10c6466, seed 589736). The counts kept after it on the same entry are put over it again.
+  Future<void> _reloadRefused() async {
+    if (await _load() || !mounted || _entries == null) return;
+    final steps = [for (final q in App.of(context).session.queue.steps) if (q.doc == _doc) q];
+    String keyOf(WorkStep s) => countKey(s.args['tag_code'] as String?, s.args['item_id'] as int?);
+    final list = [..._entries!];
+    final redone = <String>{};
+    for (var i = 0; i < steps.length; i++) {
+      final q = steps[i];
+      if (q.refused == null || !_beforeKept.containsKey(q.step.id) || !redone.add(keyOf(q.step))) continue;
+      final key = keyOf(q.step), before = _beforeKept[q.step.id], at = list.indexWhere((e) => e.key == key);
+      if (before != null) {
+        at < 0 ? list.add(before) : list[at] = before;
+      } else if (at >= 0) {
+        list.removeAt(at);
+      }
+      for (final later in steps.skip(i + 1)) {
+        if (later.refused == null && later.step.command == 'count_scan' && later.step.args['qty'] != null &&
+            keyOf(later.step) == key) {
+          _kept(list, later.step, later.shown);
+        }
+      }
+    }
+    setState(() => _entries = list);
+  }
 
   /// B2 offline: a count of this place the queue wrote later; the server wants it counted again (the goods moved
   /// between the count and its arrival, design 20 4.3) — the entry goes back "to count" and the screen says so.
@@ -521,6 +552,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   /// A count kept in the queue: the entry as the server will write it (the same sum, design 20, 4.1); returns the sum.
   String _keep(WorkStep step, _Target? x) {
     final list = [...?_entries];
+    final key = countKey(step.args['tag_code'] as String?, step.args['item_id'] as int?);
+    _beforeKept[step.id] = list.where((e) => e.key == key).firstOrNull;
     final sum = _kept(list, step, x == null ? null : {'sku': x.sku, 'name': x.name, 'uom': x.uom, 'item_id': x.itemId});
     setState(() => _entries = list);
     return sum ?? '';
