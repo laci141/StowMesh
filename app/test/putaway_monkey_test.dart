@@ -1,4 +1,4 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -110,9 +110,45 @@ class _Storekeeper extends Operator {
                 (w.key as ValueKey<String>).value.startsWith('put.row.'), skipOffstage: false)
             .evaluate())
           int.parse((e.widget.key as ValueKey<String>).value.substring('put.row.'.length)): _num(tester
-              .widget<QtyHero>(find.descendant(of: find.byWidget(e.widget), matching: find.byType(QtyHero)).first)
+              .widget<QtyHero>(find
+                  .descendant(
+                      of: find.byWidget(e.widget, skipOffstage: false),
+                      matching: find.byType(QtyHero, skipOffstage: false),
+                      skipOffstage: false)
+                  .first)
               .qty),
       };
+
+  /// All rows of the list, also those a list longer than the screen (the small Zebra screen) has not built: the list
+  /// is scrolled through and back, so a row missing below the edge is still a fault.
+  Future<Map<int, num>> allListed() async {
+    final list = find.descendant(of: find.byType(PutawayScreen),
+        matching: find.byType(ListView, skipOffstage: false), skipOffstage: false);
+    if (list.evaluate().isEmpty) return listed;
+    final pos = tester.state<ScrollableState>(find.descendant(of: list.first,
+        matching: find.byType(Scrollable, skipOffstage: false), skipOffstage: false).first).position;
+    if (pos.maxScrollExtent <= 0) return listed;
+    final start = pos.pixels, rows = <int, num>{};
+    pos.jumpTo(0);
+    while (true) {
+      await tester.pump();
+      rows.addAll(listed);
+      if (pos.pixels >= pos.maxScrollExtent) break;
+      pos.jumpTo(min(pos.pixels + pos.viewportDimension / 2, pos.maxScrollExtent));
+    }
+    pos.jumpTo(start);
+    await tester.pump();
+    return rows;
+  }
+
+  /// Takes a row as the storekeeper does on a small screen: scrolls it into sight, then taps it.
+  Future<void> takeRow(int id) async {
+    final f = find.byKey(Key('put.row.$id'), skipOffstage: false);
+    if (f.evaluate().isEmpty) return;
+    await tester.ensureVisible(f.first);
+    await settle();
+    await tap('put.row.$id');
+  }
 
   /// The ramp on the server (free = on hand less reserved), less the moves still waiting in the queue of the device
   /// and not written by the server (B2), as the screen should list it.
@@ -154,7 +190,7 @@ class _Storekeeper extends Operator {
   Future<void> tapRow() async {
     final rows = listed.keys.toList();
     if (rows.isEmpty) return;
-    await tap('put.row.${rows[rnd.nextInt(rows.length)]}');
+    await takeRow(rows[rnd.nextInt(rows.length)]);
   }
 
   String anyPlace() {
@@ -240,7 +276,7 @@ class _Storekeeper extends Operator {
 
   /// One move: nothing lost or made on the server, the ramp listed = the server's ramp less the queue, and no move
   /// of the queue refused for want of stock.
-  void checkMove() {
+  Future<void> checkMove() async {
     for (final MapEntry(key: item, value: total) in _total.entries) {
       final now = server.stock.where((s) => s['item_id'] == item).fold<num>(0, (a, s) => a + _num(s['qty']));
       if ((now - total).abs() > 0.0005) violation = 'item $item: $now in the warehouse, $total at the start';
@@ -251,7 +287,7 @@ class _Storekeeper extends Operator {
       }
     }
     if (!onScreen || stage != 'source' || has('work.retry') || busy || has('ask.yes')) return;
-    final shown = listed, want = rampWithQueue;
+    final shown = await allListed(), want = rampWithQueue;
     final bad = {
       for (final id in {...shown.keys, ...want.keys})
         if (((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
@@ -276,8 +312,8 @@ class _Storekeeper extends Operator {
         await tap('put.cancel');
       } else if (has('put.back')) {
         await tap('put.back');
-      } else if (listed.isNotEmpty) {
-        await tap('put.row.${listed.keys.first}');
+      } else if ((await allListed()).isNotEmpty) {
+        await takeRow((await allListed()).keys.first);
         if (has('put.sku')) await scan('A-01-03');
         if (has('put.confirm')) await tap('put.confirm');
       } else if (rampOnServer > 0 || session.queue.length > 0) {
@@ -317,7 +353,7 @@ void main() {
         if (run.onScreen) run.log.add('  -> ${run.state} ${run.listed} ${run.banner ?? ''}');
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
-        run.checkMove();
+        await run.checkMove();
         expect(run.violation, isNull, reason: run.report);
         // a refused step of the screen says so in red; one of the queue goes to "Not through"
         final fromQueue = session.queue.length > 0 || run.queued.length != queuedBefore;
@@ -341,16 +377,16 @@ void main() {
         }
         expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
             reason: 'the queue did not empty when the network came back\n${run.report}');
-        run.checkMove();
+        await run.checkMove();
         expect(run.violation, isNull, reason: run.report);
       }
       expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
-      run.checkMove();
+      await run.checkMove();
       expect(run.violation, isNull, reason: run.report);
       expect(run.rampOnServer, 0, reason: 'goods left on the ramp\n${run.report}');
-      expect(run.listed, isEmpty, reason: run.report);
+      expect(await run.allListed(), isEmpty, reason: run.report);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }
