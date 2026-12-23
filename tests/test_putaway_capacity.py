@@ -197,3 +197,31 @@ def test_one_item_from_two_sources_does_not_fill_one_empty_place_over_its_capaci
     got = _list(w, keys)
     assert got.count("A-04") == 1 and None not in got
     _clear(w)
+
+
+def test_a_row_whose_only_place_the_row_before_fills_gets_an_empty_place(cap):
+    """Review run 276: P and Q lie only at A-06 and nowhere else; each fits there alone, both do not — Q gets an empty
+    place near it, as when asked alone, not no suggestion."""
+    w = cap
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        a6 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="A-06", kind="storage", walk_seq=3))
+        p = _insert(c, "item", dict(owner_id=owner, sku="P-300", name="Tesnenie P"))
+        q = _insert(c, "item", dict(owner_id=owner, sku="Q-400", name="Hadica Q"))
+        for code, item in (("P300", p), ("Q400", q)):
+            _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code=code, item_id=item),
+                    returning=False)
+    for code in ("P300", "Q400"):
+        w.received_stock(code, 1, to=a6)
+        w.received_stock(code, 2)                               # 2 of each on the ramp
+    keys = [(p, w.ramp), (q, w.ramp)]
+    _limit(w, a6, max_qty=Decimal(4))                           # 1 P + 1 Q + 2 P = 4 fits, + 2 Q = 6 does not
+    with w.db.connect() as c:
+        got = suggest_from(c, w.wh, keys)
+    assert got[keys[0]]["location_code"] == "A-06"
+    assert got[keys[1]]["location_code"] not in ("A-06", None) and got[keys[1]]["rule"] == "empty_near"
+    _limit(w, a6, max_qty=Decimal(3))                           # alone: 1 + 1 + 2 Q > 3
+    alone = _to(w, q)
+    assert alone["location_code"] not in ("A-06", None) and alone["rule"] == "empty_near"
+    _clear(w)

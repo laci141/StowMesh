@@ -784,13 +784,16 @@ def _suggest(c, wh, keys, skip, held):
     # B1 variant 3: one lying nowhere an empty place of its putaway zone (or the nearest one, putaway_new_item)
     empty = [(it, src) for it, src in keys if not own[(it, src)] and (
         near.get(it) or it in zone or (new_item == "nearest" and src is not None))]
+    # review run 276: in a list the rows before can fill a row's only own place with a capacity — it then needs an
+    # empty place by its source and places like one in `empty`
+    spare = [k for k in keys if len(keys) > 1 and k not in many and k not in empty and any(map(_capped, own[k]))]
     order, m, modes, locs = {}, None, None, {}
-    if many or empty:
+    if many or empty or spare:
         m = route_mod.model(c, wh)
         modes = route_mod.modes_of(m, None)
         locs = route_mod.locations(c, [x.location_id for it, _ in many for x in places[it]]
-                                   + [x.location_id for it, _ in empty for x in near.get(it, ())]
-                                   + [s for _, s in many + empty if s is not None])
+                                   + [x.location_id for it, _ in empty + spare for x in near.get(it, ())]
+                                   + [s for _, s in many + empty + spare if s is not None])
         for item, source in many:
             src = locs.get(source)
             if src is not None:
@@ -836,7 +839,7 @@ def _suggest(c, wh, keys, skip, held):
                                 for x in pl[1:1 + ALTERNATIVES]]}
     ids = {v["location_id"] for v in out.values() if v["location_id"]} | {
         o["location_id"] for v in out.values() for o in v["others"]}
-    if ids and m is None and not (many or empty):
+    if ids and m is None:
         m = route_mod.model(c, wh)
     labels = _labels(c, wh, m, ids)
     for v in out.values():
