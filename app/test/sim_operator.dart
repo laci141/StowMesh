@@ -240,14 +240,15 @@ class Operator {
   /// A scan while a modal window is open (question, date picker) is not taken, but never without a sign: a buzz
   /// and a word in the window, or the record of the app use (msg busy_input) at the least (as a yes/no question does).
   Future<void> scanWhileModal(String code, String what) async {
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     uiLog.queue.clear();
     await scan(code);
     final noticed = uiLog.queue.any((e) => e['k'] == 'msg' && (e['d'] as Map)['level'] == 'busy_input');
     if (!noticed) violation = 'a scan while $what was open vanished without a sign';
-    if (server.commands.length != before) {
-      violation = 'a scan while $what was open sent ${server.commands.skip(before).map((c) => c['command']).toList()}';
-    }
+    // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the scan's (gate 3be4da9,
+    // counting seed 803572; picking had the same, seeds 482434 482572)
+    final own = [for (final c in server.commands.skip(before)) if (!kept.contains(c['step_id'])) c['command']];
+    if (own.isNotEmpty) violation = 'a scan while $what was open sent $own';
   }
 
   /// Moves of the Wi-Fi and of the server: a lost answer (the step is written), a lost reload, a step lost on the
