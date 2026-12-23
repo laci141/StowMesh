@@ -268,8 +268,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       return r;
     } on ApiException catch (e) {
       // the copy only opens a document the screen has not got (a restart while the network is down), a reload lost
-      // on an open screen says so and the screen goes on with what it shows (review v16 R2)
-      if (!e.isUnanswered || !mounted || (_loadedDoc == doc && fromKept == null)) rethrow;
+      // on an open screen says so and the screen goes on with what it shows (review v16 R2) — but not after a refusal:
+      // what it shows holds the refused step, the copy does not (receive, like count seed 589736)
+      if (!e.isUnanswered || !mounted || (_loadedDoc == doc && fromKept == null && !_afterRefusal)) rethrow;
       final k = await session.kept.read(doc);
       if (k == null || !mounted) rethrow;
       final first = fromKept == null;
@@ -321,6 +322,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   StepQueue? _watched;
   VoidCallback? _onQueue;
 
+  /// The screen loads its document again because the server refused a step it foretold ([watchRefusals]).
+  bool _afterRefusal = false;
+
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
   /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
@@ -334,7 +338,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     queue.addListener(_onQueue = () {
       final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
-      reload().then((_) {
+      _afterRefusal = true;
+      reload().whenComplete(() => _afterRefusal = false).then((_) {
         if (mounted) fail(t('offline.refused_here', {'label': fresh.first.label ?? fresh.first.step.command}));
       });
     });

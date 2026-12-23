@@ -306,6 +306,30 @@ void main() {
     expect(session.queue.length, 0);
   });
 
+  // the same as count seed 589736: the load after the refusal is lost too — the refused receipt is not kept on the line
+  testWidgets('a kept receipt the server refuses comes off the line also when the load after the refusal is lost',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown(int line) => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(Key('recv.line.$line')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000099');
+    await scan(tester, hub, 'TG0000000026');
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(shown(62), '3');
+
+    server.loseNextGet = '/v1/inbound-orders/7';
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);                   // the load after the refusal was lost
+    expect(shown(62), '0');
+    expect(message(tester), contains('Neprešlo'));
+  });
+
   // review run 256: a step the server has written but whose answer has not come (slow, or lost) is both in the
   // server's total and in the queue — a reload must count it once
   for (final lost in [false, true]) {
