@@ -45,6 +45,7 @@ const _outageRegressionSeeds = <int>[
   803572, // 23.12.2026: the simulator blamed on a scan under a question the step the queue wrote meanwhile
   803767, // 23.12.2026: "finish" on a place opened without network sent the finish without its entries
   869797, 869799, // 23.12.2026: on the Zebra the simulator read the rows below the edge of the screen as missing
+  28681, // 23.12.2026: "count again" of an older queued count hid the later "not found" the server wrote
   589736, // 23.12.2026: a refused count stayed "counted" on the screen when the reload after the refusal was lost
 ];
 

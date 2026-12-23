@@ -308,8 +308,15 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   /// B2 offline: a count of this place the queue wrote later; the server wants it counted again (the goods moved
   /// between the count and its arrival, design 20 4.3) — the entry goes back "to count" and the screen says so.
+  /// Not when a later count of the same entry still waits in the queue: the screen shows that one, and its own
+  /// answer tells (gate 0a84849, seed 28681: "not found" after it was shown "to count" while the server had 0).
   void _sentLater(QueuedStep q, Map<String, dynamic> res) {
     if (!mounted || q.doc != _doc || res['needs_recount'] != true) return;
+    String keyOf(WorkStep s) => countKey(s.args['tag_code'] as String?, s.args['item_id'] as int?);
+    if (_queue!.steps.any((p) => p.doc == _doc && p.refused == null && p.step.command == 'count_scan' &&
+        p.step.args['qty'] != null && keyOf(p.step) == keyOf(q.step))) {
+      return;
+    }
     if (!_answered(q.step, res)) return;
     final sku = _entries!.firstWhere((e) => e.key == countKey(q.step.args['tag_code'] as String?, q.step.args['item_id'] as int?));
     fail(t('count.recount', {'sku': sku.label(t)}));
