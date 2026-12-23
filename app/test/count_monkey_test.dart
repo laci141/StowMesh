@@ -36,6 +36,7 @@ import 'zebra_screen.dart';
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[
   994555, // 12.12.2026: S04 counting a round finished meanwhile: every entry refused
+  686445, // 23.12.2026: the simulator tapped "finish" over items another reader entered, the screen still asking
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
@@ -483,10 +484,17 @@ class _Counter extends Operator {
       } else if (stage == 'item') {
         final r = remaining();
         final checks = rows('count.check.');
+        // step 1 asks about items the screen has "to count": another reader entered them and the reload was lost, so
+        // the server misses nothing but the screen does not know — the careful counter counts what the screen lists
+        // (gate c4282ea, seed 686445: it tapped "finish" again and again)
+        final asked = [for (final k in rows('count.not_found.', offstage: true)) rowItem(k)];
         if (r.isEmpty && checks.isNotEmpty) {                        // step 2: count once more what differs
           final k = checks[rnd.nextInt(checks.length)];
           want = rowItem(k);
           await tap(k);
+        } else if (r.isEmpty && asked.isNotEmpty) {
+          want = asked[rnd.nextInt(asked.length)];
+          await scan(_code(want));
         } else if (r.isEmpty) {
           carefulFinished = true;
           await tap('count.finish');
