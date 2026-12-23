@@ -225,3 +225,38 @@ def test_a_row_whose_only_place_the_row_before_fills_gets_an_empty_place(cap):
     alone = _to(w, q)
     assert alone["location_code"] not in ("A-06", None) and alone["rule"] == "empty_near"
     _clear(w)
+
+
+def test_a_row_whose_only_place_the_row_before_fills_gets_its_zone(cap):
+    """Review run 277: as run 276, but a putaway rule sends Q (category Hadice) to zone HZ — in the list Q gets the empty
+    place of its zone, as when asked alone, not the nearest empty place of any zone."""
+    w = cap
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        a7 = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="A-07", kind="storage", walk_seq=4))
+        hz = _insert(c, "zone", dict(warehouse_id=w.wh, code="HZ", name="Zóna hadíc"))
+        _insert(c, "location", dict(warehouse_id=w.wh, zone_id=hz, code="HZ-01", kind="storage", walk_seq=90))
+        p = _insert(c, "item", dict(owner_id=owner, sku="R-500", name="Tesnenie R"))
+        q = _insert(c, "item", dict(owner_id=owner, sku="T-600", name="Hadica T", category="Hadice"))
+        for code, item in (("R500", p), ("T600", q)):
+            _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code=code, item_id=item),
+                    returning=False)
+    for code in ("R500", "T600"):
+        w.received_stock(code, 1, to=a7)
+        w.received_stock(code, 2)
+    w.do("save_putaway_rule", w.clerk_ctx, warehouse_id=w.wh, seq=10, zone_code="HZ", category="hadice")
+    keys = [(p, w.ramp), (q, w.ramp)]
+    try:
+        _limit(w, a7, max_qty=Decimal(4))
+        with w.db.connect() as c:
+            got = suggest_from(c, w.wh, keys)
+        assert got[keys[0]]["location_code"] == "A-07"
+        assert (got[keys[1]]["location_code"], got[keys[1]]["rule"]) == ("HZ-01", "zone")
+        _limit(w, a7, max_qty=Decimal(3))
+        alone = _to(w, q)
+        assert (alone["location_code"], alone["rule"]) == ("HZ-01", "zone")
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_zone_rule")
+        _clear(w)

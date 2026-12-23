@@ -778,7 +778,8 @@ def _suggest(c, wh, keys, skip, held):
         cap.holding(capped)
     own = {k: [x for x in places.get(k[0], ()) if cap.fits(k, x)] for k in keys}
     many = [(it, src) for it, src in keys if src is not None and len(own[(it, src)]) > 1]
-    zone = zones_of(c, wh, sorted({it for it, src in keys if not own[(it, src)]}))          # B1 variant 3
+    # B1 variant 3; also for a row whose own places have a capacity — the rows before it can fill them (review run 277)
+    zone = zones_of(c, wh, sorted({it for it, src in keys if not own[(it, src)] or any(map(_capped, own[(it, src)]))}))
     new_item = setting(c, wh, "putaway_new_item")
     # review v19 #2 A7: an item without a free place of its own gets an empty place by the source and its buildings;
     # B1 variant 3: one lying nowhere an empty place of its putaway zone (or the nearest one, putaway_new_item)
