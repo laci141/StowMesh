@@ -42,6 +42,11 @@ const _regressionSeeds = <int>[
   5196, // 18.12.2026 (Zebra): the simulator took the second tap of a double tap, sent after an answer, as a press while busy
 ];
 
+/// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
+const _outageRegressionSeeds = <int>[
+  749970, 750003, // 23.12.2026: a reload finding the receipt closed and the answer to "close" both popped: the list too
+];
+
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
 const _came = {61: 10, 62: 4};
 const _codeOf = {61: '8580000000001', 62: '8580000000099'};
@@ -571,7 +576,7 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
   }
 }

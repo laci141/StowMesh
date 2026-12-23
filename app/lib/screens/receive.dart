@@ -186,6 +186,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
   ({int stockId, int lineId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
+  bool _closing = false; // "close" is on the way: its answer takes the screen back to the list
   List<String> _ramps = const []; // receiving places and quarantines of the warehouse, named in the prompts
   List<String> _quarantines = const [];
   final _qty = TextEditingController();
@@ -214,8 +215,10 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       if (!mounted) return false;
       if (r['status'] != 'expected' && r['status'] != 'receiving') {
         // closed (or cancelled) meanwhile, e.g. the answer to "close" got lost and the list did not reload: every
-        // receipt would be refused — back to the list (simulator S05)
-        Navigator.pop(context, GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
+        // receipt would be refused — back to the list (simulator S05). A close of this screen still on the way says
+        // it itself ("is closed", not "was closed meanwhile"), and a screen already leaving does not pop the list too
+        // (gate 9a41a2d, receive seeds 749970 750003)
+        if (!_closing) _leave(GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
         return false;
       }
       learnCodes(_get, r['codes']); // B2: the codes of the receipt read without a call
@@ -450,8 +453,19 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'}));
   }
 
+  /// Back to the list with [result] — once: a reload that finds the receipt closed and the answer to "close" can both
+  /// come while the screen is already leaving, and a second pop would close the list as well.
+  void _leave(Object result) {
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
+  }
+
   Future<void> _close({bool confirmed = false}) async {
-    await _send(WorkStep('close_receipt', {'order_id': widget.orderId, if (confirmed) 'confirm_discrepancies': true}));
+    _closing = true;
+    try {
+      await _send(WorkStep('close_receipt', {'order_id': widget.orderId, if (confirmed) 'confirm_discrepancies': true}));
+    } finally {
+      _closing = false;
+    }
     final diff = _differences;
     if (diff == null || !mounted) return;
     _differences = null;
@@ -468,7 +482,10 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       error = null; // the question explains it
     }
     if (e.code == 'quarantine_required') _quarId = _quarCode = null; // the place is no longer a quarantine
-    if (e.code == 'bad_state') await _load(quiet: true); // the receipt closed meanwhile goes back to the list
+    if (e.code == 'bad_state') {
+      _closing = false; // a refused close is not on the way any more
+      await _load(quiet: true); // the receipt closed meanwhile goes back to the list
+    }
   }
 
   /// B2 offline: the steps of this receipt in the queue of the device.
@@ -490,7 +507,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final kept = res['queued'] == true;
     switch (step.command) {
       case 'close_receipt':
-        Navigator.pop(context, '${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
+        _leave('${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
         return;
       case 'receive':
         final l = _line!;

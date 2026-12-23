@@ -303,7 +303,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       if (r['status'] != 'pending' && r['status'] != 'counting') {
         // the round was finished meanwhile (e.g. the answer to "finish" got lost and the list did not reload): every
         // entry would be refused — back to the list, which has the new round if the place is to be counted again
-        Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
+        // a screen already leaving (the answer to "finish" came first) does not pop the list too (receive gate 9a41a2d)
+        if (ModalRoute.of(context)?.isCurrent ?? false) {
+          Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
+        }
         return false;
       }
       learnCodes(_get, r['codes']); // B2: the codes of the place read without a call
@@ -576,7 +579,9 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
             'to': formatQty('${ch['counted']}'),
           }),
     ];
-    Navigator.pop(context, changed.isEmpty ? text : '$text\n${changed.join('\n')}');
+    if (ModalRoute.of(context)?.isCurrent ?? false) {
+      Navigator.pop(context, changed.isEmpty ? text : '$text\n${changed.join('\n')}');
+    }
   }
 
   @override
