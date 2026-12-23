@@ -389,8 +389,14 @@ class Operator {
     await press(rnd.nextInt(4));
     await tester.pump(); // the press arrives
     await tester.pump(); // the screen is busy from here
-    await tester.pump(const Duration(milliseconds: 600)); // the person only waits
-    if (busy && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
+    // the person only waits; what counts is how long the screen has been busy without a break: a load the screen
+    // starts by itself meanwhile is busy for less (picking seed 140756)
+    var busyFor = busy ? 0 : -100; // ms, at the 100 ms frames
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      busyFor = busy ? busyFor + 100 : -100;
+    }
+    if (busyFor >= 600 && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(3); i > 0; i--) {
       final wasBusy = busy, sent = server.calls.length;
       await press(rnd.nextInt(4));
