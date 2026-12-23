@@ -43,6 +43,7 @@ const _outageRegressionSeeds = <int>[
   743153, 743167, 743299, 743384, // 22.12.2026: the simulator wanted "to count" from a count whose answer was lost
   803572, // 23.12.2026: the simulator blamed on a scan under a question the step the queue wrote meanwhile
   803767, // 23.12.2026: "finish" on a place opened without network sent the finish without its entries
+  869797, 869799, // 23.12.2026: on the Zebra the simulator read the rows below the edge of the screen as missing
 ];
 
 const _place = 'A-01-02', _locationId = 101;
@@ -200,27 +201,40 @@ class _Counter extends Operator {
       final n = num.parse('${a['qty']}');
       expected[k] = (true, a['mode'] == 'add' && entered ? now + n : n);
     }
-    if (rows('count.done.').isEmpty && rows('count.todo.').isEmpty && rows('count.check.').isEmpty) {
+    // the rows of the list, also those below the edge of the screen (the small Zebra screen, the scroll position):
+    // what the list holds, not what fits on the screen
+    bool listed(String key) => find.byKey(Key(key), skipOffstage: false).evaluate().isNotEmpty;
+    // a list longer than the screen builds only the rows near it: a row not built is not judged (gate 59856e3, Zebra)
+    final list = find.descendant(of: find.byType(CountPlaceScreen),
+        matching: find.byType(ListView, skipOffstage: false), skipOffstage: false);
+    final longer = list.evaluate().isNotEmpty &&
+        tester.state<ScrollableState>(find.descendant(of: list.first,
+            matching: find.byType(Scrollable, skipOffstage: false), skipOffstage: false).first).position.maxScrollExtent > 0;
+    if (rows('count.done.', offstage: true).isEmpty && rows('count.todo.', offstage: true).isEmpty &&
+        rows('count.check.', offstage: true).isEmpty) {
       // the place did not load (opened without network): the screen says so, it does not show an empty place
-      if (expected.isNotEmpty && !has('work.error')) violation = 'the place shows no entries and no error';
+      if (expected.isNotEmpty && !longer && !has('work.error')) violation = 'the place shows no entries and no error';
       return;
     }
     for (final MapEntry(key: k, value: (entered, qty)) in expected.entries) {
       if (touched.contains(k)) continue;
       final rowKey = k.startsWith('i') ? k.substring(1) : k;
+      if (longer && !listed('count.todo.$rowKey') && !listed('count.done.$rowKey') && !listed('count.check.$rowKey')) {
+        continue;
+      }
       final late = !entered && unanswered.contains(k); // "to count" or the total the server wrote
-      if (has('count.check.$rowKey')) {
+      if (listed('count.check.$rowKey')) {
         if (late) continue;
         // Z81 step 2: entered, counted once more blind (no total shown)
         if (entered) continue;
         violation = 'entry $k is to count once more, the server with the queue has it "to count"';
         return;
       }
-      final done = find.byKey(Key('count.done.$rowKey'));
+      final done = find.byKey(Key('count.done.$rowKey'), skipOffstage: false);
       final shown = done.evaluate().isEmpty
           ? null
           : [
-              for (final t in tester.widgetList<Text>(find.descendant(of: done, matching: find.byType(Text))))
+              for (final t in tester.widgetList<Text>(find.descendant(of: done, matching: find.byType(Text, skipOffstage: false), skipOffstage: false)))
                 if (RegExp(r'^\d').hasMatch(t.data ?? '')) num.parse(t.data!.split(' ').first),
             ].firstOrNull;
       if (late ? shown != null && shown != qty : (entered ? shown != qty : shown != null)) {
@@ -249,9 +263,9 @@ class _Counter extends Operator {
   bool get serverTodo => server.entries.any((e) => e['entered'] != true || e['needs_recount'] == true);
 
   /// Keys of the rows "to count" / "counted" the screen shows.
-  List<String> rows(String prefix) => [
+  List<String> rows(String prefix, {bool offstage = false}) => [
         for (final e in find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
-                (w.key! as ValueKey<String>).value.startsWith(prefix)).evaluate())
+                (w.key! as ValueKey<String>).value.startsWith(prefix), skipOffstage: !offstage).evaluate())
           (e.widget.key! as ValueKey<String>).value,
       ];
 
