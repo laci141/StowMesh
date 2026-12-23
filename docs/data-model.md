@@ -36,7 +36,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   optional; `purchase_price` with `currency` is unused since Z85 (the warehouse keeps no prices).
 - **Code lists:** `hold_code` (reasons for holding stock), `return_reason`, `issue_reason`, `parcel_type`,
   `cart_type`, `putaway_rule` (location ranges for putaway, unused), `putaway_zone_rule` (putaway zones: which items —
-  category, ABC class, volume, weight — go to which zone, the first active rule by `seq` decides; B1 variant 3).
+  category, ABC class, volume, weight — go to which zone (`zone_id`) or area of the space model with the areas under it
+  (`space_id`), exactly one of them; the first active rule by `seq` decides; B1 variant 3).
 - **`setting`** — per-warehouse settings (see [behaviour.md](behaviour.md#6-settings)).
 
 ### 1.2 ERP and adapters

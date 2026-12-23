@@ -291,7 +291,7 @@ PARAMS = {
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
     "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
-    "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area

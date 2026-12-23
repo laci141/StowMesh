@@ -93,16 +93,28 @@ def _measure(v, what):
     return x.quantize(Decimal("0.001"))
 
 
-def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code, category=None, abc=None, min_volume_l=None,
-                      max_volume_l=None, min_weight_kg=None, max_weight_kg=None, is_active=True, rule_id=None):
+def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code=None, space_code=None, category=None, abc=None,
+                      min_volume_l=None, max_volume_l=None, min_weight_kg=None, max_weight_kg=None, is_active=True,
+                      rule_id=None):
     """A putaway rule of the warehouse (B1 variant 3): the items fitting every given criterion go to an empty place of
-    the zone; the first active rule by seq decides. No criterion = every item (a default zone). rule_id = change."""
+    the zone (zone_code) or of the area of the space model (space_code) — one of them; the first active rule by seq
+    decides. No criterion = every item (a default zone). rule_id = change."""
     require_role(c, ctx, "office", "supervisor", "admin")
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
-    zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(c)s",
-                    {"w": warehouse_id, "c": str(zone_code or "").strip().upper()})
-    if zone is None:
-        raise DomainError("not_found", "Zone {code} is not a zone of this warehouse", code=zone_code)
+    zone_code, space_code = str(zone_code or "").strip().upper(), str(space_code or "").strip()
+    if bool(zone_code) == bool(space_code):
+        raise DomainError("bad_payload", "A rule sends the items to a zone or to an area — one of them")
+    zone = space = None
+    if zone_code:
+        zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(c)s",
+                        {"w": warehouse_id, "c": zone_code})
+        if zone is None:
+            raise DomainError("not_found", "Zone {code} is not a zone of this warehouse", code=zone_code)
+    else:
+        space = c.scalar(f"SELECT id FROM {S}.space WHERE warehouse_id = %(w)s AND code = %(c)s",
+                         {"w": warehouse_id, "c": space_code})
+        if space is None:
+            raise DomainError("not_found", "Area {code} is not an area of this warehouse", code=space_code)
     try:
         seq = int(seq)
     except (TypeError, ValueError):
@@ -115,7 +127,7 @@ def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code, category=None, ab
     abc = str(abc or "").strip().upper() or None
     if abc not in (None, "A", "B", "C"):
         raise DomainError("bad_payload", "ABC class: A, B or C")
-    vals = dict(seq=seq, zone_id=zone, category=category, abc=abc, is_active=bool(is_active),
+    vals = dict(seq=seq, zone_id=zone, space_id=space, category=category, abc=abc, is_active=bool(is_active),
                 min_volume_l=_measure(min_volume_l, Msg("Volume from (l)")),
                 max_volume_l=_measure(max_volume_l, Msg("Volume to (l)")),
                 min_weight_kg=_measure(min_weight_kg, Msg("Weight from (kg)")),
@@ -201,7 +213,8 @@ def _fits(rule, item, abc):
 
 
 def zones_of(c, wh, item_ids):
-    """{item: zone} of the first active rule fitting each item; {} without rules (the suggestion as without zones)."""
+    """{item: ("zone", id) | ("space", id)} — the target of the first active rule fitting each item; {} without rules
+    (the suggestion as without zones)."""
     got = rules(c, wh)
     if not got or not item_ids:
         return {}
@@ -213,7 +226,7 @@ def zones_of(c, wh, item_ids):
     for it in items:
         rule = next((r for r in got if _fits(r, it, abc)), None)
         if rule is not None:
-            out[it.id] = rule.zone_id
+            out[it.id] = ("zone", rule.zone_id) if rule.zone_id is not None else ("space", rule.space_id)
     return out
 
 
@@ -531,26 +544,41 @@ class Empties:
     def _mapped(self, src):
         return src is not None and self.m is not None and (src["node_id"] is not None or src["space_id"] in self.m.spaces)
 
+    def _members(self, target):
+        """The empty places of a rule's target: ("zone", id) or ("space", id) — an area of the space model with the
+        areas under it; an area without a model (or not in it) has none, the suggestion goes on as without the rule."""
+        kind, tid = target
+        return self.by_zone.get(tid) if kind == "zone" else self.by_space.get(tid)
+
+    def holds(self, target, e):
+        """Whether the empty place e lies in the rule's target."""
+        kind, tid = target
+        if kind == "zone":
+            return e.zone_id == tid
+        sid = self.loc[e.location_id]["space_id"] if e.location_id in self.loc else None
+        return self.m is not None and sid in self.m.spaces and tid in self.m.ancestors(sid)
+
     def _by_way(self, zone, src):
-        """The empty places of the zone the model knows, by the way from the source — once per zone and source for the
-        readers of one moment (the walk order and the codes need not follow the route in a mapped hall)."""
+        """The empty places of the target the model knows, by the way from the source — once per target and source for
+        the readers of one moment (the walk order and the codes need not follow the route in a mapped hall)."""
         key = (zone, src["effective_id"])
         got = self._zone_way.get(key)
         if got is None:
-            ways = ((self._way(src, e), _walk(e), e) for e in self.by_zone.get(zone, ()))
+            ways = ((self._way(src, e), _walk(e), e) for e in self._members(zone) or ())
             got = [e for w, _k, e in sorted((x for x in ways if x[0] < INF), key=lambda x: (x[0], x[1]))]
             with self._lock:
                 self._zone_way[key] = got
         return got
 
     def in_zone(self, zone, src, anchors, taken):
-        """An empty place of the putaway zone (B1 variant 3): by the way from the source with a model; without it by the
-        item's places (the common prefix of the codes), then the nearest to the source in the walk order — a new item
-        gets the free place of its zone nearest to the ramp (the start of the walk when the ramp has no walk order)."""
+        """An empty place of the putaway zone or area (B1 variant 3, zone = the rule's target): by the way from the
+        source with a model; without it by the item's places (the common prefix of the codes), then the nearest to the
+        source in the walk order — a new item gets the free place of its zone nearest to the ramp (the start of the walk
+        when the ramp has no walk order)."""
         with self._lock:
             idx = self._zones.get(zone)
-            if idx is None and zone in self.by_zone:
-                idx = self._zones[zone] = EmptyIndex(self.by_zone[zone])
+            if idx is None and self._members(zone):
+                idx = self._zones[zone] = EmptyIndex(self._members(zone))
         if idx is None:
             return None
         pts = anchors + ([src] if src is not None else [])
@@ -810,7 +838,7 @@ def _suggest(c, wh, keys, skip, held):
         z = zone.get(item)
         if loc is None and item in chosen and cap.fits(key, index.rows[chosen[item]], empty=True):
             loc = index.rows[chosen[item]]
-            rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
+            rule = "zone" if z is not None and index.holds(z, loc) else "empty_near"
         if loc is None and (near.get(item) or z is not None or (new_item == "nearest" and key[1] is not None)):
             if index is None:
                 index = empties(c, wh, m, modes)
@@ -828,7 +856,7 @@ def _suggest(c, wh, keys, skip, held):
             if loc is None and (anchors or (src is not None and new_item == "nearest")):   # as without zones
                 loc = index.nearest(src, anchors, no)
             if loc is not None:
-                rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
+                rule = "zone" if z is not None and index.holds(z, loc) else "empty_near"
                 taken.add(loc.location_id)
                 chosen[item] = loc.location_id
         if loc is not None:

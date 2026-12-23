@@ -1088,12 +1088,13 @@ CREATE TABLE stowmesh.putaway_reserve (
 
 -- B1 variant 3 (AI review v19 #2): putaway zones — the first active rule of the warehouse (by seq) whose every given
 -- criterion fits the item (category, ABC class by picks, volume and weight of a piece) sends it to an empty place of the
--- zone; no rule fits = the suggestion as without zones
+-- zone or of the area of the space model (one of them); no rule fits = the suggestion as without zones
 CREATE TABLE stowmesh.putaway_zone_rule (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
     seq SMALLINT NOT NULL CONSTRAINT putaway_zone_rule_seq_check CHECK (seq BETWEEN 1 AND 9999),
-    zone_id INTEGER NOT NULL,
+    zone_id INTEGER,
+    space_id INTEGER,
     category VARCHAR(40),
     abc CHAR(1) CONSTRAINT putaway_zone_rule_abc_check CHECK (abc IN ('A', 'B', 'C')),
     min_volume_l NUMERIC(10, 3) CONSTRAINT putaway_zone_rule_min_volume_l_check CHECK (min_volume_l >= 0),
@@ -1103,6 +1104,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     is_active BOOLEAN DEFAULT true NOT NULL,
     CONSTRAINT putaway_zone_rule_pkey PRIMARY KEY (id),
     CONSTRAINT putaway_zone_rule_warehouse_id_seq_key UNIQUE (warehouse_id, seq),
+    CONSTRAINT putaway_zone_rule_target_check CHECK ((zone_id IS NULL AND space_id IS NOT NULL) OR (zone_id IS NOT NULL AND space_id IS NULL)),
+    CONSTRAINT putaway_zone_rule_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT putaway_zone_rule_zone_id_warehouse_id_fkey FOREIGN KEY(zone_id, warehouse_id) REFERENCES stowmesh.zone (id, warehouse_id)
 );
 

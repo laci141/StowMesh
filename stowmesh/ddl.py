@@ -389,6 +389,16 @@ def upgrade_putaway(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "putaway_zone_rule", "c": "space_id"}):   # a rule to an area
+            t = "stowmesh.putaway_zone_rule"
+            c.execute(f"ALTER TABLE {t} ADD space_id INTEGER{' NULL' if db.dialect == MS else ''}")
+            c.execute({PG: f"ALTER TABLE {t} ALTER COLUMN zone_id DROP NOT NULL",
+                       MS: f"ALTER TABLE {t} ALTER COLUMN zone_id INTEGER NULL",
+                       MY: f"ALTER TABLE {t} MODIFY zone_id INTEGER NULL"}[db.dialect])
+            for name in ("putaway_zone_rule_target_check", "putaway_zone_rule_space_id_warehouse_id_fkey"):
+                body = re.search(rf"CONSTRAINT {name} ([^\n]*?),?\r?\n", text).group(1)
+                c.execute(f"ALTER TABLE {t} ADD CONSTRAINT {name} {body}")
+            done.append("putaway_zone_rule.space_id")
         for name in ("receipt_location", "foreign_tag_pattern", "label_sheet", "putaway_reserve_min",  # Z92–Z94, M3
                      "putaway_new_item", "abc_days", "abc_split",                                     # B1 variant 3
                      "offline_max_steps", "offline_max_hours"):                                       # B2 offline

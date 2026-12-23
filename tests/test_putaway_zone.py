@@ -198,7 +198,7 @@ def test_the_office_sets_the_rules_on_the_web(clean):
     assert 'href="/web/putaway-rules"' in page and 'id="rule-form"' in page and "F-01" not in page
     form = {"csrf": client.cookies.get("sm_csrf"), "step": _step(page), "warehouse": str(w.wh), "what": "save",
             "seq": "10", "category": "Filtre", "abc": "", "min_volume_l": "", "max_volume_l": "",
-            "min_weight_kg": "0,5", "max_weight_kg": "", "zone_code": "F", "is_active": "1"}
+            "min_weight_kg": "0,5", "max_weight_kg": "", "target": "zone:F", "is_active": "1"}
     r = client.post("/web/putaway-rules", data=form)
     assert (r.status_code, r.headers["location"]) == (303, f"/web/putaway-rules?warehouse={w.wh}&done=saved")
     bad = client.post("/web/putaway-rules", data={**form, "step": _step(client.get("/web/putaway-rules").text),

@@ -1158,7 +1158,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     id INTEGER NOT NULL IDENTITY(1,1),
     warehouse_id SMALLINT NOT NULL,
     seq SMALLINT NOT NULL CONSTRAINT putaway_zone_rule_seq_check CHECK (seq BETWEEN 1 AND 9999),
-    zone_id INTEGER NOT NULL,
+    zone_id INTEGER NULL,
+    space_id INTEGER NULL,
     category NVARCHAR(40) NULL,
     abc NCHAR(1) NULL CONSTRAINT putaway_zone_rule_abc_check CHECK (abc IN ('A', 'B', 'C')),
     min_volume_l NUMERIC(10, 3) NULL CONSTRAINT putaway_zone_rule_min_volume_l_check CHECK (min_volume_l >= 0),
@@ -1168,6 +1169,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     is_active BIT NOT NULL DEFAULT 1,
     CONSTRAINT putaway_zone_rule_pkey PRIMARY KEY (id),
     CONSTRAINT putaway_zone_rule_warehouse_id_seq_key UNIQUE (warehouse_id, seq),
+    CONSTRAINT putaway_zone_rule_target_check CHECK ((zone_id IS NULL AND space_id IS NOT NULL) OR (zone_id IS NOT NULL AND space_id IS NULL)),
+    CONSTRAINT putaway_zone_rule_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT putaway_zone_rule_zone_id_warehouse_id_fkey FOREIGN KEY(zone_id, warehouse_id) REFERENCES stowmesh.zone (id, warehouse_id)
 )
 GO

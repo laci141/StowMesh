@@ -1187,7 +1187,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     id INTEGER NOT NULL AUTO_INCREMENT,
     warehouse_id SMALLINT NOT NULL,
     seq SMALLINT NOT NULL,
-    zone_id INTEGER NOT NULL,
+    zone_id INTEGER,
+    space_id INTEGER,
     category VARCHAR(40),
     abc CHAR(1),
     min_volume_l NUMERIC(10, 3),
@@ -1203,6 +1204,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     CONSTRAINT putaway_zone_rule_max_weight_kg_check CHECK (max_weight_kg >= 0),
     CONSTRAINT putaway_zone_rule_pkey PRIMARY KEY (id),
     CONSTRAINT putaway_zone_rule_warehouse_id_seq_key UNIQUE (warehouse_id, seq),
+    CONSTRAINT putaway_zone_rule_target_check CHECK ((zone_id IS NULL AND space_id IS NOT NULL) OR (zone_id IS NOT NULL AND space_id IS NULL)),
+    CONSTRAINT putaway_zone_rule_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT putaway_zone_rule_zone_id_warehouse_id_fkey FOREIGN KEY(zone_id, warehouse_id) REFERENCES stowmesh.zone (id, warehouse_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

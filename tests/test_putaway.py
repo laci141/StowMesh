@@ -541,6 +541,39 @@ def test_upgrade_putaway(cw):
     assert upgrade_putaway(w.db) == []
 
 
+def test_upgrade_putaway_rule_to_an_area(cw):
+    """A database with the putaway rules of 22.12. (zone only, capability review 284) gets space_id: a rule then goes
+    to a zone or an area, never both and never neither."""
+    import re
+
+    from stowmesh.ddl import FILES, _statement
+    w = cw
+    old = _statement(FILES[w.db.dialect].read_text(encoding="utf-8"), "CREATE TABLE stowmesh.putaway_zone_rule ")
+    old = re.sub(r"\n    space_id [^\n]*|\n    CONSTRAINT putaway_zone_rule_(target_check|space_id_warehouse_id_fkey) [^\n]*",
+                 "", old)
+    old = re.sub(r"\n    zone_id INTEGER( NULL)?,", "\n    zone_id INTEGER NOT NULL,", old)
+    assert "space_id" not in old and "zone_id INTEGER NOT NULL" in old
+    with w.db.begin() as c:
+        c.execute(f"DROP TABLE {S}.putaway_zone_rule")
+        c.execute(old)
+    assert upgrade_putaway(w.db) == ["putaway_zone_rule.space_id"]
+    assert upgrade_putaway(w.db) == []
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(l)s", {"l": w.a1})
+        space = c.scalar(f"SELECT MIN(id) FROM {S}.space WHERE warehouse_id = %(w)s", {"w": w.wh})
+        if space is None:
+            space = _insert(c, "space", dict(warehouse_id=w.wh, code="UPG", name="Oblasť", level_name="hala"))
+        _insert(c, "putaway_zone_rule", dict(warehouse_id=w.wh, seq=9001, space_id=space), returning=False)
+        _insert(c, "putaway_zone_rule", dict(warehouse_id=w.wh, seq=9002, zone_id=zone), returning=False)
+    for bad in (dict(seq=9003), dict(seq=9004, zone_id=zone, space_id=space)):
+        with pytest.raises(Exception):
+            with w.db.begin() as c:
+                _insert(c, "putaway_zone_rule", dict(warehouse_id=w.wh, **bad), returning=False)
+    with w.db.begin() as c:
+        c.execute(f"DELETE FROM {S}.putaway_zone_rule WHERE seq > 9000")
+        c.execute(f"DELETE FROM {S}.space WHERE code = 'UPG' AND warehouse_id = %(w)s", {"w": w.wh})
+
+
 def test_A4_the_home_tile_is_one_count(cw):
     """AI review v19 #2 A4: the home tile asks GET /v1/work/putaway/count — the same total as the list, nothing held;
     the list gives suggestions only for its page."""
