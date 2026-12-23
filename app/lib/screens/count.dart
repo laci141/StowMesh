@@ -294,16 +294,17 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
-  Future<void> _load() async {
+  /// Loads the entries of the place; false when they could not be loaded (the error is shown) or the round is gone.
+  Future<bool> _load() async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
       final r = await loadDoc(_doc, () => _get('/v1/work/count/${row.id}'), again: _load);
-      if (!mounted) return;
+      if (!mounted) return false;
       if (r['status'] != 'pending' && r['status'] != 'counting') {
         // the round was finished meanwhile (e.g. the answer to "finish" got lost and the list did not reload): every
         // entry would be refused — back to the list, which has the new round if the place is to be counted again
         Navigator.pop(context, GoneMeanwhile(t('count.round_gone', {'place': row.locationCode})));
-        return;
+        return false;
       }
       learnCodes(_get, r['codes']); // B2: the codes of the place read without a call
       setState(() {
@@ -315,8 +316,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         }
         _entries = list;
       });
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -583,14 +586,13 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     if (!mounted) return;
     final data = e.data;
     final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;
+    // the reload failed: its error stays shown, not a question about entries the screen does not have
     if (e.code == 'count_open') {           // step 1 (the server knows of an item the list did not have yet)
-      await _load();
-      if (!mounted) return;
+      if (!await _load() || !mounted) return;
       setState(() => _deciding = true);
       warn(t('count.missing_q', {'n': _undecided.length}));
     } else if (e.code == 'count_check' && items != null) {   // step 2
-      await _load();
-      if (!mounted) return;
+      if (!await _load() || !mounted) return;
       setState(() => _toCheck = items);
       // which items, not just how many (paper test 16.12.: "Count mismatch: 1" — one what?)
       warn(t('count.check_items', {'skus': [for (final i in items) '${i['sku'] ?? i['item_id']}'].join(', ')}));
@@ -604,6 +606,10 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   }
 
   Future<void> _finish() async {
+    // opened without network: what the place holds first — else "finish" would not ask about the items not counted
+    // (gate 3be4da9, seed 803767)
+    if (_entries == null && !await _load()) return;
+    if (!mounted) return;
     if (_check) {
       final open = _undecided;
       if (open.isNotEmpty) {
