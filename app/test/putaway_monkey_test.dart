@@ -28,7 +28,7 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[33046];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
 /// tag TG0000000034 on the ramp + 6 loose on the ramp.

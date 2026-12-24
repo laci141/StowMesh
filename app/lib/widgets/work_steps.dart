@@ -285,6 +285,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       // on an open screen says so and the screen goes on with what it shows (review v16 R2) — but not after a refusal:
       // what it shows holds the refused step, the copy does not (receive, like count seed 589736)
       if (!e.isUnanswered || !mounted || (_loadedDoc == doc && fromKept == null && !_afterRefusal)) rethrow;
+      // a step on the way now may be written before the screen shows the copy: then it is neither in the copy nor in the
+      // queue any more, and the goods it moved would be offered again (putaway monkey, seed 33046)
+      final waiting = [for (final q in session.queue.steps) if (q.refused == null && KeptDocs.takes(doc, q.doc)) q];
       final k = await session.kept.read(doc);
       if (k == null || !mounted) rethrow;
       final first = fromKept == null;
@@ -312,7 +315,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _written
         ..clear()
         ..addAll(k.included);
-      _keptAfter = [for (final q in k.after) if (!k.included.contains(q.step.id)) q];
+      final after = {for (final q in k.after) q.step.id};
+      _keptAfter = [
+        for (final q in [...k.after, for (final w in waiting) if (!after.contains(w.step.id)) w])
+          if (!k.included.contains(q.step.id)) q,
+      ];
       final wh = k.warehouseId;
       if (session.lastWarehouse == null && wh != null && session.warehouseIds.contains(wh)) session.lastWarehouse = wh;
       if (k.codes != null) knownCodes.restore(k.codes!);
@@ -365,7 +372,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The steps of [doc] (null = of every document) still waiting in the queue (not refused, not written by the
   /// server), in their order — on a copy kept on the device first the steps the server wrote after it ([loadDoc]).
   Iterable<QueuedStep> waitingOf(String? doc) {
-    final after = fromKept != null && (doc == null || doc == _keptDoc) ? _keptAfter : const <QueuedStep>[];
+    final after = fromKept != null && (doc == null || doc == _keptDoc)
+        ? [for (final q in _keptAfter) if (q.refused == null) q] // refused since the copy was read: not in its totals
+        : const <QueuedStep>[];
     final ids = {for (final q in after) q.step.id};
     return [
       ...after,
