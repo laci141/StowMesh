@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
                    goods_target, in_list, insert, normalize_code, receipt_location_id,
-                   lock, lock_ids, lock_stock, locked, move, one, open_writeoff, parse_tag, quantity, refuse_waiting_tag,
+                   lock, lock_ids, lock_stock, locked, move, note_moved, one, open_writeoff, parse_tag, quantity, refuse_waiting_tag,
                    repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
 from .putaway import release_reserve
@@ -224,6 +224,19 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
                     count_location_id=count_location_id)
 
 
+def tag_moved_since(c, ctx, tag_id):
+    """A step from the queue of a device comes late (design 20): was the tag moved after its scan? Both times are of the
+    scan; of the same device those kept within the session, so the order of its queue holds."""
+    if ctx.device_id is None or ctx.scanned is None:
+        return False
+    return bool(c.scalar(f"""
+SELECT COUNT(*) FROM {S}.tag_move m
+  LEFT JOIN {S}.client_command k ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id
+ WHERE m.tag_id = %(g)s AND m.moved_at > %(t)s AND COALESCE(k.client_time, m.moved_at) > %(t)s
+   AND (m.device_id IS NULL OR m.device_id <> %(d)s OR k.client_time IS NULL OR k.client_time > %(ct)s)""",
+                         {"g": tag_id, "t": ctx.scanned, "d": ctx.device_id, "ct": ctx.client_time}))
+
+
 def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
     """tag_move."""
     code = parse_tag(c, tag_code, lookup=True)
@@ -237,6 +250,10 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
     goods_target(c, dest, tag.warehouse_id)
     if dest.id == tag.parent_id:
         return {"tag_id": tag.id, "moved": False}
+    if tag_moved_since(c, ctx, tag.id):          # a late step: the tag was carried on meanwhile, it lies where it is now
+        return {"tag_id": tag.id, "moved": False, "superseded": True}
+    if count_location_id is None:
+        note_moved(c, tag.tag_item_id, tag.id)
     frm = tag.parent_id
     update(c, "location", tag.id, {"parent_id": dest.id, "parent_kind": dest.kind})
     insert(c, "tag_move", dict(warehouse_id=tag.warehouse_id, tag_id=tag.id, from_parent_id=frm, to_parent_id=dest.id,

@@ -184,7 +184,8 @@ goods**.
   ship date or any ERP attribute.
 - **Runs** respect cart limits (slots, lines, volume, weight, estimated time) and are sorted along the route.
 - **Assignment:** pull (the worker takes the next run he is allowed to: zones, travel mode) or push (the supervisor
-  assigns). An abandoned run returns to the pool after a set time.
+  assigns). An abandoned run returns to the pool after a set time; if nobody took it meanwhile, the next collecting
+  step of its picker (who worked without the network) gives it back to him.
 - **Route:** from a spatial model of the warehouse (buildings, halls, aisles, route graph with distances and travel
   modes) in as much detail as the warehouse wants; without a model, the walk sequence of locations.
 
@@ -241,6 +242,10 @@ goods**.
 - **The location is not blocked while counting.** At each entry the server remembers, in the same transaction, how
   much it has on the location (a snapshot). Movements after the entry are subtracted from the counted number:
   10 counted, then 3 picked → new stock 7.
+- **Late steps** (a scanner that worked without the network, Z101): a count scanned before a movement written meanwhile
+  is entered again as a whole. A movement scanned before a count and written after it marks the item in an open round
+  to be counted again; after a finished round the place and item get an open check, and their differences wait outside
+  the batch for the ERP until it is counted. A tag someone carried on meanwhile stays where it is now.
 - **Counting in parts:** if the item moved between two entries of the same item (any movement, even one out and
   one in), the system cannot know whether the piece left the counted or uncounted part — the scanner asks to recount
   that item as a whole. Everything else goes on.

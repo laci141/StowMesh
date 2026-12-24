@@ -1,0 +1,257 @@
+"""A step from the queue of a device that worked without the network comes after what others wrote meanwhile (design 20):
+a movement scanned before a count and written after it, a tag carried on by someone else, a run taken back as abandoned."""
+import threading
+import uuid
+from datetime import timedelta, timezone
+
+import pytest
+
+from stowmesh import counting
+from stowmesh.core import NOW
+from stowmesh.domain import Ctx, DomainError, run
+
+from tests.test_e4 import _cart, _item, _order, _row
+from tests.test_e4 import _loc as _shelf
+from tests.test_putaway import _client
+from tests.test_review_v4e import _loc, _stock_id
+
+S = "stowmesh"
+
+
+def _now(w):
+    with w.db.connect() as c:
+        t = c.scalar(f"SELECT {NOW[c.dialect]}")
+    return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+
+
+def _late(w, t):
+    return Ctx(user_id=w.worker, device_id=w.device, client_step_id=uuid.uuid4(), client_time=t)
+
+
+def _checks(w, loc, item):
+    with w.db.connect() as c:
+        return c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
+                        "AND status = 'open'", {"l": loc, "i": item})
+
+
+def _in_batch(w, loc):
+    """Is the difference of the place in a new batch for the ERP?"""
+    try:
+        b = w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)["batch_id"]
+    except DomainError as e:
+        assert e.code == "nothing_to_batch"
+        return 0
+    with w.db.connect() as c:
+        n = c.scalar(f"SELECT COUNT(*) FROM {S}.difference_batch_line bl JOIN {S}.stock_difference d "
+                     "ON d.id = bl.stock_difference_id WHERE bl.batch_id = %(b)s AND d.location_id = %(l)s",
+                     {"b": b, "l": loc})
+    w.do("cancel_difference_batch", w.boss_ctx, batch_id=b, reason="test")
+    return n
+
+
+def _count(w, loc, qty):
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=loc, item_id=w.y, qty=qty)
+    w.do("finish_location", count_id=cid, location_id=loc)
+
+
+def test_the_difference_waits_until_the_place_is_counted_again(world):
+    w = world
+    w.set("count_check", "0")
+    a, b = _loc(w, "LM-01"), _loc(w, "LM-02")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    _count(w, a, 7)                                                  # 3 were carried away before the count
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (4, 1)
+    assert _in_batch(w, a) == 0                                      # the false shortage does not go to the ERP
+    _count(w, a, 7)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (7, 0)
+    assert _in_batch(w, a) == 2                                      # -3 and +3: together nothing
+
+
+def test_a_move_after_the_count_asks_for_nothing(world):
+    w = world
+    w.set("count_check", "0")
+    a, b = _loc(w, "LM-03"), _loc(w, "LM-04")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    _count(w, a, 10)
+    run(w.db, _late(w, _now(w)), "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert _checks(w, a, w.y) == 0
+
+
+def test_count_then_move_from_one_queue_keeps_the_count(world):
+    w = world
+    w.set("count_check", "0")
+    a, b = _loc(w, "LM-05"), _loc(w, "LM-06")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    counted, moved = _now(w), _now(w)
+    run(w.db, _late(w, counted), "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=10)
+    run(w.db, _late(w, moved), "putaway", stock_id=st, to_location_id=b, qty=3)
+    done = w.do("finish_location", count_id=cid, location_id=a)
+    assert (done["status"], done["changes"], float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == ("done", [], 7, 0)
+
+
+def test_a_late_pick_after_a_count_asks_for_a_new_count(world):
+    w = world
+    w.set("count_check", "0")
+    a = _loc(w, "LM-20")
+    w.received_stock("X100", 10, to=a)
+    order = _order(w, [("1", "X100", 3)])
+    w.do("allocate", order_id=order)
+    w.do("release", order_id=order)
+    with w.db.connect() as c:
+        task = c.one(f"SELECT a.task_id, s.location_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+                     f"JOIN {S}.outbound_line l ON l.id = a.outbound_line_id WHERE l.order_id = %(o)s", {"o": order})
+    assert task.location_id == a
+    parcel = w.do("open_parcel", order_id=order, sscc=f"3589999900000{order:05d}")["parcel_id"]
+    scanned = _now(w)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.x, qty=7)
+    w.do("finish_location", count_id=cid, location_id=a)
+    run(w.db, _late(w, scanned), "pick", task_id=task.task_id, location_id=a, qty=3, parcel_id=parcel)
+    assert (_checks(w, a, w.x), _in_batch(w, a)) == (1, 0)
+    w.do("putaway", stock_id=_stock_id(w, a, w.x), to_location_id=w.dock, qty=w.stock(a, w.x)[0])
+
+
+def test_a_late_move_before_the_place_is_finished_counts_the_item_again(world):
+    w = world
+    w.set("count_check", "0")
+    a, b = _loc(w, "LM-21"), _loc(w, "LM-22")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7)
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7, mode="recount")
+    done = w.do("finish_location", count_id=cid, location_id=a)
+    assert (done["status"], done["changes"], float(w.stock(a, w.y)[0])) == ("done", [], 7)
+
+
+@pytest.mark.parametrize("check, qty", [("0", "10"), ("1", "7")])
+def test_a_late_count_sent_after_a_new_login_is_counted_again(world, monkeypatch, check, qty):
+    """The time of the scan is before the new session: the move written between them must still be seen."""
+    w = world
+    w.set("count_check", check)
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, b = _loc(w, f"LM-23{check}"), _loc(w, f"LM-24{check}")
+    w.received_stock("Y200", 10, to=a)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    scanned = _now(w)
+    w.do("putaway", stock_id=_stock_id(w, a, w.y), to_location_id=b, qty=3)
+    client, h = _client(w)                                           # the same person logs in again on the same device
+    r = client.post("/v1/commands/count_scan", headers=h, json={
+        "step_id": str(uuid.uuid4()), "client_time": scanned.isoformat(), "count_id": cid, "location_id": a,
+        "item_id": w.y, "qty": qty})
+    assert r.status_code == 200, r.text
+    assert r.json()["needs_recount"] is True
+
+
+def test_a_late_first_count_does_not_overwrite_a_colleague(world):
+    w = world
+    a = _loc(w, "LM-25")
+    w.received_stock("Y200", 5, to=a)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    scanned = _now(w)
+    w.do("count_scan", w.boss_ctx, count_id=cid, location_id=a, item_id=w.y, qty=8)
+    with pytest.raises(DomainError) as e:
+        run(w.db, _late(w, scanned), "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=5)
+    assert (e.value.code, float(e.value.data["qty_counted"])) == ("count_conflict", 8)
+
+
+def test_own_move_then_count_from_one_queue_keeps_the_count(world, monkeypatch):
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, b = _loc(w, "LM-26"), _loc(w, "LM-27")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    moved, counted = _now(w), _now(w)
+    run(w.db, _late(w, moved), "putaway", stock_id=st, to_location_id=b, qty=3)
+    r = run(w.db, _late(w, counted), "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7)
+    assert r["needs_recount"] is False
+
+
+@pytest.mark.parametrize("command", ["tag_move", "count_scan"])
+def test_a_late_step_leaves_a_tag_carried_on_where_it_is(world, monkeypatch, command):
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    n = 30 if command == "tag_move" else 33
+    a, b, d = (_loc(w, f"LM-{n + i}") for i in range(3))
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 5, to=a, tag_code=tag)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[b])["count_id"]
+    scanned = _now(w)
+    w.do("tag_move", tag_code=tag, to_location_id=d)                 # a colleague carries it on to d
+    if command == "tag_move":
+        r = run(w.db, _late(w, scanned), "tag_move", tag_code=tag, to_location_id=b)
+        assert (r["moved"], r["superseded"]) == (False, True)
+    else:
+        r = run(w.db, _late(w, scanned), "count_scan", count_id=cid, location_id=b, tag_code=tag, qty=5)
+        assert r["tag_elsewhere"] is True
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(t)s", {"t": tag}) == d
+
+
+def test_a_refused_step_sent_twice_at_once_is_refused_twice(world):
+    """The answer was lost and the device sends the step again while the first one still runs: no server error."""
+    w = world
+    out = []
+    for i in range(8):
+        a, tag, step, start = _loc(w, f"LM-R{i}"), w.tags(1)[0], uuid.uuid4(), threading.Barrier(3)
+        cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+
+        def send():
+            start.wait()
+            try:
+                w.step("count_scan", step, count_id=cid, location_id=a, tag_code=tag, qty=1)
+                out.append("written")
+            except DomainError:
+                out.append("refused")
+            except Exception as e:  # noqa: BLE001 — what the test looks for
+                out.append(repr(e)[:200])
+
+        threads = [threading.Thread(target=send) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert set(out) <= {"written", "refused"} and len(set(out)) == 1, out
+
+
+def test_two_late_moves_of_a_tag_from_one_queue_both_count(world):
+    w = world
+    a, b, d = _loc(w, "LM-07"), _loc(w, "LM-08"), _loc(w, "LM-09")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 5, to=a, tag_code=tag)
+    first, second = _now(w), _now(w)
+    assert run(w.db, _late(w, first), "tag_move", tag_code=tag, to_location_id=b)["moved"]
+    assert run(w.db, _late(w, second), "tag_move", tag_code=tag, to_location_id=d)["moved"]
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_an_abandoned_run_returns_to_its_picker_unless_taken(world, taken):
+    w = world
+    n = int(taken)
+    sku, dock = f"LMR{n}", f"LM-T{n}"
+    item, shelf = _item(w, sku), _shelf(w, f"LM-1{n}", 9100 + n)
+    _shelf(w, dock, 9110 + n, kind="shipping")
+    w.received_stock(sku, 10, to=shelf)
+    cart = _cart(w, f"VZ-LM{n}")
+    w.do("set_pick_rules", w.clerk_ctx, warehouse_id=w.wh, reason="test",
+         rules=[{"name": "Batch", "pick": "batch", "sort_at": dock}])
+    orders = [_order(w, [("1", sku, 2)]), _order(w, [("1", sku, 3)])]
+    (rid,) = w.do("create_wave", w.clerk_ctx, warehouse_id=w.wh, order_ids=orders, release=True)["runs"]
+    w.do("assign_run", w.boss_ctx, run_id=rid, user_id=w.worker)
+    w.do("start_run", run_id=rid, cart_code=f"VZ-LM{n}")
+    scanned = _now(w)
+    w.do("wave_tick", w.boss_ctx, warehouse_id=w.wh, now=scanned + timedelta(minutes=600))
+    assert _row(w, "pick_run", rid).status == "open"
+    if taken:
+        w.do("assign_run", w.boss_ctx, run_id=rid, user_id=w.boss)
+        with pytest.raises(DomainError):
+            run(w.db, _late(w, scanned), "collect_stop", run_id=rid, item_id=item, qty=5, location_id=shelf)
+        return
+    run(w.db, _late(w, scanned), "collect_stop", run_id=rid, item_id=item, qty=5, location_id=shelf)
+    assert float(w.stock(cart, item)[0]) == 5
+    assert _row(w, "pick_run", rid).assigned_to == w.worker

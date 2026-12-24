@@ -136,6 +136,12 @@ class Ctx:
     client_step_id: UUID | None = None
     client_time: datetime | None = None
     inbox: bool = False          # Z57: a step of an ERP message — its own step space, not the device's
+    scan_time: datetime | None = None   # the time the device gave when client_time was moved to the start of the session
+
+    @property
+    def scanned(self):
+        """When the step was really done — to compare with what others wrote meanwhile (late steps, design 20)."""
+        return self.scan_time or self.client_time
 
     @property
     def step_scope(self):
@@ -279,7 +285,7 @@ def new_status(c, ctx, entity, row_id, status):
     _history(c, ctx, entity, row_id, None, status)
 
 
-def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
+def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None, sub_id=None):
     """State transition: checks it is allowed, writes the state (relative, with a guard) and history. entity = table."""
     if frm == to:
         if extra:
@@ -293,7 +299,7 @@ def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
     n = c.execute(f"UPDATE {S}.{entity} SET {sets(c, vals, p)} WHERE id = %(row_id)s AND status = %(from_status)s", p)
     if n != 1:
         raise DomainError("concurrent_change", "{entity} {id} changed its state meanwhile", entity=entity, id=row_id)
-    _history(c, ctx, entity, row_id, frm, to, reason)
+    _history(c, ctx, entity, row_id, frm, to, reason, sub_id)
 
 
 # ------------------------------------------------------------------ stock and movements
@@ -303,6 +309,15 @@ def move(c, ctx, kind, wh, item_id, lot_id, q, **refs):
         kind=kind, warehouse_id=wh, item_id=item_id, lot_id=lot_id, qty=q, user_id=ctx.user_id,
         device_id=ctx.device_id, session_id=ctx.session_id, client_step_id=ctx.client_step_id,
         client_time=ctx.client_time, **refs), returning=False)
+    if kind != "count":
+        note_moved(c, item_id, refs.get("from_location_id"), refs.get("to_location_id"))
+
+
+def note_moved(c, item_id, *location_ids):
+    """Places × item whose goods this step moved — compared with the counts written since its scan (counting.late_moves)."""
+    moved = getattr(c, "moved", None)
+    if moved is not None:
+        moved.update((loc, item_id) for loc in location_ids if loc is not None)
 
 
 def stock_where(lot_id, location_id, parcel_id, hold, order_id=None):

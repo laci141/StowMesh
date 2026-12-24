@@ -19,7 +19,10 @@ ROLES = ("supervisor", "office")
 _OPEN = f"""FROM {S}.stock_difference d JOIN {S}.item it ON it.id = d.item_id
  JOIN {S}.erp_system e ON e.owner_id = it.owner_id
  WHERE d.warehouse_id = %(w)s AND NOT EXISTS (SELECT 1 FROM {S}.difference_batch_line bl
-                                              WHERE bl.stock_difference_id = d.id)"""
+                                              WHERE bl.stock_difference_id = d.id)
+   AND NOT EXISTS (SELECT 1 FROM {S}.location_effective le JOIN {S}.stock_check k ON k.location_id = le.effective_id
+                    WHERE le.id = d.location_id AND k.item_id = d.item_id AND k.status = 'open'
+                      AND k.reason = 'incomplete_count')"""   # waits until the place × item is counted again
 
 
 def create_difference_batch(c, ctx, *, warehouse_id, erp_system_id=None, until=None, note=None):

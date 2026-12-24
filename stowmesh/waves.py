@@ -1117,7 +1117,8 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
         if "stale" in out:
             out["stale"].append(run.id)
         else:
-            set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None})
+            set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None},
+                       sub_id=run.assigned_to)          # outbound.cart_run gives it back to this picker
             out["abandoned"].append(run.id)
     return out
 

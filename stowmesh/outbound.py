@@ -690,8 +690,17 @@ def own_run(c, ctx, task, wh):
 
 
 def cart_run(c, ctx, run_id, msg):
-    """A picker's run with collecting onto the cart: it must be their run in progress and the cart must be scanned."""
-    run = run_id and c.one(f"SELECT * FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id})
+    """A picker's run with collecting onto the cart: it must be their run in progress and the cart must be scanned.
+    A run the scheduler took back as abandoned (tick_abandoned) returns to its picker with their next step, if nobody took
+    it meanwhile: the picker worked without the network and the goods are on the cart (review v20)."""
+    sql = f"SELECT * FROM {S}.pick_run WHERE id = %(r)s"
+    run = run_id and c.one(sql, {"r": run_id})
+    if run and run.status == "open" and ctx.user_id == c.scalar(
+            f"SELECT sub_id FROM {S}.status_history WHERE id = (SELECT MAX(id) FROM {S}.status_history "
+            "WHERE entity = 'pick_run' AND entity_id = %(r)s)", {"r": run_id}):
+        from .waves import _claim
+        if _claim(c, ctx, run_id, ctx.user_id):
+            run = c.one(sql, {"r": run_id})
     if not run or run.status not in ("assigned", "in_progress") or run.assigned_to != ctx.user_id:
         raise DomainError("bad_state", msg)
     if run.cart_location_id is None:

@@ -14,6 +14,8 @@ SQL is written directly (no ORM); STOWMESH_SQL_LOG=1 prints every statement sent
 import hashlib
 import json
 import logging
+import random
+import time
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -87,15 +89,16 @@ def _utc(t):
 def _clamped(c, ctx):
     """B2 offline (design 20, 4.3): a step from the queue of a device carries the time of its scan; the server keeps it
     within (start of the session, now] — a wrong clock of a device never writes a time from the future or before the
-    person signed in."""
+    person signed in. scan_time keeps the time before the session (the person signed in again with steps waiting): what
+    others wrote since the scan is found by it."""
     if ctx.client_time is None:
         return ctx
     r = c.one(f"SELECT {NOW[c.dialect]} AS now_, (SELECT started_at FROM {S}.work_session WHERE id = %(s)s) AS started",
               {"s": ctx.session_id})
-    t = min(_utc(ctx.client_time), _utc(r.now_))
+    scan = t = min(_utc(ctx.client_time), _utc(r.now_))
     if r.started is not None:
         t = max(t, _utc(r.started))
-    return ctx if t == ctx.client_time else replace(ctx, client_time=t)
+    return replace(ctx, client_time=t, scan_time=scan)
 
 
 def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
@@ -106,6 +109,7 @@ def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
         c.refills = follow["refills"] = {}
         c.print_jobs = follow["prints"] = []
         c.carrier_requests = follow["carriers"] = []
+        c.moved = set()
         runs.reset(c)
         step = ctx.client_step_id
         if step is not None:
@@ -133,6 +137,7 @@ def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
         result = j(fn(c, ctx, **kw))
         if in_step is not None:
             result = j(in_step(c, result))
+        counting.late_moves(c, ctx, c.moved)
         runs.flush(c, ctx)
         if step is not None:
             c.execute(f"UPDATE {S}.client_command SET result = %(r)s, final = %(f)s WHERE {STEP_KEY}",
@@ -175,6 +180,22 @@ def _after_reject(db, ctx, command, fp, err):
                 c.execute(f"UPDATE {S}.client_command SET command = %(c)s, fingerprint = %(fp)s, result = %(r)s "
                           f"WHERE {STEP_KEY}", {"c": command, "fp": fp, "r": stored, **key})
         return result
+
+
+def _recorded_reject(db, ctx, command, fp, err):
+    """_after_reject; the same refused step sent twice at once writes the same record — the second attempt sees it."""
+    for attempt in range(MAX_TRIES):
+        try:
+            return _after_reject(db, ctx, command, fp, err)
+        except (IntegrityError, DatabaseError) as e:
+            if attempt + 1 == MAX_TRIES or not is_retryable(e):
+                raise
+            _pause(attempt)
+
+
+def _pause(attempt):
+    """Before a repeat: transactions that met in a deadlock do not start again at the same moment."""
+    time.sleep(random.uniform(0, 0.02 * 2 ** attempt))
 
 
 def _follow_up(db, ctx, follow, result):
@@ -308,7 +329,7 @@ def run(db, ctx, command, *, in_step=None, **kw):
             return _follow_up(db, ctx, follow, result)
         except DomainError as e:
             if e.signals or e.replans:
-                res = _after_reject(db, ctx, command, fp, e)
+                res = _recorded_reject(db, ctx, command, fp, e)
                 if res is not None:
                     return res
             raise
@@ -320,6 +341,7 @@ def run(db, ctx, command, *, in_step=None, **kw):
             unique = is_unique_violation(e)
             if attempt + 1 < MAX_TRIES and is_retryable(e) and not (unique and unique_retried):
                 unique_retried = unique_retried or unique      # concurrent creation: the second attempt sees the row
+                _pause(attempt)
                 continue
             if unique:                                         # even after the repeat = duplicate data, not a race (K2)
                 raise DomainError("duplicate", "A record with the same key already exists") from e

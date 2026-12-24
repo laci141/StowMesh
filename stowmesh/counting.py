@@ -100,18 +100,58 @@ LATE_S = 5      # B2 offline: a count step whose scan is older than this came fr
 def _moved_since_scan(c, ctx, location_id, item_id):
     """B2 offline (design 20, 4.3): a count that comes late (from the queue of a device without the network) is not
     compared with the stock after movements that came meanwhile — a movement of the place × item between the scan and
-    now (other than of this step) = count the whole item again (as Z20)."""
-    t = ctx.client_time
+    now (other than of this step) = count the whole item again (as Z20). A movement of the same device scanned before the
+    count waited in the same queue: the counter saw the place after it."""
+    t = ctx.scanned
     if t is None or item_id is None:
         return False
     if t.tzinfo is None:
         t = t.replace(tzinfo=timezone.utc)
     if datetime.now(timezone.utc) - t < timedelta(seconds=LATE_S):
         return False
-    p = {"i": item_id, "l": location_id, "t": t, "st": ctx.client_step_id}
-    own = "" if ctx.client_step_id is None else " AND (client_step_id IS NULL OR client_step_id <> %(st)s)"
+    p = {"i": item_id, "l": location_id, "t": t, "st": ctx.client_step_id, "d": ctx.device_id, "ct": ctx.client_time}
+    own = "" if ctx.client_step_id is None else (
+        " AND (client_step_id IS NULL OR client_step_id <> %(st)s)"
+        " AND (device_id IS NULL OR device_id <> %(d)s OR client_time IS NULL OR client_time > %(ct)s)")
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement WHERE item_id = %(i)s AND occurred_at > %(t)s "
                          f"AND (from_location_id = %(l)s OR to_location_id = %(l)s){own}", p))
+
+
+def _open_check(c, ctx, wh, location_id, item_id, count_location_id):
+    """An open check of the item on the place (once): the office gives it a round (count_checks)."""
+    if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
+                    "AND status = 'open' AND reason = 'incomplete_count'", {"l": location_id, "i": item_id}):
+        insert(c, "stock_check", dict(warehouse_id=wh, location_id=location_id, item_id=item_id,
+                                      reason="incomplete_count", opened_by=ctx.user_id,
+                                      count_location_id=count_location_id))
+
+
+def late_moves(c, ctx, moved):
+    """The other way round (review v20): goods moved before a count whose step comes after it. The counter saw the place
+    without them (or with them), the difference was written, and the step now changes the stock a second time. An open
+    round counts the item again; after a finished one the place × item gets an open check and its difference waits for
+    it (differences._OPEN). A count of the same device scanned before this step came in the right order."""
+    if not moved or ctx.device_id is None or ctx.scanned is None:
+        return
+    for loc, item in sorted(moved):
+        rows = c.all(f"""
+SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
+  FROM {S}.count_location cl JOIN {S}.count_entry e ON e.count_location_id = cl.id AND e.item_id = %(i)s
+ WHERE cl.location_id = %(l)s AND cl.status IN ('counting', 'done', 'incomplete')
+   AND EXISTS (SELECT 1 FROM {S}.count_entry_log g
+                 LEFT JOIN {S}.client_command k ON k.step_scope = g.device_id AND k.client_step_id = g.client_step_id
+                WHERE g.count_entry_id = e.id AND g.entered_at > %(t)s
+                  AND (g.client_step_id IS NULL OR g.client_step_id <> %(st)s)
+                  AND (g.device_id IS NULL OR g.device_id <> %(d)s OR k.client_time IS NULL OR k.client_time > %(ct)s))
+ ORDER BY cl.id""", {"i": item, "l": loc, "t": ctx.scanned, "st": ctx.client_step_id, "d": ctx.device_id,
+                     "ct": ctx.client_time})
+        for r in rows:
+            if r.status == "counting":
+                update(c, "count_entry", r.entry_id, {"needs_recount": True, "check_qty": None, "check_by": None})
+            else:
+                eff = effective(c, loc).effective_id
+                signal(c, ctx, r.warehouse_id, eff, item, "incomplete_count", note="late step", count_location_id=r.id)
+                _open_check(c, ctx, r.warehouse_id, eff, item, r.id)
 
 
 def _ensure_entry(c, clid, item_id):
@@ -210,9 +250,13 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
             raise DomainError("out_of_scope", "The round counts another item")
         if mode in ("check", "not_found") and tag.parent_id != location_id:
             raise DomainError("bad_state", "By the system tag {code} is elsewhere — it is not counted here", code=code)
+        from .stockops import tag_move, tag_moved_since
+        if tag.parent_id != location_id and tag_moved_since(c, ctx, tag.id):
+            # a late count: the tag was here at the scan, someone carried it on meanwhile — it is counted where it is now
+            return {"entry_id": None, "count_location_id": parent.id, "qty_counted": q, "needs_recount": False,
+                    "tag_elsewhere": True}
         child = _claim_tag(c, ctx, doc, parent, tag)
         if tag.parent_id != location_id:                 # found elsewhere than the system records — a move, not a difference
-            from .stockops import tag_move
             tag_move(c, ctx, tag_code=code, to_location_id=location_id, reason="found_in_count",
                      count_location_id=child.id)
         target = lock(c, "count_location", child.id, Msg("Round of the tag"))
@@ -222,7 +266,10 @@ def count_scan(c, ctx, *, count_id, location_id, qty, item_id=None, mode="set", 
         if parent.scope == "item" and parent.item_id != item_id:
             raise DomainError("out_of_scope", "The round counts another item")
     entry = _ensure_entry(c, target.id, item_id)
-    if seen is not None and seen != entry.qty_counted:
+    # a count without from_qty = the worker saw "not counted yet"; someone else counted the item meanwhile (review v20)
+    blind = (mode == "set" and seen is None and entry.entries > 0 and not entry.needs_recount
+             and entry.entered_by != ctx.user_id)
+    if blind or (seen is not None and seen != entry.qty_counted):
         raise DomainError("count_conflict", "Someone else entered it meanwhile — the sum is {sum}",
                           sum=entry.qty_counted,
                           data={"qty_counted": entry.qty_counted})
@@ -440,12 +487,13 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     doc = lock(c, "count_doc", count_id, Msg("Stock count"))
     children = locked(c, "count_location", "parent_id = %(p)s AND status = 'counting'", {"p": parent.id}, "id")
     rounds = [parent] + children
-    entries = {cl.id: c.all(f"SELECT * FROM {S}.count_entry WHERE count_location_id = %(c)s ORDER BY item_id",
-                            {"c": cl.id}) for cl in rounds}
     p = {}
     locs = [cl.location_id for cl in rounds]
     rows = list(lock_stock(c, c.column(f"SELECT id FROM {S}.stock WHERE location_id IN ({in_list('l', locs, p)})",
                                        p)).values())
+    # after the stock is locked: a late move that finished before marked its item to be counted again (late_moves)
+    entries = {cl.id: c.all(f"SELECT * FROM {S}.count_entry WHERE count_location_id = %(c)s ORDER BY item_id",
+                            {"c": cl.id}) for cl in rounds}
 
     valid = {cl.id: [e for e in entries[cl.id] if e.entries > 0 and not e.needs_recount] for cl in rounds}
     gone = set()
@@ -503,11 +551,7 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
                 continue
             eff = effective(c, cl.location_id).effective_id
             signal(c, ctx, doc.warehouse_id, eff, e.item_id, "incomplete_count", count_location_id=cl.id)
-            if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
-                            "AND status = 'open' AND reason = 'incomplete_count'", {"l": eff, "i": e.item_id}):
-                insert(c, "stock_check", dict(warehouse_id=doc.warehouse_id, location_id=eff, item_id=e.item_id,
-                                              reason="incomplete_count", opened_by=ctx.user_id,
-                                              count_location_id=cl.id))
+            _open_check(c, ctx, doc.warehouse_id, eff, e.item_id, cl.id)
         if missing[cl.id] and (keep or not partial):
             again = True
         status = "incomplete" if missing[cl.id] or unsure_here else "done"
