@@ -1,4 +1,4 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -179,7 +179,7 @@ class _Counter extends Operator {
   /// queue of the place (and not written by the server) put over it — never a count twice, never one lost, and an
   /// entry the server wants counted again (moved meanwhile, also after a late count, design 20 4.3) is "to count".
   /// Not while a step waits for Retry, the screen works or an entry was changed by another reader meanwhile.
-  void checkLines() {
+  Future<void> checkLines() async {
     if (!onPlace) touched.clear(); // a place opened again reads its entries
     // the entries show once the place is scanned
     if (!outages || !onPlace || stage == 'place' || busy || has('work.retry') || has('ask.yes') || fromKept) return;
@@ -204,42 +204,28 @@ class _Counter extends Operator {
       final n = num.parse('${a['qty']}');
       expected[k] = (true, a['mode'] == 'add' && entered ? now + n : n);
     }
-    // the rows of the list, also those below the edge of the screen (the small Zebra screen, the scroll position):
-    // what the list holds, not what fits on the screen
-    bool listed(String key) => find.byKey(Key(key), skipOffstage: false).evaluate().isNotEmpty;
-    // a list longer than the screen builds only the rows near it: a row not built is not judged (gate 59856e3, Zebra)
-    final list = find.descendant(of: find.byType(CountPlaceScreen),
-        matching: find.byType(ListView, skipOffstage: false), skipOffstage: false);
-    final longer = list.evaluate().isNotEmpty &&
-        tester.state<ScrollableState>(find.descendant(of: list.first,
-            matching: find.byType(Scrollable, skipOffstage: false), skipOffstage: false).first).position.maxScrollExtent > 0;
-    if (rows('count.done.', offstage: true).isEmpty && rows('count.todo.', offstage: true).isEmpty &&
-        rows('count.check.', offstage: true).isEmpty) {
+    final shownRows = await allRows();
+    if (shownRows.isEmpty) {
       // the place did not load (opened without network): the screen says so, it does not show an empty place
-      if (expected.isNotEmpty && !longer && !has('work.error')) violation = 'the place shows no entries and no error';
+      if (expected.isNotEmpty && !has('work.error')) violation = 'the place shows no entries and no error';
       return;
     }
     for (final MapEntry(key: k, value: (entered, qty)) in expected.entries) {
       if (touched.contains(k)) continue;
       final rowKey = k.startsWith('i') ? k.substring(1) : k;
-      if (longer && !listed('count.todo.$rowKey') && !listed('count.done.$rowKey') && !listed('count.check.$rowKey')) {
-        continue;
+      if (!['todo', 'done', 'check'].any((s) => shownRows.containsKey('count.$s.$rowKey'))) {
+        violation = 'entry $k has no row in the list (rows ${shownRows.keys.toList()})';
+        return;
       }
       final late = !entered && unanswered.contains(k); // "to count" or the total the server wrote
-      if (listed('count.check.$rowKey')) {
+      if (shownRows.containsKey('count.check.$rowKey')) {
         if (late) continue;
         // Z81 step 2: entered, counted once more blind (no total shown)
         if (entered) continue;
         violation = 'entry $k is to count once more, the server with the queue has it "to count"';
         return;
       }
-      final done = find.byKey(Key('count.done.$rowKey'), skipOffstage: false);
-      final shown = done.evaluate().isEmpty
-          ? null
-          : [
-              for (final t in tester.widgetList<Text>(find.descendant(of: done, matching: find.byType(Text, skipOffstage: false), skipOffstage: false)))
-                if (RegExp(r'^\d').hasMatch(t.data ?? '')) num.parse(t.data!.split(' ').first),
-            ].firstOrNull;
+      final shown = shownRows['count.done.$rowKey'];
       if (late ? shown != null && shown != qty : (entered ? shown != qty : shown != null)) {
         violation = 'entry $k shows ${shown ?? '"to count"'}, the server with the queue has ${entered ? qty : '"to count"'} '
             '(server ${[for (final e in server.entries) if (_keyOf(e) == k) e]}, refused: '
@@ -248,6 +234,40 @@ class _Counter extends Operator {
         return;
       }
     }
+  }
+
+  /// The rows built now, also those below the edge of the screen: row key -> the total it shows (null = none).
+  Map<String, num?> get _builtRows => {
+        for (final prefix in const ['count.todo.', 'count.done.', 'count.check.'])
+          for (final key in rows(prefix, offstage: true))
+            key: [
+              if (prefix == 'count.done.')
+                for (final t in tester.widgetList<Text>(find.descendant(of: find.byKey(Key(key), skipOffstage: false),
+                    matching: find.byType(Text, skipOffstage: false), skipOffstage: false)))
+                  if (RegExp(r'^\d').hasMatch(t.data ?? '')) num.parse(t.data!.split(' ').first),
+            ].firstOrNull,
+      };
+
+  /// All rows of the place. A list longer than the screen (the small Zebra screen) builds only the rows near it: it is
+  /// scrolled through and back, so a row missing below the edge is still a fault.
+  Future<Map<String, num?>> allRows() async {
+    final list = find.descendant(of: find.byType(CountPlaceScreen),
+        matching: find.byType(ListView, skipOffstage: false), skipOffstage: false);
+    if (list.evaluate().isEmpty) return _builtRows;
+    final pos = tester.state<ScrollableState>(find.descendant(of: list.first,
+        matching: find.byType(Scrollable, skipOffstage: false), skipOffstage: false).first).position;
+    if (pos.maxScrollExtent <= 0) return _builtRows;
+    final start = pos.pixels, all = <String, num?>{};
+    pos.jumpTo(0);
+    while (true) {
+      await tester.pump();
+      all.addAll(_builtRows);
+      if (pos.pixels >= pos.maxScrollExtent) break;
+      pos.jumpTo(min(pos.pixels + pos.viewportDimension / 2, pos.maxScrollExtent));
+    }
+    pos.jumpTo(start);
+    await tester.pump();
+    return all;
   }
 
   /// "Not through" holds back the place: the person reads it and drops the steps; the steps it held back go then.
@@ -634,9 +654,8 @@ void main() {
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
         expect(e, isNull, reason: 'exception $e\n${run.report}');
-        run
-          ..checkMove(before)
-          ..checkLines();
+        run.checkMove(before);
+        await run.checkLines();
         expect(run.violation, isNull, reason: run.report);
         final guided = RegExp(r'^(Nespočítané artikle|Počet nesedí so stavom):').hasMatch(server.lastRefusal ?? ''); // orange
         // a step of the queue the server refuses goes to "Not through", not into a red message of the screen
@@ -664,7 +683,7 @@ void main() {
         final held = {for (final q in session.queue.refused) q.doc};
         expect([for (final q in session.queue.steps) if (q.refused == null && !held.contains(q.doc)) q.step.command],
             isEmpty, reason: 'the queue did not empty when the network came back\n${run.report}');
-        run.checkLines();
+        await run.checkLines();
         expect(run.violation, isNull, reason: run.report);
       }
 
