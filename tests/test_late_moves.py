@@ -22,7 +22,9 @@ S = "stowmesh"
 
 
 def _now(w):
-    """The time of a scan; what is written after it has a later time (the clock of SQL Server steps by 4 ms and more)."""
+    """The time of a scan: later than what was written before it, earlier than what is written after it (the clock of
+    SQL Server steps by 4 ms and more, and Python cuts its 100 ns to microseconds)."""
+    time.sleep(0.05)
     with w.db.connect() as c:
         t = c.scalar(f"SELECT {NOW[c.dialect]}")
     time.sleep(0.05)
@@ -155,6 +157,65 @@ def test_a_late_move_during_the_confirmation_waits_and_leaves_the_batch_as_sent(
                         {"b": batch, "l": a}) == 1
     _count(w, a, 7)
     assert _in_batch(w, a) == 1                                      # +3 corrects it in the next one
+
+
+def _waiting_tag(w, n):
+    """A tag on place a with 10 pcs counted as 7; the late step took 3 of them before the count: -3 of the tag waits."""
+    w.set("count_check", "0")
+    a, b, d = (_loc(w, f"LM-{n + i}") for i in range(3))
+    tag = w.tags(1)[0]
+    st = w.received_stock("Y200", 10, to=a, tag_code=tag)["to_stock_id"]
+    scanned = _now(w)
+    _count_tag(w, a, tag, 7)
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+    with w.db.connect() as c:
+        tid = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(t)s", {"t": tag})
+    assert (_checks(w, a, w.y), _in_batch(w, tid)) == (1, 0)
+    return a, d, tag, tid
+
+
+def _count_tag(w, loc, tag, qty):
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=loc, tag_code=tag, qty=qty)
+    w.do("finish_location", count_id=cid, location_id=loc)
+
+
+def test_the_difference_of_a_tag_waits_also_where_the_tag_is_carried(world):
+    w = world
+    a, d, tag, tid = _waiting_tag(w, 50)
+    w.do("tag_move", tag_code=tag, to_location_id=d)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (1, 0)         # nobody has counted the goods again yet
+    _count_tag(w, d, tag, 7)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2)         # -3 and +3 together
+
+
+def test_a_waiting_tag_found_by_a_count_elsewhere_is_counted_there(world):
+    w = world
+    a, d, tag, tid = _waiting_tag(w, 53)
+    _count_tag(w, d, tag, 7)                                         # the count itself moves the tag
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2)
+
+
+def test_a_round_that_did_not_count_the_tag_does_not_release_its_difference(world):
+    """The tag is carried to a place whose round already runs: finishing it says nothing about the tag."""
+    w = world
+    a, d, tag, tid = _waiting_tag(w, 56)
+    w.received_stock("Y200", 5, to=d)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[d])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=d, item_id=w.y, qty=5)
+    w.do("tag_move", tag_code=tag, to_location_id=d)
+    w.do("finish_location", count_id=cid, location_id=d)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (1, 0)
+
+
+def test_a_tag_skipped_in_the_new_round_keeps_its_difference_waiting(world):
+    w = world
+    a, d, tag, tid = _waiting_tag(w, 59)
+    w.received_stock("Y200", 5, to=a)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=5)
+    w.do("finish_location", count_id=cid, location_id=a, partial=True)
+    assert (_checks(w, a, w.y), _in_batch(w, tid)) == (1, 0)
 
 
 def test_a_move_after_the_count_asks_for_nothing(world):

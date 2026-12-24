@@ -160,6 +160,8 @@ def tag_return(c, ctx, *, tag_code, to_location_id, qty):
             insert(c, "tag_move", dict(warehouse_id=wh, tag_id=tid, from_parent_id=tag.parent_id, to_parent_id=dest.id,
                                        reason="tag_return", user_id=ctx.user_id, device_id=ctx.device_id,
                                        session_id=ctx.session_id, client_step_id=ctx.client_step_id))
+            from .counting import carry_check
+            carry_check(c, ctx, tag, tag.parent_id, dest.id)
     lot_id = insert(c, "lot", dict(item_id=item))
     sid = add_stock(c, ctx, wh, item, lot_id, q, location_id=tid)
     move(c, ctx, "tag_return", wh, item, lot_id, q, to_location_id=tid, stock_to_id=sid)

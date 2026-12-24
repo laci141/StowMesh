@@ -260,6 +260,8 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
                                count_location_id=count_location_id, reason=reason, user_id=ctx.user_id,
                                device_id=ctx.device_id, session_id=ctx.session_id,
                                client_step_id=ctx.client_step_id))
+    from .counting import carry_check
+    carry_check(c, ctx, tag, frm, dest.id)
     replans = []
     if dest.kind not in PICKABLE:
         for a in c.all(f"SELECT a.id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "

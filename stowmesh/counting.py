@@ -122,12 +122,24 @@ def _moved_since_scan(c, ctx, location_id, item_id):
 def _open_check(c, ctx, wh, location_id, item_id, count_location_id):
     """An open check of the item on the place (once): the office gives it a round (count_checks). Its differences
     leave a batch in progress."""
-    if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
-                    "AND status = 'open' AND reason = 'incomplete_count'", {"l": location_id, "i": item_id}):
+    if not locked(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open' "   # one just being
+                                    "AND reason = 'incomplete_count'", {"l": location_id, "i": item_id}):   # closed is over
         insert(c, "stock_check", dict(warehouse_id=wh, location_id=location_id, item_id=item_id,
                                       reason="incomplete_count", opened_by=ctx.user_id,
                                       count_location_id=count_location_id))
     release_waiting(c, location_id, item_id)
+
+
+def carry_check(c, ctx, tag, from_id, to_id):
+    """A tag whose difference waits for a new count (Z101) was carried on: it waits where the tag lies now too. The check
+    of the place it left stays, its other goods may need it."""
+    p = {"t": tag.id, "l": from_id, "i": tag.tag_item_id}
+    k = c.one(f"SELECT MAX(count_location_id) AS cl, COUNT(*) AS n FROM {S}.stock_check WHERE location_id = %(l)s "
+              "AND item_id = %(i)s AND status = 'open' AND reason = 'incomplete_count'", p)
+    if k.n and c.scalar(f"""SELECT COUNT(*) FROM {S}.stock_difference d WHERE d.location_id = %(t)s AND d.item_id = %(i)s
+   AND NOT EXISTS (SELECT 1 FROM {S}.difference_batch_line bl JOIN {S}.difference_batch b ON b.id = bl.batch_id
+                    WHERE bl.stock_difference_id = d.id AND b.status = 'confirmed')""", p):
+        _open_check(c, ctx, tag.warehouse_id, to_id, tag.tag_item_id, k.cl)
 
 
 def late_moves(c, ctx, moved):
@@ -363,9 +375,11 @@ def _surplus_lot(c, item_id, live):
     return insert(c, "lot", dict(item_id=item_id, best_before=r.bb, **({"fifo_date": r.fifo} if r.fifo else {})))
 
 
-def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
+def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus, seen):
     """Difference of one item on a location/tag: new stock = current + (counted − snapshot of the last entry).
-    A shortage on allocated stock goes to a replan request (Z5, N2) — finishing does not lock orders."""
+    A shortage on allocated stock goes to a replan request (Z5, N2) — finishing does not lock orders.
+    seen = (location, item) pairs this round counted: a check of an unfinished count closes only when nothing of the
+    item on the place, loose or on a tag, was left out (Z101)."""
     delta = counted - e.expected_qty
     eff = effective(c, cl.location_id)
     held = deferred = Decimal(0)
@@ -425,6 +439,11 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus):
                count_location_id=cl.id)
     for sc in locked(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open'",
                      {"l": eff.effective_id, "i": e.item_id}):
+        if sc.reason == "incomplete_count" and any((x, e.item_id) not in seen for x in c.column(
+                f"SELECT DISTINCT s.location_id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id "
+                "WHERE (l.id = %(l)s OR l.parent_id = %(l)s) AND s.item_id = %(i)s AND s.qty > 0",
+                {"l": eff.effective_id, "i": e.item_id})):
+            continue
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,
                                          "result": "difference" if delta != 0 else "was_there"})
     # expected/counted: after closing the scanner says what was written (paper test 16.12.: after the check count
@@ -533,6 +552,7 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
                 expected[e.item_id] = expected.get(e.item_id, 0) + e.expected_qty
     hold_items = {i for i in net if _threshold_hit(c, doc.warehouse_id, expected[i], net[i])}   # Z21, E15
 
+    seen = {(cl.location_id, e.item_id) for cl in live for e in valid[cl.id] if not verdict[e.id][1]}
     changes, uncertain, incomplete, again = [], [], False, False
     keep = doc.kind in ("recount", "short_pick")     # a skipped item of a recount round is not lost
     for cl in rounds:
@@ -546,7 +566,7 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
                 uncertain.append((cl, e))
                 unsure_here = True
                 continue
-            ch = _apply(c, ctx, doc, cl, e, counted, rows, e.item_id in hold_items)
+            ch = _apply(c, ctx, doc, cl, e, counted, rows, e.item_id in hold_items, seen)
             if ch["delta"]:
                 changes.append(ch)
         for e in missing[cl.id]:

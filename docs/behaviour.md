@@ -250,7 +250,9 @@ goods**.
   is entered again as a whole. A movement scanned before a count and written after it marks the item in an open round
   to be counted again; after a finished round the place and item get an open check, and their differences wait outside
   the batch for the ERP until it is counted. If the office has them in a batch in progress, they leave it and the
-  version checked before is refused (`batch_changed`); a batch already confirmed stays as sent. A tag someone carried on meanwhile stays where it is now.
+  version checked before is refused (`batch_changed`); a batch already confirmed stays as sent. A tag
+  carried on takes its waiting with it: the new place gets an open check too. The check closes only by a round that
+  counted all of the item there, loose and on tags. A tag someone carried on meanwhile stays where it is now.
 - **Counting in parts:** if the item moved between two entries of the same item (any movement, even one out and
   one in), the system cannot know whether the piece left the counted or uncounted part — the scanner asks to recount
   that item as a whole. Everything else goes on.
