@@ -251,6 +251,66 @@ def test_a_tag_counted_as_gone_waits_until_it_is_counted_where_it_is(world, foun
     assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2 if found else 1)
 
 
+def test_an_issued_tag_returned_elsewhere_takes_its_waiting_difference_along(world):
+    """The whole tag was issued before the recount; put back on another place it still has not been counted again."""
+    w = world
+    a, d, tag, tid = _waiting_tag(w, 70)
+    with w.db.connect() as c:
+        left = c.scalar(f"SELECT SUM(qty) FROM {S}.stock WHERE location_id = %(t)s", {"t": tid})
+    with w.db.begin() as c:
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.issue_reason WHERE code = 'LMRET'"):
+            insert(c, "issue_reason", dict(code="LMRET", name="Test"), returning=False)
+    w.do("issue_stock", w.boss_ctx, warehouse_id=w.wh, reason="LMRET",
+         issue_lines=[{"location_id": tid, "item_id": w.y, "qty": left}])
+    w.do("tag_return", tag_code=tag, to_location_id=d, qty=left)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (1, 0)
+    _count_tag(w, d, tag, 7)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2)
+
+
+@pytest.mark.parametrize("first", ["finish_location", "tag_move"])
+def test_a_late_tag_move_while_its_place_is_being_finished(world, monkeypatch, first):
+    """The two steps overlap: whichever is first, the difference of the tag does not go to the ERP uncounted."""
+    w = world
+    w.set("count_check", "0")
+    n = 74 if first == "finish_location" else 76
+    a, d = _loc(w, f"LM-{n}"), _loc(w, f"LM-{n + 1}")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 10, to=a, tag_code=tag)
+    scanned = _now(w)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, tag_code=tag, qty=0)
+    steps = {"finish_location": lambda: w.do("finish_location", count_id=cid, location_id=a),
+             "tag_move": lambda: run(w.db, _late(w, scanned), "tag_move", tag_code=tag, to_location_id=d)}
+    real, written, out = counting.late_moves, threading.Event(), {}
+
+    def slow(c, ctx, moved):                                         # the first step stays before its commit
+        real(c, ctx, moved)
+        if threading.current_thread().name == first and not written.is_set():
+            written.set()
+            time.sleep(1)
+    monkeypatch.setattr(counting, "late_moves", slow)
+
+    def go(name):
+        try:
+            out[name] = steps[name]()
+        except Exception as e:  # noqa: BLE001 — shown by the assert below
+            out[name] = e
+    threads = [threading.Thread(target=go, name=x, args=(x,)) for x in (first, *(set(steps) - {first}))]
+    threads[0].start()
+    assert written.wait(10)
+    threads[1].start()
+    for t in threads:
+        t.join(30)
+    assert all(isinstance(x, dict) for x in out.values()) and len(out) == 2, out
+    with w.db.connect() as c:
+        tid = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(t)s", {"t": tag})
+        assert c.scalar(f"SELECT parent_id FROM {S}.location WHERE id = %(t)s", {"t": tid}) == d
+    assert _in_batch(w, tid) == 0, out
+    _count_tag(w, d, tag, 10)
+    assert (_checks(w, d, w.y), float(w.stock(tid, w.y)[0])) == (0, 10)
+
+
 def test_a_move_after_the_count_asks_for_nothing(world):
     w = world
     w.set("count_check", "0")
@@ -372,6 +432,21 @@ def test_a_late_step_leaves_a_tag_carried_on_where_it_is(world, monkeypatch, com
         assert r["tag_elsewhere"] is True
     with w.db.connect() as c:
         assert c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(t)s", {"t": tag}) == d
+
+
+def test_a_late_step_does_not_carry_away_a_tag_brought_back(world):
+    """Taken from a to b without the network, a colleague brings it back to a: for the system it never left a."""
+    w = world
+    a, b = _loc(w, "LM-36"), _loc(w, "LM-37")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 5, to=a, tag_code=tag)
+    scanned = _now(w)
+    assert w.do("tag_move", w.boss_ctx, tag_code=tag, to_location_id=a)["moved"] is False
+    r = run(w.db, _late(w, scanned), "tag_move", tag_code=tag, to_location_id=b)
+    assert (r["moved"], r["superseded"]) == (False, True)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(t)s", {"t": tag}) == a
+    assert run(w.db, _late(w, _now(w)), "tag_move", tag_code=tag, to_location_id=b)["moved"]   # a later one does
 
 
 def test_a_refused_step_sent_twice_at_once_is_refused_twice(world):

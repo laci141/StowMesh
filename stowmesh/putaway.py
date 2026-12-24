@@ -266,17 +266,17 @@ SELECT s.item_id, le.effective_id AS location_id, le.effective_code AS location_
 
 
 def empty_places(c, wh):
-    """Active shelf places of the warehouse with no goods (neither loose nor on a tag). Two plain reads and the difference
-    in Python (review v19 T3): MariaDB evaluated NOT EXISTS over the view for every place — 90 s at 14 000 places."""
-    p = {"w": wh}
-    used = set(c.column(f"""
-SELECT DISTINCT COALESCE(t.parent_id, t.id) FROM {S}.stock s JOIN {S}.location t ON t.id = s.location_id
- WHERE s.warehouse_id = %(w)s AND s.qty > 0""", p))
-    return [r for r in c.all(f"""
-SELECT id AS location_id, code AS location_code, walk_seq, is_active, zone_id, space_id, node_id, x, y, z,
-       max_qty, max_volume_l, max_weight_kg
-  FROM {S}.location WHERE warehouse_id = %(w)s AND kind IN ('storage', 'pick')""", p)
-            if r.is_active and r.location_id not in used]
+    """Active shelf places of the warehouse with no goods (neither loose nor on a tag). Only the empty places
+    are read. NOT IN over the tables: MariaDB evaluated NOT EXISTS over the view for every place (90 s at 14 000 places,
+    review v19 T3) and PostgreSQL without statistics chose a nested loop for a join (8 s)."""
+    return c.all(f"""
+SELECT l.id AS location_id, l.code AS location_code, l.walk_seq, l.is_active, l.zone_id, l.space_id, l.node_id,
+       l.x, l.y, l.z, l.max_qty, l.max_volume_l, l.max_weight_kg
+  FROM {S}.location l
+ WHERE l.warehouse_id = %(w)s AND l.kind IN ('storage', 'pick') AND l.is_active = %(t)s
+   AND l.id NOT IN (SELECT COALESCE(t.parent_id, t.id) FROM {S}.stock s JOIN {S}.location t ON t.id = s.location_id
+                     WHERE s.warehouse_id = %(w)s AND s.qty > 0)""",
+                 {"w": wh, "t": True})
 
 
 # ---- capacity of a place (B1 variant 4) ----

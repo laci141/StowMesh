@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -920,7 +921,8 @@ class FakeServer {
     if (total > qtyMax) return _refuse('bad_qty', 'Počet $total je o viac ako $qtyMax nad stavom — skontroluj zadanie');
     e['qty_counted'] = '$total';
     e['entered'] = true;
-    e['needs_recount'] = first ? false : (moveBetweenEntries || e['needs_recount'] == true);
+    final late = _before(b['client_time'], colleagueMoved[(b['location_id'], itemId)]);
+    e['needs_recount'] = late || !first && (moveBetweenEntries || e['needs_recount'] == true);
     moveBetweenEntries = false;
     return {
       'entry_id': 1,
@@ -1108,6 +1110,7 @@ class FakeServer {
       loseNextGet = null;
       throw http.ClientException('connection reset');
     }
+    if (res.statusCode == 200 && r.url.path == '/v1/work/putaway' && !r.url.hasQuery) ramps.add(calls.length);
     if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
       await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
     }
@@ -1147,6 +1150,9 @@ class FakeServer {
     if (path == '/v1/app/latest') return _json(200, appOffer ?? {'version': null});
     if (path == '/v1/app/apk') {
       return appOffer == null ? _json(404, {'error': 'not_found', 'message': ''}) : http.Response.bytes(apk, 200);
+    }
+    if (!inner && '&'.allMatches(r.url.query).length >= 210) { // MAX_QUERY_PARAMS (review v20 A18)
+      return _json(422, {'error': 'invalid_value', 'message': 'The query has more than 210 parameters'});
     }
     if (path.startsWith('/v1/commands/')) return _command(path.substring('/v1/commands/'.length), r);
     if (path.startsWith('/v1/work/count/')) {
@@ -1431,6 +1437,7 @@ class FakeServer {
       case '/v1/sync/steps': // review run 256: which steps the server has written (like api/scan.py sync_steps)
         syncStepsAsked++;
         final ids = r.url.queryParametersAll['step_id'] ?? const [];
+        if (ids.isEmpty || ids.length > 200) return _json(422, {'error': 'invalid_request', 'message': 'step_id'});
         return _json(200, {'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s]});
       case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
         final codes = syncCodes;
@@ -1589,8 +1596,91 @@ class FakeServer {
     return _json(404, {'error': 'not_found', 'message': path});
   }
 
+  /// The commands of the real server: fields, required ones and those of the lines (tests/test_app_contract.py writes it).
+  static final _contract =
+      jsonDecode(File('test/contract/server_commands.json').readAsStringSync()) as Map<String, dynamic>;
+
+  /// 422 like the request model of the real server: an unknown field, a missing one, a time that is not one.
+  http.Response? _badRequest(String name, Map<String, dynamic> b) {
+    final model = _contract[name] as Map<String, dynamic>?;
+    if (model == null) return _json(404, {'error': 'not_found', 'message': '/v1/commands/$name'});
+    List<String> wrong(Map<String, dynamic> m, Map<String, dynamic> x, String at) => [
+          for (final k in x.keys)
+            if (!(m['fields'] as List).contains(k)) '$at$k: Extra inputs are not permitted',
+          for (final k in m['required'] as List)
+            if (x[k] == null) '$at$k: Field required',
+        ];
+    final bad = [
+      ...wrong(model, b, ''),
+      for (final MapEntry(key: f, value: m) in (model['lines'] as Map<String, dynamic>).entries)
+        if (b[f] is List)
+          for (final x in b[f] as List)
+            if (x is Map<String, dynamic>) ...wrong(m as Map<String, dynamic>, x, '$f.'),
+      if (b['client_time'] != null && DateTime.tryParse('${b['client_time']}') == null) 'client_time: invalid datetime',
+    ];
+    if (bad.isEmpty) return null;
+    refused++;
+    badRequests.add('$name: ${bad.join(', ')}');
+    return _json(422, {'error': 'invalid_request', 'message': 'Invalid request ${bad.join(', ')}'});
+  }
+
+  /// The roles of the person as the real server has them: who may one of [userCommands] may also what every role with
+  /// that command may (a picker answers "is the place empty?").
+  bool _may(String name) {
+    List roles(String k) => (_contract[k] as Map<String, dynamic>?)?['roles'] as List? ?? const [];
+    return userCommands.any((k) => k == name || (roles(k).isNotEmpty && roles(k).every(roles(name).contains)));
+  }
+
+  final badRequests = <String>[]; // what _badRequest refused: a fault of the app, never of the person
+
+  /// Z93 A3: a code of the label shape nobody has used yet becomes a tag only with adopt = true.
+  http.Response? _notAdopted(String name, Map<String, dynamic> b) {
+    for (final x in [b, for (final f in const ['receipt_lines']) ...?(b[f] as List?)?.cast<Map<String, dynamic>>()]) {
+      final code = '${x['tag_code'] ?? ''}'.toUpperCase();
+      if (code.isEmpty || x['adopt'] == true || !tagPatterns.any((p) => RegExp('^(?:$p)\$').hasMatch(code))) continue;
+      if (locations.containsKey(code) || issuedTags.containsKey(code) || returnedTags.containsKey(code) ||
+          receivedTags.containsKey(code) || adopted.contains(code)) {
+        continue;
+      }
+      if (!(_contract[name]['fields'] as List).contains('adopt') && b['receipt_lines'] == null) continue;
+      return _refuse('adopt_needed', '$code ešte nie je nálepka skladu — potvrď ju ako novú nálepku');
+    }
+    return null;
+  }
+
+  /// A colleague with his own scanner and the network: what he moves is written at once. Steps of this device scanned
+  /// before it and sent later are late (Z101), judged by their client_time like on the real server.
+  final colleagueMoved = <(int, int), DateTime>{}; // (location id, item id) -> when
+  final colleagueCarried = <String, DateTime>{}; // tag code -> when
+  void colleagueTakes(int stockId, num qty, String to) {
+    final s = stock.firstWhere((x) => x['stock_id'] == stockId);
+    final item = s['item_id'] as int, target = locations[to]!['location_id'] as int, now = DateTime.now();
+    if (s['location_kind'] == 'tag') {
+      tagParents['${s['location_code']}'] = target;
+      colleagueCarried['${s['location_code']}'] = now;
+      s['place_code'] = to;
+      return;
+    }
+    s['qty'] = '${num.parse('${s['qty']}') - qty}';
+    stock.add(stockRow(400 + stock.length, item, to, to, '$qty'));
+    colleagueMoved[(s['location_id'] as int, item)] = colleagueMoved[(target, item)] = now;
+  }
+
+  static bool _before(Object? clientTime, DateTime? moved) =>
+      moved != null && clientTime != null && DateTime.parse('$clientTime').isBefore(moved);
+
+  final ramps = <int>[]; // calls.length when the list of the ramp was delivered to the app (GET /v1/work/putaway)
+
+  final adopted = <String>{}; // codes confirmed as new labels (adopt = true)
+
   Future<http.Response> _command(String name, http.Request r) async {
     final b = jsonDecode(r.body) as Map<String, dynamic>;
+    final bad = _badRequest(name, b);
+    if (bad != null) return bad;
+    if (!_may(name)) {
+      refused++;
+      return _json(403, {'error': 'forbidden', 'message': 'Na príkaz $name nemáš rolu'});
+    }
     final step = b['step_id'] as String;
     // the request model of the real API (stowmesh/api/commands.py): at most 100 lines (review v17 S4)
     for (final f in const ['receipt_lines', 'issue_lines']) {
@@ -1612,6 +1702,8 @@ class FakeServer {
       }
       return _json(200, {...done, 'replayed': true});
     }
+    final label = _notAdopted(name, b);
+    if (label != null) return label;
     Map<String, dynamic> result;
     switch (name) {
       case 'finish_parcel_check':
@@ -2025,6 +2117,10 @@ class FakeServer {
       case 'tag_move':
         final to = b['to_location_id'] as int;
         final was = tagParents[b['tag_code']] ?? locations[b['tag_code']]?['parent_id'];
+        if (was != to && _before(b['client_time'], colleagueCarried[b['tag_code']])) {
+          result = {'moved': false, 'superseded': true};
+          break;
+        }
         tagParents[b['tag_code'] as String] = to;
         for (final s in stock.where((x) => x['location_code'] == b['tag_code'])) {
           s['place_code'] = _codeOf(to);
@@ -2097,6 +2193,9 @@ class FakeServer {
     }
     _steps[step] = result;
     acceptedSteps.add(step);
+    for (final x in [b, ...?(b['receipt_lines'] as List?)?.cast<Map<String, dynamic>>()]) {
+      if (x['adopt'] == true) adopted.add('${x['tag_code']}'.toUpperCase());
+    }
     if (loseNextAnswer) {
       loseNextAnswer = false;
       throw http.ClientException('connection reset');

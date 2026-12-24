@@ -445,6 +445,8 @@ CREATE TABLE stowmesh.location (
     max_qty NUMERIC(12, 3) CONSTRAINT location_max_qty_check CHECK (max_qty > 0 AND max_qty <= 1000000000),
     max_volume_l NUMERIC(10, 3) CONSTRAINT location_max_volume_l_check CHECK (max_volume_l > 0),
     max_weight_kg NUMERIC(10, 3) CONSTRAINT location_max_weight_kg_check CHECK (max_weight_kg > 0),
+    -- Z101: the last scan that found the tag where it is recorded (such a step moves nothing)
+    tag_seen_at TIMESTAMP WITH TIME ZONE,
     is_active BOOLEAN DEFAULT true NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT location_pkey PRIMARY KEY (id),

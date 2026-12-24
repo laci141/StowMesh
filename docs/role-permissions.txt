@@ -22,6 +22,7 @@ set_pick_area
 set_pick_rules
 set_setting
 set_work_scope
+undo_opening
 update_location
 upsert_carrier
 upsert_cart_type

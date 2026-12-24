@@ -6,13 +6,16 @@ these answers fails here until the file is written again: STOWMESH_WRITE_CONTRAC
 import json
 import os
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, set_pin
-from stowmesh.domain import _insert
+from stowmesh.api.commands import ROLES, request_model
+from stowmesh.domain import COMMANDS, _insert
 
 S = "stowmesh"
 FILE = Path(__file__).resolve().parent.parent / "app" / "test" / "contract" / "server_shapes.json"
@@ -115,3 +118,30 @@ def test_the_app_contract_is_up_to_date(answers):
     kept = json.loads(FILE.read_text(encoding="utf-8"))
     assert kept == answers, ("the answers the reader app reads changed — write the contract again "
                              "(STOWMESH_WRITE_CONTRACT=1) and make app/test/fake_server.dart follow it")
+
+COMMANDS_FILE = FILE.parent / "server_commands.json"
+
+
+def test_the_commands_the_fake_server_takes_are_those_of_the_server():
+    """Review v20 chapter C: the fake server refuses an unknown field, a missing one and a command of another role like
+    the real one - from the request models, so that they cannot drift apart."""
+    def fields(name):
+        model = request_model(name, COMMANDS[name])
+        nested = {}
+        for f, info in model.model_fields.items():
+            for x in (info.annotation, *get_args(info.annotation)):
+                for m in get_args(x) or (x,):
+                    if isinstance(m, type) and issubclass(m, BaseModel):
+                        nested[f] = _names(m)
+        return {**_names(model), "lines": nested, "roles": sorted(ROLES[name])}
+
+    now = {name: fields(name) for name in sorted(COMMANDS)}
+    text = json.dumps(now, indent=1, sort_keys=True) + "\n"
+    if os.environ.get("STOWMESH_WRITE_CONTRACT"):
+        COMMANDS_FILE.write_text(text, encoding="utf-8", newline="\n")
+    assert json.loads(COMMANDS_FILE.read_text(encoding="utf-8")) == now, (
+        "the commands of the server changed — write the contract again (STOWMESH_WRITE_CONTRACT=1)")
+
+
+def _names(model):
+    return {"fields": sorted(model.model_fields), "required": sorted(k for k, i in model.model_fields.items() if i.is_required())}

@@ -199,6 +199,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       );
       return PutRow.fromJson({...row.json, 'suggestion': r['suggestion']});
     } on ApiException catch (e) {
+      if (e.code == 'not_found' && mounted) await _takenByOthers(); // the row is gone: the list without it
       if (!e.isUnanswered || !mounted || App.of(context).session.queue.maxSteps == 0) rethrow;
       App.of(context).session.queue.online = false;
       return row;
@@ -521,6 +522,39 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     });
     await guard(_readAgain);
     if (mounted && error == null) ok(text);
+  }
+
+  /// A colleague took the goods meanwhile: the server refused the move, the list must not offer what is not there any
+  /// more (simulator with a colleague, review v20). The error stays; the row chosen shows what is left, or goes.
+  @override
+  Future<void> onRejected(ApiException e) async {
+    if (e.code == 'insufficient_stock' || e.code == 'not_found') await _takenByOthers();
+  }
+
+  Future<void> _takenByOthers() async {
+    try {
+      await _reload();
+      final row = _row;
+      if (row == null) return;
+      final rows = _placeId != null ? _placeRows = await _rowsAt(_placeId!) : _ramp!;
+      final left = rows.where((r) => r.stockId == row.stockId).firstOrNull ??
+          (await _rowsOf({'location_id': ?_placeId, 'item_id': [row.itemId]}))
+              .where((r) => r.stockId == row.stockId).firstOrNull;
+      if (!mounted) return;
+      setState(() {
+        if (left != null) {
+          _row = PutRow.fromJson({...left.json, 'suggestion': row.json['suggestion']});
+          suggestQty(_qty, left.qty);
+        } else if (_placeRows.isNotEmpty) {
+          _clearRow();
+          _stage = PutStage.item;
+        } else {
+          _toSource();
+        }
+      });
+    } on ApiException {
+      _stale = true; // the lists were not read: "Retry" reads them
+    }
   }
 
   Future<void> _readAgain() async {

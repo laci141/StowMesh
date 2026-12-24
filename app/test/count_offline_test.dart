@@ -11,7 +11,7 @@ import 'review_helpers.dart' show typeOnKeypad;
 /// B2 offline (design 20, chapter 4) on the counting screen: a server with the queue (GET /v1/auth/me → offline).
 Future<(FakeServer, ScanHub, Session)> openCounting(WidgetTester tester, {Map<String, int>? offline}) async {
   final server = FakeServer()
-    ..userCommands = ['count_scan', 'finish_location']
+    ..userCommands = ['count_scan', 'finish_location', 'tag_move']
     ..offline = offline ?? {'max_steps': 2000, 'max_hours': 8}
     ..countCodes = ['8580000000001', 'TG0000000026'];
   final session = newSession(server);

@@ -485,6 +485,8 @@ CREATE TABLE stowmesh.location (
     max_qty NUMERIC(12, 3),
     max_volume_l NUMERIC(10, 3),
     max_weight_kg NUMERIC(10, 3),
+    -- Z101: the last scan that found the tag where it is recorded (such a step moves nothing)
+    tag_seen_at DATETIME(6),
     is_active BOOLEAN DEFAULT true NOT NULL,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     CONSTRAINT location_kind_check CHECK (kind IN ('storage', 'pick', 'receiving', 'shipping', 'cart', 'quarantine', 'tag', 'loan')),

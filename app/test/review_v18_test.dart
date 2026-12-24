@@ -21,7 +21,7 @@ void main() {
 
   // H4 — a colleague logging in dropped the kept step of the first person
   test('the original worker can reconcile a pending step after another shift', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     final step = receipt(1);
     s.unsent = UnsentStep(step, s.user!.id);
@@ -38,7 +38,7 @@ void main() {
   });
 
   test('H4 the kept step of each person waits for them over a restart; a colleague\'s own step is theirs', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final store = MemoryStore();
     final s = await signedIn(server, store);
     final mine = receipt(1);
@@ -62,7 +62,7 @@ void main() {
   });
 
   test('H4 a step kept by v17 (one record for the device) still reaches its person', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final store = MemoryStore();
     final s = await signedIn(server, store);
     final step = receipt(1);
