@@ -273,3 +273,41 @@ def test_A4_twenty_workers_open_the_ramp_at_once(db):
     with db.connect() as c:
         assert c.scalar(f"SELECT COUNT(*) FROM {S}.putaway_reserve WHERE warehouse_id = %(w)s", {"w": site.wh}) == 0
     assert slow[-1] < 2.0, f"the slowest of 20 parallel reads took {slow[-1]:.2f} s"
+
+
+@pytest.mark.parametrize("dialect", DIALECTS)
+def test_statistics_older_than_the_data(dialect):
+    """The first goods of a new warehouse come faster than the database refreshes its statistics: they still say that
+    the tables are empty. The list answers in time also then (before: SQL Server read the stock again for every place —
+    120 s; CI run 51645737806 took 90 s)."""
+    db = fresh_db(dialect, db="sm_putaway_stale")
+    install(db)
+    with db.connect(autocommit=True) as c:
+        if dialect == "mssql":
+            c.execute("ALTER DATABASE sm_putaway_stale SET AUTO_UPDATE_STATISTICS OFF")
+            c.execute("ALTER DATABASE sm_putaway_stale SET AUTO_CREATE_STATISTICS OFF")
+        for t in ("stock", "location", "lot", "item"):
+            if dialect == "postgresql":
+                c.execute(f"ALTER TABLE {S}.{t} SET (autovacuum_enabled = false)")
+            elif dialect == "mssql":
+                c.execute(f"UPDATE STATISTICS {S}.{t}")
+    site = Site(db, 1)
+    rnd = random.Random(1)
+    with db.begin() as c:
+        codes = [f"H{h}-{a:02d}-{r:02d}-{lv}" for h in range(1, 5) for a in range(1, 36) for r in range(1, 21)
+                 for lv in range(1, 6)]
+        loc = site.places(c, codes)
+        ramp = site.places(c, ["RAMPA"], kind="receiving")["RAMPA"]
+        items, lots = site.items(c, 13000)
+        shelf = list(codes)
+        rnd.shuffle(shelf)
+        home = {items[i]: loc[shelf[i]] for i in range(10400)}
+        site.stock(c, lots, list(home.items()))
+        _bulk(c, "putaway_full", ("location_id", "item_id", "warehouse_id", "qty_at_mark", "marked_by"),
+              [(home[items[i]], items[i], site.wh, 5, site.uid) for i in range(1000)])
+        site.stock(c, lots, [(items[i], ramp) for i in range(2000)])
+    body, took = site.get()
+    db.close()
+    assert body["total"] == 2000
+    assert {r["suggestion"]["rule"] for r in body["rows"]} == {"empty_near"}
+    assert took < 5, f"GET /work/putaway took {took:.2f} s"
