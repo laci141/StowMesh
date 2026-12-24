@@ -36,7 +36,7 @@ def _server(request):
 
 def _page(request, me, status=200, errors=None, form=None, issued=None):
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, (SELECT COUNT(*) FROM {S}.api_token t "
+        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, d.queue_steps, d.queue_since, (SELECT COUNT(*) FROM {S}.api_token t "
                      "WHERE t.device_id = d.id AND t.revoked_at IS NULL AND t.user_id IS NULL) AS tokens "
                      f"FROM {S}.device d ORDER BY d.kind, d.code")
         working = {}

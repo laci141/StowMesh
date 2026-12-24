@@ -100,7 +100,7 @@ def upgrade_web(db):
     (B3.4: the warehouses of a person); e-mail notifications (B3.9) — the table notice_sent and the settings
     notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
-    max_volume_l, max_weight_kg. Repeating changes nothing. Returns a list of changes."""
+    max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since. Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -125,6 +125,11 @@ def upgrade_web(db):
                 body = re.search(rf"CONSTRAINT location_{col}_check ([^\n]*?),?\r?\n", text).group(1)
                 c.execute(f"ALTER TABLE stowmesh.location ADD CONSTRAINT location_{col}_check {body}")
             done.append("location.max_qty, location.max_volume_l, location.max_weight_kg")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "device", "c": "queue_steps"}):               # Z102
+            c.execute("ALTER TABLE stowmesh.device ADD queue_steps INTEGER")
+            c.execute("ALTER TABLE stowmesh.device ADD queue_since "
+                      + {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect])
+            done.append("device.queue_steps")
         for name in ("notify_emails", "notify_events", "notify_new_goods_hours", "loans_enabled", "batch_move",
                      "receipt_location_shelf", "profile"):                       # B4: the profile of a warehouse
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):

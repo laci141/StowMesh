@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
-import 'session.dart' show Store;
+import 'session.dart' show MemoryStore, Store;
 import 'steps.dart';
 
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
@@ -147,6 +147,29 @@ class StepQueue extends ChangeNotifier {
   /// must not reach the server before it — the stock is shared (review v20 A2).
   bool get hasNext => _next != null;
 
+  /// The step being sent now: the server gets it with the call that tells it how many wait (Z102).
+  QueuedStep? _sending;
+
+  /// The steps the server does not have yet, without the one on the way, and since when the oldest of them waits.
+  (int, DateTime?) get unsent {
+    final left = [for (final q in _steps) if (q.refused == null && q != _sending) q.step.at];
+    return (left.length, left.isEmpty ? null : left.reduce((a, b) => a.isBefore(b) ? a : b));
+  }
+
+  /// [unsent] of a record of a queue on the device (another person's queue).
+  static (int, DateTime?) unsentIn(String? raw) {
+    final q = StepQueue(MemoryStore());
+    try {
+      for (final j in jsonDecode(raw ?? '[]') as List) {
+        final s = QueuedStep.fromJson(j);
+        if (s != null) q._steps.add(s);
+      }
+    } catch (_) {
+      // a damaged record: its owner is told at the login
+    }
+    return q.unsent;
+  }
+
   /// Something of [doc] still waits or was refused (e.g. a receipt is not closed before its queue is through).
   bool hasDoc(String doc) => _steps.any((q) => q.doc == doc);
 
@@ -223,6 +246,7 @@ class StepQueue extends ChangeNotifier {
         continue;
       }
       final key = _key;
+      _sending = next;
       try {
         final r = await send(next.step);
         if (_key != key) return; // another person meanwhile
@@ -253,6 +277,8 @@ class StepQueue extends ChangeNotifier {
           return;
         }
         next.refused = {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang};
+      } finally {
+        _sending = null;
       }
       _serverErrors.remove(next.step.id);
       try {

@@ -70,6 +70,10 @@ class ApiClient {
 
   final String baseUrl;
   final Duration timeout;
+
+  /// "steps;seconds": how many steps wait on the device and how old the oldest one is, told with each call so the
+  /// office sees them (Z102); null = not known (nobody logged in).
+  String? Function()? queueReport;
   final http.Client _http;
 
   static String normalizeBaseUrl(String url) {
@@ -156,6 +160,7 @@ class ApiClient {
         'Accept': 'application/json',
         'Accept-Language': ?apiLanguage,
         'User-Agent': appUserAgent,
+        'X-Stowmesh-Queue': ?queueReport?.call(),
       };
 
   /// Every call goes to the record of the app use ([uiLog]) with its time and result.

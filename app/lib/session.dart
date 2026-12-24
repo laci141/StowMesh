@@ -74,7 +74,7 @@ class Session extends ChangeNotifier {
       {ApiClient Function(String server)? clientFactory,
       this.idleLimit = const Duration(minutes: 30), // until the server says otherwise
       DateTime Function()? clock})
-      : _clientFactory = clientFactory ?? ((s) => ApiClient(s)),
+      : _newClient = clientFactory ?? ((s) => ApiClient(s)),
         _clock = clock ?? DateTime.now {
     uiLog.sender = _sendUiEvents;
     onServerClock = _keepClock;
@@ -98,7 +98,21 @@ class Session extends ChangeNotifier {
   }
 
   final Store store;
-  final ApiClient Function(String server) _clientFactory;
+  final ApiClient Function(String server) _newClient;
+  ApiClient _clientFactory(String server) => _newClient(server)..queueReport = _queueReport;
+
+  /// Steps of other persons waiting on this device for this server, read at the login.
+  (int, DateTime?) _othersUnsent = (0, null);
+
+  /// Z102: the steps of everybody waiting on this device; null = nobody is logged in, their queues are not read.
+  String? _queueReport() {
+    if (!queue.isOpen) return null;
+    final (own, since) = queue.unsent;
+    final (others, othersSince) = _othersUnsent;
+    final oldest = [?since, ?othersSince];
+    final age = oldest.isEmpty ? 0 : serverNow().difference(oldest.reduce((a, b) => a.isBefore(b) ? a : b)).inSeconds;
+    return '${own + others};${age < 0 ? 0 : age}';
+  }
 
   /// A shared device left alone this long logs the person out (the server ends such a session too). The server
   /// sends its own limit at login; null = no limit.
@@ -398,7 +412,7 @@ class Session extends ChangeNotifier {
     await _sendUnsent();
     await _openQueue();
     if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
-    if (notice == null && await _othersQueue(api!.baseUrl, user!.id)) notice = ('queue_other', null);
+    if (notice == null && _othersUnsent.$1 > 0) notice = ('queue_other', null);
     _set(Stage.loggedIn);
   }
 
@@ -413,10 +427,17 @@ class Session extends ChangeNotifier {
   }
 
   /// Steps of another person wait in the queue of this device (review v20 A22): only their own login sends them.
-  Future<bool> _othersQueue(String server, int who) async {
+  Future<void> _readOthersQueue(String server, int who) async {
     final own = StepQueue.keyOf(server, who);
-    await _drafts;
-    return (await _draftKeys()).any((k) => k.startsWith('queue|$server|') && k != own);
+    var steps = 0;
+    DateTime? since;
+    for (final k in await _draftKeys()) {
+      if (!k.startsWith('queue|$server|') || k == own) continue;
+      final (n, at) = StepQueue.unsentIn(await store.read(k));
+      steps += n;
+      if (at != null && (since == null || at.isBefore(since))) since = at;
+    }
+    _othersUnsent = (steps, since);
   }
 
   /// The step kept from before the logout: again with its id for the same person, never under another name.
@@ -588,6 +609,7 @@ class Session extends ChangeNotifier {
 
   Future<void> _openQueue() async {
     await _drafts;
+    await _readOthersQueue(api!.baseUrl, user!.id);
     await queue.open(api!.baseUrl, user!.id);
     if (queue.broken) notice = ('queue_broken', null);
     kept.open(api!.baseUrl, user!.id);

@@ -86,6 +86,35 @@ def test_a_new_scanner_gets_a_qr_once_a_new_code_stops_the_old_and_disconnect_en
     assert "Zariadenie je odpojené" in w.ac.get("/web/devices?done=revoked").text
 
 
+def test_the_office_sees_the_steps_waiting_on_a_scanner(aw, monkeypatch):
+    """Z102: the scanner says with each call how many steps wait on it and how old the oldest one is."""
+    from stowmesh.api import auth
+    w = aw
+    monkeypatch.setattr(auth, "_queue_written", {})
+    with w.db.begin() as c:
+        d = _insert(c, "device", dict(code="ZEB-Q1", kind="scanner"))
+    token = auth.issue_token(w.db, "ZEB-Q1")
+
+    def says(value):
+        r = w.web.client().get("/v1/auth/me", headers={"Authorization": f"Bearer {token}", "X-Stowmesh-Queue": value})
+        assert r.status_code == 200
+        with w.db.connect() as c:
+            return c.one(f"SELECT queue_steps, queue_since, last_seen FROM {S}.device WHERE id = %(d)s", {"d": d})
+
+    def row():
+        return re.search(rf'<tr id="device-{d}".*?</tr>', w.ac.get("/web/devices").text, re.S).group(0)
+
+    assert "na server sa nedostanú" not in row()
+    r = says("3;3600")
+    assert r.queue_steps == 3 and 3590 <= (r.last_seen - r.queue_since).total_seconds() <= 3610
+    assert re.search(r">3</span>.*?od ", row(), re.S) and "čaká 3 krokov a na server sa nedostanú" in row()
+    assert says("2;3600").queue_steps == 3                       # a queue being sent: not written with each step
+    for bad in ("", "x", "-1;5", "5", "1;2;3", "9999999;1"):
+        assert says(bad).queue_steps == 3
+    r = says("0;0")                                              # the last one at once
+    assert (r.queue_steps, r.queue_since) == (0, None) and "na server sa nedostanú" not in row()
+
+
 def test_a_service_account_is_not_changed_on_the_web(aw):
     w = aw
     with w.db.begin() as c:

@@ -150,6 +150,8 @@ CREATE TABLE stowmesh.device (
     code NVARCHAR(40) NOT NULL,
     kind NVARCHAR(20) NOT NULL CONSTRAINT device_kind_check CHECK (kind IN ('scanner', 'printer', 'pc', 'scale', 'integration')),
     last_seen DATETIMEOFFSET NULL,
+    queue_steps INTEGER NULL,
+    queue_since DATETIMEOFFSET NULL,
     CONSTRAINT device_pkey PRIMARY KEY (id),
     CONSTRAINT device_code_key UNIQUE (code)
 )

@@ -136,6 +136,15 @@ def test_capacity_is_checked_and_only_for_a_shelf_place(cap):
     _clear(w)
 
 
+def test_upgrade_web_adds_the_steps_waiting_on_a_device(cap):
+    w = cap
+    with w.db.begin() as c:
+        for col in ("queue_steps", "queue_since"):
+            c.execute(f"ALTER TABLE {S}.device DROP COLUMN {col}")
+    assert upgrade_web(w.db) == ["device.queue_steps"]
+    assert upgrade_web(w.db) == []
+
+
 def test_upgrade_web_adds_the_capacity(cap):
     w = cap
     with w.db.begin() as c:

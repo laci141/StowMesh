@@ -230,6 +230,37 @@ void main() {
     expect(serverClockOffset.inMinutes, closeTo(-120, 1));
   });
 
+  test('Z102 each call tells how many steps wait on the device, of everybody, without the one being sent', () async {
+    final said = <(String, String?)>[];
+    final server = FakeServer()..offline = {'max_steps': 2000, 'max_hours': 8};
+    final s = Session(MemoryStore(), clientFactory: (u) => ApiClient(u, client: MockClient((r) {
+      said.add((r.url.path, r.headers['X-Stowmesh-Queue']));
+      return server.handle(r);
+    })));
+    await s.connect('https://example.invalid', deviceToken);
+    await s.login('jano', '1234');
+    expect(said.firstWhere((e) => e.$1 == '/v1/auth/login').$2, isNull); // nobody logged in: not known
+    s.queue.online = false;
+    await s.queue.add(carry(), 'tag:TG0000000034');
+    await s.queue.add(move(1), 'stock:1');
+    said.clear();
+    await s.api!.get('/v1/auth/me', token: s.token);
+    expect(said.last.$2, matches(r'^2;\d+$'));
+
+    await s.logout(why: 'idle');
+    await s.login('fero', '1234');
+    said.clear();
+    await s.api!.get('/v1/auth/me', token: s.token);
+    expect(said.last.$2, matches(r'^2;\d+$')); // the colleague's calls still tell of them
+
+    await s.logout(why: 'idle');
+    said.clear();
+    await s.login('jano', '1234');
+    await s.flushQueue();
+    final sent = [for (final e in said) if (e.$1.startsWith('/v1/commands/')) e.$2!.split(';').first];
+    expect(sent.take(2), ['1', '0']);
+  });
+
   group('A22', () {
     Future<(FakeServer, Session)> home(WidgetTester tester) async {
       final (server, s) = await loggedIn(MemoryStore());
