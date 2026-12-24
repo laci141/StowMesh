@@ -23,7 +23,8 @@ import 'zebra_screen.dart';
 /// no exception, a refusal says so in red, one action writes at most one entry, and an entry the server wrote is
 /// either told to the person (its total in the green message, or the recount warning) or waits for Retry — never
 /// written silently. At the end the entries of the place are what the careful counter found, the place was
-/// finished once per round, and the list says the place is counted.
+/// finished once per round, and the list says the place is counted. In the runs "and a colleague" a second person takes
+/// goods from the place while counts wait in the queue.
 ///
 /// The careless run starts in a random state (list, place, item, quantity, the question, Retry) and its moves are
 /// weighted by what the screen shows; with 100+ seeds every state must get 5 % of the moves. Environment: see
@@ -94,7 +95,8 @@ Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool check = 
 }
 
 class _Counter extends Operator {
-  _Counter(super.tester, super.server, super.hub, super.seed, this.session, {this.check = false, this.outages = false}) {
+  _Counter(super.tester, super.server, super.hub, super.seed, this.session, {this.check = false, this.outages = false,
+      this.colleague = false}) {
     if (outages) session.queue.addListener(_noteQueued);
   }
 
@@ -103,6 +105,14 @@ class _Counter extends Operator {
 
   /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
   final bool outages;
+
+  /// A colleague with the network takes goods from the place (review v20 chapter C): a count entered before it and sent
+  /// later is late, the server wants it again and the screen says so.
+  final bool colleague;
+  Future<void> colleagueTakes() async {
+    log.add('a colleague takes 1 brake pad from the place');
+    server.colleagueTakes(204, 1, 'NEZARADENE');
+  }
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen (the
   /// screen said "entered" when it kept them).
@@ -342,6 +352,7 @@ class _Counter extends Operator {
       ...operatorNetwork(),
       ...outageMoves(),
       (1, secondReader),
+      if (colleague) (3, colleagueTakes),
       (1, () async {
         log.add('the goods move before the next entry');
         server.moveBetweenEntries = true;
@@ -639,13 +650,14 @@ void main() {
   );
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false}) {
+  void careless(int seed, {bool outages = false, bool colleague = false}) {
     final check = seed.isOdd;
-    testWidgets('careless counter${outages ? ' with Wi-Fi outages' : ''}, seed $seed${check ? ' (check)' : ''}'
-        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+    testWidgets('careless counter${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}, '
+        'seed $seed${check ? ' (check)' : ''}${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
       final (server, hub, session) = await _open(tester, check: check, outages: outages);
-      final run = _Counter(tester, server, hub, seed, session, check: check, outages: outages);
+      final run = _Counter(tester, server, hub, seed, session, check: check, outages: outages, colleague: colleague);
+      if (colleague) server.stock.add(FakeServer.stockRow(204, 40, _place, _place, '50.000'));
       run.table.runs++;
       await run.startAt(run.rnd.nextInt(6));
 
@@ -705,5 +717,6 @@ void main() {
   }
   for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
+    careless(seed, outages: true, colleague: true);
   }
 }

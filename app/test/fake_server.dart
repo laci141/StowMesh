@@ -1065,6 +1065,7 @@ class FakeServer {
 
   /// Error codes of the refused commands, in order.
   final refusalCodes = <String>[];
+  final refusedSteps = <String, String>{}; // step id -> the code of its last refusal
   final _sealedParcels = <Object?, String>{};
   final _sealedReceipts = <Object?, (List<Map<String, Object?>>, String)>{};
 
@@ -1111,6 +1112,7 @@ class FakeServer {
       throw http.ClientException('connection reset');
     }
     if (res.statusCode == 200 && r.url.path == '/v1/work/putaway' && !r.url.hasQuery) ramps.add(calls.length);
+    if (res.statusCode == 200 && r.url.path == '/v1/work/pick') pickReads++;
     if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
       await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
     }
@@ -1119,6 +1121,7 @@ class FakeServer {
       final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
       lastRefusal = b is Map ? '${b['message']}' : res.body;
       refusalCodes.add(b is Map ? '${b['error']}' : '${res.statusCode}');
+      refusedSteps['${(jsonDecode(r.body) as Map)['step_id']}'] = refusalCodes.last;
     }
     return res;
   }
@@ -1664,6 +1667,20 @@ class FakeServer {
     s['qty'] = '${num.parse('${s['qty']}') - qty}';
     stock.add(stockRow(400 + stock.length, item, to, to, '$qty'));
     colleagueMoved[(s['location_id'] as int, item)] = colleagueMoved[(target, item)] = now;
+  }
+
+  /// The colleague helps on the order: he picks [qty] of the task into his own parcel, written at once.
+  final colleaguePicked = <int, num>{}; // task id -> pieces
+  int pickReads = 0; // lists of tasks delivered to the app (GET /v1/work/pick)
+  void colleaguePicks(int taskId, num qty) {
+    final row = pickRows.firstWhere((x) => x['task_id'] == taskId);
+    final left = num.parse('${row['qty_to_pick']}') - qty;
+    colleaguePicked[taskId] = (colleaguePicked[taskId] ?? 0) + qty;
+    if (left > 0) {
+      row['qty_to_pick'] = '$left';
+    } else {
+      pickRows.remove(row);
+    }
   }
 
   static bool _before(Object? clientTime, DateTime? moved) =>

@@ -13,7 +13,7 @@ from stowmesh import counting
 from stowmesh.core import NOW
 from stowmesh.domain import Ctx, DomainError, _insert, run
 
-from tests.test_e4 import _item
+from tests.test_e4 import _item, _order
 from tests.test_review_v4e import _loc, _stock_id
 
 S = "stowmesh"
@@ -23,8 +23,10 @@ PARTS, STEPS = 5, 40
 class Floor:
     """The real warehouse next to the recorded one: five places, two loose items and three tags of a third one."""
 
-    def __init__(self, w, seed):
+    def __init__(self, w, seed, picks=False):
         self.w, self.rnd, self.log = w, random.Random(seed), []
+        self.picks, seed = picks, f"{seed}P" if picks else seed
+        self.name = f"OO{seed}I"
         self.places = [_loc(w, f"OO{seed}-{i}") for i in range(5)]
         self.items = [_item(w, f"OO{seed}I{i}") for i in range(3)]
         self.real, self.row, self.tag_at = {}, {}, {}
@@ -69,7 +71,28 @@ class Floor:
         self.scan(d, "tag_move", set(), tag_code=tag, to_location_id=to)
         self.tag_at[tag] = to
 
+    def pick(self, d):
+        """An order released a moment ago: its parcel opens with the network, the picks wait in the queue."""
+        order = _order(self.w, [("1", f"{self.name}{self.rnd.randrange(2)}", self.rnd.randint(1, 4))])
+        if self.w.do("allocate", order_id=order)["status"] == "short":
+            return
+        self.w.do("release", order_id=order)
+        parcel = self.w.do("open_parcel", order_id=order, sscc=f"3589999900000{order:05d}")["parcel_id"]
+        with self.w.db.connect() as c:
+            tasks = c.all(f"SELECT a.task_id, a.qty, s.location_id, s.item_id FROM {S}.allocation a "
+                          f"JOIN {S}.stock s ON s.id = a.stock_id JOIN {S}.outbound_line l ON l.id = a.outbound_line_id "
+                          "WHERE l.order_id = %(o)s ORDER BY a.id", {"o": order})
+        for t in tasks:
+            key, q = (t.location_id, t.item_id), int(t.qty)
+            if self.real[key] < q:                              # the goods are on the way by a step not sent yet
+                self.scan(d, "pick_short", {key}, task_id=t.task_id)
+                continue
+            self.scan(d, "pick", {key}, task_id=t.task_id, location_id=t.location_id, qty=q, parcel_id=parcel)
+            self.real[key] -= q
+
     def count(self, d, key=None):
+        if self.picks and key is None and self.rnd.random() < 0.6:      # where the other one's pick still waits
+            key = next((k for _, command, touched, _ in self.queue[1 - d] if command == "pick" for k in touched), None)
         p, item = key or self.rnd.choice(sorted(self.real))
         if (p, item) in self.counted:
             return
@@ -88,8 +111,13 @@ class Floor:
         for _ in range(min(n, len(self.queue[d]))):
             t, command, touched, kw = self.queue[d].pop(0)
             try:
-                r = run(self.w.db, Ctx(user_id=user, device_id=device, client_step_id=uuid.uuid4(), client_time=t),
-                        command, **kw)
+                ctx = Ctx(user_id=user, device_id=device, client_step_id=uuid.uuid4(), client_time=t)
+                for _ in range(4):                              # sent again after a replan, like the scanner does
+                    r = run(self.w.db, ctx, command, **kw)
+                    if r.get("status") != "pending_replan":
+                        break
+                else:
+                    raise DomainError("pending_replan", "still waits for a replan")
                 self.log.append(f"   {d} sent {command} {kw}")
                 if command == "finish_location" and r["status"] == "done":      # counted after the refused step
                     self.refused = {k: x for k, x in self.refused.items() if k not in touched or x > t}
@@ -104,7 +132,8 @@ class Floor:
             d = self.rnd.randrange(2)
             if self.rnd.random() < 0.15:
                 self.online[d] = not self.online[d]
-            self.rnd.choices([self.move, self.carry, self.count], [5, 2, 2])[0](d)
+            does, share = [self.move, self.carry, self.count], [5, 2, 2]
+            self.rnd.choices(does + [self.pick], share + [3])[0](d) if self.picks else self.rnd.choices(does, share)[0](d)
             if self.online[d]:
                 self.send(d, len(self.queue[d]))
             elif self.rnd.random() < 0.1:
@@ -127,10 +156,12 @@ class Floor:
             return {t: c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(t)s", {"t": t}) for t in self.tag_at}
 
 
-@pytest.mark.parametrize("seed", [1, 22, 48])       # 22 and 48: a tag brought back to where the system still had it
-def test_the_stock_is_right_or_somebody_is_asked_to_count(world, monkeypatch, seed):
+# 22 and 48: a tag brought back to where the system still had it; with picks: 1, 2 and 4 meet a pick sent after
+# the count of its place
+@pytest.mark.parametrize("seed, picks", [(1, False), (22, False), (48, False), (1, True), (2, True), (4, True)])
+def test_the_stock_is_right_or_somebody_is_asked_to_count(world, monkeypatch, seed, picks):
     monkeypatch.setattr(counting, "LATE_S", 0)                  # hours of delay are milliseconds here
-    f = Floor(world, seed)
+    f = Floor(world, seed, picks)
     for _ in range(PARTS):                                      # a later count would hide what is lost before it
         f.work(STEPS)
         story = "\n".join(f.log)
