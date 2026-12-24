@@ -28,7 +28,13 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[33046];
+const _regressionSeeds = <int>[];
+
+/// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
+/// every gate.
+const _outageRegressionSeeds = <int>[
+  33046, // 24.12.2026: with a colleague: a step written while the list opened from its copy was offered again
+];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
 /// tag TG0000000034 on the ramp + 6 loose on the ramp.
@@ -416,7 +422,7 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
     careless(seed, outages: true, colleague: true);
   }
