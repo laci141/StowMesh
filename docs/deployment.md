@@ -128,14 +128,21 @@ Environment:
 
 ```
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)
-python -m stowmesh.api upgrade-roles                          # database older than the code: add new user roles
-python -m stowmesh.api upgrade-web                            # database older than the code: web sign-in, warehouses of a person, e-mail notifications
+python -m stowmesh.api upgrade                                # after installing newer code: the database to its version
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
 python -m stowmesh.api badge jane                             # personal card (or on the web: Users)
 python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner (or on the web: Devices)
 python -m stowmesh.api service ERP-1 erp-adapter --erp ERP1   # service token for the adapter
 python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 ```
+
+**Installing a newer version.** Back up the database, stop the API, install the code, run
+`python -m stowmesh.api upgrade`, start the API. The one command does everything the version needs; repeating it changes
+nothing, and after an interruption (MariaDB commits every change at once) it finishes the rest. `serve` refuses to start
+on a database older than the code and names what is missing; under another ASGI runner `GET /v1/health` answers 503
+`upgrade_needed` as well. The single steps (`upgrade-roles`, `upgrade-count`, `upgrade-tag-return`, `upgrade-prefs`,
+`upgrade-pick17`, `upgrade-new-goods`, `upgrade-short-release`, `upgrade-labels`, `upgrade-putaway`,
+`upgrade-erp-versions`, `upgrade-dispatch-queue`, `upgrade-web`) stay for older instructions.
 
 **Which code runs.** Install the code with `git archive` (it writes the commit into `stowmesh/COMMIT`) or run it from a
 git checkout; a copy made another way sets `STOWMESH_COMMIT`. `GET /v1/health` then answers the commit, so a fault seen

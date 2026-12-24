@@ -1,5 +1,6 @@
 """Receiving (4.1): scans into a lot of the open part, partial receipts to the ERP, confirmation, scan correction (Z12, Z35)."""
 import json
+import uuid
 
 from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
                    locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, refuse_waiting_tag, require_role,
@@ -214,13 +215,20 @@ def _line_out(order, r, damaged=0, **values):
 
 
 def _key(part_id, send_no):
-    return f"receipt_part:{part_id}:{send_no}"
+    """The key of a sending; the random end keeps it unique after a restore from a backup (core.emit, review v20 B4)."""
+    return f"receipt_part:{part_id}:{send_no}:{uuid.uuid4().hex[:12]}"
+
+
+def _is_key(key, part_id, send_no):
+    start = f"receipt_part:{part_id}:{send_no}"
+    return key is not None and (key == start or key.startswith(start + ":"))         # without the end: written before B4
 
 
 def _part_message(c, part):
     """The locked message receipt.progress of the current sending of a part (lock order: receipt, part, message)."""
-    mid = c.scalar(f"SELECT id FROM {S}.outbox_message WHERE idempotency_key = %(k)s",
-                   {"k": _key(part.id, part.send_no)})
+    mid = next((r.id for r in c.all(f"SELECT id, idempotency_key FROM {S}.outbox_message WHERE aggregate_kind = "
+                                    "'inbound_order' AND aggregate_id = %(o)s AND message_type = 'receipt.progress'",
+                                    {"o": part.order_id}) if _is_key(r.idempotency_key, part.id, part.send_no)), None)
     return None if mid is None else lock(c, "outbox_message", mid, Msg("Message"))
 
 
@@ -234,7 +242,7 @@ def _reject_message(c, part, reason):
 def _emit_part(c, order, part_id, send_no, **extra):
     """receipt.progress: the stock in the ERP goes up by the received quantity (a scan correction is negative). The message belongs to the
     receipt, not the part, so receipt.closed does not overtake the last part (K18). send_no = number of the sending: the ERP confirms the
-    part with it (version of the message receipt_part/ack|nack) and recognizes a repeat by the key receipt_part:<id>:<send_no> (K6, K25)."""
+    part with it (version of the message receipt_part/ack|nack) and recognizes a repeat by the key receipt_part:<id>:<send_no>:<random> (K6, K25)."""
     lines = _part_lines(c, part_id)
     emit(c, order.erp_system_id, "receipt.progress", "inbound_order", order.id,
          {**_doc_head(order), "part_id": part_id, "send_no": send_no, **extra,
@@ -328,7 +336,7 @@ def nack_part_message(c, ctx, erp_system_id, message_id, error, lease_token, che
     part = lock(c, "receipt_part", payload["part_id"], Msg("Receipt part"))
     m = lock(c, "outbox_message", int(message_id), Msg("Message"))
     check_lease(m, lease_token)
-    if m.idempotency_key == _key(part.id, part.send_no) and part.status != "rejected":
+    if _is_key(m.idempotency_key, part.id, part.send_no) and part.status != "rejected":
         reject_receipt_part(c, ctx, part_id=part.id, reason=error, send_no=part.send_no)
     else:
         update(c, "outbox_message", m.id, {"status": "rejected", "last_error": str(error)[:2000], "lease_token": None})

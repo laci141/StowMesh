@@ -45,7 +45,9 @@ def test_order_within_document_and_ack(world, erp):
     assert ids(r) == [a1, b1, c1]                                      # a2 waits for a1
     m0 = r["messages"][0]
     assert m0["payload"] == {"agg": 1} and m0["attempts"] == 1
-    assert (m0["schema_version"], m0["idempotency_key"]) == (outbox.SCHEMA_VERSION, str(a1))
+    assert m0["schema_version"] == outbox.SCHEMA_VERSION
+    # review v20 B4: never the id alone - after a restore from a backup the ids come again for other messages
+    assert m0["idempotency_key"] != str(a1) and len({m["idempotency_key"] for m in r["messages"]}) == 3
     assert ids(outbox.fetch(w.db, erp)) == []                          # leased
     res = outbox.ack(w.db, erp, [{"id": a1, "lease_token": tok(r)[a1]}, {"id": 999999, "lease_token": "x"}])
     assert (res["acked"], res["unknown"]) == ([a1], [999999])

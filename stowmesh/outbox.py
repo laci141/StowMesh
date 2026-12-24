@@ -3,8 +3,8 @@
 fetch() hands out the oldest messages whose time has come and leases them for LEASE seconds (state sent): if the adapter
 does not confirm by then, the message comes again (at-least-once delivery — the ERP recognizes a repeat by idempotency_key).
 Two adapters at once do not get the same message (PG FOR UPDATE SKIP LOCKED, SQL Server UPDLOCK + READPAST).
-Every message has an envelope: schema_version and idempotency_key (message id, for a receipt part receipt_part:<id>:<number
-of the sending>). Every fetch gives its messages a new lease_token; ack and nack must send it — an adapter whose
+Every message has an envelope: schema_version and idempotency_key (random, for a receipt part receipt_part:<id>:<number
+of the sending>:<random>; a message written before review v20 B4 has its id). Every fetch gives its messages a new lease_token; ack and nack must send it — an adapter whose
 lease expired and whose message another fetch handed out meanwhile can no longer confirm or reject it (K25).
 Order within a document: a message is handed out only when the older messages of the same document (seq) are settled, so
 shipment.confirmed does not overtake pick.confirmed; an error of one document does not stop the others (R4, R7).

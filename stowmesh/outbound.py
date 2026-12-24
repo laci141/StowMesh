@@ -7,7 +7,7 @@ from decimal import Decimal
 from . import parts, route, runs, shipments, waves
 from .db import Row
 from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Msg, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
-                   effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
+                   effective, emit, expired_lot, find_stock, find_tag, finish_replans, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, normalize_code, one,
                    open_writeoff, parse_tag, quantity, receipt_location_id, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update, j)
 from .counting import _new_count_location, ensure_recount
@@ -624,6 +624,7 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     done_qty = a.picked_qty + q
     if done_qty + a.short_qty == a.qty:
         set_status(c, ctx, "allocation", a.id, "open", "done")
+        finish_replans(c, a.id)
     c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s, qty_picked = qty_picked + %(q)s "
               "WHERE id = %(id)s", {"q": q, "id": line.id})
     picked(c, ctx, task.id, q)

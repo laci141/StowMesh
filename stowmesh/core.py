@@ -7,6 +7,7 @@ A location is not locked; the exception is the row of a tag when the tag is move
 """
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -406,7 +407,9 @@ def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, 
     stock_effect = [(ERP item code, ±quantity)]: how the message changes stock in the ERP. A tool outside the WMS that
     compares stock with the ERP (Z61) computes goods in transit from it (messages the ERP has not confirmed yet) — every
     kind of message that changes stock must state it.
-    idempotency_key = the key by which the ERP recognises a repeat (K6); without it the key is the message id."""
+    idempotency_key = the key by which the ERP recognises a repeat (K6); without it a random one. Never the message id
+    alone: after the database is restored from a backup the ids come again for other messages and the adapter would take
+    them as already done (review v20 B4)."""
     if no_erp(c, erp_system_id):
         return
     if stock_effect is not None:
@@ -419,7 +422,8 @@ def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, 
                    "WHERE erp_system_id = %(erp)s AND aggregate_kind = %(kind)s AND aggregate_id = %(agg)s", p)
     insert(c, "outbox_message", dict(erp_system_id=erp_system_id, message_type=message_type,
                                      aggregate_kind=aggregate_kind, aggregate_id=aggregate_id, seq=seq,
-                                     payload=json.dumps(j(payload)), idempotency_key=idempotency_key),
+                                     payload=json.dumps(j(payload)),
+                                     idempotency_key=idempotency_key or uuid.uuid4().hex),
            returning=False)
 
 
@@ -768,6 +772,17 @@ def repoint_allocation(c, ctx, a, new_stock_id, q, reason="relocated"):
     return nid
 
 
+def finish_replans(c, alloc_id):
+    """An allocation closed (picked, moved, released) while a replan request waits on it, e.g. a swap for a colleague who
+    scanned its goods: run() processes the request right after the commit - it lapses and the orders move on. Otherwise
+    it stayed open until the scheduler took it (found by the chaos test of review v20: 12_replan_closed_allocation)."""
+    waiting = getattr(c, "new_replans", None)
+    if waiting is not None:
+        waiting += [r for r in c.column(f"SELECT id FROM {S}.replan_request WHERE status = 'open' AND (allocation_id = "
+                                        "%(a)s OR for_allocation_id = %(a)s) ORDER BY id", {"a": alloc_id})
+                    if r not in waiting]
+
+
 def shrink_allocation(c, ctx, a, q, reason):
     """Shrinks the open remainder of an allocation by q (stock and line unchanged): nothing picked = cancelled,
     else qty = picked + short -> done, or just a smaller qty."""
@@ -777,6 +792,7 @@ def shrink_allocation(c, ctx, a, q, reason):
             set_status(c, ctx, "allocation", a.id, "open", "cancelled", reason)
         else:
             set_status(c, ctx, "allocation", a.id, "open", "done", extra={"qty": done})
+        finish_replans(c, a.id)
     else:
         if c.execute(f"UPDATE {S}.allocation SET qty = qty - %(q)s WHERE id = %(id)s AND status = 'open' "
                      "AND qty - %(q)s >= picked_qty + short_qty", {"q": q, "id": a.id}) != 1:

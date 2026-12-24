@@ -12,6 +12,7 @@ Commands live in modules by area (orders, receipt, returns, issues, stockops, ou
 SQL is written directly (no ORM); STOWMESH_SQL_LOG=1 prints every statement sent.
 """
 import hashlib
+import inspect
 import json
 import logging
 import random
@@ -24,12 +25,12 @@ from uuid import UUID
 from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
 from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
-from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
+from .db import DatabaseError, IntegrityError, Overloaded, is_retryable, is_unique_violation
 from .i18n import to_json
 
 __all__ = ["run", "Ctx", "DomainError", "COMMANDS", "fingerprint", "_insert"]
 
-MAX_TRIES = 6
+MAX_TRIES = 10
 log = logging.getLogger("stowmesh.domain")
 
 COMMANDS = {}
@@ -79,6 +80,26 @@ def fingerprint(command, kw):
     return hashlib.sha256(body.encode()).hexdigest()
 
 
+# Parameters added to commands since 13a3bd8 (review v20 A5): a server before them wrote the fingerprint without them.
+ADDED_PARAMS = {"receive": ("adopt",), "receive_return": ("adopt",), "putaway": ("adopt",),
+                "capture_new_goods": ("adopt",), "receive_unexpected": ("adopt",),
+                "create_count": ("zone_code", "code_prefix"), "confirm_difference_batch": ("version", "categories"),
+                "set_setting": ("keep",), "save_user": ("warehouse_ids",)}
+
+
+def step_fingerprints(command, fn, kw):
+    """Review v20 A5: (the fingerprint written today, those a server of an older version wrote for the same step).
+    Today's leaves out arguments equal to their default, so a parameter added later does not change it; the older
+    ones carried every argument, before ADDED_PARAMS without these. A step written before an update of the server
+    whose answer was lost is thus recognized by the new server and not refused as step_conflict."""
+    defaults = {p.name: p.default for p in inspect.signature(fn).parameters.values()
+                if p.default is not inspect.Parameter.empty}
+    plain = {k for k, v in kw.items() if k in defaults and _canon(k, v) == _canon(k, defaults[k])}
+    added = plain & set(ADDED_PARAMS.get(command, ()))
+    return (fingerprint(command, {k: v for k, v in kw.items() if k not in plain}),
+            {fingerprint(command, kw), fingerprint(command, {k: v for k, v in kw.items() if k not in added})})
+
+
 STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a device or the inbox
 
 
@@ -101,7 +122,7 @@ def _clamped(c, ctx):
     return replace(ctx, client_time=t, scan_time=scan)
 
 
-def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
+def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
         ctx = _clamped(c, ctx)
         c.allowed = _allowed(db, c)
@@ -121,7 +142,7 @@ def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
             if rows:
                 row = rows[0]
                 rejected = not row.final and json.loads(row.result).get("status") == "rejected"
-                if (row.command != command or row.fingerprint != fp) and not rejected:   # a refused step may
+                if (row.command != command or row.fingerprint not in {fp, *older}) and not rejected:   # a refused step may
                     raise DomainError("step_conflict", "Step {step} was already used with other data ({command})",
                                       step=step, command=row.command)
                 if rejected:                                                 # come again with corrected data
@@ -195,7 +216,7 @@ def _recorded_reject(db, ctx, command, fp, err):
 
 def _pause(attempt):
     """Before a repeat: transactions that met in a deadlock do not start again at the same moment."""
-    time.sleep(random.uniform(0, 0.02 * 2 ** attempt))
+    time.sleep(random.uniform(0, min(0.02 * 2 ** attempt, 0.3)))
 
 
 def _follow_up(db, ctx, follow, result):
@@ -320,12 +341,12 @@ def run(db, ctx, command, *, in_step=None, **kw):
         raise DomainError("invalid_value", problem)
     if getattr(fn, "outer", False):          # a command of several transactions (scheduler) — each part through run()
         return j(fn(db, ctx, **kw))
-    fp = fingerprint(command, kw) if ctx.client_step_id is not None else None
+    fp, older = step_fingerprints(command, fn, kw) if ctx.client_step_id is not None else (None, ())
     unique_retried = False
     follow = {"replans": [], "refills": {}, "prints": [], "carriers": []}
     for attempt in range(MAX_TRIES):
         try:
-            result = _attempt(db, ctx, command, fn, fp, kw, follow, in_step)
+            result = _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step)
             return _follow_up(db, ctx, follow, result)
         except DomainError as e:
             if e.signals or e.replans:
@@ -345,4 +366,6 @@ def run(db, ctx, command, *, in_step=None, **kw):
                 continue
             if unique:                                         # even after the repeat = duplicate data, not a race (K2)
                 raise DomainError("duplicate", "A record with the same key already exists") from e
+            if is_retryable(e):            # A31: still a deadlock - nothing was decided, the scanner sends the step again
+                raise Overloaded(f"{command}: {e}") from e
             raise

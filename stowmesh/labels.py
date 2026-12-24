@@ -82,8 +82,9 @@ def location_labels(c, warehouse_id, codes=None, prefix=None):
         where += " AND l.is_active = %(t)s"
         p["t"] = True
         if prefix:
-            where += " AND l.code LIKE %(pre)s"
-            p["pre"] = normalize_code(prefix).replace("%", "").replace("_", "") + "%"
+            where += " AND LEFT(l.code, %(n)s) = %(pre)s"         # not LIKE (counting._places)
+            p["pre"] = normalize_code(prefix)
+            p["n"] = len(p["pre"])
     rows = c.all(f"""
 SELECT l.code, z.name AS zone FROM {S}.location l LEFT JOIN {S}.zone z ON z.id = l.zone_id
  WHERE {where} ORDER BY l.code""", p)

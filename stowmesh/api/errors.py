@@ -4,8 +4,8 @@ The code is machine-readable (the scanner shows its own text for it), the messag
 the language of the caller: the logged-in user's language, else the first supported Accept-Language, else the
 server's default (STOWMESH_LANG, English) — stowmesh/i18n.py. Domain codes map to HTTP statuses: forbidden 403,
 not_found 404, bad input 422, everything else (document state, concurrency, not enough stock …) 409. A value the
-database refuses (CHECK, length, range) = 422 invalid_value. Connection pool exhausted = 503 with Retry-After; an
-unexpected database error = 500 without details.
+database refuses (CHECK, length, range) = 422 invalid_value. Connection pool exhausted or the database not reachable =
+503 with Retry-After (the scanner keeps the step and sends it again); an unexpected database error = 500 without details.
 """
 import email.message
 import json
@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..core import MAX_DEPTH, DomainError, bad_text
-from ..db import DatabaseError, Overloaded, is_data_error
+from ..db import DatabaseError, Overloaded, Unavailable, is_data_error
 from ..i18n import DEFAULT_LANG, Msg, accept_language, pick_language, tr
 
 log = logging.getLogger("stowmesh.api")
@@ -76,7 +76,7 @@ def _body(code, message, lang, **extra):
 
 MAX_BODY = 16 * 1024 * 1024        # M22: request body at most 16 MB (the largest is the import of the space model)
 OPEN_BODY = 64 * 1024              # U17: a larger body is read only after the token is verified (flooding without login)
-MAX_QUERY_PARAMS = 200
+MAX_QUERY_PARAMS = 210            # scanners up to 0.2.0+50 ask for 200 codes and two more parameters (review v20 A18)
 # \u0000 and \uD800–\uDFFF in JSON and raw bytes of half a pair (CESU-8; json.loads lets them through surrogatepass) —
 # Y13: both forms get the same code invalid_value. S6: two expressions without alternation — each uses the fast
 # search by the first byte (with an alternation it went through the whole body char by char in the event loop)
@@ -86,6 +86,7 @@ UNREADABLE = Msg("The request body cannot be read: it must be JSON in UTF-8 nest
                  depth=MAX_DEPTH)
 TOO_DEEP = Msg("The data is nested deeper than {depth} levels", depth=MAX_DEPTH)
 OVERLOADED = "The server is overloaded, try again in a moment"
+UNAVAILABLE = "The database is not available, try again in a moment"
 INVALID_TOKEN = "Invalid or expired token"
 INTERNAL = "Internal server error"
 
@@ -175,6 +176,10 @@ class InputGuard:
                 except Overloaded:                     # Y8: as in the endpoints — 503 with Retry-After, not 500
                     log.warning("overloaded: %s %s", scope.get("method"), scope.get("path"))
                     return await self._reject(scope, receive, send, 503, "overloaded", OVERLOADED,
+                                              {"Retry-After": "1"})
+                except Unavailable as e:
+                    log.error("database not available: %s %s: %s", scope.get("method"), scope.get("path"), e)
+                    return await self._reject(scope, receive, send, 503, "unavailable", UNAVAILABLE,
                                               {"Retry-After": "1"})
                 if not who:
                     return await self._reject(scope, receive, send, 401, "invalid_token", INVALID_TOKEN)
@@ -281,6 +286,11 @@ def install(app: FastAPI):
     def overloaded(request: Request, e: Overloaded):
         log.warning("overloaded: %s %s", request.method, request.url.path)
         return reply(request, "overloaded", OVERLOADED, 503, headers={"Retry-After": "1"})
+
+    @app.exception_handler(Unavailable)
+    def unavailable(request: Request, e: Unavailable):          # review v20 A6: not a refusal of the step
+        log.error("database not available: %s %s: %s", request.method, request.url.path, e)
+        return reply(request, "unavailable", UNAVAILABLE, 503, headers={"Retry-After": "1"})
 
     @app.exception_handler(DatabaseError)
     def database_error(request: Request, e: DatabaseError):

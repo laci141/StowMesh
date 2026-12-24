@@ -53,8 +53,9 @@ def _places(c, wh, zone_code, code_prefix):
             raise DomainError("not_found", "Zone {code} does not exist", code=p["z"])
         where.append(f"l.zone_id = (SELECT z.id FROM {S}.zone z WHERE z.warehouse_id = %(w)s AND z.code = %(z)s)")
     if code_prefix:
-        p["q"] = normalize_code(code_prefix).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        where.append("l.code LIKE %(q)s ESCAPE '!'")
+        p["q"] = normalize_code(code_prefix)
+        p["n"] = len(p["q"])
+        where.append("LEFT(l.code, %(n)s) = %(q)s")     # not LIKE: in Slovak_CI_AS "ch" is one letter, C% leaves out CH-01
     rows = c.all(f"""SELECT l.id FROM {S}.location l WHERE {' AND '.join(where)}
    AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id AND cl.parent_id IS NULL
                       AND cl.scope = 'full' AND cl.status IN ('pending', 'counting'))

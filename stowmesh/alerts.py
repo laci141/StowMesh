@@ -24,6 +24,7 @@ log = logging.getLogger("stowmesh.alerts")
 
 EVENTS = ("erp", "short", "new_goods")
 START = "_start"
+SMTP_TIMEOUT = 10                   # s
 MAX_EVENTS = 200                    # per kind and round: a flood is cut, the rest comes in the next round
 SHORT_DAYS = 7                      # short lines of orders changed over the last days
 
@@ -51,15 +52,21 @@ def smtp_send(cfg, to, subject, body):
     msg["From"], msg["To"], msg["Subject"] = cfg["sender"], ", ".join(to), subject
     msg.set_content(body)
     if cfg["tls"] == "ssl":
-        server = smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30, context=ssl.create_default_context())
+        server = smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=SMTP_TIMEOUT, context=ssl.create_default_context())
     else:
-        server = smtplib.SMTP(cfg["host"], cfg["port"], timeout=30)
+        server = smtplib.SMTP(cfg["host"], cfg["port"], timeout=SMTP_TIMEOUT)
     with server:
         if cfg["tls"] == "starttls":
             server.starttls(context=ssl.create_default_context())
         if cfg["user"]:
             server.login(cfg["user"], cfg["password"])
         server.send_message(msg)
+
+
+def _no_server(e):
+    """The mail server does not answer (not: it refused this e-mail)."""
+    return isinstance(e, (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected)) or (
+        isinstance(e, OSError) and not isinstance(e, smtplib.SMTPException))
 
 
 def _q(v):
@@ -158,6 +165,8 @@ def send_due(db, cfg=None, send=None, now=None, lang=None):
     for wh in whs:
         try:
             out[wh] = send_warehouse(db, wh, cfg, send, now, lang)
-        except Exception:
+        except Exception as e:
             log.exception("notifications: warehouse %s", wh)
+            if _no_server(e):               # A33: the other warehouses would wait for the same server; the next round
+                break
     return out

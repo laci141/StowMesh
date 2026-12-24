@@ -25,6 +25,8 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 - Logging in ends any open session on the device. `POST /v1/auth/logout` ends the session; `GET /v1/auth/me` says who
   you are and which commands you may call.
 - `GET /v1/health` (no token) answers `{"status": "ok", "commit": "c8e9bd2"}` when the server and the database run;
+  503 `unavailable` when the database is not reachable, 503 `{"status": "upgrade_needed", …}` when it is older than the
+  code (`python -m stowmesh.api upgrade`);
   `commit` (also `server_commit` in `GET /v1/auth/me`) is the commit of the code the server runs: `STOWMESH_COMMIT`,
   otherwise the one `git archive` wrote into `stowmesh/COMMIT`, otherwise the git checkout it runs from (`…-dirty` when
   tracked files were changed), `null` when nothing says it. `python -m tools.app_gate --verify app.apk --server URL`

@@ -17,6 +17,7 @@ when it comes, the row is paired with its line (resolve_new_goods with inbound_l
 """
 import json
 
+from . import gs1
 from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, foreign_tag_shape, goods_target,
                    in_list, insert, location, lost_receipt_location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
                    update)
@@ -106,13 +107,16 @@ def capture_new_goods(c, ctx, *, qty, warehouse_id=None, barcode=None, tag_code=
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
     q = quantity(qty, what=Msg("Count"))
     if barcode is not None and _code_text(barcode) and not (tag_code and _code_text(tag_code)) \
-            and known_item(c, raw_scan(_code_text(barcode))) is None \
+            and known_item(c, _code_text(barcode)) is None \
             and _is_tag(c, raw_scan(_code_text(barcode)), warehouse_id, adopt):
         barcode, tag_code = None, barcode           # our label scanned as the maker's code (a known SKU wins, v19 S4)
     code = None
     if barcode is not None and _code_text(barcode):
+        hit = known_item(c, _code_text(barcode))          # with the separators GS: a lot may stand before the GTIN (A28)
+        data = gs1.parse(_code_text(barcode))
         code = raw_scan(_code_text(barcode))
-        hit = known_item(c, code)
+        if data and data["gtin"]:                         # the GTIN is learned, not the lot or the expiry with it
+            code = data["gtin"][1:] if data["gtin"].startswith("0") else data["gtin"]
         if hit is not None:
             raise DomainError("known_item", "The warehouse already knows code {code}: {sku} {name} — these are not new goods, "
                               "receive them as goods not on a receipt", code=code, sku=hit.sku, name=hit.name,

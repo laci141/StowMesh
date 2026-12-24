@@ -80,8 +80,10 @@ Messages carry ERP item codes, never internal ids. Messages that change the ERP'
 Every fetched message has:
 
 - `schema_version` (currently 1) — raised on an incompatible change,
-- `idempotency_key` — the message id; for a partial receipt `receipt_part:<id>:<send_no>`. **The ERP deduplicates
-  by this key**, because delivery is at least once,
+- `idempotency_key` — an opaque text of at most 100 characters, random for every message (a partial receipt
+  `receipt_part:<id>:<send_no>:<random>`; messages written by older versions have the message id). **The ERP
+  deduplicates by this key**, because delivery is at least once. Do not deduplicate by the message id: after the
+  database is restored from a backup, ids come again for other messages (section 3.4),
 - `lease_token` — new for every fetch,
 - `message_type`, `aggregate_kind`, `aggregate_id`, `seq`, `payload`, `attempts`, `created_at`.
 
@@ -116,6 +118,15 @@ the document moves on.
 
 A partial receipt is decided by its own commands instead: `resend_receipt_part` (the same message goes back to the
 queue with a new send number and key) or `ack_receipt_part` by the office (booked by hand in the ERP).
+
+### 3.4 Restoring the database from a backup
+
+1. Stop the adapter and the API. Restore the Stowmesh database; keep the adapter's own record of done keys as it is
+   (do not restore it to the same time).
+2. Start the API, then the adapter. A message that was in the backup keeps its key, so what the ERP already booked is
+   recognized and only confirmed; a message written after the restore has a new key and is booked.
+3. What people did between the backup and the failure is not in Stowmesh, but the ERP may have booked it. Compare the
+   stock (section 7) and count the places worked on in that time before the difference batch.
 
 ## 4. Partial receipts
 

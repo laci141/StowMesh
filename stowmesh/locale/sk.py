@@ -5,6 +5,7 @@ MESSAGES = {
         "Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 vnorený najviac {depth} úrovní",
     "The data is nested deeper than {depth} levels": "Údaje sú vnorené hlbšie ako {depth} úrovní",
     "The server is overloaded, try again in a moment": "Server je preťažený, skúste znova o chvíľu",
+    "The database is not available, try again in a moment": "Databáza nie je dostupná, skúste znova o chvíľu",
     "Invalid or expired token": "Neplatný alebo expirovaný token",
     "Internal server error": "Interná chyba servera",
     "The request contains a NUL character": "Požiadavka obsahuje znak NUL",

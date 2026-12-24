@@ -59,6 +59,12 @@ class IntegrityError(DatabaseError):
     """The database refused a write: foreign key, uniqueness or CHECK."""
 
 
+class Unavailable(DatabaseError):
+    """The connection to the database cannot be made or dropped (a restart of the database, the network). Nothing was
+    decided: the transaction was rolled back, or — when the answer to COMMIT got lost — it may be written; the same
+    step sent again finds out (review v20 A6)."""
+
+
 class Overloaded(Exception):
     """All connections of the pool were taken longer than pool_timeout allows."""
 
@@ -77,6 +83,27 @@ def _codes(err):
     if isinstance(o, pymysql.err.MySQLError):
         return None, None, num
     return getattr(o, "pgcode", None), num, None
+
+
+# SQL Server: DB-Library (connection failed, dead, timed out) and the server going down
+_MS_LOST = (20002, 20003, 20004, 20006, 20009, 20047, 596, 6005)
+# MariaDB: cannot connect, gone away, lost during a query, server shutting down, connection killed
+_MY_LOST = (0, 2002, 2003, 2006, 2013, 2055, 1053, 1927)
+
+
+def _is_lost(raw, dialect, e):
+    """The driver's error e means the connection is gone, not that the database refused the statement."""
+    pg, ms, my = _codes(DatabaseError(e))
+    if dialect == PG:
+        return bool(raw.closed) or (pg or "")[:2] == "08" or pg in ("57P01", "57P02", "57P03")
+    if dialect == MY:
+        return my in _MY_LOST or not raw.open
+    if ms in _MS_LOST:
+        return True
+    try:
+        return not raw._conn.connected
+    except Exception:  # noqa: BLE001 — a closed pymssql connection has no inner connection any more
+        return True
 
 
 def is_retryable(err):
@@ -300,7 +327,7 @@ class Conn:
         except _DRIVER_ERRORS as e:
             if self.dialect == MY and _codes(DatabaseError(e))[2] in _MY_INTEGRITY:
                 raise IntegrityError(e) from e
-            raise DatabaseError(e) from e
+            raise self._error(e) from e
         finally:
             _close_quietly(cur)
 
@@ -365,7 +392,10 @@ class Conn:
         except _INTEGRITY as e:
             raise IntegrityError(e) from e
         except _DRIVER_ERRORS as e:
-            raise DatabaseError(e) from e
+            raise self._error(e) from e
+
+    def _error(self, e):
+        return (Unavailable if _is_lost(self.raw, self.dialect, e) else DatabaseError)(e)
 
     def rollback(self):
         self.raw.rollback()
@@ -443,8 +473,10 @@ class Database:
             if raw is None:
                 try:
                     return self.raw_connect()
-                except BaseException:
+                except BaseException as e:
                     self._release(None, broken=True)
+                    if isinstance(e, (*_DRIVER_ERRORS, OSError)):
+                        raise Unavailable(e) from e
                     raise
             if time.monotonic() - since < self.idle_check or self._alive(raw):
                 return raw
@@ -467,9 +499,13 @@ class Database:
         """Rolls back a transaction in progress; False = the connection is broken."""
         try:
             raw.rollback()
+            ok = not ((self.dialect == PG and raw.closed) or (self.dialect == MY and not raw.open))
         except Exception:  # noqa: BLE001
-            return False
-        return not ((self.dialect == PG and raw.closed) or (self.dialect == MY and not raw.open))
+            ok = False
+        if not ok:                       # the others probably dropped with it: each is checked before it is borrowed
+            with self._cond:
+                self._idle = [(r, float("-inf")) for r, _ in self._idle]
+        return ok
 
     def _release(self, raw, broken):
         with self._cond:

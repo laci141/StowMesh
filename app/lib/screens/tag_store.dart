@@ -50,7 +50,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void onScan(Scan scan) {
     if (blocked) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    guard(() => _scan(scan.code.trim().toUpperCase(), typed: scan.manual));
+    guard(() => _scan(scan.code.trim(), typed: scan.manual));
   }
 
   /// Keypad while a found tag or a ramp row waits: the quantity and Enter = put it back / move it.
@@ -85,10 +85,10 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   }
 
   Future<void> _scan(String code, {bool typed = false}) async {
-    final r = await _locations(code, typed);
+    final r = await _locations(code.toUpperCase(), typed); // an item is asked as scanned: an SKU may be Skrutka-M8 (v20 A28)
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     final issued = r['issued'] as Map<String, dynamic>?;
-    final found = '${r['code'] ?? code}';
+    final found = '${r['code'] ?? code.toUpperCase()}';
     _note = r['corrected_from'] != null ? t('ts.corrected', {'typed': code, 'code': found}) : null;
     setState(() => _issued = _row = null); // another scan leaves a found tag or a counted row waiting
     if (issued != null) {
