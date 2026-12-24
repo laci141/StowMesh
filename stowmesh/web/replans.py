@@ -29,7 +29,7 @@ def _page(request, me, status=200, errors=None, wh=None, view=None):
     view = view if view in VIEWS else (q.get("view") if q.get("view") in VIEWS else "open")
     now = datetime.now(timezone.utc)
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         ids = [w.id for w in whs]
         wh = wh if wh in ids else _int(q.get("warehouse"))
         wh = wh if wh in ids else next(iter(ids), None)

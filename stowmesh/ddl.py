@@ -96,8 +96,11 @@ def _statement(text, start):
 
 
 def upgrade_web(db):
-    """An existing database: app_user.email and the table sso_pass for the web (docs/web-sso.md). Repeating changes nothing.
-    Returns a list of changes."""
+    """An existing database: app_user.email and the table sso_pass for the web (docs/web-sso.md); the table user_warehouse
+    (B3.4: the warehouses of a person); e-mail notifications (B3.9) — the table notice_sent and the settings
+    notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
+    loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
+    max_volume_l, max_weight_kg. Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -109,11 +112,30 @@ def upgrade_web(db):
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "sso_pass"}):
             c.execute(_statement(text, "CREATE TABLE stowmesh.sso_pass"))
             done.append("sso_pass")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "user_warehouse"}):
+            c.execute(_statement(text, "CREATE TABLE stowmesh.user_warehouse"))
+            done.append("user_warehouse")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "notice_sent"}):
+            c.execute(_statement(text, "CREATE TABLE stowmesh.notice_sent"))
+            done.append("notice_sent")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "location", "c": "max_qty"}):   # B1 variant 4: capacity
+            for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
+                             ("max_weight_kg", "NUMERIC(10, 3)")):
+                c.execute(f"ALTER TABLE stowmesh.location ADD {col} {typ}")
+                body = re.search(rf"CONSTRAINT location_{col}_check ([^\n]*?),?\r?\n", text).group(1)
+                c.execute(f"ALTER TABLE stowmesh.location ADD CONSTRAINT location_{col}_check {body}")
+            done.append("location.max_qty, location.max_volume_l, location.max_weight_kg")
+        for name in ("notify_emails", "notify_events", "notify_new_goods_hours", "loans_enabled", "batch_move",
+                     "receipt_location_shelf", "profile"):                       # B4: the profile of a warehouse
+            if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
+                done.append(f"setting.{name}")
         if db.dialect == PG and done:
-            if c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
-                c.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.sso_pass TO stowmesh_app")
-            if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
-                c.execute("GRANT SELECT ON stowmesh.sso_pass TO stowmesh_read")
+            for table in ("sso_pass", "user_warehouse", "notice_sent"):
+                if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
+                    c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
+                if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
+                    c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+            if "app_user.email" in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                 c.execute("GRANT SELECT (email) ON stowmesh.app_user TO stowmesh_read")
     return done
 
@@ -348,7 +370,8 @@ def upgrade_putaway(db):
     """An existing database: suggested places of a move (Z91) — the table putaway_full; the setting receipt_location
     and no table putaway_cart (Z92: a cart is an ordinary location of a move); the setting foreign_tag_pattern (Z93); the setting label_sheet (Z94);
     the table putaway_reserve and the setting putaway_reserve_min (review v19 M3); putaway zones — the table
-    putaway_zone_rule and the settings putaway_new_item, abc_days, abc_split (B1 variant 3).
+    putaway_zone_rule and the settings putaway_new_item, abc_days, abc_split (B1 variant 3); the settings
+    offline_max_steps, offline_max_hours (B2 offline).
     Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -366,8 +389,19 @@ def upgrade_putaway(db):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
                     c.execute(f"GRANT SELECT ON stowmesh.{table} TO stowmesh_read")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "putaway_zone_rule", "c": "space_id"}):   # a rule to an area
+            t = "stowmesh.putaway_zone_rule"
+            c.execute(f"ALTER TABLE {t} ADD space_id INTEGER{' NULL' if db.dialect == MS else ''}")
+            c.execute({PG: f"ALTER TABLE {t} ALTER COLUMN zone_id DROP NOT NULL",
+                       MS: f"ALTER TABLE {t} ALTER COLUMN zone_id INTEGER NULL",
+                       MY: f"ALTER TABLE {t} MODIFY zone_id INTEGER NULL"}[db.dialect])
+            for name in ("putaway_zone_rule_target_check", "putaway_zone_rule_space_id_warehouse_id_fkey"):
+                body = re.search(rf"CONSTRAINT {name} ([^\n]*?),?\r?\n", text).group(1)
+                c.execute(f"ALTER TABLE {t} ADD CONSTRAINT {name} {body}")
+            done.append("putaway_zone_rule.space_id")
         for name in ("receipt_location", "foreign_tag_pattern", "label_sheet", "putaway_reserve_min",  # Z92–Z94, M3
-                     "putaway_new_item", "abc_days", "abc_split"):                                    # B1 variant 3
+                     "putaway_new_item", "abc_days", "abc_split",                                     # B1 variant 3
+                     "offline_max_steps", "offline_max_hours"):                                       # B2 offline
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
     return done

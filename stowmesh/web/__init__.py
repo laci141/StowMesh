@@ -95,6 +95,7 @@ env.globals.update(icon=icon, app_name="Stowmesh", _=_text)
 NAV = [   # (section, [(path, text, icon)])
     (Msg("Overview"), [("/web/", Msg("Home"), "home"), ("/web/search", Msg("Search"), "search")]),
     (Msg("Warehouse"), [("/web/stock", Msg("Stock"), "bar-chart"),
+                        ("/web/receipts", Msg("Receipts"), "inbox"),
                         ("/web/to-order", Msg("To reorder"), "alert-triangle"),
                         ("/web/movements", Msg("Movements"), "clock"), ("/web/issues", Msg("Issues"), "file-text"),
                         ("/web/tag-returns", Msg("Put back on stock"), "rotate-ccw"),
@@ -106,7 +107,10 @@ NAV = [   # (section, [(path, text, icon)])
                       ("/web/waves", Msg("Waves"), "truck"), ("/web/runs", Msg("Runs"), "clock"),
                       ("/web/replans", Msg("Replans"), "rotate-ccw"),
                       ("/web/waiting-goods", Msg("Carts and ramps"), "package"),
-                      ("/web/pick-areas", Msg("Areas"), "map-pin")]),
+                      ("/web/pick-areas", Msg("Areas"), "map-pin"),
+                      ("/web/pick-rules", Msg("Picking rules"), "file-text"),
+                      ("/web/wave-templates", Msg("Wave templates"), "clock"),
+                      ("/web/work-scope", Msg("Scope of pickers"), "user")]),
     (Msg("Master data"), [("/web/items", Msg("Items"), "package"), ("/web/locations", Msg("Locations"), "map-pin"),
                           ("/web/labels", Msg("Labels"), "tag"),
                           ("/web/adopted-tags", Msg("Adopted labels"), "tag"),
@@ -115,7 +119,9 @@ NAV = [   # (section, [(path, text, icon)])
                           ("/web/short-reasons", Msg("Shortage reasons"), "alert-triangle"),
                           ("/web/issue-reasons", Msg("Issue reasons"), "file-text")]),
     (Msg("Administration"), [("/web/settings", Msg("Warehouse settings"), "key"),
-                             ("/web/users", Msg("Users"), "user")]),
+                             ("/web/erp-queue", Msg("Queue to the ERP"), "alert-triangle"),
+                             ("/web/users", Msg("Users"), "user"),
+                             ("/web/devices", Msg("Devices"), "smartphone")]),
 ]
 
 
@@ -335,8 +341,8 @@ def home(request: Request):
 
 def install(app, cookie_secure=None):
     app.state.web = config_from_env(cookie_secure)
-    from . import (counts, holds, master, new_goods, orders, picking, printers, putaway_rules, replans,  # noqa: F401
-                   reports, runs, settings, sso, tag_returns, users)
+    from . import (counts, devices, erp_queue, holds, master, new_goods, orders, pick_setup, picking, printers,  # noqa: F401
+                   putaway_rules, receipts, replans, reports, runs, settings, sso, tag_returns, users)
     app.include_router(router)
     app.add_middleware(WebHeaders)
     app.add_middleware(WebPrefix)

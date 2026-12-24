@@ -155,7 +155,7 @@ def test_users_over_http(adm):
     h = {"Authorization": f"Bearer {boss}"}
     shelver = api.login(api.rf1, "regaly", "135790")
     me = api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {shelver}"}).json()
-    assert me["commands"] == ["create_location", "create_locations"]
+    assert me["commands"] == ["create_location", "create_locations", "update_location"]
 
     assert api.client.get("/v1/users", headers={"Authorization": f"Bearer {shelver}"}).status_code == 403
     r = api.cmd("save_user", boss, login="miro", name="Miro", roles=["receiver", "locations"])

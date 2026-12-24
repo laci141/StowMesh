@@ -324,7 +324,7 @@ def _work_runs(w, user_id):
 
     from stowmesh.api.work import _pick_rows
     with w.db.connect() as c:
-        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), w.wh, None, None, 500)
+        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), (" AND a.warehouse_id = %(wh)s", {"wh": w.wh}), None, None, 500)
     return {r.run_id for r in rows}
 
 
@@ -333,7 +333,7 @@ def _work_tasks(w, user_id, run_id):
 
     from stowmesh.api.work import _pick_rows
     with w.db.connect() as c:
-        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), w.wh, None, run_id, 500)
+        _, rows = _pick_rows(c, SimpleNamespace(user_id=user_id), (" AND a.warehouse_id = %(wh)s", {"wh": w.wh}), None, run_id, 500)
     return {r.task_id for r in rows}
 
 

@@ -9,6 +9,7 @@ import '../theme/stow_theme.dart';
 import '../update.dart';
 import '../version.dart';
 import '../widgets/language_button.dart';
+import '../widgets/queue_badge.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/work_steps.dart';
 import 'count.dart';
@@ -206,7 +207,8 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     await Future.wait([
       for (final e in _entries)
         if (e.waiting != null && (e.command.isEmpty || s.can(e.command)))
-          e.waiting!(s).then((n) => _waiting[e.label] = n, onError: (_) => _waiting.remove(e.label)),
+          // without network the number goes off the tile (the then must give the future's type, review run 260)
+          e.waiting!(s).then<void>((n) => _waiting[e.label] = n, onError: (_) => _waiting.remove(e.label)),
     ]);
     if (mounted) setState(() {});
   }
@@ -344,6 +346,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 ),
               ),
             ),
+            const Flexible(child: QueueBadge()), // a long "no network · 12" shortens, it never pushes the menu out
             const LanguageButton(),
             PopupMenuButton<String>(
               key: const Key('home.menu'),

@@ -10,7 +10,7 @@
 <div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th(_("Name")) }}{{ ui.th(_("Login")) }}{{ ui.th(_("Roles")) }}{{ ui.th(_("PIN")) }}{{ ui.th(_("Card")) }}{{ ui.th("") }}</tr>
+            <tr>{{ ui.th(_("Name")) }}{{ ui.th(_("Login")) }}{{ ui.th(_("Roles")) }}{% if whs|length > 1 %}{{ ui.th(_("Warehouses")) }}{% endif %}{{ ui.th(_("PIN")) }}{{ ui.th(_("Card")) }}{{ ui.th("") }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for u in rows %}
@@ -19,6 +19,7 @@
                 <td class="px-3 py-2">{{ u.display_name }}{% if not u.is_active %} <span class="badge">{{ _("inactive") }}</span>{% endif %}</td>
                 <td class="px-3 py-2 font-mono text-xs">{{ u.login }}</td>
                 <td class="px-3 py-2">{% for r in rs %}{{ role_names.get(r, r) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+                {% if whs|length > 1 %}<td class="px-3 py-2">{{ user_whs.get(u.id, [])|join(", ") or _("every warehouse") }}</td>{% endif %}
                 <td class="px-3 py-2">{{ _("yes") if u.has_pin else _("no") }}</td>
                 <td class="px-3 py-2">{{ _("yes") if u.has_badge else _("no") }}</td>
                 <td class="px-3 py-2">{% if 'integration' in rs %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>{% else %}<a href="/web/users?edit={{ u.login|urlencode }}#form" class="text-primary hover:underline">{{ _("Edit") }}</a>{% endif %}</td>
@@ -44,6 +45,16 @@
         {% for r in assignable %}<label class="flex items-center gap-1 text-sm"><input type="checkbox" name="roles" value="{{ r }}" {% if r in form.roles %}checked{% endif %}> {{ role_names.get(r, r) }}</label>{% endfor %}
         </div>
     </fieldset>
+    {% if whs|length > 1 %}
+    <fieldset>
+        <legend class="mb-1 text-sm font-medium text-text">{{ _("Warehouses") }}</legend>
+        <input type="hidden" name="warehouses_shown" value="1">
+        <div class="flex flex-wrap gap-x-4 gap-y-1">
+        {% for w in whs %}<label class="flex items-center gap-1 text-sm"><input type="checkbox" name="warehouses" value="{{ w.id }}" {% if w.id|string in form.warehouses %}checked{% endif %}> {{ w.code }} {{ w.name }}</label>{% endfor %}
+        </div>
+        <p class="mt-1 text-xs text-text-mute">{{ _("The person works only in the ticked warehouses; nothing ticked = every warehouse.") }}</p>
+    </fieldset>
+    {% endif %}
     <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="active" value="1" {% if form.active %}checked{% endif %}> {{ _("May work (can sign in)") }}</label>
     <div class="flex gap-2">
         <button type="submit" class="btn btn-md btn-primary">{{ _("Save") }}</button>
@@ -60,6 +71,19 @@
     <input type="hidden" name="login" value="{{ form.login }}">
     {% call ui.field(_("PIN")) %}<input type="password" name="pin" inputmode="numeric" autocomplete="new-password" maxlength="32" class="input w-40">{% endcall %}
     <button type="submit" class="btn btn-md btn-secondary">{{ _("Set the PIN") }}</button>
+</form>
+
+<form method="post" id="badge" class="card space-y-3">
+    <h2 class="text-lg font-semibold text-text">{{ _("Card") }}</h2>
+    <p class="text-sm text-text-mute">{{ _("A personal card is scanned at sign-in instead of typing the login; the PIN stays. Scan or type the code of the card, or leave it empty for a new code to print. A new card replaces the old one.") }}</p>
+    {% if badge %}<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm" id="badge-code">{{ _("The card is set:") }} <span class="font-mono text-base">{{ badge }}</span></div>{% endif %}
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="login" value="{{ form.login }}">
+    {% call ui.field(_("Code of the card")) %}<input type="text" name="badge" maxlength="64" autocomplete="off" class="input w-64 font-mono">{% endcall %}
+    <div class="flex gap-2">
+        <button type="submit" name="action" value="badge" class="btn btn-md btn-secondary">{{ _("Set the card") }}</button>
+        <button type="submit" name="action" value="badge_off" class="btn btn-md btn-ghost">{{ _("Cancel the card") }}</button>
+    </div>
 </form>
 {% endif %}
 </section>

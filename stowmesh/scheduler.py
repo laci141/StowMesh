@@ -53,6 +53,11 @@ def tick_all(db, ctx):
         retry_carriers(db)
     except Exception:
         log.exception("scheduler: carriers")
+    try:                                                    # B3.9: e-mail notifications of the office
+        from .alerts import send_due
+        send_due(db)
+    except Exception:
+        log.exception("scheduler: notifications")
     return out
 
 

@@ -23,7 +23,8 @@ from ..db import Row
 from ..i18n import Msg
 from . import csrf_ok, current_user, env, render, router, to_login
 from .orders import ACTIVE, EXPIRED, PRIORITIES, can, do, posted
-from .reports import _date, _int, query_url, warehouses, zone_of
+from ..api.warehouse_scope import MESSAGE_WAREHOUSE
+from .reports import _date, _int, asked, own, query_url, scope, warehouses, zone_of
 
 BOARD_MAX = 1000
 PROBLEMS_MAX = 200
@@ -40,18 +41,26 @@ STAGES = (                            # (key, column title, order states)
 HIGH = max(PRIORITIES)                # from this priority an order is "PRIORITY" (as on the scanner, V-L4)
 WAITING_KIND = {"cart": Msg("on a cart"), "receiving": Msg("on a ramp"), "receipt": Msg("on the receipt location")}
 WAITING_MAX = 500
+FULL_DONE = {"cleared": Msg("The mark is taken back — the place is suggested for the item again.")}
 
 env.globals.update(waiting_kind=WAITING_KIND)
 
 
+def _in_wh(column, p, f):
+    """" AND" the warehouse: the chosen one, else the person's ones (B3.4, f["mine"]), else "" = every one."""
+    if f.get("warehouse"):
+        p["wh"] = f["warehouse"]
+        return f" AND {column} = %(wh)s"
+    if f.get("mine") is not None:
+        return f" AND {column} IN ({in_list('mine', sorted(f['mine']), p)})"
+    return ""
+
+
 def _scope(p, f):
     """Orders on the board: in progress and finished on the chosen day (by the last change)."""
-    where = [f"(o.status IN ({in_list('act', ACTIVE, p)}) OR "
-             f"(o.status IN ('confirmed', 'shipped') AND o.updated_at >= %(d0)s AND o.updated_at < %(d1)s))"]
-    if f.get("warehouse"):
-        where.append("o.warehouse_id = %(wh)s")
-        p["wh"] = f["warehouse"]
-    return " AND ".join(where)
+    return (f"(o.status IN ({in_list('act', ACTIVE, p)}) OR "
+            f"(o.status IN ('confirmed', 'shipped') AND o.updated_at >= %(d0)s AND o.updated_at < %(d1)s))"
+            + _in_wh("o.warehouse_id", p, f))
 
 
 def _board(c, f, now):
@@ -97,9 +106,7 @@ SELECT {TOP[c.dialect]} o.id AS order_id, o.erp_doc_no, i.sku, i.name AS item_na
  WHERE l.qty_short > 0 AND {_scope(p, f)}
  ORDER BY o.id DESC, l.line_no {LIMIT[c.dialect]}""", p)
     q = {"d0": f["d0"], "d1": f["d1"], "limit": PROBLEMS_MAX}
-    wh = ""
-    if f.get("warehouse"):
-        wh, q["wh"] = " AND s.warehouse_id = %(wh)s", f["warehouse"]
+    wh = _in_wh("s.warehouse_id", q, f)
     not_found = c.all(f"""
 SELECT {TOP[c.dialect]} s.occurred_at, s.location_id, loc.code AS location_code, s.item_id, i.sku, i.name AS item_name,
        u.display_name, s.note
@@ -109,14 +116,16 @@ SELECT {TOP[c.dialect]} s.occurred_at, s.location_id, loc.code AS location_code,
  ORDER BY s.id DESC {LIMIT[c.dialect]}""", q)
     limit = now - timedelta(hours=f["hours"])
     stale = [r for r in board if r.status == "picking" and r.started_at is not None and _aware(r.started_at) < limit]
+    e = {"limit": PROBLEMS_MAX}
     to_erp = c.all(f"""
 SELECT {TOP[c.dialect]} m.id, m.message_type, m.status, m.attempts, m.last_error, m.created_at, m.aggregate_kind,
        o.id AS order_id, o.erp_doc_no, e.code AS erp_code
   FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
   LEFT JOIN {S}.outbound_order o ON o.id = m.aggregate_id AND m.aggregate_kind = 'outbound_order'
- WHERE m.status IN ('rejected', 'dead')
- ORDER BY m.id DESC {LIMIT[c.dialect]}""", {"limit": PROBLEMS_MAX})
-    from_erp = c.all(f"""
+ WHERE m.status IN ('rejected', 'dead'){_in_wh(f"({MESSAGE_WAREHOUSE})", e, f)}
+ ORDER BY m.id DESC {LIMIT[c.dialect]}""", e)
+    # a document from the ERP that failed has no warehouse yet: only for a person of every warehouse (B3.4)
+    from_erp = [] if f.get("mine") is not None else c.all(f"""
 SELECT {TOP[c.dialect]} m.id, m.doc_kind, m.erp_doc_id, m.erp_version, m.status, m.attempts, m.last_error,
        m.received_at, e.code AS erp_code
   FROM {S}.inbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
@@ -127,11 +136,10 @@ SELECT {TOP[c.dialect]} o.id AS order_id, o.erp_doc_no, l.line_no, l.erp_item_co
   FROM {S}.outbound_line l JOIN {S}.outbound_order o ON o.id = l.order_id
  WHERE l.status = 'error' AND {_scope(p, f)}
  ORDER BY o.id DESC, l.line_no {LIMIT[c.dialect]}""", p)
-    waiting = [r for r in putaway.waiting_goods(c, f.get("warehouse")) if _aware(r.since) < limit]   # review v19 M4
+    waiting = [r for r in putaway.waiting_goods(c, f.get("warehouse")) if _aware(r.since) < limit
+               and (f.get("mine") is None or r.warehouse_id in f["mine"])]   # review v19 M4
     g = {"since": limit, "limit": PROBLEMS_MAX}
-    gwh = ""
-    if f.get("warehouse"):
-        gwh, g["wh"] = " AND n.warehouse_id = %(wh)s", f["warehouse"]
+    gwh = _in_wh("n.warehouse_id", g, f)
     # #2 A17: goods recorded in the app that wait in the queue of new goods (without stock) longer than the limit
     new_goods = c.all(f"""
 SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS item_name, n.barcode, loc.code AS location_code
@@ -149,9 +157,7 @@ def _aware(v):
 def _day(c, f, board, tz, now):
     """K-2 pickers and K-4 the day by hours: from picks (stock_movement kind = pick) of the chosen day and warehouse."""
     p = {"d0": f["d0"], "d1": f["d1"], "limit": PICKS_MAX}
-    wh = ""
-    if f.get("warehouse"):
-        wh, p["wh"] = " AND m.warehouse_id = %(wh)s", f["warehouse"]
+    wh = _in_wh("m.warehouse_id", p, f)
     picks = c.all(f"""
 SELECT {TOP[c.dialect]} m.occurred_at, m.user_id, m.outbound_line_id, m.qty
   FROM {S}.stock_movement m
@@ -231,10 +237,10 @@ def picking_page(request: Request):
         return to_login(request)
     q = request.query_params
     hours = _int(q.get("hours"))
-    f = dict(warehouse=_int(q.get("warehouse")), hours=hours if hours in HOURS else 4)
+    f = dict(warehouse=asked(me, _int(q.get("warehouse"))), hours=hours if hours in HOURS else 4, mine=scope(me))
     now = datetime.now(timezone.utc)
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         tz = zone_of(whs, f["warehouse"])
         day = _date(q.get("day")) or now.astimezone(tz).date()
         f["d0"] = datetime(day.year, day.month, day.day, tzinfo=tz)
@@ -258,12 +264,16 @@ def waiting_goods_page(request: Request):
     me = current_user(request)
     if me is None:
         return to_login(request)
+    return _waiting(request, me)
+
+
+def _waiting(request, me, status=200, errors=None):
     wh = _int(request.query_params.get("warehouse"))
     now = datetime.now(timezone.utc)
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         wh = wh if wh in {w.id for w in whs} else None
-        places = putaway.waiting_goods(c, wh)[:WAITING_MAX]
+        places = [g for g in putaway.waiting_goods(c, wh) if own(me, g.warehouse_id)][:WAITING_MAX]
         items = {}
         for i in range(0, len(places), 500):
             p = {}
@@ -276,16 +286,38 @@ SELECT le.effective_id AS place_id, s.item_id, i.sku, i.name AS item_name, i.uom
  GROUP BY le.effective_id, s.item_id, i.sku, i.name, i.uom
  ORDER BY i.sku""", p):
                 items.setdefault(r.place_id, []).append(r)
+        full = [m for w in whs if wh in (None, w.id) for m in putaway.full_marks(c, w.id, WAITING_MAX)][:WAITING_MAX]
         tz = zone_of(whs, wh)
-    return render(request, "waiting_goods.html", me=me, whs=whs, wh=wh, places=places, items=items, now=now, tz=tz,
-                  duration=duration, cut=WAITING_MAX if len(places) == WAITING_MAX else 0)
+    return render(request, "waiting_goods.html", status, me=me, whs=whs, wh=wh, places=places, items=items, now=now,
+                  tz=tz, duration=duration, cut=WAITING_MAX if len(places) == WAITING_MAX else 0, full=full,
+                  can_clear=can(me, "clear_full"), step=str(uuid.uuid4()), errors=errors or [],
+                  done=FULL_DONE.get(request.query_params.get("done")))
+
+
+@router.post("/waiting-goods")
+async def waiting_goods_action(request: Request):
+    """B3.7: the office takes back a mark "full for the item"."""
+    me, form = await posted(request)
+    if me is None:
+        return to_login(request)
+    if not csrf_ok(request, form):
+        return await run_in_threadpool(_waiting, request, me, 400, [EXPIRED])
+
+    def act():
+        _, err = do(request, me, "clear_full", form.get("step"), location_id=_int(form.get("location")) or 0,
+                    item_id=_int(form.get("item")) or 0)
+        if err:
+            return _waiting(request, me, 409, [err])
+        wh = _int(form.get("warehouse"))
+        return RedirectResponse(f"/web/waiting-goods?{'warehouse=%d&' % wh if wh else ''}done=cleared#full", 303)
+    return await run_in_threadpool(act)
 
 
 # ------------------------------------------------------------------ picking areas (V-D1, V-D5, V-D6)
 
 def _areas_page(request, me, status=200, errors=None, wh=None):
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         ids = [w.id for w in whs]
         wh = wh if wh in ids else _int(request.query_params.get("warehouse"))
         wh = wh if wh in ids else next(iter(ids), None)

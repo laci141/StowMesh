@@ -9,6 +9,29 @@ import 'version.dart';
 /// Language the app asks the server to write its messages in (Accept-Language); the app sets it to its own language.
 String? apiLanguage;
 
+/// B2 offline (design 20, 4.3): how far the clock of the server is ahead of the clock of this device, learnt from the
+/// Date header of every answer. A step carries the time of its scan on the server's clock ([serverNow]), so a step the
+/// queue sends late is compared with the movements of the right moment even on a device whose clock is wrong.
+Duration serverClockOffset = Duration.zero;
+
+/// Now on the clock of the server (the device's clock corrected by [serverClockOffset]).
+DateTime serverNow() => DateTime.now().toUtc().add(serverClockOffset);
+
+/// A Date header is whole seconds: its middle is taken, and a difference within 2 s is no difference.
+void learnServerClock(String? date, DateTime received) {
+  if (date == null) return;
+  final DateTime server;
+  try {
+    server = HttpDate.parse(date).add(const Duration(milliseconds: 500));
+  } on FormatException {
+    return;
+  } on HttpException {
+    return;
+  }
+  final d = server.difference(received.toUtc());
+  serverClockOffset = d.abs() < const Duration(seconds: 2) ? Duration.zero : d;
+}
+
 /// Error from the server ({"error": code, "message": text, "lang": language of the text}) or from the network
 /// (status 0). [lang] is null when the server did not say (servers before 0.2.0+37 wrote Slovak only).
 class ApiException implements Exception {
@@ -157,6 +180,7 @@ class ApiClient {
       if ('$e'.contains('Insecure HTTP is not allowed')) throw ApiException(0, 'insecure_http', '$e');
       throw ApiException(0, 'network', '$e');
     }
+    learnServerClock(r.headers['date'], DateTime.now());
     Object? body;
     try {
       body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));

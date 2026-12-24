@@ -2,11 +2,16 @@
  "auth_me": {
   "path": "/v1/auth/me",
   "shape": {
+   "batch_move": "string",
    "commands": [
     "string"
    ],
    "device_id": "number",
    "erp_system_id": "null",
+   "offline": {
+    "max_hours": "number",
+    "max_steps": "number"
+   },
    "prefs": {},
    "receipt_locations": [],
    "roles": [
@@ -131,6 +136,14 @@
    "suggestion": "null",
    "warehouses": [
     "number"
+   ]
+  }
+ },
+ "sync_steps": {
+  "path": "/v1/sync/steps",
+  "shape": {
+   "written": [
+    "string"
    ]
   }
  },

@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'kept_docs.dart';
 import 'sound.dart';
+import 'step_queue.dart';
 import 'steps.dart';
 import 'tag_shape.dart';
 import 'ui_log.dart';
+import 'warehouse_codes.dart';
 
 /// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
 abstract class Store {
@@ -92,8 +95,16 @@ class Session extends ChangeNotifier {
   final DateTime Function() _clock;
   DateTime? _lastActivity;
 
-  /// The person did something (a step, a screen load).
-  void touch() => _lastActivity = _clock();
+  /// The person did something (a step, a screen load). Kept on the device about once a minute, so a restart without
+  /// network still knows how long the device was left alone (review run 260).
+  void touch() {
+    final now = _lastActivity = _clock(), kept = _keptActivity;
+    if (kept != null && now.difference(kept) < const Duration(minutes: 1)) return;
+    _keptActivity = now;
+    unawaited(store.write('last_activity', now.toUtc().toIso8601String()));
+  }
+
+  DateTime? _keptActivity;
 
   Stage stage = Stage.starting;
   ApiClient? api;
@@ -109,6 +120,10 @@ class Session extends ChangeNotifier {
   /// How many warehouses the server has (null = a server before 0.2.0+49 did not say).
   int? warehouses;
   List<int> warehouseIds = const [];
+
+  /// B4: Batch move of the warehouse settings — items (tags and items), tags (tags only) or off; a server before the
+  /// setting moved both.
+  String batchMove = 'items';
 
   /// AI review v19 #2 A9: the warehouse of the last place scanned on this device (a server of more warehouses).
   int? lastWarehouse;
@@ -208,13 +223,17 @@ class Session extends ChangeNotifier {
       try {
         await _loadMe();
         _unsent = await _readUnsent(api!.baseUrl, user!.id);
+        await _openQueue();
         touch();
         _keptAfterRestart();
         _set(Stage.loggedIn);
         return;
       } on ApiException catch (e) {
         if (e.status == 401) await _dropSession();
-        // also without network: who is logged in is unknown, log in again — and do not wait out a second timeout
+        // without network (review run 260): the person logged in before the restart goes on from what the device
+        // kept — the queue opens and keeps the scans; the server checks the session again when it answers
+        if (e.isUnanswered && await _restoreKept()) return;
+        // who is logged in is unknown: log in again — and do not wait out a second timeout
         if (e.isNetwork) return _set(Stage.loggedOut);
       }
     }
@@ -312,6 +331,7 @@ class Session extends ChangeNotifier {
         }
         await store.write('draft_keys', null);
         await store.write('unsent_step', null);
+        await kept.dropAll();
       });
 
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
@@ -354,6 +374,7 @@ class Session extends ChangeNotifier {
     touch();
     loggedOutWhy = null;
     await _sendUnsent();
+    await _openQueue();
     if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
     _set(Stage.loggedIn);
   }
@@ -453,11 +474,55 @@ class Session extends ChangeNotifier {
       if (e.status == 401) await sessionExpired();
       return;
     }
+    unawaited(syncCodes());
     if (before.length != commands.length || !before.containsAll(commands)) notifyListeners();
   }
 
   Future<void> _loadMe() async {
     final me = await api!.get('/v1/auth/me', token: _sessionToken!);
+    _applyMe(me);
+    final kept = jsonEncode({'server': api!.baseUrl, 'me': me});
+    if (kept != _keptMe) {
+      _keptMe = kept;
+      await store.write('me', kept);
+    }
+  }
+
+  String? _keptMe;
+
+  /// The app restarted without network with a session kept on the device: who is logged in and what they may do
+  /// come from the last answer of the server kept with it (only for the same server; a session dropped by a logout
+  /// takes it along). A device left alone past the idle limit logs the person out as [refresh] does.
+  Future<bool> _restoreKept() async {
+    final Object? j;
+    try {
+      j = jsonDecode(await store.read('me') ?? 'null');
+    } on FormatException {
+      return false;
+    }
+    if (j is! Map || j['server'] != api!.baseUrl || j['me'] is! Map<String, dynamic>) return false;
+    final last = DateTime.tryParse(await store.read('last_activity') ?? ''), limit = idleLimit;
+    if (last != null && limit != null && _clock().difference(last) > limit) {
+      loggedOutWhy = 'idle';
+      await _dropSession();
+      _set(Stage.loggedOut);
+      return true;
+    }
+    try {
+      _applyMe(j['me'] as Map<String, dynamic>);
+    } on Object {
+      return false; // a broken record: log in again
+    }
+    _unsent = await _readUnsent(api!.baseUrl, user!.id);
+    queue.online = false;
+    await _openQueue();
+    touch();
+    _keptAfterRestart();
+    _set(Stage.loggedIn);
+    return true;
+  }
+
+  void _applyMe(Map<String, dynamic> me) {
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
@@ -470,12 +535,52 @@ class Session extends ChangeNotifier {
     warehouseIds = [for (final w in me['warehouse_ids'] as List? ?? const []) w as int];
     if (!warehouseIds.contains(lastWarehouse)) lastWarehouse = null;
     tagRe.foreign = [for (final p in (me['tag_patterns'] as List? ?? const [])) '$p'];
+    batchMove = me['batch_move'] is String ? me['batch_move'] as String : 'items';
     final prefs = me['prefs'];
     Sounds.prefs = SoundPrefs.fromJson(prefs is Map ? prefs['sound'] : null);
     if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
+    // B2 offline: limits of the queue from the warehouse settings; a server before the queue keeps none (online only)
+    final off = me['offline'];
+    queue.maxSteps = off is Map && off['max_steps'] is int ? off['max_steps'] as int : 0;
+    queue.maxAge = Duration(hours: off is Map && off['max_hours'] is int ? off['max_hours'] as int : 8);
+  }
+
+  /// B2 offline (design 20, chapter 4): the steps of the logged-in person kept on the device without network.
+  late final StepQueue queue = StepQueue(store, write: _put)
+    ..onOnline = ((_) => Sounds.cue(Cue.attention))
+    ..sentListeners.add((q, _) => unawaited(kept.written(q)));
+
+  /// B2 offline (review run 263): the last loaded documents of the work screens, for a restart without network.
+  final kept = KeptDocs();
+
+  /// Sends the queue in the background (also after a login and when the network is back).
+  Future<void> flushQueue() => queue.flush((step) => runStep(this, step));
+
+  Future<void> _openQueue() async {
+    await _drafts;
+    await queue.open(api!.baseUrl, user!.id);
+    kept.open(api!.baseUrl, user!.id);
+    unawaited(flushQueue());
+    codes.open(api!.baseUrl);
+    unawaited(syncCodes());
+  }
+
+  /// B2 (design 20 chapter 5): the codes of the warehouses of the person kept on the device for a scan without the
+  /// network — on a server with the queue (offline steps) only.
+  final codes = WarehouseCodes();
+
+  /// Brings the kept codes up to date (at most every few minutes; after a login and with each refresh).
+  Future<void> syncCodes({bool force = false}) async {
+    final token = _sessionToken, client = api;
+    if (token == null || client == null || queue.maxSteps <= 0) return;
+    for (final wh in {...warehouseIds, ?lastWarehouse}) {
+      await codes.sync((p, q) => client.get(p, token: token, query: q), wh, force: force);
+    }
   }
 
   Future<void> _dropSession() async {
+    queue.close(); // kept on the device for the next login of the same person
+    kept.close();
     _sessionToken = null;
     user = null;
     roles = {};
@@ -487,6 +592,8 @@ class Session extends ChangeNotifier {
     tagRe.foreign = const [];
     uiLog.sessionId = null;
     Sounds.prefs = SoundPrefs.defaults; // the next person on this device gets their own
+    _keptMe = null;
+    await store.write('me', null);
     await store.write('session_token', null);
   }
 

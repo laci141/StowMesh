@@ -17,6 +17,7 @@ from ..core import S, in_list, receipt_location_id, setting
 from ..parts import help_places
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import check_asked, check_row, list_filter, mine
 from .reads import LIMIT, TOP, out, row_out
 from .codes import task_codes
 
@@ -38,16 +39,14 @@ def _last(col):
     return f"CASE WHEN {col} IS NULL THEN 1 ELSE 0 END, {col}"
 
 
-def _pick_rows(c, who, warehouse_id, order_id, run_id, limit, pick_area=None, others=False):
-    """others (V-D5): orders in progress of other pickers too — candidates for help, filtered by _helpable."""
-    p, where = {"me": who.user_id, "limit": limit}, []
+def _pick_rows(c, who, scope, order_id, run_id, limit, pick_area=None, others=False):
+    """others (V-D5): orders in progress of other pickers too — candidates for help, filtered by _helpable.
+    scope = list_filter of the warehouse (B3.4)."""
+    p, where = {"me": who.user_id, "limit": limit, **scope[1]}, [scope[0]]
     other = "OR o.status = 'picking'" if others else ""
     if pick_area is not None:                    # V-D2: only the places of the part ('' = the main area)
         where.append("AND COALESCE(z.pick_area, '') = %(area)s")
         p["area"] = pick_area.strip()
-    if warehouse_id is not None:
-        where.append("AND a.warehouse_id = %(wh)s")
-        p["wh"] = warehouse_id
     if order_id is not None:
         where.append("AND a.order_id = %(o)s")
         p["o"] = order_id
@@ -133,7 +132,8 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
     with request.app.state.db.connect() as c:
         me = who.user_id
         one_order = order_id is not None          # the whole order: a helper needs the end of the route, not the first limit
-        p, rows = _pick_rows(c, who, warehouse_id, order_id, run_id, 20000 if one_order else limit, pick_area,
+        scope = list_filter(request, who, warehouse_id, "a.warehouse_id")
+        p, rows = _pick_rows(c, who, scope, order_id, run_id, 20000 if one_order else limit, pick_area,
                              others=one_order)
         parts = _parts(c, {r.order_id for r in rows} | ({order_id} if one_order else set()))
         rows, _ = _helpable(c, _not_taken(rows, parts, me), parts, me)
@@ -241,7 +241,8 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
     /pick (my work in progress, then priority, due date, route); the first place = where the order starts."""
     me = who.user_id
     with request.app.state.db.connect() as c:
-        _, rows = _pick_rows(c, who, warehouse_id, None, None, 20000, others=True)
+        scope = list_filter(request, who, warehouse_id, "a.warehouse_id")
+        _, rows = _pick_rows(c, who, scope, None, None, 20000, others=True)
         parts = _parts(c, {r.order_id for r in rows})
         rows, help_orders = _helpable(c, _not_taken(rows, parts, me), parts, me)
         customers = _customers(c, {r.order_id for r in rows})
@@ -288,17 +289,14 @@ def pick_orders(request: Request, who: Principal = Depends(user), warehouse_id: 
         o["open_parcel"] = open_parcels.get((o["order_id"], o["pick_area"] if o["split"] else None))
         o["done"] = False
     with request.app.state.db.connect() as c:
-        res = _done_open(c, me, warehouse_id, {(o["order_id"], o["pick_area"] if o["split"] else None) for o in res}) + res
+        res = _done_open(c, me, list_filter(request, who, warehouse_id, "o.warehouse_id"), {(o["order_id"], o["pick_area"] if o["split"] else None) for o in res}) + res
     return {"rows": res[:limit]}
 
 
-def _done_open(c, me, warehouse_id, listed):
+def _done_open(c, me, scope, listed):
     """My picked order (part) whose parcel is still open: it stays on top of the list until I close the parcel —
     otherwise the worker does not return to it (test #70 R2: Back after the last piece, parcel …0155 stayed open)."""
-    p = {"me": me}
-    wh = ""
-    if warehouse_id is not None:
-        wh, p["w"] = " AND o.warehouse_id = %(w)s", warehouse_id
+    wh, p = scope[0], {"me": me, **scope[1]}
     rows = c.all(f"""
 SELECT pa.outbound_order_id, pa.sscc, pa.order_part_id, op.pick_area, o.erp_doc_no, o.priority, o.due_at
   FROM {S}.parcel pa
@@ -325,10 +323,8 @@ SELECT pa.outbound_order_id, pa.sscc, pa.order_part_id, op.pick_area, o.erp_doc_
 
 @router.get("/parcel-checks", summary="Parcel checks the office assigned to me or to anybody (V-C1)")
 def parcel_checks(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
-    p = {"u": who.user_id}
-    wh = ""
-    if warehouse_id is not None:
-        wh, p["w"] = " AND k.warehouse_id = %(w)s", warehouse_id
+    wh, scope = list_filter(request, who, warehouse_id, "k.warehouse_id")
+    p = {"u": who.user_id, **scope}
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
 SELECT k.id AS check_id, k.parcel_id, pa.sscc, pa.status AS parcel_status, k.mode, k.note, k.created_at,
@@ -434,6 +430,7 @@ SELECT t.id AS task_id, t.kind, t.status, t.cancel_reason, t.warehouse_id, t.ite
  WHERE t.id = %(t)s""", {"t": task_id})
         if t is None:
             raise ApiError(404, "not_found", "Task {id} does not exist", id=task_id)
+        check_row(request, who, t.warehouse_id, "Task {id} does not exist", id=task_id)
         places = c.all(f"""
 SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE(pl.code, l.code) AS place_code,
        COALESCE(pl.walk_seq, l.walk_seq) AS walk_seq, a.qty - a.picked_qty - a.short_qty AS qty_to_pick
@@ -449,28 +446,29 @@ SELECT s.location_id, l.code AS location_code, l.kind AS location_kind, COALESCE
 PUTAWAY_PAGE = 30     # rows of a move list with suggestions (review v19 #2 A4: the shown page, not 200 rows)
 
 
-def _waiting(c, p, warehouse_id, location_id, item_id):
-    """WHERE of the stock waiting to be moved: the ramp (receiving places and the receipt location of a warehouse —
-    received without a scanned place) or one source location; the parameters go into p."""
+def _waiting(c, p, scope, location_id, item_id):
+    """The stock waiting to be moved — FROM and WHERE: the ramp (receiving places and the receipt location of a
+    warehouse — received without a scanned place) or one source location; the parameters go into p. The source
+    locations (the places without a parent and the tags on them) are found first and the stock joined to them by its
+    location, not filtered through the view location_effective: an OR over its columns read every stock row of the
+    database (A4 on SQL Server: 52 of 55 ms of the list)."""
     if location_id is not None:
-        where, p["src"] = "le.effective_id = %(src)s", location_id
+        place, p["src"] = "x.id = %(src)s", location_id
     else:
         rl = [x for x in (receipt_location_id(c, w) for w in c.column(f"SELECT id FROM {S}.warehouse")) if x]
-        where = f"(le.effective_kind = 'receiving' OR le.effective_id IN ({in_list('rl', rl, p)}))" if rl \
-            else "le.effective_kind = 'receiving'"
-    if warehouse_id is not None:
-        where += " AND s.warehouse_id = %(wh)s"
-        p["wh"] = warehouse_id
+        place = f"(x.kind = 'receiving' OR x.id IN ({in_list('rl', rl, p)}))" if rl else "x.kind = 'receiving'"
+    src = (f"{S}.stock s JOIN (SELECT x.id FROM {S}.location x WHERE x.parent_id IS NULL AND {place} UNION ALL "
+           f"SELECT t.id FROM {S}.location t JOIN {S}.location x ON x.id = t.parent_id WHERE {place}) src "
+           f"ON src.id = s.location_id")
+    where = "s.qty > 0" + scope[0]
+    p.update(scope[1])
     if item_id:
         where += f" AND s.item_id IN ({in_list('it', item_id, p)})"
-    return where
+    return src, where
 
 
-def _count_waiting(c, where, p):
-    return c.scalar(f"""
-SELECT COUNT(*) FROM {S}.stock s
-  JOIN {S}.location_effective le ON le.id = s.location_id
- WHERE s.qty > 0 AND {where}""", p)
+def _count_waiting(c, waiting, p):
+    return c.scalar(f"SELECT COUNT(*) FROM {waiting[0]} WHERE {waiting[1]}", p)
 
 
 @router.get("/putaway/count", summary="How many stock rows wait to be moved (the home tile): one COUNT, no suggestions "
@@ -479,7 +477,7 @@ def putaway_count(request: Request, who: Principal = Depends(user), warehouse_id
                   location_id: int | None = None):
     p = {}
     with request.app.state.db.connect() as c:
-        return {"total": _count_waiting(c, _waiting(c, p, warehouse_id, location_id, None), p)}
+        return {"total": _count_waiting(c, _waiting(c, p, list_filter(request, who, warehouse_id, "s.warehouse_id"), location_id, None), p)}
 
 
 @router.get("/putaway", summary="What to move: stock on the ramp (or on one source location — a cart, a place) with "
@@ -492,7 +490,7 @@ def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int 
     v19 #2 A4: 20 workers reading 200 rows each at once took 37 s on SQL Server); the count = GET putaway/count."""
     p = {}
     with request.app.state.db.connect() as c:
-        where = _waiting(c, p, warehouse_id, location_id, item_id)
+        waiting = _waiting(c, p, list_filter(request, who, warehouse_id, "s.warehouse_id"), location_id, item_id)
         p_rows = {**p, "limit": limit}
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
@@ -500,16 +498,16 @@ SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.na
        le.effective_code AS place_code, le.effective_kind AS place_kind, s.hold_code, s.qty, s.allocated_qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
        lt.received_at, il.order_id, io.erp_doc_no
-  FROM {S}.stock s
+  FROM {waiting[0]}
   JOIN {S}.item i ON i.id = s.item_id
   JOIN {S}.lot lt ON lt.id = s.lot_id
   LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
   LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
   JOIN {S}.location_effective le ON le.id = s.location_id
- WHERE s.qty > 0 AND {where}
+ WHERE {waiting[1]}
  ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p_rows)
         # all rows waiting, not only the listed ones (Dielňa: 1600 rows on the receipt location)
-        total = len(rows) if len(rows) < limit else _count_waiting(c, where, p)
+        total = len(rows) if len(rows) < limit else _count_waiting(c, waiting, p)
         # by the warehouse, the source and the item (review v19 S1: one item on two ramps keeps the place nearest to
         # each); only reads — the place is held when the worker takes the row (POST putaway/hold, review v19 V5)
         sug, walk = {}, {}
@@ -549,6 +547,7 @@ SELECT s.warehouse_id, s.item_id, le.effective_id AS place_id FROM {S}.stock s
   JOIN {S}.location_effective le ON le.id = s.location_id WHERE s.id = %(s)s AND s.qty > 0""", {"s": body.stock_id})
         if s is None:
             raise ApiError(404, "not_found", "Stock {id} not found", id=body.stock_id)
+        check_row(request, who, s.warehouse_id, "Stock {id} not found", id=body.stock_id)
         got = putaway_mod.hold(c, s.warehouse_id, s.item_id, s.place_id, who.user_id)
     got.pop("walk")
     return {"stock_id": body.stock_id, "suggestion": got}
@@ -556,9 +555,10 @@ SELECT s.warehouse_id, s.item_id, le.effective_id AS place_id FROM {S}.stock s
 
 @router.get("/putaway-carts", summary="Carts without a picking run that carry goods (goods on their way to places)")
 def putaway_carts(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
+    whs = mine(request, who)
     with request.app.state.db.connect() as c:
-        rows = putaway_mod.carts(c, warehouse_id)
-    return {"rows": [row_out(r) for r in rows]}
+        rows = putaway_mod.carts(c, check_asked(request, who, warehouse_id))
+    return {"rows": [row_out(r) for r in rows if whs is None or r.warehouse_id in whs]}
 
 
 LEAD_ROLES = frozenset(("supervisor", "office"))
@@ -576,10 +576,8 @@ def replans(request: Request, who: Principal = Depends(lead), warehouse_id: int 
             limit: int = Query(200, ge=1, le=MAX)):
     """M1: a request is processed right after the step, otherwise the scheduler takes it (wave_tick); open longer means
     a problem — the supervisor sees it here with the order it holds and processes it with the command process_replan."""
-    p, where = {"limit": limit}, []
-    if warehouse_id is not None:
-        where.append("AND r.warehouse_id = %(wh)s")
-        p["wh"] = warehouse_id
+    wh, scope = list_filter(request, who, warehouse_id, "r.warehouse_id")
+    p, where = {"limit": limit, **scope}, [wh]
     if status != "all":
         where.append("AND r.status = %(st)s")
         p["st"] = status
@@ -601,10 +599,8 @@ SELECT {TOP[c.dialect]} r.id AS request_id, r.warehouse_id, r.reason, r.status, 
 @router.get("/count", summary="What to count: open count rounds by location in route order")
 def count(request: Request, who: Principal = Depends(counter), warehouse_id: int | None = None,
           count_id: int | None = None, limit: int = Query(200, ge=1, le=MAX)):
-    p, where = {"me": who.user_id, "limit": limit}, []
-    if warehouse_id is not None:
-        where.append("AND cl.warehouse_id = %(wh)s")
-        p["wh"] = warehouse_id
+    wh, scope = list_filter(request, who, warehouse_id, "cl.warehouse_id")
+    p, where = {"me": who.user_id, "limit": limit, **scope}, [wh]
     if count_id is not None:
         where.append("AND cl.count_id = %(cid)s")
         p["cid"] = count_id
@@ -669,6 +665,7 @@ SELECT cl.id AS count_location_id, cl.count_id, cl.parent_id, cl.location_id, l.
  WHERE cl.id = %(cl)s""", {"cl": count_location_id})
         if cl is None or cl.parent_id is not None:
             raise ApiError(404, "not_found", "Count round {id} does not exist", id=count_location_id)
+        check_row(request, who, cl.warehouse_id, "Count round {id} does not exist", id=count_location_id)
         p = {"cl": cl.count_location_id, "loc": cl.location_id}
         scope = ""
         if cl.scope == "item":

@@ -16,6 +16,7 @@ from ..items import code_key
 from ..db import MY, PG
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import list_filter, mine
 
 MAX_LIMIT = 1000
 TOP = {PG: "", "mssql": "TOP (%(limit)s)", MY: ""}
@@ -67,7 +68,11 @@ def stock(request: Request, who: Principal = Depends(user),
     where, p = ["s.id > %(after)s"], {"after": after_id}
     if not include_empty:
         where.append("s.qty > 0")             # a literal, not a parameter: enables the filtered index stock_item
-    for col, name, val in (("s.warehouse_id", "wh", warehouse_id), ("s.item_id", "item", item_id),
+    wh, scope = list_filter(request, who, warehouse_id, "s.warehouse_id")
+    if wh:
+        where.append(wh[len(" AND "):])
+        p.update(scope)
+    for col, name, val in (("s.item_id", "item", item_id),
                            ("i.sku", "sku", sku), ("s.lot_id", "lot", lot_id), ("s.parcel_id", "parcel", parcel_id)):
         if val is not None:
             where.append(f"{col} = %({name})s")
@@ -187,9 +192,8 @@ def locations(request: Request, code: str = Query(..., min_length=1), warehouse_
     a code in the original system may have been typed by a person (the tag 5922CFL0 is in Dochádzka as 5922CFLO)."""
     from ..tagreturn import issued_tag
     asked = scanned_code(code)
-    p, wh = {"c": asked}, ""
-    if warehouse_id is not None:
-        wh, p["wh"] = "AND l.warehouse_id = %(wh)s", warehouse_id
+    wh, p = list_filter(request, who, warehouse_id, "l.warehouse_id")
+    p["c"] = asked
     with request.app.state.db.connect() as c:
         rows, found, corrected = find_locations(c, asked, p, wh, fuzzy=not exact_goods_code(c, code))
         issued = issued_tag(c, found) if not rows or (len(rows) == 1 and rows[0].kind == "tag") else None
@@ -239,9 +243,8 @@ SELECT l.id AS location_id, l.warehouse_id, l.code, l.kind, l.parent_id, p.code 
 
 @router.get("/zones", summary="Zones of warehouses with the number of locations and the last created location (Z80)")
 def zones(request: Request, warehouse_id: int | None = None, who: Principal = Depends(user)):
-    p, wh = {}, ""
-    if warehouse_id is not None:
-        wh, p["wh"] = "WHERE z.warehouse_id = %(wh)s", warehouse_id
+    wh, p = list_filter(request, who, warehouse_id, "z.warehouse_id")
+    wh = wh.replace(" AND ", "WHERE ", 1)
     with request.app.state.db.connect() as c:
         rows = c.all(f"""
 SELECT z.id AS zone_id, z.warehouse_id, w.code AS warehouse_code, z.code, z.name,
@@ -301,6 +304,7 @@ def item_stock(item_id: int, request: Request, who: Principal = Depends(user)):
 SELECT warehouse_id, on_hand, allocated, available, erp_pending, held, oldest_hold, in_parcels
   FROM {S}.item_stock WHERE item_id = %(i)s ORDER BY warehouse_id""", {"i": item_id})
     zero = Decimal("0.000")
+    whs = mine(request, who)
     return {**row_out(it), "barcodes": barcodes,
             "warehouses": [row_out({k: (zero if v is None and k != "oldest_hold" else v) for k, v in r.items()})
-                           for r in sums]}
+                           for r in sums if whs is None or r.warehouse_id in whs]}

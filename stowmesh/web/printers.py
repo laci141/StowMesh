@@ -20,7 +20,7 @@ from ..label_layout import KINDS
 from . import csrf_ok, current_user, render, router, say, to_login
 from .master import SHEETS
 from .orders import EXPIRED, can, do, posted
-from .reports import _int, warehouses, zone_of
+from .reports import _int, own, warehouses, zone_of
 
 JOBS = 50
 NEW = "new"                                   # ?tpl=new: the editor of a new template of the warehouse
@@ -32,8 +32,8 @@ DONE = {"printer": Msg("The printer is saved."), "settings": Msg("Saved."), "tem
         "reprint": Msg("The job is sent to the printer again.")}
 
 
-def _wh(c, raw):
-    whs = warehouses(c)
+def _wh(c, me, raw):
+    whs = warehouses(c, me)
     ids = [w.id for w in whs]
     wh = raw if raw in ids else None
     return whs, (wh if wh is not None else next(iter(ids), None))
@@ -43,7 +43,7 @@ def _page(request, me, status=200, errors=None, wh=None, code=None, body=None, n
     q = request.query_params
     code = (code or q.get("tpl") or "parcel").strip().lower()
     with request.app.state.db.connect() as c:
-        whs, wh = _wh(c, wh if wh is not None else _int(q.get("warehouse")))
+        whs, wh = _wh(c, me, wh if wh is not None else _int(q.get("warehouse")))
         printers, jobs, own, settings, templates = [], [], False, {}, []
         if wh is not None:
             p = {"w": wh, "limit": JOBS}
@@ -152,7 +152,7 @@ def _preview(request, me, form):
     kind = kind if kind in KINDS else "parcel"          # a wrong one: the check of the template says why
     try:
         with request.app.state.db.connect() as c:
-            _, wh = _wh(c, _int(form.get("warehouse")))
+            _, wh = _wh(c, me, _int(form.get("warehouse")))
             return PR.preview_pdf(c, wh, kind, templ=form.get("body") or ""), None
     except DomainError as e:
         return None, say(e)
@@ -175,9 +175,11 @@ async def printers_preview(request: Request):
         "Content-Disposition": 'inline; filename="stitok-nahlad.pdf"', "Cache-Control": "no-store"})
 
 
-def _job_pdf(request, job_id):
+def _job_pdf(request, me, job_id):
     try:
         with request.app.state.db.connect() as c:
+            if not own(me, c.scalar(f"SELECT warehouse_id FROM {S}.print_job WHERE id = %(j)s", {"j": job_id})):
+                job_id = 0                          # B3.4: a job of another warehouse does not exist for the person
             return PR.job_preview_pdf(c, job_id), None
     except DomainError as e:
         return None, e
@@ -188,7 +190,7 @@ async def printers_job_pdf(request: Request, job_id: int):
     me = await run_in_threadpool(current_user, request)
     if me is None:
         return to_login(request)
-    pdf, err = await run_in_threadpool(_job_pdf, request, job_id)
+    pdf, err = await run_in_threadpool(_job_pdf, request, me, job_id)
     if err is not None:
         return await run_in_threadpool(_page, request, me, 404, [say(err)])
     return Response(pdf, media_type="application/pdf", headers={

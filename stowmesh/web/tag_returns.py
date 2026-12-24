@@ -10,7 +10,7 @@ from ..core import S
 from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
-from .reports import warehouses, zone_of
+from .reports import warehouses, wh_where, zone_of
 
 LIST_MAX = 500
 DONE = {"cancelled": Msg("Putting back on stock is cancelled, the tag is issued again.")}
@@ -18,6 +18,8 @@ DONE = {"cancelled": Msg("Putting back on stock is cancelled, the tag is issued 
 
 def _page(request, me, status=200, error=None):
     with request.app.state.db.connect() as c:
+        p = {"limit": LIST_MAX}
+        mine = wh_where(me, "r.warehouse_id", None, p)
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} r.id, r.qty, r.returned_at, r.cancelled_at, l.code AS tag_code, pl.code AS place_code,
        i.sku, i.name AS item_name, i.uom, u.display_name AS user_name, cu.display_name AS cancelled_name,
@@ -33,8 +35,9 @@ SELECT {TOP[c.dialect]} r.id, r.qty, r.returned_at, r.cancelled_at, l.code AS ta
   LEFT JOIN {S}.tag_issued ti ON ti.id = r.tag_issued_id
   LEFT JOIN {S}.stock_issue si ON si.id = r.issue_id
   LEFT JOIN {S}.project pr ON pr.id = si.project_id
- ORDER BY r.id DESC {LIMIT[c.dialect]}""", {"limit": LIST_MAX})
-        tz = zone_of(warehouses(c), None)
+ {'WHERE ' + mine if mine else ''}
+ ORDER BY r.id DESC {LIMIT[c.dialect]}""", p)
+        tz = zone_of(warehouses(c, me), None)
     return render(request, "tag_returns.html", status, me=me, rows=rows, tz=tz, error=error,
                   steps={r.id: str(uuid.uuid4()) for r in rows}, done=DONE.get(request.query_params.get("done")),
                   can_cancel=can(me, "cancel_tag_return"))
@@ -68,6 +71,8 @@ async def tag_return_cancel(request: Request):
 def _adopted_page(request, me, status=200, error=None):
     """AI review v19 #2 A3: codes a scan adopted as labels; one that holds nothing and has no movement can be taken back."""
     with request.app.state.db.connect() as c:
+        p = {"limit": LIST_MAX}
+        mine = wh_where(me, "l.warehouse_id", None, p)          # B3.4: a code not yet a place has no warehouse
         rows = c.all(f"""
 SELECT {TOP[c.dialect]} t.code, t.imported_at, u.display_name AS user_name, l.id AS tag_id, i.sku,
        (SELECT SUM(s.qty) FROM {S}.stock s WHERE s.location_id = l.id) AS on_tag,
@@ -78,9 +83,9 @@ SELECT {TOP[c.dialect]} t.code, t.imported_at, u.display_name AS user_name, l.id
   LEFT JOIN {S}.app_user u ON u.id = t.imported_by
   LEFT JOIN {S}.location l ON l.code = t.code AND l.kind = 'tag'
   LEFT JOIN {S}.item i ON i.id = l.tag_item_id
- WHERE t.source = 'scan'
- ORDER BY t.imported_at DESC {LIMIT[c.dialect]}""", {"limit": LIST_MAX})
-        tz = zone_of(warehouses(c), None)
+ WHERE t.source = 'scan' {'AND (l.id IS NULL OR ' + mine + ')' if mine else ''}
+ ORDER BY t.imported_at DESC {LIMIT[c.dialect]}""", p)
+        tz = zone_of(warehouses(c, me), None)
     return render(request, "adopted_tags.html", status, me=me, rows=rows, tz=tz, error=error,
                   steps={r.code: str(uuid.uuid4()) for r in rows}, can_undo=can(me, "undo_tag_adoption"),
                   done={"undone": Msg("The code is no longer a label.")}.get(request.query_params.get("done")))

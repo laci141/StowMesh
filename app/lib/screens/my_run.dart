@@ -75,7 +75,7 @@ class _MyRunScreenState extends State<MyRunScreen> with WorkSteps {
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await withSession(context, (s) => s.api!.get('/v1/work/run', token: s.token));
       if (!mounted) return;

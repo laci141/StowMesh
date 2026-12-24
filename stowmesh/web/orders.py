@@ -29,13 +29,15 @@ from ..api.work import _customers
 from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
 from ..db import Row
 from ..i18n import Msg, tr
-from ..domain import run
+from ..api.errors import ApiError
+from ..api.warehouse_scope import check_command
+from ..domain import COMMANDS, run
 from ..orders import PRIORITY_OPEN
 from ..parcel_checks import checks_of
 from ..parts import summary as part_summary
 from . import csrf_ok, current_user, env, page_lang, read_form, render, router, say, to_login
-from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, export_response, query_url,
-                      warehouses, when, zone_of)
+from .reports import (EXPORT_MAX, EXPORTS, _date, _dec, _int, _period, _text, api, asked, export_response, own,
+                      query_url, scope, warehouses, when, zone_of)
 
 LIST_MAX = 2000           # P6.4: a big day (today 1 200 lines at once) without paging
 LINES_MAX = 200
@@ -92,6 +94,10 @@ def do(request, me, command, step, **kw):
     except (TypeError, ValueError):
         return None, Msg("The form is not valid, load the page again.")
     try:
+        check_command(request.app.state.db, me.who, command, COMMANDS[command], kw)     # B3.4: the person's warehouses
+    except ApiError:
+        return None, Msg("You do not work in this warehouse.")
+    try:
         return run(request.app.state.db, me.who.ctx(step_id), command, **kw), None
     except DomainError as e:
         return None, say(e)
@@ -136,6 +142,8 @@ def _orders(c, view, f, limit=None):
         if f.get(name):
             where.append(f"{col} = %({name})s")
             p[name] = f[name]
+    if not f.get("warehouse") and f.get("mine") is not None:            # B3.4: only the person's warehouses
+        where.append(f"o.warehouse_id IN ({in_list('mine', sorted(f['mine']), p)})")
     if f.get("q"):
         where.append("(o.erp_doc_no = %(q)s OR o.customer_ref = %(q)s)")
         p["q"] = f["q"]
@@ -186,13 +194,13 @@ def orders_page(request: Request):
         return to_login(request)
     q = request.query_params
     view = q.get("view") if q.get("view") in VIEWS else "active"
-    f = dict(warehouse=_int(q.get("warehouse")), erp=_int(q.get("erp")), q=_text(q.get("q"), 100),
+    f = dict(warehouse=asked(me, _int(q.get("warehouse"))), erp=_int(q.get("erp")), q=_text(q.get("q"), 100),
              picker=_int(q.get("picker")), since=_date(q.get("since")), until=_date(q.get("until")))
     export = q.get("format") in EXPORTS
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         tz = zone_of(whs, f["warehouse"])
-        rows = _orders(c, view, {**f, "tz": tz}, EXPORT_MAX if export else None)
+        rows = _orders(c, view, {**f, "tz": tz, "mine": scope(me)}, EXPORT_MAX if export else None)
         if export:
             return _orders_export(request, q.get("format"), rows, tz)
         systems = c.all(f"SELECT e.id, e.code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc "
@@ -358,9 +366,9 @@ def _utc(v):
 def _order_page(request, me, order_id, status=200, error=None, step=None):
     with request.app.state.db.connect() as c:
         head, lines = _order(c, order_id)
-        if head is None:
+        if head is None or not own(me, head.warehouse_id):
             return render(request, "notfound.html", 404, me=me, what=Msg("Order {id} does not exist.", id=order_id))
-        tz = zone_of(warehouses(c), head.warehouse_id)
+        tz = zone_of(warehouses(c, me), head.warehouse_id)
         taken, parcels, events = _trail(c, order_id, lines)
         order_parts = part_summary(c, [order_id]).get(order_id, [])        # V-D6
         checks = checks_of(c, [x.id for x in parcels])                     # V-C1: parcel checks
@@ -508,7 +516,7 @@ def _next_doc_no(c, erp_system_id, today):
 
 def _new_form(request, me, status=200, errors=None, form=None):
     with request.app.state.db.connect() as c:
-        systems, whs = local_systems(c), warehouses(c)
+        systems, whs = local_systems(c), warehouses(c, me)
     form = form or {}
     return render(request, "order_new.html", status, me=me, systems=systems, whs=whs, priorities=PRIORITIES,
                   errors=errors or [], form=form, step=form.get("step") or str(uuid.uuid4()),
@@ -527,7 +535,7 @@ def _create(request, me, form):
     """Creates a manual order (and allocates it at once if asked). Returns (order id, errors)."""
     db = request.app.state.db
     with db.connect() as c:
-        systems, whs = {s.id: s for s in local_systems(c)}, {w.id: w for w in warehouses(c)}
+        systems, whs = {s.id: s for s in local_systems(c)}, {w.id: w for w in warehouses(c, me)}
         erp = _int(form.get("erp")) or (next(iter(systems)) if len(systems) == 1 else None)
         wh = _int(form.get("warehouse")) or (next(iter(whs)) if len(whs) == 1 else None)
         errors = []
@@ -622,10 +630,10 @@ def waves_page(request: Request):
     if me is None:
         return to_login(request)
     q = request.query_params
-    wh, status = _int(q.get("warehouse")), q.get("status") if q.get("status") in WAVE_STATUS else None
+    wh, status = asked(me, _int(q.get("warehouse"))), q.get("status") if q.get("status") in WAVE_STATUS else None
     rows = api(WV.wave_list, request, warehouse_id=wh, status=status, limit=200)["rows"]
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
     return render(request, "waves.html", me=me, rows=rows, whs=whs, tz=zone_of(whs, wh),
                   f={"warehouse": wh, "status": status})
 
@@ -638,7 +646,7 @@ SELECT w.id, w.wave_no, w.warehouse_id, w.status, w.release_mode, w.cancel_reaso
   FROM {S}.wave w LEFT JOIN {S}.wave_template t ON t.id = w.template_id
   LEFT JOIN {S}.app_user cu ON cu.id = w.created_by LEFT JOIN {S}.app_user ru ON ru.id = w.released_by
  WHERE w.id = %(w)s""", {"w": wave_id})
-        if w is None:
+        if w is None or not own(me, w.warehouse_id):
             return render(request, "notfound.html", 404, me=me, what=Msg("Wave {id} does not exist.", id=wave_id))
         orders = c.all(f"""
 SELECT {OUTBOUND}, e.code AS erp_code
@@ -652,7 +660,7 @@ SELECT r.id, r.method, r.status, r.part_no, r.slots, r.planned_s, r.started_at, 
   FROM {S}.pick_run r LEFT JOIN {S}.app_user u ON u.id = r.assigned_to
   LEFT JOIN {S}.location cl ON cl.id = r.cart_location_id
  WHERE r.wave_id = %(w)s ORDER BY r.id""", {"w": wave_id})
-        tz = zone_of(warehouses(c), w.warehouse_id)
+        tz = zone_of(warehouses(c, me), w.warehouse_id)
     allowed = {n: can(me, n) for n in ("release_wave", "unrelease_wave", "cancel_wave")}
     return render(request, "wave.html", status, me=me, w=w, orders=orders, runs=runs, tz=tz, error=error,
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),

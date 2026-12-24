@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+
+import 'count_offline_test.dart' show waitForQueue;
+import 'fake_server.dart';
+import 'pick_test.dart' show prompt, scan;
+
+/// B2 offline (design 20, chapter 4) on the pick screen: a server with the queue.
+/// [fake]: another warehouse (its own codes), with the queue on.
+Future<(FakeServer, ScanHub, Session)> openOffline(WidgetTester tester, [FakeServer? fake]) async {
+  final server = (fake ??
+      (FakeServer()
+        ..askAfterPick = null
+        ..pickCodes = ['A-01-02', '8580000000001']))
+    ..offline = {'max_steps': 2000, 'max_hours': 8};
+  final session = newSession(server);
+  final scanner = ScanHub();
+  await session.start();
+  await session.connect('http://10.0.0.5:8080', deviceToken);
+  await session.login('jano', '1234');
+  await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('menu.pick')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('A-01-02'));
+  await tester.pumpAndSettle();
+  return (server, scanner, session);
+}
+
+void main() {
+  testWidgets('without network a pick at the place of the task goes into the queue and the order goes on; the parcel '
+      'closes only after the queue of the order is through', (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');                // the parcel opens online (its label)
+    server.down = true;
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    expect(prompt(tester), 'Skontroluj počet a potvrď');
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.waiting, 1);
+    expect(session.queue.steps.single.label, '2 ks · BRZ-100 · A-01-02 · VY-001');
+    expect(server.sent('pick'), isEmpty);
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('pick.close_parcel')));
+    await tester.pumpAndSettle();
+    expect(server.sent('close_parcel'), isEmpty);                 // the pick goes first
+    expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget);
+
+    server.down = false;
+    await waitForQueue(tester);
+    expect(session.queue.length, 0);
+    expect(server.sent('pick').single, containsPair('qty', '2'));
+    expect(server.picks, 1);
+    await tester.tap(find.byKey(const Key('pick.close_parcel')));
+    await tester.pumpAndSettle();
+    expect(server.sent('close_parcel').single['parcel_id'], 50);
+  });
+
+  testWidgets('a pick from a tag needs the server: without network it is not kept, "Retry" stays', (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'TG0000000026');
+    server.down = true;
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.length, 0);
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    server.down = false;
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    expect(server.picks, 1);
+  });
+
+  testWidgets('the pick screen opened again shows the picks still in the queue as done', (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');
+    server.commandsDown = true;                                  // the lists load, the commands get no answer
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.steps.single.doc, 'pick:3');
+
+    await tester.binding.handlePopRoute();                       // leave the order, its parcel stays open
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ask.no')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A-01-02'));                       // the server still has the row to pick
+    await tester.pumpAndSettle();
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+    expect(find.byKey(const Key('pick.confirm')), findsNothing); // never offered a second time
+    expect(server.picks, 0);
+
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.picks, 1);
+  });
+}

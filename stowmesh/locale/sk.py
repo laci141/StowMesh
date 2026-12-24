@@ -868,6 +868,198 @@ MESSAGES = {
     "Choose at least one order.": "Vyberte aspoň jednu výdajku.",
     "A wave is always from one warehouse — choose orders of the same warehouse.": "Vlna je vždy z jedného skladu — vyberte výdajky toho istého skladu.",
     "Wave {id} does not exist.": "Vlna {id} neexistuje.",
+    "A tag is not a place — it moves with the goods": "Nálepka nie je miesto — presúva sa s tovarom",
+    "The order on the walk: a whole number 0–{n}": "Poradie na obchôdzke: celé číslo 0–{n}",
+    "Location {code} has stock — move it away first": "Na mieste {code} je zásoba — najprv ju presuň inam",
+    "Location {code} is in an open count round": "Miesto {code} je v otvorenom kole inventúry",
+    "The place is not marked full for the item":
+        "Miesto nie je označené ako plné pre tento artikel",
+    "The mark is taken back — the place is suggested for the item again.":
+        "Označenie je odobraté — miesto sa artiklu znova navrhuje.",
+    "Places marked full":
+        "Miesta označené ako plné",
+    "A worker marked the place full for the item (FULL on the scanner): it is not suggested for the item until goods of the item leave it. A wrong mark can be taken back here.":
+        "Skladník označil miesto ako plné pre artikel (JE PLNÉ na čítačke): artiklu sa nenavrhuje, kým z neho tovar artikla neodíde. Chybné označenie tu môžeš odobrať.",
+    "At the mark":
+        "Pri označení",
+    "Marked":
+        "Označené",
+    "Take the mark back":
+        "Odobrať označenie",
+    "No place is marked full.":
+        "Žiadne miesto nie je označené ako plné.",
+    "Location {code} is the {name} of the warehouse (Settings) — choose another place there first":
+        "Miesto {code} je v nastavení skladu {name} — najprv tam vyber iné miesto",
+    "Picking rules":
+        "Pravidlá vychystávania",
+    "Wave templates":
+        "Šablóny vĺn",
+    "Scope of pickers":
+        "Rozsah vychystávačov",
+    "A whole number is expected: {fields}":
+        "Očakáva sa celé číslo: {fields}",
+    "The rules are saved — new runs follow them, runs that exist finish by theirs.":
+        "Pravidlá sú uložené — nové jazdy idú podľa nich, existujúce jazdy dokončia podľa svojich.",
+    "The departures of the carrier are saved.":
+        "Odchody dopravcu sú uložené.",
+    "The wave template is saved.":
+        "Šablóna vlny je uložená.",
+    "The scope of the picker is saved.":
+        "Rozsah vychystávača je uložený.",
+    "at a number of orders or a wait":
+        "pri počte objednávok alebo po čakaní",
+    "at times":
+        "v časoch",
+    "by the departure of a carrier":
+        "podľa odchodu dopravcu",
+    "continuously (a run at Next work)":
+        "priebežne (jazda pri Ďalšia práca)",
+    "The rules are not valid JSON: {e}":
+        "Pravidlá nie sú platný JSON: {e}",
+    "A new set of rules":
+        "Nová sada pravidiel",
+    "A rule: name, when (conditions), pick (method) and the parameters.":
+        "Pravidlo: name (názov), when (podmienky), pick (spôsob) a parametre.",
+    "Conditions:":
+        "Podmienky:",
+    "How an order is picked: the first rule whose every condition fits the order decides the method (discrete, cluster, batch) and its parameters. A rule without conditions is the default and stands last. A change is a new set with a reason — runs that exist finish by their rules.":
+        "Ako sa objednávka vychystá: rozhodne prvé pravidlo, ktorého každá podmienka sedí na objednávku — spôsob (discrete, cluster, batch) a jeho parametre. Pravidlo bez podmienok je predvolené a stojí posledné. Zmena je nová sada s dôvodom — existujúce jazdy dokončia podľa svojich pravidiel.",
+    "Method":
+        "Spôsob",
+    "Methods:":
+        "Spôsoby:",
+    "Parameters":
+        "Parametre",
+    "Parameters:":
+        "Parametre:",
+    "Reason of the change":
+        "Dôvod zmeny",
+    "Rules (JSON: a list of rules in their order)":
+        "Pravidlá (JSON: zoznam pravidiel v poradí)",
+    "Save the rules":
+        "Uložiť pravidlá",
+    "Set":
+        "Sada",
+    "Sets of rules":
+        "Sady pravidiel",
+    "The valid rules":
+        "Platné pravidlá",
+    "The warehouse has no picking rule — every order is picked on its own (discrete).":
+        "Sklad nemá pravidlo vychystávania — každá objednávka sa vychystá samostatne (discrete).",
+    "Valid from":
+        "Platné od",
+    "Valid to":
+        "Platné do",
+    "When":
+        "Kedy",
+    "every order (default)":
+        "každá objednávka (predvolené)",
+    "valid":
+        "platí",
+    "Add a template":
+        "Pridať šablónu",
+    "At orders":
+        "Pri objednávkach",
+    "At the latest after (min)":
+        "Najneskôr po (min)",
+    "Before the departure (min)":
+        "Pred odchodom (min)",
+    "Carrier":
+        "Dopravca",
+    "Days":
+        "Dni",
+    "Days (1–7, empty = every day)":
+        "Dni (1–7, prázdne = každý deň)",
+    "Departures":
+        "Odchody",
+    "Departures (HH:MM, …; empty = none)":
+        "Odchody (HH:MM, …; prázdne = žiadne)",
+    "Departures of carriers":
+        "Odchody dopravcov",
+    "No carrier has departures — an order without a dispatch time from the ERP has no deadline.":
+        "Žiadny dopravca nemá odchody — objednávka bez času expedície z ERP nemá termín.",
+    "Orders / wait":
+        "Objednávky / čakanie",
+    "Save the departures":
+        "Uložiť odchody",
+    "Save the template":
+        "Uložiť šablónu",
+    "Templates":
+        "Šablóny",
+    "The departures replace the previous ones of the carrier.":
+        "Odchody nahradia doterajšie odchody dopravcu.",
+    "The warehouse has no wave template — orders are released by hand.":
+        "Sklad nemá šablónu vlny — objednávky sa uvoľňujú ručne.",
+    "Times":
+        "Časy",
+    "Times (HH:MM, …)":
+        "Časy (HH:MM, …)",
+    "When a wave of orders is released: by hand, at times, at a number of orders or a wait, continuously or by the departure of a carrier. A picking rule names the template with the parameter wave.":
+        "Kedy sa uvoľní vlna objednávok: ručne, v časoch, pri počte objednávok alebo po čakaní, priebežne alebo podľa odchodu dopravcu. Pravidlo vychystávania určí šablónu parametrom wave.",
+    "every day":
+        "každý deň",
+    "The warehouse has no picker.":
+        "Sklad nemá vychystávača.",
+    "The warehouse has no zones and no areas — every picker takes runs everywhere.":
+        "Sklad nemá zóny ani oblasti — každý vychystávač berie jazdy všade.",
+    "Where a picker takes runs at Next work: the ticked zones and areas. Nothing ticked = everywhere.":
+        "Kde vychystávač berie jazdy pri Ďalšia práca: zaškrtnuté zóny a oblasti. Nič nezaškrtnuté = všade.",
+    "Messages to the ERP that failed":
+        "Správy do ERP, ktoré zlyhali",
+    "Picked lines short":
+        "Vychystané riadky s mankom",
+    "New goods waiting longer than {hours} h":
+        "Nový tovar čaká dlhšie ako {hours} h",
+    "Warehouse {code} — {name}":
+        "Sklad {code} — {name}",
+    "The office web shows the details under Picking → Problems. The recipients are set in the warehouse settings (Notifications).":
+        "Podrobnosti ukáže web kancelárie vo Vychystávanie → Problémy. Adresáti sa nastavujú v nastaveniach skladu (Upozornenia).",
+    "Stowmesh {code}: {n} new problems":
+        "Stowmesh {code}: {n} nových problémov",
+    "Notifications":
+        "Upozornenia",
+    "E-mail notifications to":
+        "Upozornenia e-mailom na",
+    "Addresses of the office separated by commas: they get an e-mail about each new problem below once (the server needs a mail server, STOWMESH_SMTP_HOST). Only what happens after the addresses are set is mailed. Empty = no e-mails.":
+        "Adresy kancelárie oddelené čiarkou: o každom novom probléme nižšie dostanú e-mail raz (server potrebuje poštový server, STOWMESH_SMTP_HOST). Posiela sa len to, čo nastane po zadaní adries. Prázdne = žiadne e-maily.",
+    "Notify about":
+        "Upozorniť na",
+    "Separated by commas: erp = a message to the ERP rejected or given up, short = a picked line short, new_goods = new goods waiting longer than the limit below.":
+        "Oddelené čiarkou: erp = správa do ERP odmietnutá alebo vzdaná, short = vychystaný riadok s mankom, new_goods = nový tovar čaká dlhšie ako limit nižšie.",
+    "New goods waiting (h)":
+        "Čakajúci nový tovar (h)",
+    "New goods waiting in the queue longer than this many hours are notified.":
+        "Upozorní sa na nový tovar, ktorý čaká vo fronte dlhšie ako toľko hodín.",
+    "Give the reason why the round ends": "Uveď dôvod, prečo sa kolo končí",
+    "No open check without a round": "Žiadna otvorená kontrola bez kola",
+    "At most {n} places in one round — choose a smaller zone or aisle": "Najviac {n} miest v jednom kole — vyber menšiu zónu alebo uličku",
+    "Give either the places (location_ids) or a zone or the start of the code": "Zadaj buď miesta (location_ids), alebo zónu či začiatok kódu",
+    "No place to count — there is none, or each is already in an open round": "Nie je čo počítať — žiadne miesto tam nie je alebo každé už je v otvorenom kole",
+    "Give the codes of the places, or a zone or the start of the code.": "Zadaj kódy miest, alebo zónu či začiatok kódu.",
+    "Not found in picking": "Nenájdené pri vychystávaní",
+    "an unfinished count": "nedokončená inventúra",
+    "The round is ended — places not finished are cancelled, the differences of finished places stay.": "Kolo je ukončené — nedokončené miesta sú zrušené, rozdiely dokončených miest ostávajú.",
+    "The round for the open checks is created — counters see it on the scanner.": "Kolo pre otvorené kontroly je vytvorené — inventúrnici ho vidia na čítačke.",
+    "The order on the walk: a whole number.": "Poradie na obchôdzke: celé číslo.",
+    "The location is saved.": "Miesto je uložené.",
+    "Aisle (start of the code)": "Ulička (začiatok kódu)",
+    "An item a picker did not find, or one left out of a count — it is not allocated from the place until it is counted there.": "Artikel, ktorý vychystávač nenašiel, alebo vynechaný pri inventúre — z miesta sa nerezervuje, kým sa tam nespočíta.",
+    "Count the open checks": "Spočítať otvorené kontroly",
+    "End the round": "Ukončiť kolo",
+    "Ending a round cancels its places not finished yet — what was entered on them does not change the stock; the differences of finished places stay.": "Ukončenie kola zruší jeho nedokončené miesta — čo sa na nich zadalo, zásobu nezmení; rozdiely dokončených miest ostávajú.",
+    "No open check.": "Žiadna otvorená kontrola.",
+    "Only the oldest {n} are shown.": "Zobrazených je len {n} najstarších.",
+    "Open checks": "Otvorené kontroly",
+    "Or every place of a zone and/or an aisle (the start of the code, e.g. A-12) — without a limit; places already in an open round are left out.": "Alebo všetky miesta zóny a/alebo uličky (začiatok kódu, napr. A-12) — bez limitu; miesta, ktoré už sú v otvorenom kole, sa vynechajú.",
+    "Why": "Prečo",
+    "Change the location": "Zmeniť miesto",
+    "A new code needs a new label on the place. A zone the warehouse does not have yet is created. An empty order on the walk = the place is sorted by its code.": "Nový kód potrebuje na mieste nový štítok. Zóna, ktorú sklad ešte nemá, sa vytvorí. Prázdne poradie na obchôdzke = miesto sa radí podľa kódu.",
+    "A retired place is not offered and nothing is put on it; it must be empty and not in an open count round.": "Vyradené miesto sa neponúka a nič sa naň neukladá; musí byť prázdne a nesmie byť v otvorenom kole inventúry.",
+    "Locations are changed by the warehouse supervisor or whoever manages the locations.": "Miesta mení vedúci skladu alebo ten, kto spravuje miesta.",
+    "Order on the walk": "Poradie na obchôdzke",
+    "Warehouse {code} · {kind}": "Sklad {code} · {kind}",
+    "Zone (building)": "Zóna (budova)",
+    "Batch {id} does not exist.": "Dávka {id} neexistuje.",
     "cancelled on the web": "zrušené na webe",
     # stowmesh/web/reports.py
     "kind\u0004Receipt": "Príjem",
@@ -1780,8 +1972,6 @@ MESSAGES = {
         "Dávka je potvrdená a ide do ERP.",
     "The batch is cancelled — its differences go into the next batch.":
         "Dávka je zrušená — jej rozdiely pôjdu do ďalšej dávky.",
-    "Give the codes of the places to count.":
-        "Zadaj kódy miest na inventúru.",
     "At most {n} places in one round.":
         "Najviac {n} miest v jednom kole.",
     "Unknown places: {codes}":
@@ -1929,6 +2119,12 @@ MESSAGES = {
         " · ešte prijme {n}",
     "all":
         "všetko",
+    "Warehouses":
+        "Sklady",
+    "every warehouse":
+        "všetky sklady",
+    "The person works only in the ticked warehouses; nothing ticked = every warehouse.":
+        "Osoba pracuje len v zaškrtnutých skladoch; nič nezaškrtnuté = všetky sklady.",
     "{n} items":
         "{n} artiklov",
     "untouched {d}":
@@ -2023,6 +2219,11 @@ MESSAGES = {
     "Weight from (kg)": "Hmotnosť od (kg)",
     "Weight to (kg)": "Hmotnosť do (kg)",
     "Zone {code} is not a zone of this warehouse": "Zóna {code} nie je zóna tohto skladu",
+    "Area {code} is not an area of this warehouse": "Oblasť {code} nie je oblasť tohto skladu",
+    "A rule sends the items to a zone or to an area — one of them": "Pravidlo posiela tovar do zóny alebo do oblasti — do jednej z nich",
+    "Zone or area": "Zóna alebo oblasť",
+    "Areas of the space model": "Oblasti modelu priestoru",
+    "area": "oblasť",
     "Order of a rule: a whole number from 1 to 9999": "Poradie pravidla: celé číslo od 1 do 9999",
     "Category: at most 40 characters": "Kategória: najviac 40 znakov",
     "ABC class: A, B or C": "Trieda ABC: A, B alebo C",
@@ -2035,6 +2236,36 @@ MESSAGES = {
         "Artikel, ktorý nikde neleží a žiadne pravidlo zaskladnenia ho nepošle do zóny: none = skladník naskenuje miesto; nearest = prázdne miesto najbližšie k jeho tovaru.",
     "the worker scans a place": "skladník naskenuje miesto",
     "the nearest empty place": "najbližšie prázdne miesto",
+    # B4: profile of a warehouse
+    "Profile of the warehouse": "Profil skladu",
+    "Changes only the defaults of the settings marked “from the profile”: workshop = a small store with a label on every piece, issues and loans without a document; distribution = many people, zones, ERP documents for everything leaving. A value set by hand stays. Empty = no profile.":
+        "Mení iba predvolené hodnoty nastavení označených „z profilu“: workshop = malý sklad s nálepkou na každom kuse, výdaje a výpožičky bez dokladu; distribution = veľa ľudí, zóny, doklady z ERP na všetko, čo odchádza. Hodnota zadaná ručne ostáva. Prázdne = bez profilu.",
+    "workshop": "dielňa (workshop)",
+    "distribution": "distribučný (distribution)",
+    "Batch move": "Hromadný presun",
+    "Several pieces to one place on the scanner: items = tags and items (one piece or a count), tags = tags only, off = not offered.":
+        "Viac kusov na jedno miesto na čítačke: items = nálepky aj artikle (jeden kus alebo počet), tags = iba nálepky, off = neponúka sa.",
+    "tags and items": "nálepky aj artikle",
+    "tags only": "iba nálepky",
+    "off": "vypnutý",
+    "Receipt location on a shelf": "Miesto príjmu na regáli",
+    "The place of received goods may be a shelf place (its goods are not allocated until moved). No = only a receiving place.":
+        "Miesto prijatého tovaru môže byť miesto na regáli (jeho tovar sa nealokuje, kým sa nepresunie). Nie = iba miesto príjmu (receiving).",
+    "Equipment may be lent. No = no new loan; a loan made before is still returned.":
+        "Vybavenie sa smie požičať. Nie = žiadna nová výpožička; skoršia výpožička sa stále vráti.",
+    "keep the values in force now": "ponechať terajšie hodnoty",
+    "set by hand": "zadané ručne",
+    "back to the default": "zrušiť ručné zadanie",
+    "from the profile": "z profilu",
+    "Loans are switched off in this warehouse": "Výpožičky sú v tomto sklade vypnuté",
+    "The receipt location {code} is not a receiving place — only such a place is allowed (setting receipt_location_shelf)":
+        "Miesto príjmu {code} nie je druhu receiving (príjem) — povolené je iba také miesto (nastavenie receipt_location_shelf)",
+    "Steps kept without network": "Kroky uložené bez siete",
+    "How many steps a scanner keeps for a person while it has no network; they are sent in order when it is back. 0 = none: every step waits for the network.":
+        "Koľko krokov si čítačka pre človeka uloží, kým nemá sieť; po návrate siete ich pošle v poradí. 0 = žiadne: každý krok čaká na sieť.",
+    "Steps kept without network (h)": "Kroky uložené bez siete (h)",
+    "A scanner takes no more steps without network once its oldest kept step is this many hours old.":
+        "Čítačka bez siete neprijme ďalší krok, keď je jej najstarší uložený krok starý toľko hodín.",
     "ABC over days": "ABC za dni",
     "The ABC class of an item (putaway rules) counts its picks and issues of this many days.":
         "Trieda ABC artikla (pravidlá zaskladnenia) počíta jeho vychystania a výdaje za toľko dní.",
@@ -2059,6 +2290,118 @@ MESSAGES = {
     "Zones": "Zóny",
     "Places": "Miesta",
     "Empty": "Prázdne",
+    "A part is a number from 0 to {max}": "Časť je číslo od 0 do {max}",
     "The zone of a place is set with the locations (import or the app).":
         "Zóna miesta sa nastavuje pri lokáciách (import alebo aplikácia).",
+    # stowmesh/web/receipts.py, erp_queue.py and their templates (review v19 #2 B3.2–3)
+    'Being received': 'Prijíma sa',
+    'Closed': 'Uzavretá',
+    'Closed and cancelled': 'Uzavreté a zrušené',
+    'Confirmed by the ERP': 'Potvrdená v ERP',
+    'Customer return': 'Vrátenie od zákazníka',
+    'Given up': 'Vzdané',
+    'Handed to the ERP': 'Odovzdaná do ERP',
+    'Partly received': 'Prijatý čiastočne',
+    'Purchase': 'Nákup',
+    'Queue to the ERP': 'Front do ERP',
+    'Receipt {id} does not exist.': 'Príjemka {id} neexistuje.',
+    'Receipts': 'Príjemky',
+    'Received in full': 'Prijatý celý',
+    'Rejected and given up': 'Odmietnuté a vzdané',
+    'Rejected by the ERP': 'Odmietnutá v ERP',
+    'Resolved manually': 'Vyriešené ručne',
+    'The message is back in the queue — the ERP gets it again.': 'Správa je späť vo fronte — ERP ju dostane znova.',
+    'The message is resolved — it is not sent any more and the next messages of its document go.': 'Správa je vyriešená — už sa neposiela a ďalšie správy jej dokladu idú.',
+    'The part is confirmed — its goods can be allocated.': 'Časť je potvrdená — jej tovar sa dá alokovať.',
+    'The part is sent to the ERP again with the same part ID.': 'Časť je znova odoslaná do ERP s tým istým ID časti.',
+    'The part is sent to the ERP.': 'Časť je odoslaná do ERP.',
+    'The receipt is closed — its differences went to the ERP.': 'Príjemka je uzavretá — jej rozdiely išli do ERP.',
+    'Transfer in': 'Prevod na sklad',
+    'Waiting for the ERP': 'Čaká na ERP',
+    'Waiting to be sent': 'Čaká na odoslanie',
+    'With parts not confirmed by the ERP': 'S časťami nepotvrdenými v ERP',
+    'A message the ERP rejected or that was given up holds the later messages of its document. Put it back into the queue when the ERP did not get it, or resolve it with a note of what was done in the ERP.': 'Správa, ktorú ERP odmietol alebo ktorá bola vzdaná, zdržiava ďalšie správy svojho dokladu. Vráťte ju do frontu, keď ju ERP nedostal, alebo ju vyriešte s poznámkou, čo sa v ERP urobilo.',
+    'Back into the queue': 'Späť do frontu',
+    'Booked in the ERP manually': 'Zaúčtované v ERP ručne',
+    'Close the receipt': 'Uzavrieť príjemku',
+    'Decide on the receipt': 'Rozhodnúť na príjemke',
+    'Document number': 'Číslo dokladu',
+    'Held back': 'Zdržané',
+    'I confirm the differences (lines: {n}) — they go to the ERP with the closed receipt.': 'Potvrdzujem rozdiely (riadkov: {n}) — idú do ERP s uzavretou príjemkou.',
+    'Its goods are not allocated until the part is confirmed.': 'Jeho tovar sa nealokuje, kým časť nie je potvrdená.',
+    'Later messages of the document waiting behind this one': 'Ďalšie správy dokladu, ktoré čakajú za touto',
+    'Messages to the ERP': 'Správy do ERP',
+    'Messages to the ERP that did not get there': 'Správy do ERP, ktoré sa neprenesli',
+    'No message.': 'Žiadna správa.',
+    'No receipt.': 'Žiadna príjemka.',
+    'Nothing is received yet.': 'Zatiaľ nič nie je prijaté.',
+    'Only the first {n} messages are shown.': 'Zobrazených je len prvých {n} správ.',
+    'Only the first {n} receipts are shown.': 'Zobrazených je len prvých {n} príjemiek.',
+    'Part': 'Časť',
+    'Parts not confirmed': 'Nepotvrdené časti',
+    'Parts sent to the ERP': 'Časti odoslané do ERP',
+    'Receipt {no}': 'Príjemka {no}',
+    'Receipts from the ERP and receipts without a document. Goods of a part the ERP has not confirmed lie on the shelf but are not allocated until it is confirmed.': 'Príjemky z ERP a príjmy bez dokladu. Tovar časti, ktorú ERP nepotvrdil, leží v regáli, ale nealokuje sa, kým nie je potvrdená.',
+    'Send again': 'Odoslať znova',
+    'Send to the ERP now': 'Odoslať do ERP teraz',
+    'Sent': 'Odoslané',
+    'Supplier': 'Dodávateľ',
+    'The ERP may have got it — check before putting it back.': 'ERP ju možno dostal — pred vrátením do frontu to overte.',
+    'The receipt has no lines.': 'Príjemka nemá riadky.',
+    'The receipt is booked in the ERP manually: the part is confirmed and nothing more is sent.': 'Príjem je v ERP zaúčtovaný ručne: časť sa potvrdí a nič ďalšie sa neposiela.',
+    'What was done in the ERP': 'Čo sa urobilo v ERP',
+    'sent {n}×': 'odoslaná {n}×',
+    '{n} attempts': 'pokusy: {n}',
+    '{n} rejected': 'odmietnuté: {n}',
+    # stowmesh/web/devices.py, users.py (review v19 #2 B3.4)
+    'Devices': 'Zariadenia',
+    'Device {code} does not exist': 'Zariadenie {code} neexistuje',
+    '{code} is a service account — it is changed on the server': '{code} je servisný účet — mení sa na serveri',
+    'The server address starts with http:// or https://': 'Adresa servera začína http:// alebo https://',
+    'Computer': 'Počítač',
+    'Scale': 'Váha',
+    'Scanner': 'Čítačka',
+    'Service account': 'Servisný účet',
+    'The device is disconnected — it signs in again only with a new connection code.': 'Zariadenie je odpojené — znova sa pripojí iba s novým kódom pripojenia.',
+    'Devices are managed only by the role admin.': 'Zariadenia spravuje iba rola administrátor.',
+    'A device code has 1 to 40 letters, digits, dots, dashes or underscores': 'Kód zariadenia má 1 až 40 písmen, číslic, bodiek, pomlčiek alebo podčiarkovníkov',
+    'Device {code} exists already — give it a new connection code in the list': 'Zariadenie {code} už existuje — dajte mu nový kód pripojenia v zozname',
+    'Unknown kind of device': 'Neznámy druh zariadenia',
+    'Another user already has this card': 'Túto kartu už má iný používateľ',
+    'A card code can have at most 64 characters': 'Kód karty má najviac 64 znakov',
+    'The card is cancelled — it no longer signs anybody in.': 'Karta je zrušená — už nikoho neprihlási.',
+    '{login} is a service account — it has no card': '{login} je servisný účet — nemá kartu',
+    'Code for typing in': 'Kód na ručné zadanie',
+    'Connected': 'Pripojené',
+    'Connection code of {code}': 'Kód pripojenia {code}',
+    'Device': 'Zariadenie',
+    'Device code': 'Kód zariadenia',
+    'Disconnect': 'Odpojiť',
+    'Disconnect {code}? It stops working at once.': 'Odpojiť {code}? Hneď prestane fungovať.',
+    'New connection code': 'Nový kód pripojenia',
+    'New device': 'Nové zariadenie',
+    'No device yet.': 'Zatiaľ žiadne zariadenie.',
+    'Register and show the code': 'Zaregistrovať a ukázať kód',
+    'Scan the QR in the app on the scanner (Connect). It is shown only now — after leaving this page only a new code helps.': 'Naskenujte QR v aplikácii na čítačke (Pripojiť). Ukáže sa iba teraz — po odchode zo stránky pomôže už len nový kód.',
+    'Scanners and other devices that may connect to the server. A new device or a new connection code is shown once as a QR: scan it in the app on the scanner. Disconnecting a lost device stops its connection and its session at once.': 'Čítačky a ďalšie zariadenia, ktoré sa smú pripojiť k serveru. Nové zariadenie alebo nový kód pripojenia sa ukáže raz ako QR: naskenujte ho v aplikácii na čítačke. Odpojenie strateného zariadenia hneď ukončí jeho pripojenie aj prihlásenie.',
+    'Server address for the scanners': 'Adresa servera pre čítačky',
+    'Works on it': 'Pracuje na ňom',
+    'since': 'od',
+    'A personal card is scanned at sign-in instead of typing the login; the PIN stays. Scan or type the code of the card, or leave it empty for a new code to print. A new card replaces the old one.': 'Osobná karta sa pri prihlásení naskenuje namiesto písania mena; PIN ostáva. Naskenujte alebo napíšte kód karty, alebo pole nechajte prázdne pre nový kód na vytlačenie. Nová karta nahradí starú.',
+    'Cancel the card': 'Zrušiť kartu',
+    'Code of the card': 'Kód karty',
+    'Set the card': 'Nastaviť kartu',
+    'The card is set:': 'Karta je nastavená:',
+    # B3.4: the warehouses of a person
+    'Warehouse {id} does not exist': 'Sklad {id} neexistuje',
+    'You do not work in this warehouse': 'V tomto sklade nepracujete',
+    'You do not work in this warehouse.': 'V tomto sklade nepracujete.',
+    # B1 variant 4: the capacity of a place
+    'Capacity: quantity': 'Kapacita: množstvo',
+    'Capacity: volume (l)': 'Kapacita: objem (l)',
+    'Capacity: weight (kg)': 'Kapacita: hmotnosť (kg)',
+    '{what}: a number above 0, at most {top}': '{what}: číslo väčšie ako 0, najviac {top}',
+    'Only a shelf place has a capacity': 'Kapacitu má iba miesto v regáli',
+    "The suggested place of a move skips this place when the goods do not fit — the quantity of all items together, the volume and the weight by the items' data. An empty field = no limit; an item without a volume or weight is not limited by it.":
+        'Návrh miesta pri presune toto miesto vynechá, keď sa tovar nezmestí — množstvo všetkých artiklov spolu, objem a hmotnosť podľa údajov artiklov. Prázdne pole = bez obmedzenia; artikel bez objemu alebo hmotnosti ním obmedzený nie je.',
 }

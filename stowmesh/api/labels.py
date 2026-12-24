@@ -14,6 +14,7 @@ from ..core import S
 from ..labels_pdf import A4, MAX_LABELS, render
 from .auth import staff
 from .errors import ApiError
+from .warehouse_scope import check_asked, check_row
 from .reads import LIMIT, TOP, row_out
 
 router = APIRouter(prefix="/v1/labels", tags=["printing"], dependencies=[Depends(staff)])
@@ -62,6 +63,7 @@ def preview(request: Request, warehouse_id: int, kind: Literal["parcel", "item",
 @router.post("/preview", summary="PDF preview of a template from an editor with sample data (Z88)",
              response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 def preview_template(body: PreviewRequest, request: Request):
+    check_asked(request, request.state.who, body.warehouse_id)
     with request.app.state.db.connect() as c:
         return _pdf(printing.preview_pdf(c, body.warehouse_id, body.kind, templ=body.template),
                     f"stowmesh-{body.kind}-preview.pdf")
@@ -83,6 +85,8 @@ SELECT {TOP[c.dialect]} j.id, j.kind, j.template_code, j.outbound_order_id, o.er
           response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 def print_job_pdf(request: Request, job_id: int):
     with request.app.state.db.connect() as c:
+        check_row(request, request.state.who, c.scalar(f"SELECT warehouse_id FROM {S}.print_job WHERE id = %(j)s",
+                                                       {"j": job_id}), "Print job {id} does not exist", id=job_id)
         return _pdf(printing.job_preview_pdf(c, job_id), f"stowmesh-job-{job_id}.pdf")
 
 
@@ -97,6 +101,7 @@ def print_labels(body: LabelRequest, request: Request):
         else:
             if body.warehouse_id is None:
                 raise ApiError(422, "warehouse_required", "Location labels need a warehouse (warehouse_id)")
+            check_asked(request, request.state.who, body.warehouse_id)
             items = labels.location_labels(c, body.warehouse_id, body.codes, body.prefix)
     try:
         pdf = render(items, cols=body.cols, rows=body.rows, page=body.page_mm, margin=body.margin_mm,

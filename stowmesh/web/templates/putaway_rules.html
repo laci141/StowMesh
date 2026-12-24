@@ -33,7 +33,7 @@
                     <td class="px-3 py-2">{{ r.abc or _("any") }}</td>
                     <td class="px-3 py-2">{% if r.min_volume_l is none and r.max_volume_l is none %}{{ _("any") }}{% else %}{{ r.min_volume_l if r.min_volume_l is not none else '' }} – {{ r.max_volume_l if r.max_volume_l is not none else '' }}{% endif %}</td>
                     <td class="px-3 py-2">{% if r.min_weight_kg is none and r.max_weight_kg is none %}{{ _("any") }}{% else %}{{ r.min_weight_kg if r.min_weight_kg is not none else '' }} – {{ r.max_weight_kg if r.max_weight_kg is not none else '' }}{% endif %}</td>
-                    <td class="px-3 py-2"><span class="font-mono text-xs">{{ r.zone_code }}</span> {{ r.zone_name }}</td>
+                    <td class="px-3 py-2">{% if r.zone_code is not none %}<span class="font-mono text-xs">{{ r.zone_code }}</span> {{ r.zone_name }}{% else %}{{ _("area") }} <span class="font-mono text-xs">{{ r.space_code }}</span> {{ r.space_name }}{% endif %}</td>
                     <td class="px-3 py-2">{{ _("yes") if r.is_active else _("no") }}</td>
                     <td class="px-3 py-2 text-right">{% if can_rule %}<a class="text-primary hover:underline" href="/web/putaway-rules?warehouse={{ wh }}&edit={{ r.id }}#rule-form">{{ _("Change") }}</a>{% endif %}</td>
                 </tr>
@@ -60,8 +60,13 @@
         {% call ui.field(_("Volume to (l)")) %}<input name="max_volume_l" value="{{ form.max_volume_l or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
         {% call ui.field(_("Weight from (kg)")) %}<input name="min_weight_kg" value="{{ form.min_weight_kg or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
         {% call ui.field(_("Weight to (kg)")) %}<input name="max_weight_kg" value="{{ form.max_weight_kg or '' }}" inputmode="decimal" class="input w-24">{% endcall %}
-        {% call ui.field(_("Zone")) %}<select name="zone_code" class="input">
-            {% for z in zones %}<option value="{{ z.code }}" {% if form.zone_code == z.code %}selected{% endif %}>{{ z.code }} — {{ z.name }}</option>{% endfor %}
+        {% call ui.field(_("Zone or area")) %}<select name="target" class="input">
+            <optgroup label="{{ _('Zones') }}">
+            {% for z in zones %}{% set v = 'zone:' ~ z.code %}<option value="{{ v }}" {% if form.target == v %}selected{% endif %}>{{ z.code }} — {{ z.name }}</option>{% endfor %}
+            </optgroup>
+            {% if spaces %}<optgroup label="{{ _('Areas of the space model') }}">
+            {% for a in spaces %}{% set v = 'space:' ~ a.code %}<option value="{{ v }}" {% if form.target == v %}selected{% endif %}>{{ a.code }} — {{ a.name }}</option>{% endfor %}
+            </optgroup>{% endif %}
         </select>{% endcall %}
         <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if form.is_active %}checked{% endif %}> {{ _("active") }}</label>
         <button type="submit" name="what" value="save" class="btn btn-md btn-secondary">{{ _("Save the rule") if form.rule else _("Add a rule") }}</button>

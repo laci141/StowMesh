@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
+import 'package:stowmesh_scanner/kept_docs.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/warehouse_codes.dart';
 
 import 'scan_rule.dart';
 
@@ -26,6 +28,20 @@ class FakeServer {
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
   List<Map<String, dynamic>> receiptLocations = []; // Z92: setting receipt_location of the warehouses
   List<String> tagPatterns = []; // Z93: setting foreign_tag_pattern (labels printed outside Stowmesh)
+  Map<String, int>? offline; // B2: limits of the queue of the scanner (null = a server before it: online only)
+  List<int>? warehouseIds; // the warehouses of the person (GET /v1/auth/me; null = not said)
+  String? batchMove = 'items'; // B4: setting batch_move of the warehouses (GET /v1/auth/me; null = a server before it)
+  List<String>? syncCodes; // B2: the codes of the warehouse GET /v1/sync/codes answers (null = a server before it)
+  final syncAsked = <List<int>>[]; // the parts each GET /v1/sync/codes asked ([] = the hashes)
+  int syncStepsAsked = 0; // calls of GET /v1/sync/steps
+  static const _locationColumns = ['location_id', 'warehouse_id', 'code', 'kind', 'parent_id', 'parent_code',
+      'tag_item_id', 'walk_seq', 'is_active', 'tag_sku', 'tag_item_name', 'tag_uom'];
+  static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
+  bool down = false; // B2: no network at all — every request fails before it reaches the server
+  bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
+  bool answersLost = false; // B2: flaky Wi-Fi — the commands reach the server and are written, every answer is lost
+  List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
+  List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
   bool prefsDown = false; // saving the settings fails
   final calls = <String>[];
   final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
@@ -51,11 +67,14 @@ class FakeServer {
   String? loseNextGet; // the next GET whose path starts with this is answered, but the answer is lost (Wi-Fi)
   bool loseNextRequest = false; // the next command is lost on the way: the server never sees it
   (int, String)? failNext; // the next request gets this status and raw body (e.g. 500 with an HTML page)
+  (String, String, String)? refuseNext; // (command, code, message): the next such command is refused (409)
   final unreachable = <String>{}; // GETs of these paths never reach the server (no Wi-Fi at the shelf)
+  List<String>? pickCodes; // `codes` of the pick rows (B2)
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
+  Duration commandAnswerDelay = Duration.zero; // a command is written at once, its answer comes this late
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
   int userId = 5; // the logged-in person: jano (5) or fero (6)
@@ -1072,6 +1091,9 @@ class FakeServer {
   }
 
   Future<http.Response> handle(http.Request r) async {
+    if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
+      throw http.ClientException('network is unreachable');
+    }
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');
     inFlight++;
@@ -1086,6 +1108,10 @@ class FakeServer {
       loseNextGet = null;
       throw http.ClientException('connection reset');
     }
+    if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
+      await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
+    }
+    if (answersLost && r.url.path.startsWith('/v1/commands/')) throw http.ClientException('connection reset');
     if (res.statusCode >= 400 && res.statusCode < 500 && r.url.path.startsWith('/v1/commands/')) {
       final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
       lastRefusal = b is Map ? '${b['message']}' : res.body;
@@ -1103,6 +1129,11 @@ class FakeServer {
     if (fail != null) {
       failNext = null;
       return http.Response(fail.$2, fail.$1);
+    }
+    final refuse = inner ? null : refuseNext;
+    if (refuse != null && r.url.path == '/v1/commands/${refuse.$1}') {
+      refuseNext = null;
+      return _refuse(refuse.$2, refuse.$3);
     }
     if (loseNextRequest && !inner && r.url.path.startsWith('/v1/commands/')) {
       loseNextRequest = false;
@@ -1122,7 +1153,8 @@ class FakeServer {
       final id = int.parse(path.substring('/v1/work/count/'.length));
       final open = countRows.any((r) => r['count_location_id'] == id); // finished rounds still answer, like work.py
       final status = !open ? 'done' : (countStarted ? 'counting' : 'pending');
-      return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries});
+      return _json(200, {'count_location_id': id, 'status': status, 'check': countCheck, 'entries': entries,
+        if (countCodes != null) 'codes': countCodes});
     }
     if (path == '/v1/work/putaway/hold') {
       // review v19 V5: the list only reads; taking a row holds its suggested place (here the suggestion of the list)
@@ -1220,6 +1252,9 @@ class FakeServer {
                 'prefs': prefs,
                 'receipt_locations': receiptLocations,
                 'tag_patterns': tagPatterns,
+                'offline': ?offline,
+                'warehouse_ids': ?warehouseIds,
+                'batch_move': ?batchMove,
                 'server_commit': 'c8e9bd2',
               });
       case '/v1/ui-events':
@@ -1267,6 +1302,7 @@ class FakeServer {
         ];
         return _json(200, {
           'rows': rows,
+          if (pickCodes != null) 'codes': pickCodes,
           // like the server: places of the whole document when asked for one document
           if (ofOrder != null) ...{
             'places': {'done': placesDone, 'total': placesDone + rows.length},
@@ -1342,7 +1378,7 @@ class FakeServer {
         final at = r.url.queryParameters['location_id'];
         return _json(200, {'rows': at == null || at == '107' ? _mergeRows() : []});
       case '/v1/runs/12':
-        return _json(200, _runJson());
+        return _json(200, {..._runJson(), if (pickCodes != null) 'codes': pickCodes});
       case '/v1/runs/12/sort':
         return _json(200, {'targets': _sortTargets(int.parse(r.url.queryParameters['item_id']!))});
       case '/v1/runs':
@@ -1392,6 +1428,43 @@ class FakeServer {
           rows.add({'asked': c, ...jsonDecode(one.body) as Map<String, dynamic>});
         }
         return _json(200, {'rows': rows});
+      case '/v1/sync/steps': // review run 256: which steps the server has written (like api/scan.py sync_steps)
+        syncStepsAsked++;
+        final ids = r.url.queryParametersAll['step_id'] ?? const [];
+        return _json(200, {'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s]});
+      case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
+        final codes = syncCodes;
+        if (codes == null) return _json(404, {'error': 'not_found', 'message': ''});
+        final parts = <int, List<List<Object?>>>{};
+        for (final c in codes) {
+          final one = jsonDecode((await _handle(
+                    http.Request('GET', r.url.replace(path: '/v1/scan', queryParameters: {'code': c}))
+                      ..headers.addAll(r.headers),
+                    inner: true))
+                .body) as Map<String, dynamic>;
+          final m = one['matches'] as List;
+          if (m.length != 1 || one['suggested'] != null || one['adopt'] == true || one['other_warehouse'] == true) continue;
+          final kind = '${one['kind']}';
+          parts.putIfAbsent(c.codeUnits.fold<int>(0, (a, b) => a + b) % 64, () => []).add([
+            c,
+            one['code'],
+            kind,
+            one['warehouses'] ?? [1],
+            kind == 'item'
+                ? [for (final i in (one['items'] as List).cast<Map>()) [for (final k in _itemColumns) i[k]]]
+                : [for (final k in _locationColumns) (one['location'] as Map)[k]],
+          ]);
+        }
+        String hash(int b) => parts[b] == null ? '' : '${jsonEncode(parts[b]).hashCode}';
+        final want = [for (final b in r.url.queryParametersAll['bucket'] ?? const <String>[]) int.parse(b)];
+        syncAsked.add(want);
+        if (want.isEmpty) return _json(200, {'warehouse_id': 1, 'buckets': [for (var b = 0; b < 64; b++) hash(b)]});
+        return _json(200, {
+          'warehouse_id': 1,
+          'location_columns': _locationColumns,
+          'item_columns': _itemColumns,
+          'parts': {for (final b in want) '$b': {'hash': hash(b), 'rows': parts[b] ?? const []}},
+        });
       case '/v1/locations':
         final asked = r.url.queryParameters['code']!;
         bool known(String c) => locations.containsKey(c) || issuedTags.containsKey(c) || returnedTags.containsKey(c);
@@ -1433,6 +1506,7 @@ class FakeServer {
           'rows': _moveRows(r.url.queryParameters['location_id'], r.url.queryParametersAll['item_id'] ?? const []),
           if ((r.url.queryParametersAll['item_id'] ?? const []).isEmpty)
             'total': _moveTotal(r.url.queryParameters['location_id']),
+          if (putawayCodes != null) 'codes': putawayCodes,
         });
       case '/v1/work/putaway-carts':
         final onCart = {for (final s in _stockAt({'location_code': 'VOZ-01'})) s['item_id']};
@@ -2082,5 +2156,9 @@ class FakeServer {
   Iterable<Map<String, dynamic>> sent(String command) => commands.where((c) => c['command'] == command);
 }
 
-Session newSession(FakeServer server, [MemoryStore? store]) =>
-    Session(store ?? MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
+Session newSession(FakeServer server, [MemoryStore? store]) {
+  codesDir = () async => throw UnsupportedError('the codes of the warehouse in memory only'); // no files in widget tests
+  keptDocsDir = () async => throw UnsupportedError('the documents kept in the memory of the process');
+  if (store == null) KeptDocs.memory.clear(); // a new device; the same store = the same device after a restart
+  return Session(store ?? MemoryStore(), clientFactory: (s) => ApiClient(s, client: MockClient(server.handle)));
+}

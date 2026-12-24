@@ -16,6 +16,7 @@ from ..core import S
 from .auth import Principal, user
 from .errors import ApiError
 from .reads import MAX_LIMIT, page, row_out
+from .warehouse_scope import check_message, message_filter, mine
 
 router = APIRouter(prefix="/v1", tags=["ERP"])
 WATCH = frozenset(("office", "supervisor"))
@@ -96,6 +97,8 @@ def inbox_list(request: Request, who: Principal = Depends(watcher), erp_system_i
         if val is not None:
             where.append(f"m.{col} = %({col})s")
             p[col] = val
+    if mine(request, who) is not None:           # B3.4: a message from the ERP has no warehouse — only for every one
+        where.append("1 = 0")
     with request.app.state.db.connect() as c:
         rows, nxt = page(c, INBOX_COLS, f"FROM {S}.inbox_message m WHERE {' AND '.join(where)}", p,
                          order="m.id", last="message_id", limit=limit)
@@ -106,7 +109,7 @@ def inbox_list(request: Request, who: Principal = Depends(watcher), erp_system_i
 def inbox_get(message_id: int, request: Request, who: Principal = Depends(watcher)):
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT {INBOX_COLS}, m.payload FROM {S}.inbox_message m WHERE m.id = %(id)s", {"id": message_id})
-    if r is None or _scope(who, None) not in (None, r.erp_system_id):
+    if r is None or _scope(who, None) not in (None, r.erp_system_id) or mine(request, who) is not None:
         raise ApiError(404, "not_found", "Message {id} does not exist", id=message_id)
     return _inbox_row(r, r.payload)
 
@@ -166,6 +169,8 @@ def outbox_nack(message_id: int, body: Nack, request: Request, who: Principal = 
 def outbox_requeue(message_id: int, request: Request, who: Principal = Depends(user)):
     if not who.roles & WATCH:
         raise ApiError(403, "forbidden", "Only the office or the supervisor may return a message to the queue")
+    with request.app.state.db.connect() as c:
+        check_message(c, request, who, message_id)
     return outbox.requeue(request.app.state.db, None, message_id)
 
 
@@ -179,6 +184,8 @@ class Resolve(BaseModel):
 def outbox_resolve(message_id: int, body: Resolve, request: Request, who: Principal = Depends(user)):
     if not who.roles & WATCH:
         raise ApiError(403, "forbidden", "Only the office or the supervisor may resolve a message")
+    with request.app.state.db.connect() as c:
+        check_message(c, request, who, message_id)
     return outbox.resolve(request.app.state.db, message_id, body.note, user_id=who.user_id)
 
 
@@ -198,6 +205,8 @@ def outbox_list(request: Request, who: Principal = Depends(watcher), erp_system_
         if val is not None:
             where.append(f"m.{col} = %({col})s")
             p[col] = val
+    if cond := message_filter(request, who, p):
+        where.append(cond)
     with request.app.state.db.connect() as c:
         rows, nxt = page(c, """m.id AS message_id, m.erp_system_id, m.message_type, m.aggregate_kind, m.aggregate_id,
        m.seq, m.status, m.attempts, m.next_attempt_at, m.last_error, m.created_at, m.payload""",

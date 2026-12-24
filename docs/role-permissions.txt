@@ -11,6 +11,7 @@ import_issued_tags
 import_space_model
 import_tags
 opening
+reset_setting
 save_item
 save_putaway_rule
 save_user
@@ -21,6 +22,7 @@ set_pick_area
 set_pick_rules
 set_setting
 set_work_scope
+update_location
 upsert_carrier
 upsert_cart_type
 upsert_local_item
@@ -31,6 +33,7 @@ wave_tick
 
 [counter]
 answer_check
+count_checks
 count_scan
 create_count
 finish_location
@@ -64,6 +67,7 @@ upsert_borrower
 [locations]
 create_location
 create_locations
+update_location
 
 [office]
 ack_receipt_part
@@ -78,6 +82,7 @@ cancel_wave
 capture_new_goods
 change_loan
 change_outbound_order
+clear_full
 close_carrier_day
 close_receipt
 confirm_difference_batch
@@ -106,6 +111,7 @@ release_wave
 reprint_job
 request_carrier_labels
 resend_receipt_part
+reset_setting
 resolve_new_goods
 resolve_parcel_check
 return_loan
@@ -224,13 +230,16 @@ cancel_tag_return
 cancel_wave
 capture_new_goods
 change_loan
+clear_full
 close_carrier_day
+close_count
 close_parcel
 close_receipt
 close_receipt_part
 collect_stop
 confirm_difference_batch
 correct_receipt
+count_checks
 count_scan
 create_count
 create_difference_batch
@@ -277,6 +286,7 @@ report_signal
 reprint_job
 request_carrier_labels
 resend_receipt_part
+reset_setting
 resolve_parcel_check
 return_loan
 save_putaway_rule
@@ -301,6 +311,7 @@ unassign_run
 undo_tag_adoption
 unpick
 unrelease_wave
+update_location
 upsert_borrower
 upsert_carrier
 upsert_cart_type

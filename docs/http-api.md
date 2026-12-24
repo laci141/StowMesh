@@ -45,6 +45,10 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 - `python -m stowmesh.api revoke RF-07` invalidates all tokens of a lost device.
 - `python -m stowmesh.api device RF-07 --server https://wms.example.com` also prints a **connection code**
   (`stowmesh://connect?server=…&token=…`) to show as a QR code; the app scans it on first start.
+- **On the web** (role admin): *Devices* lists every device with who works on it and when it was last seen,
+  registers a new one and shows its connection code once as a QR, gives an existing one a new code (the old one
+  stops) and disconnects a lost one (tokens and session end). *Users* sets or cancels a personal card (a scanned code
+  or a new random one). Service accounts stay on the command line.
 - Tokens are stored only as hashes.
 - **Record of the app use** (only with `STOWMESH_UI_EVENTS=1`; `GET /v1/auth/me` says `"ui_events": true`): the app
   sends `POST /v1/ui-events {"sent": ms, "events": [{"r": run, "n": seq, "t": ms, "w": session_id, "s": screen,
@@ -62,8 +66,8 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 | `lender` | issues and takes back loans |
 | `supervisor` | everything on the floor, waves, settings, corrections of process |
 | `office` | ERP documents by hand, returns and issue reasons, releasing orders, outbox decisions |
-| `locations` | creates locations one by one or by a rack layout (`create_location`, `create_locations`, Z80) |
-| `admin` | opening stock, local items, warehouse model, locations, people and their roles (`save_user`, `GET /v1/users`, `POST /v1/users/{login}/pin`, Z80) |
+| `locations` | creates locations one by one or by a rack layout (`create_location`, `create_locations`, Z80) and changes them (`update_location`, Z96; the capacity of a place, Z100) |
+| `admin` | opening stock, local items, warehouse model, locations, people with their roles and warehouses (`save_user`, `GET /v1/users`, `POST /v1/users/{login}/pin`, Z80, Z95) |
 | `integration` | ERP adapters (service tokens) |
 
 The map role → command is in `stowmesh/api/commands.py` (`ROLES`); `GET /v1/auth/me` returns the commands allowed
@@ -100,11 +104,11 @@ Commands by area (the generated description has the fields and roles of each):
 | Receiving | `receive`, `correct_receipt`, `close_receipt_part`, `close_receipt`, `receive_free` (without an ERP, Z71) |
 | New goods (Z86) | `capture_new_goods` (worker: photos, maker's barcode and/or our tag, quantity, optional location), `resolve_new_goods` (office: existing item or a new one; barcode and photos go to the item, with a location the goods are received; `inbound_line_id` = received onto that line of a receipt from the ERP), `reject_new_goods`; goods not on a receipt: `receive_unexpected` (worker: known item, quantity, location, optional our tag and the receipt the goods came with — with an ERP a waiting row, without one received at once; `GET /v1/new-goods` gives the row its `receipt_lines` to pair with) |
 | Returns | `create_return`, `receive_return`, `cancel_return`, `upsert_return_reason` |
-| Stock | `putaway`, `tag_move`, `mark_full`, `save_putaway_rule` / `delete_putaway_rule` (putaway zones: `seq`, `zone_code`, optional `category`, `abc`, `min_`/`max_volume_l`, `min_`/`max_weight_kg`, `is_active`; `rule_id` = change), `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `hold_stock`, `release_stock`, `upsert_hold_code` |
+| Stock | `putaway`, `tag_move`, `mark_full`, `clear_full` (office: takes a mark back, Z97), `save_putaway_rule` / `delete_putaway_rule` (putaway zones: `seq`, `zone_code` or `space_code` (an area of the space model), optional `category`, `abc`, `min_`/`max_volume_l`, `min_`/`max_weight_kg`, `is_active`; `rule_id` = change), `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `hold_stock`, `release_stock`, `upsert_hold_code` |
 | Issues and loans | `issue_stock` (optional `project`, Z74), `upsert_issue_reason`, `upsert_project`, `upsert_borrower`, `lend`, `return_loan`, `change_loan`, `lose_loan` |
 | Picking | `allocate`, `release`, `open_parcel`, `pick`, `pick_short`, `pick_later`, `process_replan`, `answer_check`, `move_allocated`, `collect_stop`, `sort_item`, `drop_cart`, `merge_order` |
 | Shipping | `close_parcel`, `reopen_parcel`, `cancel_parcel`, `pack_order`, `ship_order`, `ship_shipment`, `unpick` |
-| Counting and signals | `create_count`, `count_scan`, `finish_location`, `recount_list`, `report_signal`, `found_here`, `create_difference_batch`, `set_difference_category`, `confirm_difference_batch`, `cancel_difference_batch` |
+| Counting and signals | `create_count`, `count_scan`, `finish_location`, `close_count`, `count_checks`, `recount_list`, `report_signal`, `found_here`, `create_difference_batch`, `set_difference_category`, `confirm_difference_batch`, `cancel_difference_batch` |
 | Waves and runs | `set_pick_rules`, `upsert_wave_template`, `set_carrier_departures`, `upsert_cart_type`, `set_work_scope`, `create_wave`, `release_wave`, `unrelease_wave`, `cancel_wave`, `wave_tick`, `take_next_run`, `start_run`, `leave_run`, `assign_run`, `unassign_run` |
 | Spatial model | `upsert_travel_mode`, `import_space_model`, `generate_layout`, `derive_walk_seq` |
 

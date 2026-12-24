@@ -30,7 +30,7 @@ class _MyHistoryScreenState extends State<MyHistoryScreen> with ScanListener, Wo
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final now = DateTime.now();
       final midnight = DateTime(now.year, now.month, now.day).toUtc().toIso8601String();

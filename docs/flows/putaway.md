@@ -14,8 +14,9 @@ again (`POST /v1/work/putaway/hold`), which holds a suggested empty place for th
 from the list when another worker took it meanwhile. **FULL** marks the suggested place full for the item (not
 suggested again until goods of the item leave it; on an empty place it means "does not fit" and ends when goods of the
 item are put there anyway) and the next suggestion comes. With putaway zones (web Putaway zones) an item without a
-free place of its own gets an empty place of the zone of its first fitting rule — a new item the one nearest to the
-ramp. An item lying nowhere without a fitting rule has no suggestion and goes to any scanned place (or to the nearest
+free place of its own gets an empty place of the zone or the area of the space model (e.g. one aisle or a building
+with its aisles) of its first fitting rule — a new item the one nearest to the ramp; an area with no free place = as
+without the rule. An item lying nowhere without a fitting rule has no suggestion and goes to any scanned place (or to the nearest
 empty place, setting `putaway_new_item`).
 
 A cart is an ordinary place of a move: goods from the ramp may go onto a cart and from it to their places later; carts

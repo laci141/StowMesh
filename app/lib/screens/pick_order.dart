@@ -77,6 +77,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, _load);
     if (_rows == null && !busy) _load();
   }
 
@@ -88,10 +89,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// Loads the rows; false when it failed ([quiet]: without the red error — the caller says what happened).
   Future<bool> _load({bool quiet = false}) async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     final first = _rows == null;
     try {
-      final r = await withSession(
+      final r = await loadDoc(_doc, () => withSession(
         context,
         (s) => s.api!.get(
           '/v1/work/pick',
@@ -102,11 +103,16 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             if (widget.pickArea != null) 'pick_area': widget.pickArea,
           },
         ),
-      );
+      ), again: () => _load(quiet: true));
       if (!mounted) return false;
       learnCodes(_scanGet, r['codes']); // B2: the codes of the order read without a call
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
+        // B2 offline: the steps of this order still in the queue are done here, though the server has not got them
+        for (final q in waitingOf(_doc)) {
+          final row = _rowOf(q.step);
+          if (row != null) _applyLocally(q.step, row);
+        }
         final places = r['places'];
         if (places is Map<String, dynamic>) {
           // places of the whole document from the server: back on the document the counter goes on, not from 0
@@ -540,8 +546,49 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// The step is "busy" only while it is on the way; questions to the person come after it.
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    await guard(() async => r = switch (step.command) {
+          _ when _foretold(step) => await runQueued(step, _doc, label: _label(step)),
+          // a new parcel closes the open one (close_open): the picks still waiting for it go first (gate seed 775444)
+          'pick' || 'pick_short' || 'close_parcel' || 'open_parcel' || 'reopen_parcel' =>
+            await runAfterQueue(step, _doc),
+          _ => await run(step),
+        });
     if (r != null && mounted) await _after(step, r!);
+  }
+
+  /// B2 offline: the steps of this order in the queue of the device.
+  String get _doc => 'pick:${widget.orderId}';
+
+  /// Design 20, 4.1: a pick at the very place of the task, no more than the task takes there, "later" and "not
+  /// found" are foretold (the row shrinks or goes); a pick from another place or a tag needs the server (what lies
+  /// there), opening and closing a parcel too (its label).
+  bool _foretold(WorkStep step) {
+    final row = _rowOf(step);
+    if (row == null) return false;
+    return switch (step.command) {
+      'pick_later' || 'pick_short' => true,
+      'pick' => step.args['location_id'] != null &&
+          (_most(row) ?? -1) >= (num.tryParse('${step.args['qty']}') ?? double.infinity),
+      _ => false,
+    };
+  }
+
+  PickRow? _rowOf(WorkStep step) {
+    final id = step.args['task_id'];
+    for (final x in _rows ?? const <PickRow>[]) {
+      if (x.taskId == id) return x;
+    }
+    return null;
+  }
+
+  String _label(WorkStep step) {
+    final row = _rowOf(step)!;
+    final what = '${row.sku} · ${row.placeCode}';
+    return switch (step.command) {
+      'pick' => '${formatQty('${step.args['qty']}')} ${row.uom} · $what · ${widget.docNo}',
+      'pick_short' => '${t('pick.short_yes')} · $what · ${widget.docNo}',
+      _ => '$what · ${widget.docNo}',
+    };
   }
 
   @override
@@ -598,6 +645,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       );
       if (pieces != true || !mounted) return;
     }
+    // the list was read again while a question was open (the queue sent its steps when the Wi-Fi came back): the
+    // place scanned is gone and the row may be another — never a pick without its place (gate seed 775427)
+    if (_stage != PickStage.qty || _current != row) return;
     final step = WorkStep('pick', {
       'task_id': row.taskId,
       'qty': qtyText(q),
@@ -625,6 +675,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         no: t('pick.leave_no'),
       );
       if (answer == null || !mounted) return;
+      // the list was read again meanwhile: the count asked about is no longer on the screen, stay (seed 775427)
+      if (answer && (_stage != PickStage.qty || _current != row)) return;
       if (answer) {
         await _confirm();
         if (!mounted || pending != null || error != null || _stage == PickStage.qty) return;
@@ -835,6 +887,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (row != null) setState(() => _applyLocally(step, row));
     if (pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     ok(text, _stage == PickStage.done ? Cue.done : Cue.ok); // the last place: the "done" sound (V-Z3)
+    if (r['queued'] == true) return; // kept in the queue: the list changed here, the server has not got it yet
     var loaded = false;
     await guard(() async => loaded = await _load(quiet: true));
     if (!mounted) return;
@@ -1052,7 +1105,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             _parcelId != null || _openId != null
                 ? FilledButton.icon(
                     key: const Key('pick.close_parcel'),
-                    onPressed: busy ? null : _closeParcel,
+                    // not while a step waits for "Retry": a closing whose answer was lost is sent again by Retry
+                    // with its own id — a second tap sent a new closing into the closed parcel (gate seed 405309)
+                    onPressed: blocked ? null : _closeParcel,
                     icon: const Icon(Icons.inventory),
                     label: Text(t('pick.close_parcel').toUpperCase()),
                   )

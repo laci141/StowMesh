@@ -11,7 +11,10 @@ a model the location code (the longest common prefix — warehouse, block, aisle
 section are the code's own prefix in most warehouses; a tie by the route), each empty place to one item. Putaway zones
 (B1 variant 3): the first active putaway rule fitting an item without a free place of its own (category, ABC class,
 volume, weight) gives it an empty place of the rule's zone — a new item the one nearest to the ramp; a zone without a free
-place or no rule = as without zones (an item lying nowhere: setting putaway_new_item). A suggestion
+place or no rule = as without zones (an item lying nowhere: setting putaway_new_item). Capacity of a place (B1
+variant 4, Z100): a place with max_qty / max_volume_l / max_weight_kg is not suggested when the goods of the item on the source
+do not fit to what lies there (the sum of the quantities, the volume and the weight by the item master data); a limit
+the place or the item has no data for does not limit. A suggestion
 says its building when the warehouse has more ("H1 · A-12-03"). Reading a list writes nothing
 (review v19 V5); when the worker takes a row, hold() keeps its empty place for the item a while (putaway_reserve,
 review v19 M3), so another worker does not get it for another item.
@@ -31,7 +34,7 @@ from .db import DatabaseError, is_retryable
 from .pickrules import db_now
 from .route import INF
 
-COMMANDS = ("mark_full", "save_putaway_rule", "delete_putaway_rule")
+COMMANDS = ("mark_full", "clear_full", "save_putaway_rule", "delete_putaway_rule")
 
 ALTERNATIVES = 3            # other places where the item lies, shown with the suggestion
 RULE_RANGES = (("min_volume_l", "max_volume_l", "volume_l"), ("min_weight_kg", "max_weight_kg", "weight_kg"))
@@ -52,6 +55,32 @@ SELECT COALESCE(SUM(s.qty), 0) FROM {S}.stock s JOIN {S}.location_effective le O
     return {"location_id": eff.effective_id, "item_id": item_id, "qty_at_mark": here}
 
 
+def clear_full(c, ctx, *, location_id, item_id):
+    """B3.7: the office takes back a mark "full for the item" (a wrong one, or the place was tidied): the place is
+    suggested for the item again."""
+    require_role(c, ctx, "office", "supervisor")
+    eff = effective(c, location_id)
+    if not c.execute(f"DELETE FROM {S}.putaway_full WHERE location_id = %(l)s AND item_id = %(i)s",
+                     {"l": eff.effective_id, "i": item_id}):
+        raise DomainError("not_found", "The place is not marked full for the item")
+    return {"location_id": eff.effective_id, "item_id": item_id, "cleared": True}
+
+
+def full_marks(c, wh, limit):
+    """B3.7: the marks "full for the item" still in force (the goods of the item have not left the place since), the
+    newest first — with the place, the item, who marked it and how much lies there now."""
+    rows = c.all(f"""
+SELECT f.location_id, l.code AS location_code, f.item_id, i.sku, i.name AS item_name, i.uom, f.qty_at_mark,
+       f.marked_at, u.display_name AS marked_name,
+       (SELECT COALESCE(SUM(s.qty), 0) FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id
+         WHERE le.effective_id = f.location_id AND s.item_id = f.item_id) AS qty_now
+  FROM {S}.putaway_full f JOIN {S}.location l ON l.id = f.location_id JOIN {S}.item i ON i.id = f.item_id
+  LEFT JOIN {S}.app_user u ON u.id = f.marked_by
+ WHERE f.warehouse_id = %(w)s
+ ORDER BY f.marked_at DESC, l.code""", {"w": wh})
+    return [r for r in rows if r.qty_now >= r.qty_at_mark][:limit]
+
+
 def _measure(v, what):
     if v is None or str(v).strip() == "":
         return None
@@ -64,16 +93,28 @@ def _measure(v, what):
     return x.quantize(Decimal("0.001"))
 
 
-def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code, category=None, abc=None, min_volume_l=None,
-                      max_volume_l=None, min_weight_kg=None, max_weight_kg=None, is_active=True, rule_id=None):
+def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code=None, space_code=None, category=None, abc=None,
+                      min_volume_l=None, max_volume_l=None, min_weight_kg=None, max_weight_kg=None, is_active=True,
+                      rule_id=None):
     """A putaway rule of the warehouse (B1 variant 3): the items fitting every given criterion go to an empty place of
-    the zone; the first active rule by seq decides. No criterion = every item (a default zone). rule_id = change."""
+    the zone (zone_code) or of the area of the space model (space_code) — one of them; the first active rule by seq
+    decides. No criterion = every item (a default zone). rule_id = change."""
     require_role(c, ctx, "office", "supervisor", "admin")
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
-    zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(c)s",
-                    {"w": warehouse_id, "c": str(zone_code or "").strip().upper()})
-    if zone is None:
-        raise DomainError("not_found", "Zone {code} is not a zone of this warehouse", code=zone_code)
+    zone_code, space_code = str(zone_code or "").strip().upper(), str(space_code or "").strip()
+    if bool(zone_code) == bool(space_code):
+        raise DomainError("bad_payload", "A rule sends the items to a zone or to an area — one of them")
+    zone = space = None
+    if zone_code:
+        zone = c.scalar(f"SELECT id FROM {S}.zone WHERE warehouse_id = %(w)s AND code = %(c)s",
+                        {"w": warehouse_id, "c": zone_code})
+        if zone is None:
+            raise DomainError("not_found", "Zone {code} is not a zone of this warehouse", code=zone_code)
+    else:
+        space = c.scalar(f"SELECT id FROM {S}.space WHERE warehouse_id = %(w)s AND code = %(c)s",
+                         {"w": warehouse_id, "c": space_code})
+        if space is None:
+            raise DomainError("not_found", "Area {code} is not an area of this warehouse", code=space_code)
     try:
         seq = int(seq)
     except (TypeError, ValueError):
@@ -86,7 +127,7 @@ def save_putaway_rule(c, ctx, *, warehouse_id, seq, zone_code, category=None, ab
     abc = str(abc or "").strip().upper() or None
     if abc not in (None, "A", "B", "C"):
         raise DomainError("bad_payload", "ABC class: A, B or C")
-    vals = dict(seq=seq, zone_id=zone, category=category, abc=abc, is_active=bool(is_active),
+    vals = dict(seq=seq, zone_id=zone, space_id=space, category=category, abc=abc, is_active=bool(is_active),
                 min_volume_l=_measure(min_volume_l, Msg("Volume from (l)")),
                 max_volume_l=_measure(max_volume_l, Msg("Volume to (l)")),
                 min_weight_kg=_measure(min_weight_kg, Msg("Weight from (kg)")),
@@ -172,7 +213,8 @@ def _fits(rule, item, abc):
 
 
 def zones_of(c, wh, item_ids):
-    """{item: zone} of the first active rule fitting each item; {} without rules (the suggestion as without zones)."""
+    """{item: ("zone", id) | ("space", id)} — the target of the first active rule fitting each item; {} without rules
+    (the suggestion as without zones)."""
     got = rules(c, wh)
     if not got or not item_ids:
         return {}
@@ -184,7 +226,7 @@ def zones_of(c, wh, item_ids):
     for it in items:
         rule = next((r for r in got if _fits(r, it, abc)), None)
         if rule is not None:
-            out[it.id] = rule.zone_id
+            out[it.id] = ("zone", rule.zone_id) if rule.zone_id is not None else ("space", rule.space_id)
     return out
 
 
@@ -200,9 +242,11 @@ def places_of(c, wh, item_ids, exclude=()):
     lst = in_list("i", item_ids, p)
     rows = c.all(f"""
 SELECT s.item_id, le.effective_id AS location_id, le.effective_code AS location_code, le.walk_seq,
-       MAX(le.is_active) AS is_active, SUM(s.qty) AS qty
+       MAX(le.is_active) AS is_active, SUM(s.qty) AS qty,
+       MAX(l.max_qty) AS max_qty, MAX(l.max_volume_l) AS max_volume_l, MAX(l.max_weight_kg) AS max_weight_kg
   FROM {S}.stock s
   JOIN {S}.location_effective le ON le.id = s.location_id
+  JOIN {S}.location l ON l.id = le.effective_id
  WHERE s.qty > 0 AND s.warehouse_id = %(w)s AND le.effective_kind IN ('storage', 'pick') AND s.item_id IN ({lst})
  GROUP BY s.item_id, le.effective_id, le.effective_code, le.walk_seq""", p)
     q = {}
@@ -229,9 +273,120 @@ def empty_places(c, wh):
 SELECT DISTINCT COALESCE(t.parent_id, t.id) FROM {S}.stock s JOIN {S}.location t ON t.id = s.location_id
  WHERE s.warehouse_id = %(w)s AND s.qty > 0""", p))
     return [r for r in c.all(f"""
-SELECT id AS location_id, code AS location_code, walk_seq, is_active, zone_id, space_id, node_id, x, y, z
+SELECT id AS location_id, code AS location_code, walk_seq, is_active, zone_id, space_id, node_id, x, y, z,
+       max_qty, max_volume_l, max_weight_kg
   FROM {S}.location WHERE warehouse_id = %(w)s AND kind IN ('storage', 'pick')""", p)
             if r.is_active and r.location_id not in used]
+
+
+# ---- capacity of a place (B1 variant 4) ----
+
+CAPACITY = ("max_qty", "max_volume_l", "max_weight_kg")
+NOTHING = (Decimal(0), Decimal(0), Decimal(0))
+
+
+def _capped(r):
+    return any(getattr(r, k) is not None for k in CAPACITY)
+
+
+def _room_for(cap, have, item, qty):
+    """Whether qty of the item fits to a place with the limits cap holding have (quantity, litres, kg). A limit is checked
+    only when the item has the measure (an item without a volume is not stopped by the volume of the place)."""
+    if cap.max_qty is not None and have[0] + qty > cap.max_qty:
+        return False
+    for i, (lim, measure) in enumerate((("max_volume_l", "volume_l"), ("max_weight_kg", "weight_kg")), 1):
+        top, per = getattr(cap, lim), getattr(item, measure) if item is not None else None
+        if top is not None and per is not None and have[i] + qty * per > top:
+            return False
+    return True
+
+
+class Capacity:
+    """What the places with a capacity hold and what each (item, source) carries — read only when a place has a
+    capacity, so a warehouse without capacities reads nothing more."""
+
+    def __init__(self, c, keys):
+        self.c, self.keys, self._items, self._qty, self._have, self._plan = c, keys, None, None, {}, {}
+
+    def _load(self):
+        if self._items is not None:
+            return
+        c, p = self.c, {}
+        items = sorted({it for it, _ in self.keys})
+        self._items = {r.id: r for r in c.all(
+            f"SELECT id, volume_l, weight_kg FROM {S}.item WHERE id IN ({in_list('i', items, p)})", p)}
+        srcs, p = sorted({s for _, s in self.keys if s is not None}), {}
+        self._qty = {}
+        if srcs:
+            self._qty = {(r.item_id, r.source): r.qty for r in c.all(f"""
+SELECT le.effective_id AS source, s.item_id, SUM(s.qty) AS qty
+  FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id
+ WHERE s.qty > 0 AND le.effective_id IN ({in_list('s', srcs, p)}) AND s.item_id IN ({in_list('i', items, p)})
+ GROUP BY le.effective_id, s.item_id""", p)}
+
+    def holding(self, ids):
+        """Reads what the places hold (quantity, litres, kg) — once per place."""
+        ids = sorted(set(ids) - set(self._have))
+        if not ids:
+            return
+        p = {}
+        for r in self.c.all(f"""
+SELECT le.effective_id AS location_id, SUM(s.qty) AS qty, SUM(s.qty * COALESCE(i.volume_l, 0)) AS vol,
+       SUM(s.qty * COALESCE(i.weight_kg, 0)) AS kg
+  FROM {S}.stock s JOIN {S}.location_effective le ON le.id = s.location_id JOIN {S}.item i ON i.id = s.item_id
+ WHERE s.qty > 0 AND le.effective_id IN ({in_list('l', ids, p)})
+ GROUP BY le.effective_id""", p):
+            self._have[r.location_id] = (Decimal(r.qty), Decimal(r.vol or 0), Decimal(r.kg or 0))
+        for i in ids:
+            self._have.setdefault(i, NOTHING)
+
+    def fits(self, key, place, empty=False):
+        """Whether the goods of key (item, source) fit to the place (a row with the capacity columns); the quantity of
+        an unknown source is one piece (the place must take at least something)."""
+        if not _capped(place):
+            return True
+        self._load()
+        qty = self._qty.get(key) or Decimal(1)
+        have = NOTHING if empty else self._have.get(place.location_id, NOTHING)
+        plan = self._plan.get(place.location_id)
+        if plan:
+            have = tuple(a + b for a, b in zip(have, plan))
+        return _room_for(place, have, self._items.get(key[0]), qty)
+
+    def plan(self, key, place):
+        """The goods of key are suggested to the place: the next rows of the same list see them there (review run 274 —
+        two rows of a cart or of two ramps do not get one place together too small for them)."""
+        if not _capped(place):
+            return
+        self._load()
+        qty, item = self._qty.get(key) or Decimal(1), self._items.get(key[0])
+        vol, kg = (qty * getattr(item, m) if item is not None and getattr(item, m) is not None else Decimal(0)
+                   for m in ("volume_l", "weight_kg"))
+        q0, v0, k0 = self._plan.get(place.location_id, NOTHING)
+        self._plan[place.location_id] = (q0 + qty, v0 + vol, k0 + kg)
+
+
+class _Unfit:
+    """The places not to suggest: the set no and, checked only for the places looked at, the empty places the goods do not
+    fit to (B1 variant 4) — a warehouse of 14 000 places with a capacity is not compared place by place for every row."""
+
+    def __init__(self, no, rows, fits):
+        self.no, self.rows, self.fits, self._seen = no, rows, fits, {}
+
+    def __contains__(self, lo):
+        if lo in self.no:
+            return True
+        got = self._seen.get(lo)
+        if got is None:
+            e = self.rows.get(lo)
+            got = self._seen[lo] = e is not None and not self.fits(e)
+        return got
+
+    def __len__(self):
+        return len(self.no)
+
+    def __or__(self, other):
+        return _Unfit(self.no | set(other), self.rows, self.fits)
 
 
 def _common(a, b):
@@ -335,8 +490,9 @@ class Empties:
     def __init__(self, empty, m, modes):
         self.m, self.modes = m, modes
         self.rows = {e.location_id: e for e in empty}
+        self.capped = [e for e in empty if _capped(e)]            # B1 variant 4
         self.loc = {e.location_id: _route_loc(e) for e in empty}
-        groups, self.by_space, self._spaces, self.by_zone, self._zones = {}, {}, {}, {}, {}
+        groups, self.by_space, self._spaces, self.by_zone, self._zones, self._zone_way = {}, {}, {}, {}, {}, {}
         for e in empty:
             loc = self.loc[e.location_id]
             groups.setdefault(_building(m, loc), []).append(e)
@@ -388,14 +544,41 @@ class Empties:
     def _mapped(self, src):
         return src is not None and self.m is not None and (src["node_id"] is not None or src["space_id"] in self.m.spaces)
 
+    def _members(self, target):
+        """The empty places of a rule's target: ("zone", id) or ("space", id) — an area of the space model with the
+        areas under it; an area without a model (or not in it) has none, the suggestion goes on as without the rule."""
+        kind, tid = target
+        return self.by_zone.get(tid) if kind == "zone" else self.by_space.get(tid)
+
+    def holds(self, target, e):
+        """Whether the empty place e lies in the rule's target."""
+        kind, tid = target
+        if kind == "zone":
+            return e.zone_id == tid
+        sid = self.loc[e.location_id]["space_id"] if e.location_id in self.loc else None
+        return self.m is not None and sid in self.m.spaces and tid in self.m.ancestors(sid)
+
+    def _by_way(self, zone, src):
+        """The empty places of the target the model knows, by the way from the source — once per target and source for
+        the readers of one moment (the walk order and the codes need not follow the route in a mapped hall)."""
+        key = (zone, src["effective_id"])
+        got = self._zone_way.get(key)
+        if got is None:
+            ways = ((self._way(src, e), _walk(e), e) for e in self._members(zone) or ())
+            got = [e for w, _k, e in sorted((x for x in ways if x[0] < INF), key=lambda x: (x[0], x[1]))]
+            with self._lock:
+                self._zone_way[key] = got
+        return got
+
     def in_zone(self, zone, src, anchors, taken):
-        """An empty place of the putaway zone (B1 variant 3): by the way from the source with a model; without it by the
-        item's places (the common prefix of the codes), then the nearest to the source in the walk order — a new item
-        gets the free place of its zone nearest to the ramp (the start of the walk when the ramp has no walk order)."""
+        """An empty place of the putaway zone or area (B1 variant 3, zone = the rule's target): by the way from the
+        source with a model; without it by the item's places (the common prefix of the codes), then the nearest to the
+        source in the walk order — a new item gets the free place of its zone nearest to the ramp (the start of the walk
+        when the ramp has no walk order)."""
         with self._lock:
             idx = self._zones.get(zone)
-            if idx is None and zone in self.by_zone:
-                idx = self._zones[zone] = EmptyIndex(self.by_zone[zone])
+            if idx is None and self._members(zone):
+                idx = self._zones[zone] = EmptyIndex(self._members(zone))
         if idx is None:
             return None
         pts = anchors + ([src] if src is not None else [])
@@ -405,9 +588,12 @@ class Empties:
             cands += idx.candidates([a["code"] for a in pts], taken, WAY_CANDIDATES)
         for a in pts:
             cands += idx.beside(a, taken, WAY_NEIGHBOURS)
+        mapped = self._mapped(src)
+        if mapped:                                           # the mapped places of the zone nearest by the way
+            cands += [e for e in self._by_way(zone, src) if e.location_id not in taken][:WAY_CANDIDATES]
         if not cands:
             return None
-        codes, mapped = [a["code"] for a in anchors], self._mapped(src)
+        codes = [a["code"] for a in anchors]
         at = None if src is None or src["walk_seq"] is None else src["walk_seq"]
 
         def key(e):
@@ -471,13 +657,19 @@ _EMPTIES, _EMPTIES_LOCK, _BUILDING = {}, threading.Lock(), {}
 
 def _mark(c, wh):
     """What changes when a place gets or loses goods or a shelf place comes or goes: the last movement, the last stock
-    row, the active places of the warehouse (count and the last id)."""
+    row, the active places of the warehouse (count and the last id) and their capacities (B1 variant 4)."""
     db = {"postgresql": "current_database()", "mariadb": "DATABASE()"}.get(c.dialect, "DB_NAME()")
     r = c.one(f"""
 SELECT {db} AS d, (SELECT MAX(id) FROM {S}.stock_movement) AS m, (SELECT MAX(id) FROM {S}.stock) AS s,
        (SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND is_active = %(t)s) AS n,
-       (SELECT MAX(id) FROM {S}.location WHERE warehouse_id = %(w)s) AS l""", {"w": wh, "t": True})
-    return r.d, (r.m, r.s, r.n, r.l)
+       (SELECT MAX(id) FROM {S}.location WHERE warehouse_id = %(w)s) AS l,
+       (SELECT COUNT(max_qty) + COUNT(max_volume_l) + COUNT(max_weight_kg) FROM {S}.location
+         WHERE warehouse_id = %(w)s) AS k,
+       (SELECT SUM(COALESCE(max_qty, 0) + 3 * COALESCE(max_volume_l, 0) + 7 * COALESCE(max_weight_kg, 0) + 11 * id
+                   * (COALESCE(max_qty, 0) + COALESCE(max_volume_l, 0) + COALESCE(max_weight_kg, 0)))
+          FROM {S}.location WHERE warehouse_id = %(w)s AND (max_qty IS NOT NULL OR max_volume_l IS NOT NULL
+                                                            OR max_weight_kg IS NOT NULL)) AS q""", {"w": wh, "t": True})
+    return r.d, (r.m, r.s, r.n, r.l, r.k, r.q)
 
 
 def empties(c, wh, m, modes):
@@ -608,42 +800,54 @@ def _suggest(c, wh, keys, skip, held):
     item only, also across the sources."""
     items = sorted({it for it, _ in keys})
     places, near, full = places_of(c, wh, items, skip)
-    many = [(it, src) for it, src in keys if src is not None and len(places.get(it, ())) > 1]
-    zone = zones_of(c, wh, [it for it in items if not places.get(it)])          # B1 variant 3
+    cap = Capacity(c, keys)
+    capped = [x.location_id for v in places.values() for x in v if _capped(x)]
+    if capped:                                               # B1 variant 4: the places the goods do not fit to are left
+        cap.holding(capped)
+    own = {k: [x for x in places.get(k[0], ()) if cap.fits(k, x)] for k in keys}
+    many = [(it, src) for it, src in keys if src is not None and len(own[(it, src)]) > 1]
+    # B1 variant 3; also for a row whose own places have a capacity — the rows before it can fill them (review run 277)
+    zone = zones_of(c, wh, sorted({it for it, src in keys if not own[(it, src)] or any(map(_capped, own[(it, src)]))}))
     new_item = setting(c, wh, "putaway_new_item")
     # review v19 #2 A7: an item without a free place of its own gets an empty place by the source and its buildings;
     # B1 variant 3: one lying nowhere an empty place of its putaway zone (or the nearest one, putaway_new_item)
-    empty = [(it, src) for it, src in keys if not places.get(it) and (
+    empty = [(it, src) for it, src in keys if not own[(it, src)] and (
         near.get(it) or it in zone or (new_item == "nearest" and src is not None))]
+    # review run 276: in a list the rows before can fill a row's only own place with a capacity — it then needs an
+    # empty place by its source and places like one in `empty`
+    spare = [k for k in keys if len(keys) > 1 and k not in many and k not in empty and any(map(_capped, own[k]))]
     order, m, modes, locs = {}, None, None, {}
-    if many or empty:
+    if many or empty or spare:
         m = route_mod.model(c, wh)
         modes = route_mod.modes_of(m, None)
         locs = route_mod.locations(c, [x.location_id for it, _ in many for x in places[it]]
-                                   + [x.location_id for it, _ in empty for x in near.get(it, ())]
-                                   + [s for _, s in many + empty if s is not None])
+                                   + [x.location_id for it, _ in empty + spare for x in near.get(it, ())]
+                                   + [s for _, s in many + empty + spare if s is not None])
         for item, source in many:
             src = locs.get(source)
             if src is not None:
-                order[(item, source)] = sorted(places[item], key=lambda r: (
+                order[(item, source)] = sorted(own[(item, source)], key=lambda r: (
                     *_from_source(m, modes, src, locs[r.location_id]), -r.qty, *_walk(r)))
     mine = {it: lo for lo, it in held.items()}
     index, taken, out, chosen = None, set(), {}, {}
     for key in keys:
         item = key[0]
-        pl = order.get(key) or places.get(item, [])
+        # with the goods of the rows before it on the places (review run 274): a place full by them is left
+        pl = [x for x in order.get(key) or own[key] if cap.fits(key, x)]
         loc, rule = (pl[0], "same_item") if pl else (None, None)
         z = zone.get(item)
-        if loc is None and item in chosen:
+        if loc is None and item in chosen and cap.fits(key, index.rows[chosen[item]], empty=True):
             loc = index.rows[chosen[item]]
-            rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
-        elif loc is None and (near.get(item) or z is not None or (new_item == "nearest" and key[1] is not None)):
+            rule = "zone" if z is not None and index.holds(z, loc) else "empty_near"
+        if loc is None and (near.get(item) or z is not None or (new_item == "nearest" and key[1] is not None)):
             if index is None:
                 index = empties(c, wh, m, modes)
             # an empty place marked full for the item (it does not fit there) is not suggested to it again; one held
             # for another item is not suggested either
             no = taken | skip | {lo for lo, it in held.items() if it != item} | {
                 lo for (lo, it), q in full.items() if it == item and q == 0}
+            if index.capped:                                 # B1 variant 4: an empty place the goods do not fit to
+                no = _Unfit(no, index.rows, lambda e, k=key: cap.fits(k, e, empty=True))
             src = locs.get(key[1]) if key[1] is not None else None
             anchors = [locs[x.location_id] for x in near.get(item, ()) if x.location_id in locs]
             loc = index.rows.get(mine.get(item)) if mine.get(item) not in no else None
@@ -652,9 +856,11 @@ def _suggest(c, wh, keys, skip, held):
             if loc is None and (anchors or (src is not None and new_item == "nearest")):   # as without zones
                 loc = index.nearest(src, anchors, no)
             if loc is not None:
-                rule = "zone" if z is not None and loc.zone_id == z else "empty_near"
+                rule = "zone" if z is not None and index.holds(z, loc) else "empty_near"
                 taken.add(loc.location_id)
                 chosen[item] = loc.location_id
+        if loc is not None:
+            cap.plan(key, loc)
         out[key] = {"location_id": loc.location_id if loc else None,
                      "location_code": loc.location_code if loc else None, "rule": rule,
                      "walk": _walk(loc) if loc else None,
@@ -662,7 +868,7 @@ def _suggest(c, wh, keys, skip, held):
                                 for x in pl[1:1 + ALTERNATIVES]]}
     ids = {v["location_id"] for v in out.values() if v["location_id"]} | {
         o["location_id"] for v in out.values() for o in v["others"]}
-    if ids and m is None and not (many or empty):
+    if ids and m is None:
         m = route_mod.model(c, wh)
     labels = _labels(c, wh, m, ids)
     for v in out.values():

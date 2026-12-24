@@ -40,6 +40,35 @@ def test_the_codes_are_read_by_the_server_rule(st, out):  # noqa: F811
     assert all(k in ("item", "location", "tag") for k in kinds.values()), kinds
 
 
+def _plain(r):      # the app's KnownCodes._plain (app/lib/code_kind.dart): only such an answer is read without a call
+    m = r["matches"]
+    return (len(m) == 1 and m[0] in ("tag", "location", "item") and r["kind"] == m[0] and r["suggested"] is None
+            and r["corrected_from"] is None and not r["adopt"] and r["reason"] is None and not r["other_warehouse"]
+            and r["gs1"] is None)
+
+
+def test_a_code_read_without_a_call_is_what_the_scan_says(st, out):  # noqa: F811
+    """The app keeps the plain batch answers of a document's codes and reads a scan of them for any screen context;
+    for each such code and context the single GET /v1/scan must say the same kind, place and items."""
+    rd, s = st
+    w = rd.w
+    order_id, _ = out
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[w.a3])["count_id"]
+    (cl,) = rd.rows("/v1/work/count", count_id=cid)
+    docs = [rd.get("/v1/work/pick", order_id=order_id).json(), rd.get("/v1/work/putaway", warehouse_id=w.wh).json(),
+            rd.get(f"/v1/work/count/{cl['count_location_id']}").json(),
+            rd.get(f"/v1/inbound-orders/{rd.rows('/v1/inbound-orders')[0]['order_id']}").json()]
+    codes = sorted({x for d in docs for x in d["codes"]})
+    rows = rd.get("/v1/scan/batch", code=codes, warehouse_id=w.wh, context="any").json()["rows"]
+    plain = [r for r in rows if _plain(r)]
+    assert {r["kind"] for r in plain} >= {"item", "location", "tag"}, rows
+    for r in plain:
+        for context in ("any", "place", "item"):
+            one = rd.get("/v1/scan", code=r["asked"], warehouse_id=w.wh, context=context).json()
+            assert (one["kind"], one["matches"], one["location"], sorted(i["item_id"] for i in one["items"])) == \
+                   (r["kind"], r["matches"], r["location"], sorted(i["item_id"] for i in r["items"])), (r["asked"], context)
+
+
 def test_a_tag_brings_its_place_and_a_place_its_tags(st):
     rd, s = st
     w = rd.w

@@ -97,6 +97,13 @@ def answers(world):
     r = client.post("/v1/work/putaway/hold", json={"stock_id": stock}, headers=h)
     assert r.status_code == 200, r.text
     out["work_putaway_hold"] = {"path": "/v1/work/putaway/hold", "shape": shape(r.json())}
+    step = "6f1c0c55-2f4e-4d8e-9a57-0b7c1f3a9e01"                  # a written step of the device (review run 256)
+    r = client.post("/v1/commands/putaway", headers=h,
+                    json={"step_id": step, "stock_id": stock, "qty": 1, "to_location_id": w.a2})
+    assert r.status_code == 200, r.text
+    r = client.get("/v1/sync/steps", params={"step_id": [step]}, headers=h)
+    assert r.status_code == 200 and r.json() == {"written": [step]}, r.text
+    out["sync_steps"] = {"path": "/v1/sync/steps", "shape": shape(r.json())}
     return out
 
 

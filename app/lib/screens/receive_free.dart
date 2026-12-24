@@ -321,7 +321,14 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     if (carry != null) _carry = carry;
     _inStep = true;
     keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
-    await guard(() async => r = await run(step));
+    // B2 offline (design 20, 4.1): lines of known goods are foretold — the receipt goes into the queue of the device
+    // (its own document). A piece-tracked item gets new tags to print and a new label needs the server: they wait.
+    final lines = (step.args['receipt_lines'] as List).cast<Map<String, Object?>>();
+    final foretold = lines.every((l) => l['adopt'] != true) && _lines.every((l) => !l.perPiece);
+    await guard(() async => r = foretold
+        ? await runQueued(step, 'free:${step.id}',
+            label: '${t.n('iss.lines', lines.length)} · ${_lines.isEmpty ? '' : _lines.first.place}')
+        : await run(step));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {
@@ -349,7 +356,8 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       }
     });
     if (carry != null) keepDraft();
-    ok([t('rcf.done', {'no': r!['erp_doc_no']}), if (carry != null) t('lines.next_kept', {'sku': carry.sku})].join(' '));
+    final done = r!['queued'] == true ? t('rcf.kept', {'n': t.n('iss.lines', lines.length)}) : t('rcf.done', {'no': r!['erp_doc_no']});
+    ok([done, if (carry != null) t('lines.next_kept', {'sku': carry.sku})].join(' '));
   }
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept

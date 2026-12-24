@@ -13,6 +13,7 @@ from ..core import S, normalize_code
 from ..i18n import Msg
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import check_row, filter_value
 from .documents import _filters, _not_found
 from .reads import MAX_LIMIT, page, row_out
 
@@ -63,7 +64,7 @@ def issues(request: Request, who: Principal = Depends(user), warehouse_id: int |
            reason_code: list[str] = Query([], description="One or more reasons"),
            loan_id: int | None = None, after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
-    where = ["i.id > %(after)s"] + _filters(p, i__warehouse_id=warehouse_id, i__reason_code=reason_code,
+    where = ["i.id > %(after)s"] + _filters(p, i__warehouse_id=filter_value(request, who, warehouse_id), i__reason_code=reason_code,
                                             i__loan_id=loan_id)
     with request.app.state.db.connect() as c:
         rows, nxt = page(c, ISSUE, f"{ISSUE_FROM} WHERE {' AND '.join(where)}", p,
@@ -78,6 +79,7 @@ def issue(issue_id: int, request: Request, who: Principal = Depends(user)):
         head = c.one(f"SELECT {ISSUE} {ISSUE_FROM} WHERE i.id = %(i)s", p)
         if head is None:
             raise _not_found(Msg("Issue"), issue_id)
+        check_row(request, who, head.warehouse_id, "{what} {id} does not exist", what=Msg("Issue"), id=issue_id)
         lines = c.all(f"""
 SELECT m.id AS movement_id, m.from_location_id AS location_id, l.code AS location_code, m.item_id, it.sku,
        it.name AS item_name, it.uom, m.lot_id, m.from_hold AS hold_code, m.qty
@@ -126,13 +128,13 @@ def _loan_out(r):
 
 
 @router.get("/loans", summary="Loans (filters: state, overdue, borrower, item, warehouse)")
-def loans(request: Request, _: Principal = Depends(loan_reader), warehouse_id: int | None = None,
+def loans(request: Request, who: Principal = Depends(loan_reader), warehouse_id: int | None = None,
           status: list[str] = Query([], description="open, closed"),
           overdue: bool = Query(False, description="Only open ones past the return due date"),
           borrower_id: int | None = None, ident: str | None = Query(None, description="Identifier of the borrower"),
           item_id: int | None = None, after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id, "today": date.today()}
-    where = ["n.id > %(after)s"] + _filters(p, n__warehouse_id=warehouse_id, n__status=status,
+    where = ["n.id > %(after)s"] + _filters(p, n__warehouse_id=filter_value(request, who, warehouse_id), n__status=status,
                                             n__borrower_id=borrower_id, n__item_id=item_id,
                                             b__ident=normalize_code(ident) if ident is not None else None)
     if overdue:
@@ -144,12 +146,13 @@ def loans(request: Request, _: Principal = Depends(loan_reader), warehouse_id: i
 
 
 @router.get("/loans/{loan_id}", summary="A loan with movements (lending, returns, loss)")
-def loan(loan_id: int, request: Request, _: Principal = Depends(loan_reader)):
+def loan(loan_id: int, request: Request, who: Principal = Depends(loan_reader)):
     p = {"n": loan_id, "today": date.today()}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {LOAN} {LOAN_FROM} WHERE n.id = %(n)s", p)
         if head is None:
             raise _not_found(Msg("Loan"), loan_id)
+        check_row(request, who, head.warehouse_id, "{what} {id} does not exist", what=Msg("Loan"), id=loan_id)
         moves = c.all(f"""
 SELECT m.id AS movement_id, m.occurred_at, m.kind, m.qty, m.lot_id, m.from_location_id, m.to_location_id,
        m.to_hold AS hold_code, m.issue_id, m.user_id, u.display_name AS user_name

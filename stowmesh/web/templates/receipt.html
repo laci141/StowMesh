@@ -1,0 +1,96 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Receipt {no}", no=o.erp_doc_no) }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Receipts") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Receipt {no}", no=o.erp_doc_no), receipt_kind.get(o.kind, o.kind) ~ ' · ' ~ receipt_status.get(o.status, o.status) ~ (' · ' ~ o.supplier_ref if o.supplier_ref else ''), crumb=('/web/receipts', _("Receipts"))) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+{% if o.cancel_reason %}{{ ui.notice(o.cancel_reason) }}{% endif %}
+
+<section id="lines" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Lines") }}</h2>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th("#") }}{{ ui.th(_("Item")) }}{{ ui.th(_("Expected"), True) }}{{ ui.th(_("Received"), True) }}{{ ui.th(_("Difference"), True) }}{{ ui.th(_("State")) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for ln in lines %}
+            <tr id="line-{{ ln.line_no }}" class="hover:bg-surface align-middle {{ 'bg-rose-50' if ln.id in diff else '' }}">
+                <td class="px-3 py-2 tabular-nums">{{ ln.line_no }}</td>
+                <td class="px-3 py-2">{% if ln.item_id %}<a href="/web/item/{{ ln.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ ln.sku }}</a> {{ ln.item_name }}{% else %}<span class="font-mono text-xs">{{ ln.erp_item_code }}</span>{% endif %}{% if ln.error_text %}<div class="text-xs text-rose-700">{{ ln.error_text }}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ ln.qty_expected|num }} {{ ln.uom or '' }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ ln.qty_received|num }}</td>
+                <td class="px-3 py-2 text-right tabular-nums {{ 'text-rose-700 font-semibold' if ln.id in diff else 'text-text-mute' }}">{% if ln.id in diff %}{{ (ln.qty_received - ln.qty_expected)|num }}{% else %}—{% endif %}</td>
+                <td class="px-3 py-2">{{ receipt_line.get(ln.status, ln.status) }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("The receipt has no lines.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+</section>
+
+{% if open_ and can_close %}
+<section id="close" class="mb-6">
+<form method="post" class="card flex flex-wrap items-end gap-3">
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="action" value="close">
+    {% if diff %}
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm" value="1"> {{ _("I confirm the differences (lines: {n}) — they go to the ERP with the closed receipt.", n=diff|length) }}</label>
+    {% endif %}
+    <button type="submit" class="btn btn-md btn-primary">{{ _("Close the receipt") }}</button>
+</form>
+</section>
+{% endif %}
+
+<section id="parts" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Parts sent to the ERP") }}</h2>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Part")) }}{{ ui.th(_("Received"), True) }}{{ ui.th(_("State")) }}{{ ui.th(_("Sent")) }}{{ ui.th(_("Confirmed")) }}{{ ui.th("") }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for p in parts %}
+            {% set dead = p.message is not none and p.message.status == 'dead' %}
+            <tr id="part-{{ p.id }}" class="hover:bg-surface align-middle {{ 'bg-rose-50' if p.status == 'rejected' or dead else '' }}">
+                <td class="px-3 py-2 tabular-nums">{{ p.part_no }}{% if p.send_no > 1 %} <span class="text-xs text-text-mute">{{ _("sent {n}×", n=p.send_no) }}</span>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ p.qty|num }}</td>
+                <td class="px-3 py-2">{{ part_status.get(p.status, p.status) }}{% if dead %} — {{ message_status.get('dead') }}{% endif %}{% if p.cancel_reason %}<div class="text-xs text-rose-700">{{ p.cancel_reason }}</div>{% elif p.message is not none and p.message.last_error and p.status != 'confirmed' %}<div class="text-xs text-rose-700">{{ p.message.last_error }}</div>{% endif %}{% if p.status in ('queued', 'rejected') %}<div class="text-xs text-text-mute">{{ _("Its goods are not allocated until the part is confirmed.") }}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ p.queued_at|when(tz) if p.queued_at else '—' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ p.confirmed_at|when(tz) if p.confirmed_at else '—' }}</td>
+                <td class="px-3 py-2">
+                    <div class="flex flex-wrap gap-2">
+                    {% if p.status == 'open' and can_part and p.qty %}
+                    <form method="post">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="part"><button type="submit" class="btn btn-md btn-secondary">{{ _("Send to the ERP now") }}</button></form>
+                    {% endif %}
+                    {% if p.status == 'rejected' and can_resend %}
+                    <form method="post">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="resend"><input type="hidden" name="part" value="{{ p.id }}"><button type="submit" class="btn btn-md btn-secondary">{{ _("Send again") }}</button></form>
+                    {% endif %}
+                    {% if (p.status == 'rejected' or dead) and can_ack %}
+                    <form method="post">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="action" value="ack"><input type="hidden" name="part" value="{{ p.id }}"><button type="submit" class="btn btn-md btn-ghost" title="{{ _("The receipt is booked in the ERP manually: the part is confirmed and nothing more is sent.") }}">{{ _("Booked in the ERP manually") }}</button></form>
+                    {% endif %}
+                    </div>
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("Nothing is received yet.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+</section>
+
+{% if messages %}
+<section id="messages" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Messages to the ERP") }}</h2>
+<ul class="space-y-1 text-sm">
+    {% for m in messages %}<li id="outbox-{{ m.id }}"><span class="tabular-nums">{{ m.seq }}.</span> {{ m.message_type }} — {{ message_status.get(m.status, m.status) }}{% if m.attempts %} · {{ _("{n} attempts", n=m.attempts) }}{% endif %} · <span class="text-xs text-text-mute">{{ m.created_at|when(tz) }}</span>{% if m.last_error and m.status in ('pending', 'rejected', 'dead') %}<div class="text-xs text-rose-700">{{ m.last_error }}</div>{% endif %}{% if m.resolved_note %}<div class="text-xs text-text-mute">{{ m.resolved_note }}</div>{% endif %}</li>{% endfor %}
+</ul>
+<p class="mt-2 text-xs text-text-mute"><a href="/web/erp-queue" class="text-primary hover:underline">{{ _("Messages to the ERP that did not get there") }}</a></p>
+</section>
+{% endif %}
+{% endblock %}

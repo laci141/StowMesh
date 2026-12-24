@@ -55,7 +55,7 @@ class _ParcelCheckScreenState extends State<ParcelCheckScreen> with ScanListener
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await _get('/v1/work/parcel-checks');
       if (!mounted) return;

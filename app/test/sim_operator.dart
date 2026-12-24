@@ -8,6 +8,7 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
+import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
 import 'flow_skips.dart';
@@ -152,6 +153,16 @@ class Operator {
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.last).busy;
   }
 
+  /// The work screen on top shows the copy of its document kept on the device (the server did not answer, review run
+  /// 263): it is the copy with the steps since, not what the server has now — the server is asked again in the
+  /// background.
+  bool get fromKept {
+    final f = find.byType(WorkScaffold);
+    if (f.evaluate().isEmpty) return false;
+    final s = f.last.evaluate().single.findAncestorStateOfType<State>();
+    return s is WorkSteps && s.fromKept != null;
+  }
+
   /// The first fault of the app (an exception, an overflow) and the action after which it came.
   Object? exception;
 
@@ -229,14 +240,15 @@ class Operator {
   /// A scan while a modal window is open (question, date picker) is not taken, but never without a sign: a buzz
   /// and a word in the window, or the record of the app use (msg busy_input) at the least (as a yes/no question does).
   Future<void> scanWhileModal(String code, String what) async {
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     uiLog.queue.clear();
     await scan(code);
     final noticed = uiLog.queue.any((e) => e['k'] == 'msg' && (e['d'] as Map)['level'] == 'busy_input');
     if (!noticed) violation = 'a scan while $what was open vanished without a sign';
-    if (server.commands.length != before) {
-      violation = 'a scan while $what was open sent ${server.commands.skip(before).map((c) => c['command']).toList()}';
-    }
+    // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the scan's (gate 3be4da9,
+    // counting seed 803572; picking had the same, seeds 482434 482572)
+    final own = [for (final c in server.commands.skip(before)) if (!kept.contains(c['step_id'])) c['command']];
+    if (own.isNotEmpty) violation = 'a scan while $what was open sent $own';
   }
 
   /// Moves of the Wi-Fi and of the server: a lost answer (the step is written), a lost reload, a step lost on the
@@ -279,13 +291,51 @@ class Operator {
     ),
   ];
 
+  /// B2 offline: no network, or only the commands get no answer, or they are written and every answer is lost.
+  bool get offline => server.down || server.commandsDown || server.answersLost;
+
+  /// B2 offline: the Wi-Fi goes away in one of the three ways of [offline] and comes back; time passes, so the queue
+  /// of the device tries again.
+  List<(int, Future<void> Function())> wifiOutages() => [
+    if (!offline)
+      (3, () async {
+        switch (rnd.nextInt(3)) {
+          case 0:
+            log.add('the Wi-Fi is gone');
+            server.down = true;
+          case 1:
+            log.add('the commands get no answer, the reads do');
+            server.commandsDown = true;
+          default:
+            log.add('flaky Wi-Fi: the commands are written, their answers lost');
+            server.answersLost = true;
+        }
+      })
+    else
+      (3, () async {
+        log.add('the Wi-Fi is back');
+        server
+          ..down = false
+          ..commandsDown = false
+          ..answersLost = false;
+      }),
+    (1, () async {
+      log.add('time passes (40 s)');
+      await tester.pump(const Duration(seconds: 40));
+      await settle();
+    }),
+  ];
+
   /// The Wi-Fi is fine again for the careful operator.
   void calmNetwork() => server
     ..loseNextAnswer = false
     ..loseNextGet = null
     ..loseNextRequest = false
     ..failNext = null
-    ..latency = Duration.zero;
+    ..latency = Duration.zero
+    ..down = false
+    ..commandsDown = false
+    ..answersLost = false;
 
   /// Does one of the weighted moves.
   Future<void> oneOf(List<(int, Future<void> Function())> moves) async {
@@ -296,18 +346,23 @@ class Operator {
     }
   }
 
-  /// Step ids of [command] the server wrote since the command at index [since] (a step sent again is one step).
-  Set<String> written(String command, int since) => {
+  /// Step ids of [command] the server wrote since the command at index [since] (a step sent again is one step), not
+  /// the steps the queue of the device [kept] before and writes now that the Wi-Fi is back (B2).
+  Set<String> written(String command, int since, [Set<String> kept = const {}]) => {
     for (final c in server.commands.skip(since))
-      if (c['command'] == command && server.acceptedSteps.contains(c['step_id'])) c['step_id'] as String,
+      if (c['command'] == command && server.acceptedSteps.contains(c['step_id']) && !kept.contains(c['step_id']))
+        c['step_id'] as String,
   };
+
+  /// B2 offline: the steps that have been in the queue of the device (a run with the queue on says which).
+  Set<String> get keptSteps => const {};
 
   /// The impatient operator (pilot 12.12.2026, slow Wi-Fi): confirms, and while the answer is on the way taps the
   /// button again, presses Enter or scans [code] again. At most one step of [command] may be written, and a wait
   /// over 0.6 s must say "waiting for the server".
   Future<void> impatient(String confirmKey, String code, String command) async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     final latency = server.latency;
     if (latency == Duration.zero) server.latency = Duration(milliseconds: const [800, 2000, 4000][rnd.nextInt(3)]);
     log.add('impatient (latency ${server.latency.inMilliseconds} ms)');
@@ -334,8 +389,14 @@ class Operator {
     await press(rnd.nextInt(4));
     await tester.pump(); // the press arrives
     await tester.pump(); // the screen is busy from here
-    await tester.pump(const Duration(milliseconds: 600)); // the person only waits
-    if (busy && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
+    // the person only waits; what counts is how long the screen has been busy without a break: a load the screen
+    // starts by itself meanwhile is busy for less (picking seed 140756)
+    var busyFor = busy ? 0 : -100; // ms, at the 100 ms frames
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      busyFor = busy ? busyFor + 100 : -100;
+    }
+    if (busyFor >= 600 && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(3); i > 0; i--) {
       final wasBusy = busy, sent = server.calls.length;
       await press(rnd.nextInt(4));
@@ -350,7 +411,7 @@ class Operator {
     }
     await settle();
     server.latency = latency;
-    final steps = written(command, before);
+    final steps = written(command, before, kept);
     if (steps.length > 1) violation = 'impatient presses wrote ${steps.length} steps of $command';
   }
 
@@ -363,7 +424,7 @@ class Operator {
     String command,
   ) async {
     compound = true;
-    final before = server.commands.length;
+    final before = server.commands.length, kept = {...keptSteps};
     final latency = server.latency;
     server.latency = Duration(milliseconds: const [300, 800, 16000][rnd.nextInt(3)]);
     final (a, doA) = first[rnd.nextInt(first.length)];
@@ -376,7 +437,7 @@ class Operator {
     await doB();
     await settle();
     server.latency = latency;
-    final steps = written(command, before);
+    final steps = written(command, before, kept);
     if (steps.length > 1) violation = 'overlapping actions wrote ${steps.length} steps of $command';
   }
 

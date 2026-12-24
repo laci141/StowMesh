@@ -12,6 +12,7 @@ from ..i18n import Msg
 from ..parcel_checks import checks_of
 from .auth import Principal, erp_scope, staff, user
 from .errors import ApiError
+from .warehouse_scope import check_row, filter_value
 from .reads import MAX_LIMIT, page, row_out
 from .codes import task_codes
 from .work import _customers
@@ -42,10 +43,12 @@ def _not_found(what, doc_id):
     return ApiError(404, "not_found", "{what} {id} does not exist", what=what, id=doc_id)
 
 
-def _visible(who, head, what, doc_id):
-    """An adapter does not see a document of another ERP system — as if it did not exist (K12)."""
+def _visible(request, who, head, what, doc_id):
+    """An adapter does not see a document of another ERP system — as if it did not exist (K12); a person a document of
+    a warehouse they do not work in (B3.4)."""
     if head is None or who.erp_system_id not in (None, head.erp_system_id):
         raise _not_found(what, doc_id)
+    check_row(request, who, head.warehouse_id, "{what} {id} does not exist", what=what, id=doc_id)
 
 
 # ------------------------------------------------------------------ receipts
@@ -67,7 +70,7 @@ def inbound_orders(request: Request, who: Principal = Depends(user),
                    kind: list[str] = Query([], description="purchase, customer_return, transfer_in"),
                    after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
-    where = ["o.id > %(after)s"] + _filters(p, o__warehouse_id=warehouse_id,
+    where = ["o.id > %(after)s"] + _filters(p, o__warehouse_id=filter_value(request, who, warehouse_id),
                                             o__erp_system_id=erp_scope(who, erp_system_id),
                                             o__erp_doc_no=erp_doc_no, o__status=status, o__kind=kind)
     with request.app.state.db.connect() as c:
@@ -86,7 +89,7 @@ def inbound_order(order_id: int, request: Request, who: Principal = Depends(user
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {INBOUND}, {INBOUND_SUMS} FROM {S}.inbound_order o {INBOUND_JOIN} WHERE o.id = %(o)s", p)
-        _visible(who, head, Msg("Receipt"), order_id)
+        _visible(request, who, head, Msg("Receipt"), order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name, i.uom,
        l.qty_expected, l.qty_received, l.status, l.error_text, l.cancel_reason, l.return_reason, l.return_condition
@@ -145,7 +148,7 @@ def outbound_orders(request: Request, who: Principal = Depends(user),
                     erp_doc_no: str | None = None, status: list[str] = Query([], description="One or more states"),
                     after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
-    where = ["o.id > %(after)s"] + _filters(p, o__warehouse_id=warehouse_id,
+    where = ["o.id > %(after)s"] + _filters(p, o__warehouse_id=filter_value(request, who, warehouse_id),
                                             o__erp_system_id=erp_scope(who, erp_system_id),
                                             o__wave_id=wave_id, o__erp_doc_no=erp_doc_no, o__status=status)
     with request.app.state.db.connect() as c:
@@ -159,7 +162,7 @@ def outbound_order(order_id: int, request: Request, who: Principal = Depends(use
     p = {"o": order_id}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {OUTBOUND}, o.ship_to, o.attrs, o.note {OUTBOUND_FROM} WHERE o.id = %(o)s", p)
-        _visible(who, head, Msg("Order"), order_id)
+        _visible(request, who, head, Msg("Order"), order_id)
         lines = c.all(f"""
 SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.sku, i.name AS item_name,
        i.uom, l.qty_ordered, l.qty_allocated, l.qty_picked, l.qty_short, l.status, l.error_text, l.cancel_reason,
@@ -232,7 +235,7 @@ def issue_lines(request: Request, who: Principal = Depends(user), erp_system_id:
     from the time of the issue (Z74). An ERP adapter token sees only issues of its ERP system (K12)."""
     p = {"after": after_id}
     where = ["m.kind = 'issue'", "m.id > %(after)s"] + _filters(
-        p, si__erp_system_id=erp_scope(who, erp_system_id), si__warehouse_id=warehouse_id,
+        p, si__erp_system_id=erp_scope(who, erp_system_id), si__warehouse_id=filter_value(request, who, warehouse_id),
         p__code=scanned_code(project) if project is not None else None)
     with request.app.state.db.connect() as c:
         rows, nxt = page(c, ISSUE_LINES, f"{ISSUE_LINES_FROM} WHERE {' AND '.join(where)}", p,
@@ -251,6 +254,7 @@ SELECT id AS shipment_id, warehouse_id, merge_level, carrier_code, status, cance
        shipped_at FROM {S}.shipment WHERE id = %(s)s""", p)
         if head is None:
             raise _not_found(Msg("Shipment"), shipment_id)
+        check_row(request, who, head.warehouse_id, "{what} {id} does not exist", what=Msg("Shipment"), id=shipment_id)
         orders = c.all(f"SELECT {OUTBOUND} {OUTBOUND_FROM} WHERE o.shipment_id = %(s)s ORDER BY o.id", p)
         parcels = c.all(f"""
 SELECT ps.parcel_id, ps.sscc, ps.status, ps.units, ps.weight_kg, pc.parcel_type_code, pc.tracking_no,
@@ -281,6 +285,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, o.erp_doc_no, p.shipment_
  WHERE {col} = %(v)s""", {"v": val})
         if head is None:
             raise _not_found(Msg("Parcel"), ref)
+        check_row(request, who, head.warehouse_id, "{what} {id} does not exist", what=Msg("Parcel"), id=ref)
         content = c.all(f"""
 SELECT s.id AS stock_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id, s.qty, s.outbound_order_id
   FROM {S}.stock s JOIN {S}.item i ON i.id = s.item_id

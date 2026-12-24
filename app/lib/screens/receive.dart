@@ -32,13 +32,13 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> with WorkSteps {
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
-      final r = await withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
+      final r = await loadDoc('list:receipts', () => withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
             'status': ['expected', 'receiving'],
             'kind': ['purchase', 'transfer_in'], // returns have their own screen (reason and condition)
             'limit': 200,
-          }));
+          })), again: _load);
       if (!mounted) return;
       setState(() => _rows = (r['rows'] as List).cast<Map<String, dynamic>>());
     } catch (e) {
@@ -186,6 +186,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
   ({int stockId, int lineId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
+  bool _closing = false; // "close" is on the way: its answer takes the screen back to the list
   List<String> _ramps = const []; // receiving places and quarantines of the warehouse, named in the prompts
   List<String> _quarantines = const [];
   final _qty = TextEditingController();
@@ -193,6 +194,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, () => _load(quiet: true));
     if (_lines == null && !busy) _load();
   }
 
@@ -207,19 +209,34 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// Loads the lines; false when they did not come ([quiet]: the caller says why, no red error).
   Future<bool> _load({bool quiet = false}) async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
-      final r = await _get('/v1/inbound-orders/${widget.orderId}');
+      final r = await loadDoc(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'), again: () => _load(quiet: true));
       if (!mounted) return false;
       if (r['status'] != 'expected' && r['status'] != 'receiving') {
         // closed (or cancelled) meanwhile, e.g. the answer to "close" got lost and the list did not reload: every
-        // receipt would be refused — back to the list (simulator S05)
-        Navigator.pop(context, GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
+        // receipt would be refused — back to the list (simulator S05). A close of this screen still on the way says
+        // it itself ("is closed", not "was closed meanwhile"), and a screen already leaving does not pop the list too
+        // (gate 9a41a2d, receive seeds 749970 750003)
+        if (!_closing) _leave(GoneMeanwhile(t('recv.order_gone', {'no': widget.docNo})));
         return false;
       }
       learnCodes(_get, r['codes']); // B2: the codes of the receipt read without a call
       setState(() {
-        _lines = [for (final x in r['lines'] as List) RecvLine.fromJson(x as Map<String, dynamic>)];
+        // B2 offline: what this receipt still has in the queue of the device is received here, though the server has
+        // not got it — after a reopen, "Refresh" or a restart the goods must not look not yet received (review run 254)
+        final waiting = <int, num>{};
+        for (final q in waitingOf(_doc)) {
+          final a = q.step.args;
+          if (q.step.command == 'receive' && a['inbound_line_id'] is int) {
+            waiting[a['inbound_line_id'] as int] = (waiting[a['inbound_line_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
+          }
+        }
+        _lines = [
+          for (final x in r['lines'] as List)
+            for (final l in [RecvLine.fromJson(x as Map<String, dynamic>)])
+              waiting[l.id] == null ? l : l.withReceived(l.received + waiting[l.id]!),
+        ];
         _ramps = [for (final x in r['receiving_places'] as List? ?? const []) '$x'];
         _quarantines = [for (final x in r['quarantine_places'] as List? ?? const []) '$x'];
         // Z92: the warehouse receives without a scanned place onto its receipt location (another place can be scanned)
@@ -436,8 +453,19 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'}));
   }
 
+  /// Back to the list with [result] — once: a reload that finds the receipt closed and the answer to "close" can both
+  /// come while the screen is already leaving, and a second pop would close the list as well.
+  void _leave(Object result) {
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
+  }
+
   Future<void> _close({bool confirmed = false}) async {
-    await _send(WorkStep('close_receipt', {'order_id': widget.orderId, if (confirmed) 'confirm_discrepancies': true}));
+    _closing = true;
+    try {
+      await _send(WorkStep('close_receipt', {'order_id': widget.orderId, if (confirmed) 'confirm_discrepancies': true}));
+    } finally {
+      _closing = false;
+    }
     final diff = _differences;
     if (diff == null || !mounted) return;
     _differences = null;
@@ -454,23 +482,39 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       error = null; // the question explains it
     }
     if (e.code == 'quarantine_required') _quarId = _quarCode = null; // the place is no longer a quarantine
-    if (e.code == 'bad_state') await _load(quiet: true); // the receipt closed meanwhile goes back to the list
+    if (e.code == 'bad_state') {
+      _closing = false; // a refused close is not on the way any more
+      await _load(quiet: true); // the receipt closed meanwhile goes back to the list
+    }
   }
+
+  /// B2 offline: the steps of this receipt in the queue of the device.
+  String get _doc => 'receipt:${widget.orderId}';
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    // design 20, 4.1: a line received is foretold (its new total); adopting a new tag code, an undo (it needs the
+    // stock row the server answered) and closing need the server — they go after the queue of the receipt
+    final foretold = step.command == 'receive' && step.args['adopt'] != true;
+    await guard(() async => r = switch (step.command) {
+          _ when foretold => await runQueued(step, _doc,
+              label: '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}'),
+          'receive' || 'correct_receipt' || 'close_receipt' => await runAfterQueue(step, _doc),
+          _ => await run(step),
+        });
     if (r == null || !mounted) return;
     final res = r!;
+    final kept = res['queued'] == true;
     switch (step.command) {
       case 'close_receipt':
-        Navigator.pop(context, '${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
+        _leave('${t('recv.closed', {'no': widget.docNo})}. ${t('recv.closed_next')}');
         return;
       case 'receive':
         final l = _line!;
-        final total = num.parse('${res['qty_received']}');
         final qty = '${step.args['qty']}';
-        _last = (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
+        final total = kept ? l.received + num.parse(qty) : num.parse('${res['qty_received']}');
+        // a line kept in the queue has no stock row yet: no undo until the server has it
+        _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
           'qty': qty, 'uom': l.uom, 'sku': l.sku,
           'total': qtyText(total), 'expected': qtyText(l.expected),

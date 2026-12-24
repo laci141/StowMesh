@@ -26,6 +26,7 @@ from ..domain import COMMANDS, run
 from ..i18n import localize
 from .auth import Principal, user
 from .errors import ApiError, request_lang
+from . import warehouse_scope
 
 log = logging.getLogger("stowmesh.api")
 
@@ -78,6 +79,7 @@ ROLES = {
     "putaway": ("receiver", "picker", "supervisor"),
     "tag_move": ("receiver", "picker", "supervisor"),
     "mark_full": ("receiver", "picker", "supervisor"),            # Z91: a place full for an item (suggestions)
+    "clear_full": ("office", "supervisor"),                       # B3.7: the office takes the mark back
     "save_putaway_rule": ("office", "supervisor", "admin"),       # B1 variant 3: putaway zones
     "delete_putaway_rule": ("office", "supervisor", "admin"),
     "print_tags": ("receiver", "packer", "supervisor"),
@@ -117,11 +119,14 @@ ROLES = {
     "count_scan": ("counter", "supervisor"),
     "finish_location": ("counter", "supervisor"),
     "recount_list": ("counter", "supervisor"),
+    "close_count": ("supervisor",),                          # B3.5: the office stops a round
+    "count_checks": ("counter", "supervisor"),               # B3.5: a round for the open stock checks
     "answer_check": FLOOR,
     "report_signal": FLOOR,
     "found_here": FLOOR,
     # waves, runs and picking rules (docs/behaviour.md 3.5)
     "set_setting": ("office", "supervisor", "admin"),
+    "reset_setting": ("office", "supervisor", "admin"),          # B4: back to the profile / default
     "set_pick_rules": ("office", "supervisor", "admin"),
     "upsert_wave_template": ("office", "supervisor", "admin"),
     "set_carrier_departures": ("office", "supervisor", "admin"),
@@ -145,6 +150,7 @@ ROLES = {
     # administration from the app (Z80)
     "create_location": ("locations", "admin"),
     "create_locations": ("locations", "admin"),
+    "update_location": ("locations", "supervisor", "admin"),  # B3.6: code, zone, walk, retired
     "save_user": ("admin",),
     "set_pick_area": ("supervisor", "admin"),                 # V-D1: zone → picking area
     # printing labels (Z88)
@@ -248,6 +254,7 @@ PARAMS = {
     "project": str, "project_required": bool, "external_ref": str,
     "ok": bool, "confirm_discrepancies": bool, "tag_tracked": bool, "is_active": bool, "fragile": bool,
     "close_open": bool, "adopt": bool,                         # AI review v19 #2 A3: a foreign code confirmed as a label
+    "keep": bool,                                             # B4: a new profile of a warehouse keeps the values now
     # names in other languages and photos of an item (V-K6)
     "names": Annotated[dict[str, str | None], Field(max_length=50)],
     "seq": INT, "content_type": str, "data_base64": str,
@@ -268,7 +275,7 @@ PARAMS = {
     "lead_min": INT,
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
     "travel_mode": str, "cart_code": str, "cart_location_id": INT,
-    "max_volume_l": QTY, "max_weight_kg": QTY,
+    "max_volume_l": QTY, "max_weight_kg": QTY, "max_qty": QTY, "set_capacity": bool,     # B1 variant 4: capacity
     "min_volume_l": QTY, "min_weight_kg": QTY, "abc": str, "rule_id": INT,     # B1 variant 3: putaway zones
     "release": bool, "partial": bool,
     "valid_from": datetime, "due_at": datetime,
@@ -284,7 +291,9 @@ PARAMS = {
     "batch_id": INT, "until": datetime, "categories": _list(list[DifferenceCategory]),
     "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
-    "zone_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
+    "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area
     "new_goods_id": INT, "photos": _list(list[Photo], 5),     # Z86: new goods
     "inbound_order_id": INT,                                  # goods not on a receipt: the receipt they came with
@@ -359,7 +368,7 @@ def request_model(name, fn):
     return create_model(f"{camel}Request", __config__=ConfigDict(extra="forbid"), **fields)
 
 
-def _endpoint(name, model, roles):
+def _endpoint(name, model, roles, fn):
     def handler(body: model, request: Request, who: Principal = Depends(user)):
         if not who.roles & roles:
             log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))
@@ -367,6 +376,7 @@ def _endpoint(name, model, roles):
                            roles=", ".join(sorted(roles)))
         kw = body.model_dump(exclude={"step_id", "client_time"})
         check_erp_scope(request.app.state.db, who, name, roles, kw)
+        warehouse_scope.check_command(request.app.state.db, who, name, fn, kw)    # B3.4
         result = run(request.app.state.db, who.ctx(body.step_id, body.client_time), name, **kw)
         status = 202 if isinstance(result, dict) and result.get("status") == "pending_replan" else 200
         return JSONResponse(localize(result, request_lang(request)), status_code=status)
@@ -379,6 +389,6 @@ for _name, _fn in sorted(COMMANDS.items()):
     _roles = frozenset(ROLES[_name])
     _doc = inspect.getdoc(_fn) or ""
     router.add_api_route(
-        f"/{_name}", _endpoint(_name, request_model(_name, _fn), _roles), methods=["POST"], name=_name,
+        f"/{_name}", _endpoint(_name, request_model(_name, _fn), _roles, _fn), methods=["POST"], name=_name,
         tags=[AREA[_fn.__module__.rsplit(".", 1)[-1]]], summary=_name,
         description=f"{_doc}\n\nRoly: {', '.join(sorted(_roles))}".strip())

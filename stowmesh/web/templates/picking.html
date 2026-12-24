@@ -59,7 +59,7 @@
     {% endif %}
 
     {% if pr.to_erp %}
-    <h3 class="mt-3 text-sm font-semibold text-rose-700">{{ _("Did not get to ERP") }}</h3>
+    <h3 class="mt-3 text-sm font-semibold text-rose-700"><a href="/web/erp-queue" class="hover:underline">{{ _("Did not get to ERP") }}</a></h3>
     <ul class="mt-1 space-y-1 text-sm">
         {% for m in pr.to_erp %}<li id="outbox-{{ m.id }}">{{ m.created_at|when(tz) }} {{ m.erp_code }} {{ m.message_type }}{% if m.order_id %} <a href="/web/orders/{{ m.order_id }}" class="font-mono text-xs text-primary hover:underline">{{ m.erp_doc_no }}</a>{% endif %} — {{ _("outbox\x04rejected") if m.status == 'rejected' else _("given up after {n} attempts", n=m.attempts) }}{% if m.last_error %}: {{ m.last_error }}{% endif %}</li>{% endfor %}
     </ul>

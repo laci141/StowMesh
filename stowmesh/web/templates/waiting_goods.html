@@ -10,6 +10,8 @@
     {{ ui.filter_submit() }}
 </form>
 {% if cut %}{{ ui.notice(_("Only the first {n} places are shown.", n=cut)) }}{% endif %}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
 
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
@@ -31,6 +33,41 @@
             </tr>
             {% else %}
             <tr><td colspan="5">{{ ui.empty(_("No goods wait on a cart or ramp.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<h2 id="full" class="mt-8 mb-1 text-lg font-semibold text-text">{{ _("Places marked full") }}</h2>
+<p class="mb-3 text-sm text-text-mute">{{ _("A worker marked the place full for the item (FULL on the scanner): it is not suggested for the item until goods of the item leave it. A wrong mark can be taken back here.") }}</p>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("At the mark")) }}{{ ui.th(_("Now")) }}{{ ui.th(_("Marked")) }}{{ ui.th(_("Who")) }}{% if can_clear %}{{ ui.th("") }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for m in full %}
+            <tr id="full-{{ m.location_id }}-{{ m.item_id }}" class="hover:bg-surface">
+                <td class="px-3 py-2">{{ ui.place(m.location_code, None, m.location_id) }}</td>
+                <td class="px-3 py-2"><a href="/web/item/{{ m.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ m.sku }}</a> {{ m.item_name }}</td>
+                <td class="px-3 py-2 tabular-nums">{{ m.qty_at_mark|num }} {{ m.uom or '' }}</td>
+                <td class="px-3 py-2 tabular-nums">{{ m.qty_now|num }} {{ m.uom or '' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ m.marked_at|when(tz) }}</td>
+                <td class="px-3 py-2">{{ m.marked_name or '' }}</td>
+                {% if can_clear %}
+                <td class="px-3 py-2 text-right">
+                    <form method="post" action="/web/waiting-goods">
+                        {{ ui.step_fields(csrf, step) }}
+                        <input type="hidden" name="warehouse" value="{{ wh or '' }}">
+                        <input type="hidden" name="location" value="{{ m.location_id }}">
+                        <input type="hidden" name="item" value="{{ m.item_id }}">
+                        <button class="btn btn-md btn-secondary">{{ _("Take the mark back") }}</button>
+                    </form>
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="7">{{ ui.empty(_("No place is marked full.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>

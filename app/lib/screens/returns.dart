@@ -35,7 +35,7 @@ class _ReturnsListScreenState extends State<ReturnsListScreen> with WorkSteps {
   }
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final r = await withSession(context, (s) => s.api!.get('/v1/inbound-orders', token: s.token, query: {
             'kind': 'customer_return',
@@ -227,7 +227,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
       final o = await _get('/v1/inbound-orders/${widget.orderId}');
       final reasons = _reasons.isEmpty ? await _get('/v1/return-reasons') : null;

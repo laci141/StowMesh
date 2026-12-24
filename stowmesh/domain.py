@@ -14,13 +14,14 @@ SQL is written directly (no ORM); STOWMESH_SQL_LOG=1 prints every statement sent
 import hashlib
 import json
 import logging
-from datetime import date, datetime
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
-from .core import S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
+from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
 from .i18n import to_json
 
@@ -79,8 +80,27 @@ def fingerprint(command, kw):
 STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a device or the inbox
 
 
+def _utc(t):
+    return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+
+
+def _clamped(c, ctx):
+    """B2 offline (design 20, 4.3): a step from the queue of a device carries the time of its scan; the server keeps it
+    within (start of the session, now] — a wrong clock of a device never writes a time from the future or before the
+    person signed in."""
+    if ctx.client_time is None:
+        return ctx
+    r = c.one(f"SELECT {NOW[c.dialect]} AS now_, (SELECT started_at FROM {S}.work_session WHERE id = %(s)s) AS started",
+              {"s": ctx.session_id})
+    t = min(_utc(ctx.client_time), _utc(r.now_))
+    if r.started is not None:
+        t = max(t, _utc(r.started))
+    return ctx if t == ctx.client_time else replace(ctx, client_time=t)
+
+
 def _attempt(db, ctx, command, fn, fp, kw, follow, in_step=None):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
+        ctx = _clamped(c, ctx)
         c.allowed = _allowed(db, c)
         c.new_replans = follow["replans"] = []
         c.refills = follow["refills"] = {}
@@ -128,6 +148,7 @@ def _after_reject(db, ctx, command, fp, err):
     from .core import locked
     step = ctx.client_step_id
     with db.begin() as c:
+        ctx = _clamped(c, ctx)
         c.allowed = _allowed(db, c)
         key = {"s": step, "sc": ctx.step_scope}
         prev = locked(c, "client_command", STEP_KEY, key) if step is not None else []

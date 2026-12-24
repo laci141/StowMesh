@@ -1,0 +1,246 @@
+import 'package:flutter/material.dart';
+
+import '../app_scope.dart';
+import '../step_queue.dart';
+import '../strings.dart';
+import '../theme/stow_theme.dart';
+import '../ui_log.dart';
+import 'scan_bar.dart';
+import 'work_steps.dart' show parseQty, qtyText;
+
+/// Design 20, chapter 7: the network and the queue of the device in the header of the home page and of every work
+/// screen — a green dot with network and nothing waiting, grey "no network · 12" offline, orange from 80 % of the
+/// limit of the warehouse, red with steps the server refused. A tap opens the list ("Not through"). A server without
+/// the queue (limit 0) shows nothing. [compact] (the header of a work screen, narrow on the Zebra): the colour, the
+/// icon and the number only.
+class QueueBadge extends StatelessWidget {
+  const QueueBadge({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = App.of(context);
+    final queue = app.session.queue;
+    return ListenableBuilder(
+      listenable: queue,
+      builder: (context, _) {
+        if (!queue.isOpen || (queue.maxSteps <= 0 && queue.length == 0)) return const SizedBox.shrink();
+        final c = context.stowColors;
+        final refused = queue.refused.length, waiting = queue.waiting;
+        final small = isCompact(context);
+        final (String state, Color color, IconData icon, String text) = switch (()) {
+          _ when refused > 0 => ('refused', c.error, Icons.error,
+              compact ? '$refused' : app.t('offline.badge_refused', {'n': refused})),
+          _ when queue.nearLimit => ('near', c.warn, Icons.cloud_off,
+              compact ? '$waiting' : app.t('offline.badge_waiting', {'n': waiting})),
+          _ when !queue.online => ('offline', c.disabled, Icons.cloud_off,
+              compact ? '$waiting' : app.t('offline.badge_offline', {'n': waiting})),
+          _ when waiting > 0 => ('waiting', c.done, Icons.cloud_upload, '$waiting'),
+          _ => ('online', c.done, Icons.circle, ''),
+        };
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: InkWell(
+            key: const Key('queue.badge'),
+            borderRadius: BorderRadius.circular(16),
+            onTap: queue.length == 0 ? null : () => showQueue(context),
+            child: Container(
+              key: Key('queue.state.$state'),
+              padding: EdgeInsets.symmetric(horizontal: text.isEmpty ? 4 : (compact ? 6 : 8), vertical: 4),
+              decoration: text.isEmpty
+                  ? null
+                  : BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: text.isEmpty ? 12 : (small ? 16 : 20), color: text.isEmpty ? color : Colors.white),
+                if (text.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(text,
+                        key: const Key('queue.badge.text'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: Colors.white, fontSize: small ? 13 : 15, fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// What the person does with the goods of a refused step (design 20, table 4.1).
+String physicalAction(T t, String command) => t(switch (command) {
+      'count_scan' || 'finish_location' => 'offline.act_count',
+      'pick' || 'pick_later' || 'collect_stop' || 'sort_item' || 'pick_short' => 'offline.act_pick',
+      'putaway' || 'tag_move' => 'offline.act_move',
+      _ => 'offline.act_receive',
+    });
+
+/// The list of the queue: the steps the server refused ("Not through") with the reason and what to do with the goods,
+/// each to drop (after a question; the record of the app keeps it) or to send again with a corrected quantity (the
+/// same step id), and how many steps still wait.
+Future<void> showQueue(BuildContext context) {
+  final app = App.of(context);
+  final queue = app.session.queue;
+  final t = app.t;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => ListenableBuilder(
+      listenable: queue,
+      builder: (ctx, _) {
+        final refused = queue.refused;
+        final cs = Theme.of(ctx).colorScheme;
+        final c = ctx.stowColors;
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                child: Text(t('offline.title'), style: Theme.of(ctx).textTheme.titleLarge),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                    key: const Key('queue.summary'),
+                    [
+                      queue.online ? t('offline.online') : t('offline.no_network'),
+                      t('offline.waiting', {'n': queue.waiting}),
+                      if (queue.waitsForLogin) t('offline.waits_login'),
+                      if (queue.full) t('offline.full') else if (queue.nearLimit) t('offline.near_limit'),
+                    ].join(' · '),
+                    style: TextStyle(fontSize: 16, color: cs.onSurfaceVariant)),
+              ),
+              if (refused.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Text(t('offline.not_through', {'n': refused.length}),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.error)),
+                ),
+              Flexible(
+                child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(12), children: [
+                  for (final q in refused) _Refused(q, key: ValueKey('queue.refused.${q.step.id}')),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Row(children: [
+                  Expanded(
+                      child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx), child: Text(t('common.ok')))),
+                  if (queue.waiting > 0) ...[
+                    const SizedBox(width: StowSizes.gapSecondary),
+                    Expanded(
+                      child: FilledButton(
+                          key: const Key('queue.send_now'),
+                          onPressed: app.session.flushQueue,
+                          child: Text(t('offline.send_now'))),
+                    ),
+                  ],
+                ]),
+              ),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _Refused extends StatelessWidget {
+  const _Refused(this.q, {super.key});
+
+  final QueuedStep q;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = App.of(context);
+    final t = app.t;
+    final c = context.stowColors;
+    final queue = app.session.queue;
+    final hasQty = q.step.args['qty'] != null && q.step.args['mode'] != 'not_found';
+    return Card(
+      color: c.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(q.label ?? q.step.command,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.onErrorContainer)),
+          const SizedBox(height: 4),
+          Text('${q.refused?['message'] ?? ''}', style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
+          const SizedBox(height: 4),
+          Text(physicalAction(t, q.step.command),
+              key: const Key('queue.refused.action'),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                key: const Key('queue.discard'),
+                onPressed: () async {
+                  final yes = await _ask(context, t('offline.discard_q'), physicalAction(t, q.step.command));
+                  if (yes != true) return;
+                  uiLog.add('msg', {
+                    'level': 'queue_discard',
+                    'step_id': q.step.id,
+                    'command': q.step.command,
+                    'doc': q.doc,
+                    'code': q.refused?['code'],
+                  });
+                  await queue.discard(q);
+                  await app.session.flushQueue(); // the later steps of its document it held back go now
+                },
+                child: Text(t('offline.discard')),
+              ),
+            ),
+            if (hasQty) ...[
+              const SizedBox(width: StowSizes.gapSecondary),
+              Expanded(
+                child: FilledButton(
+                  key: const Key('queue.resend'),
+                  onPressed: () async {
+                    final v = await askCode(context, t('offline.resend_qty'),
+                        const TextInputType.numberWithOptions(decimal: true));
+                    final qty = v == null ? null : parseQty(v);
+                    if (qty == null) return;
+                    await queue.resend(q, {...q.step.args, 'qty': qtyText(qty)});
+                    await app.session.flushQueue();
+                  },
+                  child: Text(t('offline.resend')),
+                ),
+              ),
+            ],
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+Future<bool?> _ask(BuildContext context, String text, String detail) {
+  final t = App.of(context).t;
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(text, style: Theme.of(ctx).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(detail),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('common.cancel'))),
+        FilledButton(
+            key: const Key('queue.discard.yes'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(t('offline.discard'))),
+      ],
+    ),
+  );
+}

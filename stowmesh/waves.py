@@ -17,15 +17,15 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import pickrules, route, shipments
-from .core import (DBNOW, LABEL_SHEETS, MEASURE_MAX, NOW, S, D, Ctx, DomainError, Msg, Retry, _FOREIGN_CODE, _history, in_list,
-                   insert, lock, lock_ids, new_status, normalize_code, one, quantity, sets, set_status, setting,
+from .core import (BATCH_MOVE, DBNOW, DEFAULTS, LABEL_SHEETS, MEASURE_MAX, NOW, PROFILES, S, D, Ctx, DomainError, Msg,
+                   Retry, _FOREIGN_CODE, _history, default_of, in_list, insert, lock, lock_ids, new_status, normalize_code, one, quantity, sets, set_status, setting,
                    simple_pattern, update)
 from .db import Row
 from .parts import part_of
 from .pickrules import GROUPING, chunks, db_now
 from .runs import LIVE, new_run
 
-COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
+COMMANDS = ("set_setting", "reset_setting", "set_pick_rules", "upsert_wave_template", "set_carrier_departures", "set_work_scope",
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
             "take_next_run", "assign_run", "unassign_run", "leave_run", "start_run")
 INTERNAL = ("tick_abandoned", "tick_template")     # parts of the scheduler (wave_tick), not in the API
@@ -100,6 +100,31 @@ def _pattern(v):
     return v
 
 
+EMAIL = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+
+
+def _emails(v):
+    """B3.9: e-mail addresses separated by commas (or semicolons), lowercase, no repeats; empty = off."""
+    out = []
+    for x in re.split(r"[,;\s]+", v.lower()):
+        if x and x not in out:
+            if not EMAIL.fullmatch(x):
+                raise ValueError
+            out.append(x)
+    v = ",".join(out)
+    if len(v) > 200:
+        raise ValueError
+    return v
+
+
+def _events(v):
+    from .alerts import EVENTS
+    got = {x.strip() for x in v.split(",") if x.strip()}
+    if got - set(EVENTS):
+        raise ValueError
+    return ",".join(e for e in EVENTS if e in got)
+
+
 SETTINGS = {
     "pick_count_pct": _int_range(0, 100), "pick_count_cooldown_days": _int_range(0),
     "surplus_pct": _int_range(0), "surplus_qty": _int_range(0), "low_qty_confirm": _int_range(0),
@@ -122,6 +147,11 @@ SETTINGS = {
     "pick_stop_s": _dec_pos, "pick_speed_mps": _dec_pos,
     "foreign_tag_pattern": _pattern, "live": _choice("0", "1"), "putaway_reserve_min": _int_range(0, 1440),
     "putaway_new_item": _choice("none", "nearest"), "abc_days": _int_range(1, 3650), "abc_split": _abc_split,
+    "offline_max_steps": _int_range(0, 100000), "offline_max_hours": _int_range(1, 72),
+    "notify_emails": _emails, "notify_events": _events, "notify_new_goods_hours": _int_range(1, 24 * 30),
+    "loans_enabled": _choice("0", "1"), "batch_move": _choice(*BATCH_MOVE),
+    "receipt_location_shelf": _choice("0", "1"),
+    "profile": _choice("", *PROFILES),
 }
 INTERNAL_SETTINGS = ("route_version",)       # written by the system itself (space model), not by set_setting
 
@@ -132,9 +162,44 @@ def _put_setting(c, wh, name, value):
         c.execute(f"INSERT INTO {S}.setting (warehouse_id, name, value) VALUES (%(w)s, %(n)s, %(v)s)", p)
 
 
-def set_setting(c, ctx, *, warehouse_id, name, value):
+def _grouping_fits(c, wh, v):
+    for r in pickrules.active(c, wh):
+        g = r["params"].get("grouping")
+        if g and GROUPING.index(g) > GROUPING.index(v):
+            raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"], g=g)
+
+
+def _log_setting(c, ctx, wh, name, old, new, **extra):
+    """Review v19 #287: who changed what, when and from what (web Settings)."""
+    insert(c, "event_log", dict(event_type="setting", user_id=ctx.user_id, device_id=ctx.device_id,
+                                session_id=ctx.session_id,
+                                payload=json.dumps({"warehouse_id": wh, "name": name, "from": old, "to": new, **extra})),
+           returning=False)
+
+
+RECEIPT_PLACE = ("receipt_location", "receipt_location_shelf", "profile")
+
+
+def _receipt_place_fits(c, wh):
+    """B4: with receipt_location_shelf = 0 the receipt location must be a place of the kind receiving (checked after the
+    change is written, the command rolls back with it)."""
+    code = setting(c, wh, "receipt_location")
+    if code and setting(c, wh, "receipt_location_shelf") != "1" and c.scalar(
+            f"SELECT COUNT(*) FROM {S}.location WHERE warehouse_id = %(w)s AND code = %(v)s AND kind <> 'receiving'",
+            {"w": wh, "v": code}):
+        raise DomainError("bad_setting", "The receipt location {code} is not a receiving place — only such a place is "
+                          "allowed (setting receipt_location_shelf)", code=code)
+
+
+def _own_settings(c, wh):
+    return {r.name: r.value for r in c.all(f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s", {"w": wh})}
+
+
+def set_setting(c, ctx, *, warehouse_id, name, value, keep=False):
     """A warehouse setting (docs/behaviour.md 6, core.DEFAULTS). The value is checked by the kind of the setting;
-    narrowing pick_grouping below the level used by valid rules is refused."""
+    narrowing pick_grouping below the level used by valid rules is refused. B4: the setting profile changes the defaults
+    of the others (core.PROFILES); keep=True writes the values a setting has now by hand wherever the new profile would
+    change them, so nothing behaves differently (an existing warehouse taking a profile)."""
     if name not in SETTINGS:
         raise DomainError("bad_setting", "Setting {name} does not exist or is not changed by this command", name=name)
     one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
@@ -161,24 +226,48 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
                 raise DomainError("bad_setting", "Setting {name}: hold code {code} does not exist", name=name,
                                   code=code)
     if name == "pick_grouping":
-        for r in pickrules.active(c, warehouse_id):
-            g = r["params"].get("grouping")
-            if g and GROUPING.index(g) > GROUPING.index(v):
-                raise DomainError("bad_setting", "Rule {rule} merges at level {g} — change it first", rule=r["name"],
-                                  g=g)
+        _grouping_fits(c, warehouse_id, v)
     old = setting(c, warehouse_id, name)
     if name == "live" and old == "1" and v == "0":      # the opening stock is written only before
         raise DomainError("bad_setting", "Setting {name}: a warehouse in operation does not go back", name=name)
+    kept = []
+    if name == "profile" and keep and old != v:
+        own = _own_settings(c, warehouse_id)
+        for n in sorted(SETTINGS):
+            if n != "profile" and n not in own and default_of(old, n) != default_of(v, n):
+                _put_setting(c, warehouse_id, n, default_of(old, n))
+                _log_setting(c, ctx, warehouse_id, n, default_of(old, n), default_of(old, n), kept=True)
+                kept.append(n)
     _put_setting(c, warehouse_id, name, v)
-    if old != v:                         # review v19 #287: who changed what, when and from what (web Settings)
-        insert(c, "event_log", dict(event_type="setting", user_id=ctx.user_id, device_id=ctx.device_id,
-                                    session_id=ctx.session_id,
-                                    payload=json.dumps({"warehouse_id": warehouse_id, "name": name, "from": old,
-                                                        "to": v})), returning=False)
+    if name in RECEIPT_PLACE:
+        _receipt_place_fits(c, warehouse_id)
+    if old != v:
+        _log_setting(c, ctx, warehouse_id, name, old, v)
     out = {"warehouse_id": warehouse_id, "name": name, "value": v}
+    if name == "profile":
+        out["kept"] = kept
     if name == "foreign_tag_pattern" and v:
         out["matches"] = _pattern_matches(c, warehouse_id, re.compile(v))
     return out
+
+
+def reset_setting(c, ctx, *, warehouse_id, name):
+    """B4: a setting set by hand goes back to the default of the profile of the warehouse (core.DEFAULTS without one)."""
+    if name not in SETTINGS:
+        raise DomainError("bad_setting", "Setting {name} does not exist or is not changed by this command", name=name)
+    one(c, f"SELECT id FROM {S}.warehouse WHERE id = %(w)s", {"w": warehouse_id}, Msg("Warehouse {id}", id=warehouse_id))
+    old = setting(c, warehouse_id, name)
+    if name == "live" and old == "1":
+        raise DomainError("bad_setting", "Setting {name}: a warehouse in operation does not go back", name=name)
+    new = DEFAULTS[name] if name == "profile" else default_of(setting(c, warehouse_id, "profile"), name)
+    if name == "pick_grouping":
+        _grouping_fits(c, warehouse_id, new)
+    c.execute(f"DELETE FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": warehouse_id, "n": name})
+    if name in RECEIPT_PLACE:
+        _receipt_place_fits(c, warehouse_id)
+    if old != new:
+        _log_setting(c, ctx, warehouse_id, name, old, new, reset=True)
+    return {"warehouse_id": warehouse_id, "name": name, "value": new}
 
 
 def _pattern_matches(c, wh, rx):

@@ -122,15 +122,17 @@ Environment:
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
 | `STOWMESH_COMMIT` | the commit of the installed code, when it was copied neither by `git archive` nor as a git checkout |
 | `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off, otherwise at least `1` |
+| `STOWMESH_SMTP_HOST`, `STOWMESH_SMTP_PORT`, `STOWMESH_SMTP_TLS`, `STOWMESH_SMTP_USER`, `STOWMESH_SMTP_PASSWORD`, `STOWMESH_SMTP_FROM` | the mail server of the e-mail notifications of the office (warehouse setting `notify_emails`, Z98): without the host no e-mail is sent; TLS `starttls` (port 587, default), `ssl` (465) or `none`; the sender is `STOWMESH_SMTP_FROM`, else the user. The e-mails are in `STOWMESH_LANG`; the scheduler sends them |
 | `STOWMESH_UI_EVENTS` | `1` records how the scanner app is used (screens, scans, taps, errors, server times) in `ui_event`; `0` (default) records nothing. Tell the people using the devices before turning it on. The app keeps events on the device only after the server said yes; until then they stay in memory and are dropped on a "no" |
 | `STOWMESH_UI_EVENTS_DAYS` | Days the stored `ui_event` rows are kept (default 30). Older rows are deleted at the start of the API, at most hourly with a batch and by `python -m stowmesh.api purge-ui-events` (run it from cron when the record is switched off, devices then send nothing). Exports of the record are not covered: whoever exports keeps the same period |
 
 ```
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)
 python -m stowmesh.api upgrade-roles                          # database older than the code: add new user roles
+python -m stowmesh.api upgrade-web                            # database older than the code: web sign-in, warehouses of a person, e-mail notifications
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
-python -m stowmesh.api badge jane                             # personal card: print the code as a barcode, scan it to log in
-python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner, print token + QR code
+python -m stowmesh.api badge jane                             # personal card (or on the web: Users)
+python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner (or on the web: Devices)
 python -m stowmesh.api service ERP-1 erp-adapter --erp ERP1   # service token for the adapter
 python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 ```

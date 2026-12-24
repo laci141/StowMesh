@@ -24,16 +24,23 @@ tag_import is never corrected. Without warehouse_id the patterns of labels (Z93)
   item   item, tag, new_tag, location, bad_tag      (a step "scan the goods": a tag stands for its goods)
   any    tag, location, item, new_tag, bad_tag
 """
+import gzip
+import json
 import re
+import threading
+import time
 from datetime import date
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import gs1
 from ..core import (S, _FOREIGN_CODE, barcode_candidates, foreign_tag_shape, gtin_valid, normalize_code, raw_scan,
                     scanned_code, tag_check_digit)
 from .auth import Principal, staff, user
+from .codes import BUCKETS, ITEM_COLUMNS, LOCATION_COLUMNS, code_buckets, warehouse_codes
 from .errors import ApiError
+from .warehouse_scope import check_asked, mine
 from .loans import BORROWER, BORROWER_FROM, PEOPLE_ROLES
 from .reads import find_items, find_locations, row_out
 
@@ -57,8 +64,9 @@ def _own_tag(c, code):
     return ""
 
 
-def classify(c, code, warehouse_id=None, context="any"):
-    """The answer of GET /v1/scan (see the module)."""
+def classify(c, code, warehouse_id=None, context="any", allowed=None):
+    """The answer of GET /v1/scan (see the module). allowed = the warehouses of the person (B3.4; None = every one):
+    a place of another warehouse is not theirs to scan."""
     from ..tagreturn import issued_tag
     asked = scanned_code(code)
     items = find_items(c, code)
@@ -73,6 +81,8 @@ def classify(c, code, warehouse_id=None, context="any"):
         suggested = {"code": found, "kind": "tag" if not rows or rows[0].kind == "tag" else "location",
                      "location": row_out(rows[0]) if rows else None}
         rows, found = [], asked
+    if allowed is not None:
+        rows = [r for r in rows if r.warehouse_id in allowed]
     # #2 A9: without a warehouse the patterns of labels apply only on a server of one warehouse
     pattern_wh = warehouse_id
     if pattern_wh is None:
@@ -125,7 +135,7 @@ def scan(request: Request, code: str = Query(..., min_length=1, max_length=200),
     if borrower and not who.roles & PEOPLE_ROLES:
         raise ApiError(403, "forbidden", "Loans are seen only by the role {roles}", roles=", ".join(sorted(PEOPLE_ROLES)))
     with request.app.state.db.connect() as c:
-        out = classify(c, code, warehouse_id, context)
+        out = classify(c, code, check_asked(request, who, warehouse_id), context, mine(request, who))
         if borrower:
             b = c.one(f"SELECT {BORROWER} {BORROWER_FROM} WHERE b.ident = %(i)s",
                       {"i": normalize_code(code), "today": date.today()})
@@ -146,4 +156,67 @@ def scan_batch(request: Request, code: list[str] = Query(..., min_length=1, max_
     if any(not x.strip() or len(x) > 200 for x in codes):
         raise ApiError(422, "bad_payload", "A code has 1 to 200 characters")
     with request.app.state.db.connect() as c:
-        return {"rows": [{"asked": x, **classify(c, x, warehouse_id, context)} for x in codes]}
+        wh, whs = check_asked(request, who, warehouse_id), mine(request, who)
+        return {"rows": [{"asked": x, **classify(c, x, wh, context, whs)} for x in codes]}
+
+
+@router.get("/sync/codes", summary="The codes of a warehouse the scanner reads without the network, in parts with a "
+                                   "hash each (B2: a change sends again only the parts it touches)")
+def sync_codes(request: Request, warehouse_id: int,
+               bucket: list[int] = Query([], description=f"The parts to send (0 to {BUCKETS - 1}); none = only the "
+                                                         "hash of each part"),
+               who: Principal = Depends(user)):
+    """Design 20 chapter 5: without `bucket` the hash of each of the BUCKETS parts ('' = empty); the device asks the
+    parts whose hash differs from the one it keeps and gets `parts` {part: {hash, rows}}; the rows of a part replace
+    the ones the device kept for it. A row is the answer of GET /v1/scan in a short form (wire_row with
+    `location_columns` and `item_columns`). Only recognition — never stock. The rule is the server's
+    (warehouse_codes); the device keeps the answers. One reading serves every device for SYNC_TTL seconds (115 000
+    codes take seconds); the answer is gzipped when the device takes it."""
+    if any(b < 0 or b >= BUCKETS for b in bucket):
+        raise ApiError(422, "bad_payload", "A part is a number from 0 to {max}", max=BUCKETS - 1)
+    parts = _parts(request.app.state.db, warehouse_id)
+    if not bucket:
+        out = {"warehouse_id": warehouse_id, "count": sum(len(rows) for _, rows in parts.values()),
+               "buckets": [parts[b][0] if b in parts else "" for b in range(BUCKETS)]}
+    else:
+        out = {"warehouse_id": warehouse_id, "location_columns": LOCATION_COLUMNS, "item_columns": ITEM_COLUMNS,
+               "parts": {str(b): {"hash": parts[b][0], "rows": parts[b][1]} if b in parts else {"hash": "", "rows": []}
+                         for b in sorted(set(bucket))}}
+    body = json.dumps(out, default=str, separators=(",", ":")).encode()
+    if "gzip" in request.headers.get("accept-encoding", "") and len(body) > 1000:
+        return Response(gzip.compress(body, 5), media_type="application/json", headers={"Content-Encoding": "gzip"})
+    return Response(body, media_type="application/json")
+
+
+@router.get("/sync/steps", summary="Which steps of this device the server has written (B2: a step whose answer is late "
+                                   "or lost is counted once after a reload)")
+def sync_steps(request: Request, step_id: list[UUID] = Query(..., min_length=1, max_length=200),
+               who: Principal = Depends(user)):
+    """Review run 256: a step of the queue of the device may be written though its answer has not come (slow or lost).
+    The screen loads a document while the queue sends nothing and asks which of its waiting steps are written: those
+    are in the totals of the server already, the rest it adds. Only the steps of the asking device; a refused step
+    (final = false) is not written."""
+    ids = list(dict.fromkeys(step_id))
+    p = {f"s{i}": x for i, x in enumerate(ids)}
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"SELECT client_step_id FROM {S}.client_command WHERE step_scope = %(d)s AND final = %(t)s "
+                     f"AND client_step_id IN ({', '.join(f'%({k})s' for k in p)})", {"d": who.device_id, "t": True, **p})
+    written = {str(r.client_step_id).lower() for r in rows}
+    return {"written": [str(x) for x in ids if str(x) in written]}
+
+
+SYNC_TTL = 60.0
+_SYNC = {}          # (database, warehouse) -> (when, parts)
+_SYNC_LOCK = threading.Lock()
+
+
+def _parts(db, warehouse_id):
+    key = (id(db), warehouse_id)
+    with _SYNC_LOCK:                    # 40 devices at once read the warehouse once
+        hit = _SYNC.get(key)
+        if hit is not None and time.monotonic() - hit[0] < SYNC_TTL:
+            return hit[1]
+        with db.connect() as c:
+            parts = code_buckets(warehouse_codes(c, warehouse_id))
+        _SYNC[key] = (time.monotonic(), parts)
+        return parts

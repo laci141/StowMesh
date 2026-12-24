@@ -37,18 +37,23 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals(_doc, _load);
     if (_run == null && !busy) _load();
   }
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
+  /// B2 offline: the steps of this run in the queue of the device.
+  String get _doc => 'run:${widget.runId}';
+
   Future<void> _load() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
-      final r = await _get('/v1/runs/${widget.runId}');
+      final r = await loadDoc(_doc, () => _get('/v1/runs/${widget.runId}'), again: _load);
+      if (!mounted) return;
       learnCodes(_get, r['codes']); // B2: the codes of the run read without a call
-      if (mounted) setState(() => _run = r);
+      if (mounted) setState(() => _run = _withQueued(r));
     } catch (e) {
       fail(e);
     } finally {
@@ -189,10 +194,46 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
     }));
   }
 
+  /// Design 20, 4.1: collecting a stop is foretold (the whole stop goes onto the cart); the cart, the drop and the
+  /// sorting need the server and go after the steps of the run in the queue.
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
-    if (r != null && mounted) await _after(step, r!);
+    final g = _group;
+    await guard(() async => r = step.command == 'collect_stop'
+        ? await runQueued(step, _doc, label: '${formatQty('${step.args['qty']}')} ${g?['uom'] ?? ''} · ${g?['sku'] ?? ''} · '
+            '${_placeCode ?? g?['place_code'] ?? ''} → ${_run?['cart_code'] ?? ''}')
+        : await runAfterQueue(step, _doc));
+    if (r == null || !mounted) return;
+    if (r!['queued'] == true) {
+      setState(() {
+        _run = _withQueued(_run!);
+        _placeId = null;
+        _placeCode = null;
+        _group = null;
+      });
+      return ok(t('cart.collected', {'qty': formatQty('${step.args['qty']}'), 'uom': g?['uom'] ?? ''}));
+    }
+    await _after(step, r!);
+  }
+
+  /// The run with the stops collected in the queue (not refused) moved from the list to collect onto the cart: the
+  /// server has not got them yet, a reload must not offer them a second time (review run 254).
+  Map<String, dynamic> _withQueued(Map<String, dynamic> run) {
+    final waiting = [for (final q in waitingOf(_doc)) if (q.step.command == 'collect_stop') q.step.args];
+    if (waiting.isEmpty) return run;
+    bool done(Map g) => waiting.any((a) =>
+        a['item_id'] == g['item_id'] &&
+        (a['tag_code'] != null ? a['tag_code'] == g['location_code'] : a['location_id'] == g['location_id']));
+    final collect = [for (final g in (run['collect'] as List? ?? const [])) g as Map<String, dynamic>];
+    return {
+      ...run,
+      'collect': [for (final g in collect) if (!done(g)) g],
+      'cart': [
+        ...(run['cart'] as List? ?? const []),
+        for (final g in collect)
+          if (done(g)) {...g, 'task_id': 'queued.${g['location_id']}.${g['item_id']}', 'slot_no': null},
+      ],
+    };
   }
 
   @override

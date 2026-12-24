@@ -18,7 +18,7 @@ from ..new_goods import known_item
 from . import csrf_ok, current_user, render, router, to_login
 from .master import UOMS, own_systems
 from .orders import EXPIRED, back, can, do, posted
-from .reports import _int, _text, api, warehouses, zone_of
+from .reports import _int, _text, api, own, warehouses, zone_of
 
 STATUS = {"waiting": Msg("Waiting"), "done": Msg("Processed"), "rejected": Msg("Rejected")}
 DONE = {"resolved": Msg("Processed — the item has a code and photos, with a place the goods are received."),
@@ -35,10 +35,10 @@ def _page(request, me, status=200, error=None, form=None):
     find_for, find_q = _int(q.get("for")), _text(q.get("q"), 200)
     similar = api(NG.similar, request, q=find_q)["rows"] if find_for and find_q else []
     with request.app.state.db.connect() as c:
-        tz = zone_of(warehouses(c), None)
+        tz = zone_of(warehouses(c, me), None)
         systems = own_systems(c)
         cats = c.column(f"SELECT DISTINCT category FROM {S}.item WHERE category IS NOT NULL ORDER BY category")
-        receipt_places = {wh: setting(c, wh, "receipt_location") for wh in c.column(f"SELECT id FROM {S}.warehouse")}
+        receipt_places = {w.id: setting(c, w.id, "receipt_location") for w in warehouses(c, me)}
     return render(request, "new_goods.html", status, me=me, rows=rows, view=view, views=STATUS, tz=tz, error=error,
                   form=form or {}, error_for=_int((form or {}).get("new_goods_id")), find_for=find_for,
                   find_q=find_q or "", similar=similar, systems=systems, cats=cats, uoms=UOMS,
@@ -63,7 +63,8 @@ def new_goods_photo(request: Request, new_goods_id: int, seq: int):
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT content_type, data FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s AND seq = %(q)s",
                   {"g": new_goods_id, "q": seq})
-    if r is None:
+        wh = c.scalar(f"SELECT warehouse_id FROM {S}.new_goods WHERE id = %(g)s", {"g": new_goods_id})
+    if r is None or not own(me, wh):
         return Response(status_code=404)
     return Response(content=bytes(r.data), media_type=r.content_type, headers={"Cache-Control": "private, max-age=86400"})
 

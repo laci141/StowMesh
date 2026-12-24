@@ -30,6 +30,16 @@
             {% call ui.field(_("Places (codes separated by a space, comma or new line)")) %}
             <textarea name="codes" rows="3" class="input font-mono text-xs">{{ form.get('codes', '') }}</textarea>
             {% endcall %}
+            <p class="text-xs text-text-mute">{{ _("Or every place of a zone and/or an aisle (the start of the code, e.g. A-12) — without a limit; places already in an open round are left out.") }}</p>
+            <div class="flex flex-wrap items-end gap-3">
+                {% call ui.field(_("Zone")) %}
+                <select name="zone" class="input">
+                    <option value="">—</option>
+                    {% for z in zones %}<option value="{{ z.code }}" {% if form.get('zone') == z.code %}selected{% endif %}>{{ z.code }}{% if z.name and z.name != z.code %} — {{ z.name }}{% endif %}</option>{% endfor %}
+                </select>
+                {% endcall %}
+                {% call ui.field(_("Aisle (start of the code)")) %}<input name="prefix" value="{{ form.get('prefix', '') }}" maxlength="20" class="input font-mono">{% endcall %}
+            </div>
             {% call ui.field(_("Kind")) %}
             <select name="kind" class="input">
                 <option value="cyclic"{% if form.get('kind') != 'adhoc' %} selected{% endif %}>{{ _(kinds['cyclic']) }}</option>
@@ -58,7 +68,7 @@
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th(_("Round")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Places done"), True) }}{{ ui.th(_("Created")) }}{{ ui.th(_("Who")) }}</tr>
+            <tr>{{ ui.th(_("Round")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Places done"), True) }}{{ ui.th(_("Created")) }}{{ ui.th(_("Who")) }}{% if can_close %}{{ ui.th("") }}{% endif %}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for r in rounds %}
@@ -69,11 +79,63 @@
                 <td class="px-3 py-2 text-right tabular-nums">{{ r.places_done }} / {{ r.places }}</td>
                 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ r.created_at|when(tz) }}</td>
                 <td class="px-3 py-2 text-xs">{{ r.created_name or '—' }}</td>
+                {% if can_close %}
+                <td class="px-3 py-2">
+                    {% if r.status in ('planned', 'counting') %}
+                    <form method="post" class="flex items-center gap-2">
+                        {{ ui.step_fields(csrf, new_step()) }}
+                        <input type="hidden" name="warehouse" value="{{ wh }}">
+                        <input type="hidden" name="action" value="close">
+                        <input type="hidden" name="count" value="{{ r.id }}">
+                        <input name="reason" required maxlength="255" placeholder="{{ _('Reason') }}" class="input text-xs">
+                        <button type="submit" class="btn btn-md btn-secondary whitespace-nowrap">{{ _("End the round") }}</button>
+                    </form>
+                    {% endif %}
+                </td>
+                {% endif %}
             </tr>
             {% else %}
-            <tr><td colspan="6">{{ ui.empty(_("No count round yet.")) }}</td></tr>
+            <tr><td colspan="7">{{ ui.empty(_("No count round yet.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+{% if can_close %}<p class="mt-2 text-xs text-text-mute">{{ _("Ending a round cancels its places not finished yet — what was entered on them does not change the stock; the differences of finished places stay.") }}</p>{% endif %}
+
+<div id="checks" class="mb-2 mt-8 flex flex-wrap items-end justify-between gap-4">
+    <div>
+        <h2 class="text-lg font-semibold text-text">{{ _("Open checks") }}</h2>
+        <p class="text-xs text-text-mute">{{ _("An item a picker did not find, or one left out of a count — it is not allocated from the place until it is counted there.") }}</p>
+    </div>
+    {% if can_checks and checks|selectattr('count_id', 'none')|list %}
+    <form method="post">
+        {{ ui.step_fields(csrf, new_step()) }}
+        <input type="hidden" name="warehouse" value="{{ wh }}">
+        <input type="hidden" name="action" value="checks">
+        <button type="submit" class="btn btn-md btn-secondary">{{ _("Count the open checks") }}</button>
+    </form>
+    {% endif %}
+</div>
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Place")) }}{{ ui.th(_("Item")) }}{{ ui.th(_("Why")) }}{{ ui.th(_("Since")) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Round")) }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for k in checks %}
+            <tr id="check-{{ k.id }}" class="hover:bg-surface">
+                <td class="px-3 py-2">{{ ui.place(k.location_code, None, k.location_id) }}</td>
+                <td class="px-3 py-2"><a href="/web/item/{{ k.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ k.sku }}</a> {{ k.item_name }}</td>
+                <td class="px-3 py-2 text-xs">{{ _(check_reason[k.reason]) if k.reason in check_reason else k.reason }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ k.opened_at|when(tz) }}</td>
+                <td class="px-3 py-2 text-xs">{{ k.opened_name or '—' }}</td>
+                <td class="px-3 py-2 tabular-nums">{% if k.count_id %}<a href="#count-{{ k.count_id }}" class="text-primary hover:underline">{{ k.count_id }}</a>{% else %}—{% endif %}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("No open check.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% if checks_cut %}<p class="mt-2 text-xs text-text-mute">{{ _("Only the oldest {n} are shown.", n=checks|length) }}</p>{% endif %}
 {% endblock %}

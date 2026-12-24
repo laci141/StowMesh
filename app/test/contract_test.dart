@@ -86,6 +86,7 @@ void main() {
       'locations_by_code': ('/v1/locations', {'code': 'A-01-02'}),
       'scan_place': ('/v1/scan', {'code': 'A-01-02', 'context': 'place'}),
       'scan_item': ('/v1/scan', {'code': 'BRZ-100', 'context': 'item'}),
+      'sync_steps': ('/v1/sync/steps', {'step_id': '6f1c0c55-2f4e-4d8e-9a57-0b7c1f3a9e01'}), // review run 256
     };
     final posted = <String, (String, Map<String, Object>)>{
       'work_putaway_hold': ('/v1/work/putaway/hold', {'stock_id': 201}),   // taking a row (review v19 V5)

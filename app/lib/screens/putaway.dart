@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../app_scope.dart';
 import '../code_kind.dart';
 import '../scan.dart';
@@ -95,6 +96,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   String? _sourceTag; // the item was picked up by scanning its tag
   int? _targetId;
   String? _targetCode;
+  String? _targetKind; // the kind of the target location ('receiving' = a ramp)
   String? _newTag;
   bool _adopt = false; // _newTag is a code of the label shape the person confirmed as a new label (A3)
   bool _manual = false;
@@ -103,6 +105,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey)
+    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () => guard(_readAgain));
     if (_ramp == null && !busy) _loadRamp();
   }
 
@@ -112,22 +116,24 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) async {
-    final r = await withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
-    if (path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
+  Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query, {bool learn = true}) async {
+    Future<Map<String, dynamic>> read() => withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
+    // the lists of stock lose the moves of the queue (_lessQueued): read while none is on the way (review run 256)
+    final r = await (path == '/v1/work/putaway' || path == '/v1/stock' ? settled(null, read) : read());
+    if (learn && path == '/v1/work/putaway') learnCodes(_get, r['codes']); // B2: goods and places read without a call
     return r;
   }
 
   Future<void> _loadRamp() async {
-    busy = true; // no setState: also called from didChangeDependencies
+    startBusy();
     try {
-      final r = await _get('/v1/work/putaway', {});
-      final carts = await _get('/v1/work/putaway-carts', {});
+      final r = await _lists();
       if (!mounted) return;
       setState(() {
-        _ramp = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
-        _carts = (carts['rows'] as List).cast<Map<String, dynamic>>();
+        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+        _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
       });
+      if (fromKept == null) learnCodes(_get, r['codes']);
     } catch (e) {
       fail(e);
     } finally {
@@ -135,9 +141,20 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     }
   }
 
+  /// The ramp and the carts, kept on the device (review run 264: after a restart without network the ramp opens from
+  /// its copy and the moves go on into the queue). The carts first: the ramp is less the queue right after its reading
+  /// (a step sent after it and taken from the queue would not be subtracted).
+  Future<Map<String, dynamic>> _lists() => loadDoc(_listDoc, () async {
+        final carts = await _get('/v1/work/putaway-carts', {});
+        final r = await _get('/v1/work/putaway', {}, learn: false); // learnt after the copy is kept (with its codes)
+        return {'rows': r['rows'], 'carts': carts['rows'], 'codes': r['codes']};
+      }, again: _loadRamp);
+
+  static const _listDoc = 'list:putaway';
+
   Future<List<PutRow>> _stock(Map<String, Object?> query) async {
     final r = await _get('/v1/stock', {...query, 'limit': 200});
-    return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]
+    return _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)])
         .where((p) => (num.tryParse(p.qty) ?? 0) > 0)
         .toList();
   }
@@ -147,7 +164,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   Future<List<PutRow>> _rowsOf(Map<String, Object?> query) async {
     final r = await _get('/v1/work/putaway', query);
-    return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]
+    return _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)])
         .where((p) => (num.tryParse(p.qty) ?? 0) > 0)
         .toList();
   }
@@ -165,6 +182,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _sourceTag = null;
     _targetId = null;
     _targetCode = null;
+    _targetKind = null;
     _newTag = null;
     _adopt = false;
     _manual = false;
@@ -172,12 +190,19 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   /// Taking a row holds its suggested empty place for the item (review v19 V5): the list only reads, so the place of
   /// the suggestion comes from the server now (another worker may have taken the one of the list meanwhile).
+  /// Without network (B2) the suggestion of the list stays: the move goes into the queue anyway.
   Future<PutRow> _hold(PutRow row) async {
-    final r = await withSession(
-      context,
-      (s) => s.api!.post('/v1/work/putaway/hold', token: s.token, body: {'stock_id': row.stockId}),
-    );
-    return PutRow.fromJson({...row.json, 'suggestion': r['suggestion']});
+    try {
+      final r = await withSession(
+        context,
+        (s) => s.api!.post('/v1/work/putaway/hold', token: s.token, body: {'stock_id': row.stockId}),
+      );
+      return PutRow.fromJson({...row.json, 'suggestion': r['suggestion']});
+    } on ApiException catch (e) {
+      if (!e.isUnanswered || !mounted || App.of(context).session.queue.maxSteps == 0) rethrow;
+      App.of(context).session.queue.online = false;
+      return row;
+    }
   }
 
   Future<void> _take(PutRow row, {String? tag, bool manual = false}) async =>
@@ -217,7 +242,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       // the ramp did not load (lost answer): load it now, or every ramp item reads as "not on the ramp"
       if (_ramp == null) {
         final r = await _get('/v1/work/putaway', {});
-        _ramp = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
       }
       // a ramp longer than the loaded list (the receipt location holds old goods): ask for the item itself
       final row = _ramp?.where((r) => ids.contains(r.itemId)).firstOrNull ??
@@ -298,6 +323,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     if (loc['location_id'] == row.locationId) return fail(t('put.same_place'));
     _targetId = loc['location_id'] as int;
     _targetCode = code;
+    _targetKind = loc['kind'] as String?;
     _newTag = null;
     _adopt = false;
     _manual = _manual || manual;
@@ -331,6 +357,8 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final row = _row!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    // more than lies free on the row: the server refuses it — said here, never kept in the queue (putaway monkey)
+    if (q > (num.tryParse(row.qty) ?? 0) + 0.0005) return fail(t('err.insufficient_stock'));
     await _send(
       WorkStep('putaway', {
         'stock_id': row.stockId,
@@ -376,14 +404,68 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   Future<List<PutRow>> _rampRows() async {
     final r = await _get('/v1/work/putaway', {});
-    return [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+    return _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
   }
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
-    if (r != null && mounted) await _after(step);
+    final doc = _docOf(step);
+    // onto a ramp, or onto the place the goods lie on (out of a tag): a list of the screen gains a row it cannot
+    // foretell — such a move needs the server (putaway monkey)
+    final here = _targetKind == 'receiving' || (_targetCode != null && _targetCode == _row?.placeCode);
+    await guard(() async => r = _foretold(step) && !here
+        ? await runQueued(step, doc, label: _label(step))
+        : await runAfterQueue(step, doc));
+    // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
+    if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
+    if (r != null && mounted) await _after(step, queued: r!['queued'] == true);
   }
+
+  /// B2 offline: the steps of one stock row (or one tag) in the queue of the device.
+  static String _docOf(WorkStep s) => s.command == 'tag_move' ? 'tag:${s.args['tag_code']}' : 'stock:${s.args['stock_id']}';
+
+  /// Design 20, 4.1: a move to a scanned known place is foretold (the stock goes from the source to the place); a new
+  /// label (adopt) needs the server.
+  static bool _foretold(WorkStep s) =>
+      (s.command == 'putaway' || s.command == 'tag_move') && s.args['to_location_id'] != null && s.args['adopt'] != true;
+
+  String _label(WorkStep s) {
+    final to = _newTag ?? _targetCode ?? '';
+    if (s.command == 'tag_move') return '${s.args['tag_code']} → $to';
+    final row = _row;
+    return '${formatQty('${s.args['qty']}')} ${row?.uom ?? ''} · ${row?.sku ?? ''} · ${row?.placeCode ?? ''} → $to';
+  }
+
+  /// The moves of the queue are done here, though the server has not got them: their stock shrinks or goes from the
+  /// lists (a reload never offers the same move a second time).
+  List<PutRow> _lessQueued(List<PutRow> rows) => _less(rows, [for (final q in waitingOf(null)) q.step]);
+
+  /// [rows] without the moves [steps] (only once each: rows already less some moves lose only the new ones).
+  static List<PutRow> _less(List<PutRow> rows, Iterable<WorkStep> steps) {
+    final moved = <int, num>{}, tags = <String>{};
+    for (final s in steps) {
+      final a = s.args;
+      if (s.command == 'putaway' && a['stock_id'] is int) {
+        moved[a['stock_id'] as int] = (moved[a['stock_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
+      } else if (s.command == 'tag_move') {
+        tags.add('${a['tag_code']}');
+      }
+    }
+    if (moved.isEmpty && tags.isEmpty) return rows;
+    return [
+      for (final r in rows)
+        if (!(r.isTag && tags.contains(r.locationCode)))
+          if (moved[r.stockId] == null)
+            r
+          else if ((num.tryParse(r.qty) ?? 0) - moved[r.stockId]! > 0.0005)
+            PutRow.fromJson({...r.json, 'qty': (num.tryParse(r.qty) ?? 0) - moved[r.stockId]!, 'allocated_qty': 0}),
+    ];
+  }
+
+  /// The lists did not load, or a written move was not read back (V9): the error keeps "Retry", which reads again
+  /// (putaway monkey: an empty ramp in red without a way to read it).
+  @override
+  bool get canReload => (_stale || _ramp == null) && !busy;
 
   @override
   Future<void> retry() async {
@@ -403,12 +485,27 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     }
   }
 
-  Future<void> _after(WorkStep step) async {
+  Future<void> _after(WorkStep step, {bool queued = false}) async {
     final row = _row!;
     final place = _newTag ?? _targetCode ?? '';
     final text = step.command == 'tag_move'
         ? t('put.tag_done', {'tag': _sourceTag, 'place': place})
         : t('put.done', {'qty': step.args['qty'], 'uom': row.uom, 'place': place});
+    if (queued) {
+      // B2: kept in the queue — the lists of the screen lose the move here, nothing is read from the server
+      setState(() {
+        if (_placeId != null) {
+          _clearRow();
+          _placeRows = _less(_placeRows, [step]);
+          _stage = PutStage.item;
+          if (_placeRows.isEmpty) _toSource();
+        } else {
+          _toSource();
+        }
+        _ramp = _less(_ramp ?? const [], [step]);
+      });
+      return ok(text);
+    }
     // AI review v19 V9: the move is written — the form goes at once, the old lists with it; a failed read after
     // it only offers reading again ("Retry"), never a second move of the same count
     setState(() {
@@ -433,8 +530,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   }
 
   Future<void> _reload() async {
-    _ramp = await _rampRows();
-    _carts = ((await _get('/v1/work/putaway-carts', {}))['rows'] as List).cast<Map<String, dynamic>>();
+    final r = await _lists();
+    _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+    _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
+    if (fromKept == null) learnCodes(_get, r['codes']);
     if (_placeId != null && _stage == PutStage.item) _placeRows = await _rowsAt(_placeId!);
   }
 
@@ -516,7 +615,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       ),
       secondary: [
         // several pieces to one place: the place first, then each piece's sticker (the former tile, 21.12.)
-        if (_stage == PutStage.source && App.of(context).session.can('tag_move'))
+        if (_stage == PutStage.source &&
+            App.of(context).session.can('tag_move') &&
+            App.of(context).session.batchMove != 'off')
           OutlinedButton.icon(
             key: const Key('put.batch'),
             onPressed: blocked ? null : _batch,
@@ -580,7 +681,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       ],
       if (_place != null) ListHeader(t('put.from_place', {'place': _place})),
       if (_place == null && rows.isNotEmpty) ListHeader('${t('put.on_ramp')} · ${rows.first.placeCode}'),
-      if (_place == null && _ramp != null && rows.isEmpty)
+      if (_place == null && _ramp != null && !_stale && rows.isEmpty)
         EmptyState(icon: Icons.forklift, title: t('put.ramp_empty')),
       for (final r in rows)
         ListCard(

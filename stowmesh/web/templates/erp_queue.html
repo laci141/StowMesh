@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Queue to the ERP") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Queue to the ERP") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Queue to the ERP"), _("A message the ERP rejected or that was given up holds the later messages of its document. Put it back into the queue when the ERP did not get it, or resolve it with a note of what was done in the ERP.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {% call ui.field(_("Show")) %}
+    <select name="view" class="input">
+        {% for k, t in views.items() %}<option value="{{ k }}" {% if view == k %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% if cut %}{{ ui.notice(_("Only the first {n} messages are shown.", n=cut)) }}{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Message")) }}{{ ui.th(_("Document")) }}{{ ui.th(_("State")) }}{{ ui.th(_("Held back"), True, _("Later messages of the document waiting behind this one")) }}{{ ui.th(_("Created")) }}{% if view == 'problem' and can_decide %}{{ ui.th("") }}{% endif %}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for m in rows %}
+            <tr id="outbox-{{ m.id }}" class="hover:bg-surface align-top">
+                <td class="px-3 py-2"><span class="tabular-nums">{{ m.id }}</span> · {{ m.erp_code }} · <span class="font-mono text-xs">{{ m.message_type }}</span></td>
+                <td class="px-3 py-2">{% if m.receipt_no %}<a href="/web/receipts/{{ m.aggregate_id }}" class="font-mono text-xs text-primary hover:underline">{{ m.receipt_no }}</a>{% elif m.order_no %}<a href="/web/orders/{{ m.aggregate_id }}" class="font-mono text-xs text-primary hover:underline">{{ m.order_no }}</a>{% else %}<span class="text-xs text-text-mute">{{ m.aggregate_kind }} {{ m.aggregate_id }}</span>{% endif %}</td>
+                <td class="px-3 py-2">{{ message_status.get(m.status, m.status) }}{% if m.attempts %} · {{ _("{n} attempts", n=m.attempts) }}{% endif %}{% if m.handed_at and m.status == 'dead' %} <div class="text-xs text-amber-800">{{ _("The ERP may have got it — check before putting it back.") }}</div>{% endif %}{% if m.last_error %}<div class="text-xs text-rose-700">{{ m.last_error }}</div>{% endif %}{% if m.resolved_note %}<div class="text-xs text-text-mute">{{ m.resolved_note }}{% if m.resolved_name %} · {{ m.resolved_name }}{% endif %}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ m.held_back or '—' }}</td>
+                <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ m.created_at|when(tz) }}</td>
+                {% if view == 'problem' and can_decide %}
+                <td class="px-3 py-2">
+                    {% if m.message_type == 'receipt.progress' %}
+                    <a href="/web/receipts/{{ m.aggregate_id }}#parts" class="text-sm text-primary hover:underline">{{ _("Decide on the receipt") }}</a>
+                    {% if m.status == 'dead' %}
+                    <form method="post" class="mt-1">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="action" value="requeue"><button type="submit" class="btn btn-md btn-secondary">{{ _("Back into the queue") }}</button></form>
+                    {% endif %}
+                    {% else %}
+                    <div class="flex flex-col gap-2">
+                    <form method="post">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="action" value="requeue"><button type="submit" class="btn btn-md btn-secondary">{{ _("Back into the queue") }}</button></form>
+                    <form method="post" class="flex flex-wrap items-center gap-2">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="action" value="resolve"><input type="text" name="note" maxlength="500" required placeholder="{{ _("What was done in the ERP") }}" class="input w-56"><button type="submit" class="btn btn-md btn-ghost">{{ _("Resolved manually") }}</button></form>
+                    </div>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="6">{{ ui.empty(_("No message.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

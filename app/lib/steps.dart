@@ -19,7 +19,7 @@ String newStepId() {
 class WorkStep {
   WorkStep(this.command, this.args)
       : id = newStepId(),
-        at = DateTime.now().toUtc();
+        at = serverNow(); // B2: on the server's clock (design 20, 4.3)
 
   WorkStep._(this.command, this.args, this.id, this.at);
 
@@ -27,6 +27,9 @@ class WorkStep {
   final Map<String, Object?> args;
   final String id;
   final DateTime at; // when the person did it, not when it reached the server
+
+  /// The same step (id, time of the scan) with corrected data — a refused step sent again (K26).
+  WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at);
 
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 

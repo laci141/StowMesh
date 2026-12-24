@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -264,6 +264,25 @@ CREATE TABLE stowmesh.user_role (
     CONSTRAINT user_role_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- B3.4 (review v19 #2): the warehouses a person works in; no row = every warehouse. The server refuses the other ones
+-- (commands, reads of their documents) and leaves them out of lists
+CREATE TABLE stowmesh.user_warehouse (
+    user_id INTEGER NOT NULL,
+    warehouse_id SMALLINT NOT NULL,
+    CONSTRAINT user_warehouse_pkey PRIMARY KEY (user_id, warehouse_id),
+    CONSTRAINT user_warehouse_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id) ON DELETE CASCADE,
+    CONSTRAINT user_warehouse_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- B3.9 (Z98): e-mail notifications of the office - an event is mailed once (alerts.py); _start = switched on
+CREATE TABLE stowmesh.notice_sent (
+    warehouse_id SMALLINT NOT NULL,
+    event_key VARCHAR(80) NOT NULL,
+    sent_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    CONSTRAINT notice_sent_pkey PRIMARY KEY (warehouse_id, event_key),
+    CONSTRAINT notice_sent_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE stowmesh.work_session (
     id BIGINT NOT NULL AUTO_INCREMENT,
     user_id INTEGER NOT NULL,
@@ -460,6 +479,10 @@ CREATE TABLE stowmesh.location (
     y NUMERIC(10, 2),
     z NUMERIC(10, 2),
     cart_type_code VARCHAR(20),
+    -- B1 variant 4: what the place takes (sum of the quantities, litres, kg); NULL = no limit
+    max_qty NUMERIC(12, 3),
+    max_volume_l NUMERIC(10, 3),
+    max_weight_kg NUMERIC(10, 3),
     is_active BOOLEAN DEFAULT true NOT NULL,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     CONSTRAINT location_kind_check CHECK (kind IN ('storage', 'pick', 'receiving', 'shipping', 'cart', 'quarantine', 'tag', 'loan')),
@@ -479,6 +502,9 @@ CREATE TABLE stowmesh.location (
     CONSTRAINT location_ck5 CHECK (kind <> 'tag' OR (space_id IS NULL AND node_id IS NULL AND x IS NULL AND y IS NULL AND z IS NULL)),
     CONSTRAINT location_ck7 CHECK (node_id IS NULL OR space_id IS NOT NULL),
     CONSTRAINT location_ck6 CHECK (cart_type_code IS NULL OR kind = 'cart'),
+    CONSTRAINT location_max_qty_check CHECK (max_qty > 0 AND max_qty <= 1000000000),
+    CONSTRAINT location_max_volume_l_check CHECK (max_volume_l > 0),
+    CONSTRAINT location_max_weight_kg_check CHECK (max_weight_kg > 0),
     CONSTRAINT location_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT location_cart_type_code_fkey FOREIGN KEY(cart_type_code) REFERENCES stowmesh.cart_type (code),
     CONSTRAINT location_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
@@ -1161,7 +1187,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     id INTEGER NOT NULL AUTO_INCREMENT,
     warehouse_id SMALLINT NOT NULL,
     seq SMALLINT NOT NULL,
-    zone_id INTEGER NOT NULL,
+    zone_id INTEGER,
+    space_id INTEGER,
     category VARCHAR(40),
     abc CHAR(1),
     min_volume_l NUMERIC(10, 3),
@@ -1177,6 +1204,8 @@ CREATE TABLE stowmesh.putaway_zone_rule (
     CONSTRAINT putaway_zone_rule_max_weight_kg_check CHECK (max_weight_kg >= 0),
     CONSTRAINT putaway_zone_rule_pkey PRIMARY KEY (id),
     CONSTRAINT putaway_zone_rule_warehouse_id_seq_key UNIQUE (warehouse_id, seq),
+    CONSTRAINT putaway_zone_rule_target_check CHECK ((zone_id IS NULL AND space_id IS NOT NULL) OR (zone_id IS NOT NULL AND space_id IS NULL)),
+    CONSTRAINT putaway_zone_rule_space_id_warehouse_id_fkey FOREIGN KEY(space_id, warehouse_id) REFERENCES stowmesh.space (id, warehouse_id),
     CONSTRAINT putaway_zone_rule_zone_id_warehouse_id_fkey FOREIGN KEY(zone_id, warehouse_id) REFERENCES stowmesh.zone (id, warehouse_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

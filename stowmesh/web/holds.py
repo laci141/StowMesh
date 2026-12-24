@@ -30,7 +30,7 @@ def _page(request, me, status=200, errors=None, wh=None, form=None):
     q = request.query_params
     form = form or {}
     with request.app.state.db.connect() as c:
-        whs = warehouses(c)
+        whs = warehouses(c, me)
         ids = [w.id for w in whs]
         wh = wh if wh in ids else _int(q.get("warehouse"))
         wh = wh if wh in ids else next(iter(ids), None)

@@ -230,13 +230,21 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    // B2 offline (design 20, 4.1): a known item at a scanned place is foretold — it goes into the queue of the device
+    // (its own document); a new label and new goods with photos need the server
+    final foretold = step.command == 'receive_unexpected' && step.args['adopt'] != true;
+    await guard(() async => r = foretold
+        ? await runQueued(step, 'unexpected:${step.id}',
+            label: '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? ''} · ${_place?.code ?? ''}')
+        : await run(step));
     if (r == null || !mounted) return;
     final res = r!;
     final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};
     final text = step.command != 'receive_unexpected'
         ? t('ng.done', {'id': res['new_goods_id']})
-        : t(res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received', args);
+        : res['queued'] == true
+            ? t('ng.unexpected_kept', args)
+            : t(res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received', args);
     if (widget.barcode != null) {
       _photos.clear(); // saved: nothing unsaved holds the way back
       _barcode = _tag = _item = null;

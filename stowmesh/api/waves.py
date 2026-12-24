@@ -10,9 +10,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import carts, pickrules, route, space, space_csv, waves
-from ..core import DEFAULTS, S
+from ..core import DEFAULTS, PROFILES, S, default_of
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import check_asked, check_row, list_filter
 from .reads import LIMIT, TOP, row_out
 from .codes import task_codes
 from .work import _last
@@ -113,9 +114,8 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
 
 @router.get("/work/run", summary="My run in progress with stops in route order (or run = null)")
 def my_run(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None):
-    p, wh = {"u": who.user_id}, ""
-    if warehouse_id is not None:
-        wh, p["w"] = "AND warehouse_id = %(w)s", warehouse_id
+    wh, p = list_filter(request, who, warehouse_id, "warehouse_id", "w")
+    p["u"] = who.user_id
     with request.app.state.db.connect() as c:
         ids = c.column(f"SELECT id FROM {S}.pick_run WHERE assigned_to = %(u)s "
                        f"AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL {wh} "
@@ -128,8 +128,9 @@ def merge_work(request: Request, who: Principal = Depends(user), warehouse_id: i
                location_id: int | None = None):
     """An order with parts on carts that go to the merge place: how many parts are handed over (ready = all),
     the carts of the parts and open parcels of the order or its shipment. Merged with the command merge_order."""
-    where, p = [f"t.kind = 'pick' AND t.status IN {_LIVE} AND r.merge_location_id IS NOT NULL"], {}
-    for col, name, val in (("r.warehouse_id", "w", warehouse_id), ("r.merge_location_id", "l", location_id)):
+    wh, p = list_filter(request, who, warehouse_id, "r.warehouse_id", "w")
+    where = [f"t.kind = 'pick' AND t.status IN {_LIVE} AND r.merge_location_id IS NOT NULL" + wh]
+    for col, name, val in (("r.merge_location_id", "l", location_id),):
         if val is not None:
             where.append(f"{col} = %({name})s")
             p[name] = val
@@ -169,20 +170,28 @@ SELECT id, sscc, outbound_order_id FROM {S}.parcel
 @router.get("/runs/{run_id}", summary="A run: slots, stops, state of tasks")
 def run(run_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
+        _run_visible(c, request, who, run_id)
         return run_detail(c, run_id)
+
+
+def _run_visible(c, request, who, run_id):
+    check_row(request, who, c.scalar(f"SELECT warehouse_id FROM {S}.pick_run WHERE id = %(r)s", {"r": run_id}),
+              "Run {id} does not exist", id=run_id)
 
 
 @router.get("/runs/{run_id}/sort", summary="Sorting: where an item from the cart of a run belongs (order, slot, parcels)")
 def run_sort(run_id: int, item_id: int, request: Request, who: Principal = Depends(user)):
     with request.app.state.db.connect() as c:
+        _run_visible(c, request, who, run_id)
         return {"targets": carts.sort_targets(c, run_id, item_id)}
 
 
 @router.get("/runs", summary="Runs of a warehouse (live or by state)")
 def runs(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
          status: str | None = None, wave_id: int | None = None, limit: int = Query(200, ge=1, le=1000)):
-    where, p = [], {"limit": limit}
-    for col, name, val in (("r.warehouse_id", "w", warehouse_id), ("r.status", "s", status),
+    wh, p = list_filter(request, who, warehouse_id, "r.warehouse_id", "w")
+    where, p["limit"] = [wh[len(" AND "):]] if wh else [], limit
+    for col, name, val in (("r.status", "s", status),
                            ("r.wave_id", "wv", wave_id)):
         if val is not None:
             where.append(f"{col} = %({name})s")
@@ -203,10 +212,8 @@ SELECT {TOP[c.dialect]} r.id AS run_id, r.wave_id, r.method, r.status, r.assigne
 @router.get("/waves", summary="Waves of a warehouse (newest first)")
 def wave_list(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
               status: str | None = None, limit: int = Query(100, ge=1, le=1000)):
-    where, p = [], {"limit": limit}
-    if warehouse_id is not None:
-        where.append("w.warehouse_id = %(wh)s")
-        p["wh"] = warehouse_id
+    wh, p = list_filter(request, who, warehouse_id, "w.warehouse_id")
+    where, p["limit"] = [wh[len(" AND "):]] if wh else [], limit
     if status is not None:
         where.append("w.status = %(s)s")
         p["s"] = status
@@ -231,6 +238,7 @@ def wave(wave_id: int, request: Request, who: Principal = Depends(user)):
                   f"LEFT JOIN {S}.wave_template t ON t.id = w.template_id WHERE w.id = %(w)s", {"w": wave_id})
         if w is None:
             raise ApiError(404, "not_found", "Wave {id} does not exist", id=wave_id)
+        check_row(request, who, w.warehouse_id, "Wave {id} does not exist", id=wave_id)
         orders = c.all(f"SELECT id AS order_id, erp_doc_no, status, priority, due_at, customer_ref, carrier_code, "
                        f"channel FROM {S}.outbound_order WHERE wave_id = %(w)s ORDER BY id", {"w": wave_id})
         rs = c.all(f"SELECT id AS run_id, method, status, assigned_to, part_no, after_run_id, slots, planned_s, "
@@ -265,8 +273,10 @@ def settings(request: Request, warehouse_id: int, who: Principal = Depends(user)
     with request.app.state.db.connect() as c:
         own = {r.name: r.value for r in c.all(f"SELECT name, value FROM {S}.setting WHERE warehouse_id = %(w)s",
                                               {"w": warehouse_id})}
-        return {"rows": [{"name": n, "value": own.get(n, d), "default": d, "set": n in own}
-                         for n, d in sorted(DEFAULTS.items())]}
+        prof = own.get("profile")          # B4: the default of a setting comes from the profile of the warehouse
+        return {"rows": [{"name": n, "value": own.get(n, default_of(prof, n)), "default": default_of(prof, n),
+                          "set": n in own, "from_profile": n not in own and n in PROFILES.get(prof or "", {})}
+                         for n in sorted(DEFAULTS)]}
 
 
 @router.get("/space/model", tags=["priestor a trasa"],
@@ -320,5 +330,6 @@ class PreviewRequest(BaseModel):
 
 @router.post("/waves/preview", summary="Preview: how the rules (valid or given) would split the pool into runs")
 def preview(body: PreviewRequest, request: Request, who: Principal = Depends(user)):
+    check_asked(request, who, body.warehouse_id)
     with request.app.state.db.connect() as c:
         return waves.preview(c, body.warehouse_id, template_code=body.template_code, rules=body.rules)

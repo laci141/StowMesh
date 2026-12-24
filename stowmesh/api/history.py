@@ -13,6 +13,7 @@ from ..core import S, setting
 from ..signals import scores
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import list_filter
 from .reads import LIMIT, MAX_LIMIT, TOP, page, row_out
 
 router = APIRouter(prefix="/v1", tags=["reading"], dependencies=[Depends(staff)])
@@ -85,7 +86,9 @@ def movements(request: Request, who: Principal = Depends(user),
               before_id: int | None = None, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     if item_id is None and location_id is None:
         raise ApiError(422, "invalid_request", "Give item_id or location_id")
-    p, where = {"limit": limit}, []
+    wh, p = list_filter(request, who, None, "m.warehouse_id")
+    p["limit"] = limit
+    where = [wh[len(" AND "):]] if wh else []
     if item_id is not None:
         where.append("m.item_id = %(i)s")
         p["i"] = item_id

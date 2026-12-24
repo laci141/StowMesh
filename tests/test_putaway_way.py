@@ -8,7 +8,7 @@ import pytest
 
 from stowmesh import putaway as putaway_mod
 from stowmesh.ddl import install
-from stowmesh.domain import Ctx, _insert, run
+from stowmesh.domain import Ctx, DomainError, _insert, run
 from stowmesh.putaway import suggest
 from tests.conftest import DIALECTS
 from tests.dbs import fresh_db
@@ -147,6 +147,73 @@ def test_B1_2_the_suggestion_says_its_building(mw):
     assert got["building"] == "H1"
 
 
+def test_B1_3_in_a_mapped_zone_the_way_decides_not_the_first_codes(mw):
+    """Zone ZF has 40 empty places Z-01..Z-40 in hall 1, without a walk order. Z-40 is 1 m from the dock, the others
+    100 m and more. A new item of the zone's rule gets Z-40 — the way of the model, not the first 30 codes and their
+    neighbours in the walk order (capability review 251)."""
+    w = mw
+    with w.db.begin() as c:
+        h1 = c.scalar(f"SELECT id FROM {S}.space WHERE warehouse_id = %(w)s AND code = 'H1'", {"w": w.wh})
+        zf = _insert(c, "zone", dict(warehouse_id=w.wh, code="ZF", name="Zmapovaná zóna"))
+        z = [_insert(c, "location", dict(warehouse_id=w.wh, zone_id=zf, code=f"Z-{i:02d}", kind="storage", space_id=h1,
+                                         x=1 if i == 40 else 100 + i, y=0)) for i in range(1, 41)]
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        n = _insert(c, "item", dict(owner_id=owner, sku="WAY-N", name="Artikel N", category="ZFTEST"))
+    rule = w.do("save_putaway_rule", w.boss_ctx, warehouse_id=w.wh, seq=50, zone_code="ZF", category="ZFTEST")
+    putaway_mod._EMPTIES.clear()
+    try:
+        got = _one(w, n, w.L["W-DOCK"])
+        assert (got["location_code"], got["rule"]) == ("Z-40", "zone")
+    finally:
+        w.do("delete_putaway_rule", w.boss_ctx, rule_id=rule["rule_id"])
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.location WHERE id IN ({', '.join(str(x) for x in z)})")
+        putaway_mod._EMPTIES.clear()
+
+
+def test_B1_3_a_rule_sends_new_items_to_an_area_of_the_model(mw):
+    """All mapped places share one zone, so only an area tells the aisles apart (capability review 284): a rule to aisle
+    H1-U2 gives a new item its empty place W-07-05, not W-01-01 right by the dock; a rule to the building H1 counts its
+    aisles too — the nearest to the dock. An area not of the warehouse, or a zone and an area at once, is refused; the
+    web form saves a rule to an area and shows it."""
+    w = mw
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        n = _insert(c, "item", dict(owner_id=owner, sku="WAY-AREA", name="Artikel do oblasti", category="AREATEST"))
+    putaway_mod._EMPTIES.clear()
+    rule = w.do("save_putaway_rule", w.boss_ctx, warehouse_id=w.wh, seq=60, space_code="H1-U2", category="AREATEST")
+    try:
+        got = _one(w, n, w.L["W-DOCK"])
+        assert (got["location_code"], got["rule"], got["building"]) == ("W-07-05", "zone", "H1")
+        w.do("save_putaway_rule", w.boss_ctx, warehouse_id=w.wh, seq=60, space_code="H1", category="AREATEST",
+             rule_id=rule["rule_id"])
+        got = _one(w, n, w.L["W-DOCK"])
+        assert (got["location_code"], got["rule"]) == ("W-01-01", "zone")
+        for bad in (dict(space_code="NOPE"), dict(space_code="H1", zone_code="ZX"), {}):
+            with pytest.raises(DomainError):
+                w.do("save_putaway_rule", w.boss_ctx, warehouse_id=w.wh, seq=61, **bad)
+        from tests.test_web import Web
+        from tests.test_putaway_zone import _step
+        web = Web(w)
+        client = web.client()
+        assert web.login(client, "web_kancel", "246810").status_code == 303
+        page = client.get(f"/web/putaway-rules?warehouse={w.wh}").text
+        assert 'value="space:H1-U2"' in page and 'value="zone:ZX"' in page
+        r = client.post("/web/putaway-rules", data={
+            "csrf": client.cookies.get("sm_csrf"), "step": _step(page), "warehouse": str(w.wh), "what": "save",
+            "seq": "62", "category": "AREAWEB", "target": "space:H1-U3", "is_active": "1"})
+        assert r.status_code == 303, r.text
+        with w.db.connect() as c:
+            saved = c.one(f"SELECT r.zone_id, a.code FROM {S}.putaway_zone_rule r JOIN {S}.space a ON a.id = r.space_id"
+                          f" WHERE r.seq = 62 AND r.warehouse_id = %(w)s", {"w": w.wh})
+        assert (saved.zone_id, saved.code) == (None, "H1-U3")
+        assert "H1-U3" in client.get(f"/web/putaway-rules?warehouse={w.wh}").text
+    finally:
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.putaway_zone_rule WHERE warehouse_id = %(w)s", {"w": w.wh})
+        putaway_mod._EMPTIES.clear()
+
+
 # ---- the size of warehouse A ----
 
 @pytest.fixture(scope="module", params=DIALECTS)
@@ -232,4 +299,10 @@ def test_B1_2_warehouse_A_with_a_model_within_a_second(db):
     zoned = [r["suggestion"] for r in body["rows"] if r["suggestion"]["rule"] == "zone"]
     assert zoned and len({s["location_id"] for s in zoned}) == len(zoned)
     assert all(s["location_code"].startswith("H1-") for s in zoned)
+    # the zone's places nearest to the ramp by the way (door at 0,0: x + y = 2·row + 3·aisle), none farther skipped
+    way = lambda code: 2 * int(code.split("-")[2]) + 3 * int(code.split("-")[1])     # noqa: E731
+    chosen = {s["location_code"] for s in zoned}
+    full = {by_code[x] for x in home.values()}
+    left = [way(x) for x in codes if x.startswith("H1-") and x not in full and x not in chosen]
+    assert max(way(x) for x in chosen) <= min(left), (sorted(chosen, key=way)[-3:], min(left))
     assert took < LIMIT_S, f"GET /work/putaway with zones took {took:.2f} s"

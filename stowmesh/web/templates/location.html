@@ -4,6 +4,7 @@
 {% block crumb %}{{ _("Tag") if is_tag else _("Location") }} {{ loc.code }}{% endblock %}
 {% block content %}
 {{ ui.header((_("Tag {code}", code=loc.code) if is_tag else _("Location {code}", code=loc.code)), None, None, ('/web/search', _("Search"))) }}
+{{ ui.done(done) }}
 <form method="post" action="/web/labels" target="_blank" class="mb-4 flex flex-wrap items-center gap-3">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="{{ 'tags' if is_tag else 'locations' }}">
@@ -11,6 +12,7 @@
     <input type="hidden" name="codes" value="{{ loc.code }}">
     <input type="hidden" name="sheet" value="{{ roll }}">
     <button type="submit" class="btn btn-md btn-secondary">{{ icon('printer', 'w-4 h-4') }}{{ _("Print a label") }}</button>
+    {% if not is_tag %}<a href="/web/location/{{ loc.id }}/edit" class="btn btn-md btn-secondary">{{ _("Change the location") }}</a>{% endif %}
 </form>
 
 <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">

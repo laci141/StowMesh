@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% set title = _("Location {code}", code=loc.code) %}
+{% block title %}{{ title }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ title }}{% endblock %}
+{% block content %}
+{{ ui.header(title, _("Warehouse {code} · {kind}", code=loc.warehouse_code, kind=_(loc_kind[loc.kind]) if loc.kind in loc_kind else loc.kind), None, ('/web/location/' ~ loc.id, _("Detail"))) }}
+
+{% if not allowed %}
+    {{ ui.empty(_("Locations are changed by the warehouse supervisor or whoever manages the locations.")) }}
+{% else %}
+{{ ui.errors(errors) }}
+<form method="post" class="card flex flex-col gap-4">
+    {{ ui.step_fields(csrf, step) }}
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field(_("Code")) %}<input name="code" value="{{ form.code or '' }}" maxlength="20" required class="input font-mono">{% endcall %}
+        {% call ui.field(_("Zone (building)")) %}
+        <input name="zone" value="{{ form.zone or '' }}" maxlength="10" list="zones" class="input font-mono">
+        <datalist id="zones">{% for z in zones %}<option value="{{ z.code }}">{{ z.name }}</option>{% endfor %}</datalist>
+        {% endcall %}
+        {% call ui.field(_("Order on the walk")) %}<input name="walk_seq" value="{{ form.walk_seq or '' }}" inputmode="numeric" class="input">{% endcall %}
+    </div>
+    <p class="text-xs text-text-mute">{{ _("A new code needs a new label on the place. A zone the warehouse does not have yet is created. An empty order on the walk = the place is sorted by its code.") }}</p>
+    {% if loc.kind in ('storage', 'pick') %}
+    <div class="flex flex-wrap items-end gap-3">
+        {% call ui.field(_("Capacity: quantity")) %}<input name="max_qty" value="{{ form.max_qty or '' }}" inputmode="decimal" class="input">{% endcall %}
+        {% call ui.field(_("Capacity: volume (l)")) %}<input name="max_volume_l" value="{{ form.max_volume_l or '' }}" inputmode="decimal" class="input">{% endcall %}
+        {% call ui.field(_("Capacity: weight (kg)")) %}<input name="max_weight_kg" value="{{ form.max_weight_kg or '' }}" inputmode="decimal" class="input">{% endcall %}
+    </div>
+    <p class="text-xs text-text-mute">{{ _("The suggested place of a move skips this place when the goods do not fit — the quantity of all items together, the volume and the weight by the items' data. An empty field = no limit; an item without a volume or weight is not limited by it.") }}</p>
+    {% endif %}
+    <div class="flex flex-wrap items-center gap-4">
+        <label class="flex items-center gap-2 text-sm text-text"><input type="checkbox" name="is_active" value="1" {% if form.is_active == '1' %}checked{% endif %}> {{ _("active (not retired)") }}</label>
+        <span class="text-xs text-text-mute">{{ _("A retired place is not offered and nothing is put on it; it must be empty and not in an open count round.") }}</span>
+        <div class="flex-1"></div>
+        <button type="submit" class="btn btn-md btn-primary">{{ _("Save") }}</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

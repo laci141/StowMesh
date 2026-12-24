@@ -9,6 +9,7 @@ from ..core import S, barcode_candidates, in_list, raw_scan
 from ..items import code_key
 from .auth import Principal, staff, user
 from .errors import ApiError
+from .warehouse_scope import check_row, list_filter
 from .reads import LIMIT, MAX_LIMIT, TOP, out as out_value, row_out
 
 router = APIRouter(prefix="/v1/new-goods", tags=["new goods"], dependencies=[Depends(staff)])
@@ -86,9 +87,10 @@ def new_goods(request: Request, status: Literal["waiting", "done", "rejected", "
     if status != "all":
         where.append("g.status = %(st)s")
         p["st"] = status
-    if warehouse_id is not None:
-        where.append("g.warehouse_id = %(w)s")
-        p["w"] = warehouse_id
+    wh, scope = list_filter(request, who, warehouse_id, "g.warehouse_id", "w")
+    if wh:
+        where.append(wh[len(" AND "):])
+        p.update(scope)
     if barcode is not None:
         where.append("g.barcode = %(b)s")
         p["b"] = raw_scan(barcode)
@@ -138,6 +140,7 @@ def new_goods_one(new_goods_id: int, request: Request, who: Principal = Depends(
         rows = c.all(SELECT + " WHERE g.id = %(g)s", {"g": new_goods_id})
         if not rows:
             raise ApiError(404, "not_found", "New goods {id} do not exist", id=new_goods_id)
+        check_row(request, who, rows[0].warehouse_id, "New goods {id} do not exist", id=new_goods_id)
         return rows_out(c, rows)[0]
 
 
@@ -147,6 +150,8 @@ def photo(new_goods_id: int, seq: int, request: Request, who: Principal = Depend
     with request.app.state.db.connect() as c:
         r = c.one(f"SELECT content_type, data, sha256 FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s "
                   "AND seq = %(q)s", {"g": new_goods_id, "q": seq})
+        check_row(request, who, c.scalar(f"SELECT warehouse_id FROM {S}.new_goods WHERE id = %(g)s", {"g": new_goods_id}),
+                  "New goods {id} do not exist", id=new_goods_id)
     if r is None:
         raise ApiError(404, "not_found", "New goods {id} have no photo {seq}", id=new_goods_id, seq=seq)
     etag = f'"{r.sha256.strip()}"'
