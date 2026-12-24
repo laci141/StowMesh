@@ -81,10 +81,14 @@ void main() {
     expect(again.notice?.$1, 'unsent_unknown'); // offered, never sent on its own
     expect(server.commands.where((c) => c['step_id'] == step.id), isEmpty);
 
-    await again.disconnect(); // another registration of the device: nothing kept
+    await again.disconnect(); // another registration of the device: the step still waits for its person (review v20 A3)
     await Future<void>.delayed(Duration.zero);
+    expect(again.unsent, isNull);
+    expect(await store.read('unsent|https://example.invalid|5'), isNotNull);
+    await again.connect('https://example.invalid', deviceToken);
+    await again.login('jano', '1234');
+    expect(server.commands.where((c) => c['step_id'] == step.id), hasLength(1));
     expect(await store.read('unsent|https://example.invalid|5'), isNull);
-    expect(await store.read('draft_keys'), isNull);
   });
 
   test('V5 a kept step of another person is not sent under this one', () async {

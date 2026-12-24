@@ -116,7 +116,7 @@ class _MyRunScreenState extends State<MyRunScreen> with WorkSteps {
     if (yes != true || !mounted) return;
     await guard(() async {
       final step = WorkStep('leave_run', {'run_id': id});
-      final r = await run(step);
+      final r = await runAfterQueue(step, 'run:$id'); // its steps go first (review v20 A22)
       if (r != null) await _after(step, r);
     });
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/activity.dart';
@@ -62,15 +63,24 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
 
   /// GET /v1/locations; without the network the place or tag from the codes of the warehouse kept on the device (B2).
   Future<Map<String, dynamic>> _locations(String code, bool typed) async {
+    final s = App.of(context).session;
+    Map<String, dynamic> kept(Scanned k) =>
+        {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null, 'offline': true};
+    if (s.codes.serverLost) {
+      final k = s.codes.read(code, s.scanWarehouseId);
+      if (k != null && k.isPlace) return kept(k);
+    }
     try {
-      return await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+      final r = await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+      s.codes.serverLost = false;
+      return r;
     } on ApiException catch (e) {
       if (!e.isNetwork || !mounted) rethrow;
-      final s = App.of(context).session;
+      s.codes.serverLost = true;
       final k = s.codes.read(code, s.scanWarehouseId);
       if (k == null) throw ApiException(0, 'offline_code', e.message);
       if (!k.isPlace) rethrow; // an item needs the lists of the server (what lies where)
-      return {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null, 'offline': true};
+      return kept(k);
     }
   }
 

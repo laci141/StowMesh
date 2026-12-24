@@ -27,6 +27,9 @@ class QueuedStep {
   /// {status, code, message, lang} of the refusal; null = waits to be sent.
   Map<String, Object?>? refused;
 
+  /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
+  Future<void>? _saving;
+
   Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused};
 
   static QueuedStep? fromJson(Object? j) {
@@ -97,6 +100,15 @@ class StepQueue extends ChangeNotifier {
   Timer? _retry;
   int _failures = 0;
 
+  /// How many times the server itself failed (500) on a step while it answered: a step it can never process must not
+  /// hold the whole queue back for good — after [maxServerErrors] it goes to "Not through" (its id stays).
+  static const maxServerErrors = 8;
+  final _serverErrors = <String, int>{};
+
+  /// The record of the queue could not be read (cut or damaged): it was put aside on the device, not overwritten
+  /// (review v20 A3); the session says so.
+  bool broken = false;
+
   static String keyOf(String server, int who) => 'queue|$server|$who';
 
   /// The queue of a logged-in person is open (the badge in the header shows only then).
@@ -107,11 +119,33 @@ class StepQueue extends ChangeNotifier {
   int get waiting => _steps.where((q) => q.refused == null).length;
   List<QueuedStep> get refused => [for (final q in _steps) if (q.refused != null) q];
 
-  /// How long the oldest step has waited.
-  Duration get age => _steps.isEmpty ? Duration.zero : _clock().toUtc().difference(_steps.first.step.at);
+  /// How long the oldest step waiting to be sent has waited (a refused one waits for the person, not for the
+  /// network, and must not end the work offline: review v20 A19).
+  Duration get age {
+    for (final q in _steps) {
+      if (q.refused == null) return _clock().toUtc().difference(q.step.at);
+    }
+    return Duration.zero;
+  }
 
-  bool get full => _steps.length >= maxSteps || age >= maxAge;
-  bool get nearLimit => _steps.length >= maxSteps * 0.8 || age >= maxAge * 0.8;
+  bool get full => waiting >= maxSteps || age >= maxAge;
+  bool get nearLimit => waiting >= maxSteps * 0.8 || age >= maxAge * 0.8;
+
+  QueuedStep? get _next {
+    final held = <String>{};
+    for (final q in _steps) {
+      if (q.refused != null) {
+        held.add(q.doc);
+      } else if (!held.contains(q.doc)) {
+        return q;
+      }
+    }
+    return null;
+  }
+
+  /// A step waits to be sent (not only behind a refused one of its document): a newer step, also of another document,
+  /// must not reach the server before it — the stock is shared (review v20 A2).
+  bool get hasNext => _next != null;
 
   /// Something of [doc] still waits or was refused (e.g. a receipt is not closed before its queue is through).
   bool hasDoc(String doc) => _steps.any((q) => q.doc == doc);
@@ -123,16 +157,19 @@ class StepQueue extends ChangeNotifier {
     _steps.clear();
     waitsForLogin = false;
     _failures = 0;
-    final raw = await store.read(_key!);
+    _serverErrors.clear();
+    broken = false;
+    final key = _key!, raw = await store.read(key);
     if (raw != null) {
       try {
         for (final j in jsonDecode(raw) as List) {
           final q = QueuedStep.fromJson(j);
-          if (q != null) _steps.add(q);
+          q == null ? broken = true : _steps.add(q);
         }
       } catch (_) {
-        // a broken record is not a step to send
+        broken = true;
       }
+      if (broken) await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
     }
     notifyListeners();
   }
@@ -151,14 +188,25 @@ class StepQueue extends ChangeNotifier {
     await _write(key, _steps.isEmpty ? null : [for (final q in _steps) q.toJson()]);
   }
 
-  /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full or
-  /// not open — the screen sends the step online as before.
+  /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full, not
+  /// open, or the device could not write it (then the step is not in the queue either, review v20 A4) — the screen
+  /// sends the step online as before, with the same id.
   Future<bool> add(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
     if (_key == null || full) return false;
-    _steps.add(QueuedStep(step, doc, label: label, shown: shown));
-    await _save();
-    notifyListeners();
-    return true;
+    final q = QueuedStep(step, doc, label: label, shown: shown), saved = Completer<void>();
+    q._saving = saved.future;
+    _steps.add(q);
+    try {
+      await _save();
+      return true;
+    } catch (_) {
+      _steps.remove(q);
+      return false;
+    } finally {
+      q._saving = null;
+      saved.complete();
+      notifyListeners();
+    }
   }
 
   /// Sends what can be sent now; returns when the queue is through, the network is gone or the person logged out.
@@ -168,17 +216,12 @@ class StepQueue extends ChangeNotifier {
   Future<void> _flush(StepSender send) async {
     _retry?.cancel();
     while (_key != null && _held == 0) {
-      final held = <String>{};
-      QueuedStep? next;
-      for (final q in _steps) {
-        if (q.refused != null) {
-          held.add(q.doc);
-        } else if (!held.contains(q.doc)) {
-          next = q;
-          break;
-        }
-      }
+      final next = _next;
       if (next == null) return;
+      if (next._saving != null) {
+        await next._saving;
+        continue;
+      }
       final key = _key;
       try {
         final r = await send(next.step);
@@ -192,7 +235,10 @@ class StepQueue extends ChangeNotifier {
         }
       } on ApiException catch (e) {
         if (_key != key) return;
-        if (e.isUnanswered) {
+        final broke = e.status == 500 && !e.code.startsWith('http_')
+            ? _serverErrors.update(next.step.id, (n) => n + 1, ifAbsent: () => 1)
+            : 0;
+        if (e.isUnanswered && broke < maxServerErrors) {
           online = false;
           _failures++;
           final pause = Duration(seconds: [1, 2, 4, 8, 15, 30][(_failures - 1).clamp(0, 5)]);
@@ -208,7 +254,12 @@ class StepQueue extends ChangeNotifier {
         }
         next.refused = {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang};
       }
-      await _save();
+      _serverErrors.remove(next.step.id);
+      try {
+        await _save();
+      } catch (_) {
+        // the older record stays on the device: after a restart the step goes again with its id, written once
+      }
       notifyListeners();
     }
   }

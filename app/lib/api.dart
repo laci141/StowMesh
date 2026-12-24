@@ -14,6 +14,10 @@ String? apiLanguage;
 /// queue sends late is compared with the movements of the right moment even on a device whose clock is wrong.
 Duration serverClockOffset = Duration.zero;
 
+/// Told each offset learnt: the session keeps it on the device, so a restart without network does not go back to the
+/// wrong clock (review v20 A20).
+void Function(Duration offset)? onServerClock;
+
 /// Now on the clock of the server (the device's clock corrected by [serverClockOffset]).
 DateTime serverNow() => DateTime.now().toUtc().add(serverClockOffset);
 
@@ -30,6 +34,7 @@ void learnServerClock(String? date, DateTime received) {
   }
   final d = server.difference(received.toUtc());
   serverClockOffset = d.abs() < const Duration(seconds: 2) ? Duration.zero : d;
+  onServerClock?.call(serverClockOffset);
 }
 
 /// Error from the server ({"error": code, "message": text, "lang": language of the text}) or from the network
@@ -45,17 +50,12 @@ class ApiException implements Exception {
 
   bool get isNetwork => status == 0;
 
-  /// No answer from the server itself (network, a proxy's 502/503/504, or a 5xx page that is not an answer of
-  /// the API — the server may have died after writing, review v16 A9): the step may already be written, so it is
-  /// sent again with the same id, never as a new step. A success status with a body that is not a readable JSON
+  /// No answer from the server itself (network, a proxy's 502/503/504) or any other 5xx — the server or its database
+  /// may have failed after writing (review v16 A9, v20 A6), that is no refusal: the step may already be written, so it
+  /// is sent again with the same id, never as a new step. A success status with a body that is not a readable JSON
   /// object is no answer either (an empty or cut 200 from a proxy after the write, review v17 V6).
   bool get isUnanswered =>
-      isNetwork ||
-      status == 502 ||
-      status == 503 ||
-      status == 504 ||
-      (status >= 500 && code.startsWith('http_')) ||
-      (status >= 200 && status < 300);
+      isNetwork || status >= 500 || (status >= 200 && status < 300);
 
   @override
   String toString() => 'ApiException($status $code: $message)';
