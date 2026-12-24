@@ -179,6 +179,7 @@ def test_H4_cli_tick_seconds_checked_like_variable(monkeypatch):
         def close(self):
             pass
     monkeypatch.setattr(cli, "database", lambda serve=True: FakeDb())
+    monkeypatch.setattr("stowmesh.schema_state.missing", lambda db: [])        # no database: nothing to compare
     monkeypatch.setitem(sys.modules, "uvicorn", type(sys)("uvicorn"))
     sys.modules["uvicorn"].run = lambda app, **kw: seen.append(app.state)
 
