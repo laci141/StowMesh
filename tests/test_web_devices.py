@@ -39,6 +39,11 @@ def _api(w, token, path="/v1/auth/me"):
     return w.web.client().get(path, headers={"Authorization": f"Bearer {token}"})
 
 
+def _newest(w, code):
+    page = w.ac.get("/web/devices").text
+    return re.search(rf'name="code" value="{code}">.*?name="newest" value="(\d+)"', page, re.S).group(1)
+
+
 def _post(w, **data):
     return w.ac.post("/web/devices", data={"csrf": w.ac.cookies.get("sm_csrf"), **data})
 
@@ -68,7 +73,7 @@ def test_a_new_scanner_gets_a_qr_once_a_new_code_stops_the_old_and_disconnect_en
     assert "Zariadenie ZEB-T1 už existuje" in _post(w, action="add", code="ZEB-T1", kind="scanner",
                                                      server="https://wms.example.com").text
 
-    r = _post(w, action="reconnect", code="ZEB-T1", server="https://wms.example.com")
+    r = _post(w, action="reconnect", code="ZEB-T1", server="https://wms.example.com", newest=_newest(w, "ZEB-T1"))
     _, second = _token(r.text)
     assert second != first and _api(w, first).status_code == 401 and _api(w, second).status_code == 200
 
@@ -157,3 +162,34 @@ def test_a_card_signs_in_instead_of_the_login_and_a_new_card_replaces_the_old(aw
     assert sign_in(new) == 401
     with w.db.connect() as c:
         assert c.scalar(f"SELECT badge FROM {S}.app_user WHERE login = 'dev_picker'") is None
+
+
+def test_web_sign_ins_are_apart_from_the_scanners(aw):
+    """Review v20 A25: each sign-in to the web is a device of its own; the table has only real devices, below it the
+    people signed in now."""
+    w = aw
+    _post(w, action="add", code="ZEB-LOST", kind="scanner", server="https://wms.example.com")
+    office = w.web.client()
+    assert w.web.login(office, "web_kancel", "246810").status_code == 303
+    page = w.ac.get("/web/devices").text
+    table, below = page.split('<section id="web"')
+    assert "ZEB-LOST" in table and not re.search(r">web-[0-9a-f]+<", table)
+    code = re.findall(r'name="code" value="(web-[0-9a-f]+)"', below)
+    n = len(code)
+    assert n >= 2
+    assert office.get("/web/").status_code == 200
+    office.post("/web/logout", data={"csrf": office.cookies.get("sm_csrf")})
+    assert len(re.findall(r'name="code" value="web-', w.ac.get("/web/devices").text)) == n - 1
+
+
+def test_a_reload_of_the_page_with_the_code_keeps_the_connected_scanner(aw):
+    """Review v20 A25: the browser sends the form again; the scanner connected meanwhile keeps working."""
+    w = aw
+    _post(w, action="add", code="ZEB-F5", kind="scanner", server="https://wms.example.com")
+    form = dict(action="reconnect", code="ZEB-F5", server="https://wms.example.com", newest=_newest(w, "ZEB-F5"))
+    _, token = _token(_post(w, **form).text)
+    assert _api(w, token).status_code == 200
+    r = _post(w, **form)
+    assert r.status_code == 409 and 'id="device-qr"' not in r.text and _api(w, token).status_code == 200
+    _, again = _token(_post(w, **{**form, "newest": _newest(w, "ZEB-F5")}).text)         # pressed on purpose
+    assert _api(w, again).status_code == 200 and _api(w, token).status_code == 401

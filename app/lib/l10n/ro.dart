@@ -383,6 +383,7 @@ const Map<String, String> ro = {
   'err.task_closed': 'Sarcina este deja făcută sau anulată',
   'err.concurrent_change': 'Cineva a schimbat-o între timp – reîncearcă',
   'err.step_conflict': 'Acest pas a fost deja trimis cu alte date',
+  'err.step_settled': 'Biroul a rezolvat deja acest pas — nu se mai înregistrează',
   'err.count_conflict': 'Altcineva a introdus între timp – verifică totalul',
   'err.count_open': 'Mai întâi decide articolele nenumărate: Nu am găsit sau Sari deocamdată',
   'err.count_check': 'Cantitatea nu se potrivește — numără încă o dată',

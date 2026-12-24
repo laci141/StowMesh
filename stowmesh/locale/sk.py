@@ -1025,8 +1025,6 @@ MESSAGES = {
         "Adresy kancelárie oddelené čiarkou: o každom novom probléme nižšie dostanú e-mail raz (server potrebuje poštový server, STOWMESH_SMTP_HOST). Posiela sa len to, čo nastane po zadaní adries. Prázdne = žiadne e-maily.",
     "Notify about":
         "Upozorniť na",
-    "Separated by commas: erp = a message to the ERP rejected or given up, short = a picked line short, new_goods = new goods waiting longer than the limit below.":
-        "Oddelené čiarkou: erp = správa do ERP odmietnutá alebo vzdaná, short = vychystaný riadok s mankom, new_goods = nový tovar čaká dlhšie ako limit nižšie.",
     "New goods waiting (h)":
         "Čakajúci nový tovar (h)",
     "New goods waiting in the queue longer than this many hours are notified.":
@@ -2415,4 +2413,99 @@ MESSAGES = {
     'Only a shelf place has a capacity': 'Kapacitu má iba miesto v regáli',
     "The suggested place of a move skips this place when the goods do not fit — the quantity of all items together, the volume and the weight by the items' data. An empty field = no limit; an item without a volume or weight is not limited by it.":
         'Návrh miesta pri presune toto miesto vynechá, keď sa tovar nezmestí — množstvo všetkých artiklov spolu, objem a hmotnosť podľa údajov artiklov. Prázdne pole = bez obmedzenia; artikel bez objemu alebo hmotnosti ním obmedzený nie je.',
+    # review v20: refused steps (Z104), a receipt opened again, the ERP adapter, devices
+    'A connection code of {code} was issued meanwhile and stays valid. If no scanner scanned it, press New connection code once more.':
+        'Pripojovací kód pre {code} bol medzitým vydaný a platí ďalej. Ak ho žiadna čítačka nenaskenovala, stlač Nový pripojovací kód ešte raz.',
+    'All refused steps':
+        'Všetky odmietnuté kroky',
+    'Closed by mistake? Why':
+        'Uzavretý omylom? Dôvod',
+    'Correction of a receipt':
+        'Oprava príjmu',
+    'ERP adapter stopped (h)':
+        'Zastavený adaptér ERP (h)',
+    'Goods not on a receipt':
+        'Tovar mimo príjemky',
+    'Goods of an open receipt go to the ERP this many minutes after the first scan of the part; once the ERP confirms them, they can be allocated. 0 = only by hand and when the receipt is closed.':
+        'Tovar z otvorenej príjemky odíde do ERP toľko minút po prvom skene časti; keď ho ERP potvrdí, dá sa prideliť objednávkam. 0 = iba ručne a pri uzavretí príjmu.',
+    'Goods':
+        'Tovar',
+    'How it was put right':
+        'Ako sa to napravilo',
+    'Move of a tag':
+        'Presun nálepky',
+    'No step.':
+        'Žiadny krok.',
+    'Not through':
+        'Neprešlo',
+    'Only the newest {n} steps are shown.':
+        'Zobrazených je iba najnovších {n} krokov.',
+    'Open the receipt again':
+        'Znovu otvoriť príjem',
+    'Open the receipt again? The ERP has not taken it yet; it gets the new closing.':
+        'Znovu otvoriť príjem? ERP ho ešte neprevzalo, dostane až nové uzavretie.',
+    'Part of a receipt to the ERP (min)':
+        'Časť príjmu do ERP (min)',
+    'Pick on a cart':
+        'Vychystanie na vozík',
+    'Pick taken back':
+        'Vrátené vychystanie',
+    'Pick':
+        'Vychystanie',
+    'Place counted':
+        'Miesto spočítané',
+    'Receipt {doc} was received without a document — receive the rest with a new one':
+        'Príjem {doc} bol bez dokladu — zvyšok prijmi novým príjmom',
+    'Refused step':
+        'Odmietnutý krok',
+    'Scanned':
+        'Naskenované',
+    'Separated by commas: erp = a message to the ERP rejected or given up, short = a picked line short, new_goods = new goods waiting longer than the limit below, refused = work on a scanner that did not get through (page Not through).':
+        'Oddelené čiarkou: erp = správa do ERP odmietnutá alebo vzdaná, short = vychystaný riadok s mankom, new_goods = nový tovar čaká dlhšie ako limit nižšie, refused = práca na čítačke, ktorá neprešla (stránka Neprešlo).',
+    'Settle':
+        'Vybaviť',
+    'Settled':
+        'Vybavené',
+    'Sign {name} out of the web?':
+        'Odhlásiť {name} z webu?',
+    'Signed in to the office web now':
+        'Práve prihlásení na webe kancelárie',
+    'Sorting into parcels':
+        'Triedenie do balíkov',
+    'Step':
+        'Krok',
+    'Steps of the scanners not written, sent long after the scan (page Not through)':
+        'Nezapísané kroky čítačiek poslané dlho po skene (stránka Neprešlo)',
+    'The ERP adapter does not take messages':
+        'Adaptér ERP nepreberá správy',
+    'The ERP already took the closed receipt {doc} — the rest needs a new document from the ERP':
+        'ERP už prevzalo uzavretý príjem {doc} — zvyšok potrebuje nový doklad z ERP',
+    'The office already settled this step — it is not written again':
+        'Kancelária tento krok už vybavila — znova sa nezapíše',
+    'The receipt is open again — receive the rest and close it.':
+        'Príjem je znovu otvorený — prijmi zvyšok a uzavri ho.',
+    'The scanner sent the step again meanwhile and it is written':
+        'Čítačka krok medzitým poslala znova a je zapísaný',
+    'The step is settled — it is not written even when the scanner sends it again.':
+        'Krok je vybavený — nezapíše sa, ani keď ho čítačka pošle znova.',
+    'Waiting for the office':
+        'Čaká na kanceláriu',
+    'Why it was refused':
+        'Prečo bol odmietnutý',
+    'With erp above: an e-mail once a day while messages wait this many hours and the ERP adapter does not take them.':
+        'S erp vyššie: e-mail raz denne, kým správy čakajú toľko hodín a adaptér ERP ich nepreberá.',
+    'Work done on a scanner without the network that the server refused when it came. The goods may lie elsewhere than the stock says: check the place, put it right and settle the step with a note.':
+        'Práca na čítačke bez siete, ktorú server odmietol, keď prišla. Tovar môže ležať inde, než hovorí evidencia: skontroluj miesto, naprav to a krok vybav s poznámkou.',
+    'Work on a scanner that did not get through':
+        'Práca na čítačke, ktorá neprešla',
+    'Write how the step was settled':
+        'Napíš, ako sa krok vybavil',
+    'Write why the receipt is opened again':
+        'Napíš, prečo sa príjem znovu otvára',
+    'sent again and written':
+        'poslaný znova a zapísaný',
+    'sent':
+        'poslané',
+    '{n} messages wait, the oldest since {t}':
+        'Čaká {n} správ, najstaršia od {t}',
 }

@@ -383,6 +383,7 @@ const Map<String, String> nl = {
   'err.task_closed': 'De taak is al klaar of geannuleerd',
   'err.concurrent_change': 'Iemand heeft het intussen gewijzigd – probeer opnieuw',
   'err.step_conflict': 'Deze stap is al met andere gegevens verzonden',
+  'err.step_settled': 'Het kantoor heeft deze stap al afgehandeld — hij wordt niet opnieuw geboekt',
   'err.count_conflict': 'Iemand anders heeft intussen ingevuld – controleer het totaal',
   'err.count_open': 'Beslis eerst over de niet-getelde artikelen: Niet gevonden of Nu overslaan',
   'err.count_check': 'De hoeveelheid klopt niet — tel nog een keer',

@@ -1,5 +1,6 @@
 """E-mail notifications of the office (review v19 #2 B3.9, Z98): instead of opening Problems, the office gets an e-mail
-when a message to the ERP failed (rejected or given up), a picked line is short, or new goods wait longer than the
+when a message to the ERP failed (rejected or given up) or the adapter takes none for notify_erp_wait_hours, a scanner
+sent a step the server refused long after the scan (Z104), a picked line is short, or new goods wait longer than the
 limit. Settings of the warehouse: notify_emails (the recipients; empty = off), notify_events (which of them) and
 notify_new_goods_hours. The scheduler (scheduler.tick_all) calls send_due every round.
 
@@ -17,15 +18,17 @@ from decimal import Decimal
 from email.message import EmailMessage
 
 from .api.warehouse_scope import MESSAGE_WAREHOUSE
-from .core import S, insert, setting
-from .i18n import DEFAULT_LANG, Msg, pick_language, tr
+from .core import S, in_list, insert, setting
+from .i18n import DEFAULT_LANG, Msg, from_json, pick_language, tr
+from .outbox import OPEN
+from .refusals import WAITING
 
 log = logging.getLogger("stowmesh.alerts")
 
-EVENTS = ("erp", "short", "new_goods")
+EVENTS = ("erp", "short", "new_goods", "refused")
 START = "_start"
 SMTP_TIMEOUT = 10                   # s
-MAX_EVENTS = 200                    # per kind and round: a flood is cut, the rest comes in the next round
+MAX_EVENTS = 200                    # new ones per kind and round: a flood is cut, the rest comes in the next round
 SHORT_DAYS = 7                      # short lines of orders changed over the last days
 
 
@@ -77,49 +80,81 @@ def _aware(v):
     return v if v is None or v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
 
 
-def due(c, wh, now, events=EVENTS, hours=24):
-    """The events of the warehouse to tell about now: [(kind, key, line of text)]."""
+def erp_waiting(c, now, hours, warehouses=None):
+    """The ERP systems whose adapter does not take messages: [{erp_id, erp_code, n, since}]. A message counts when it is
+    due longer than the hours and no older one of its document holds it; one the adapter put off is not due."""
+    p = {"t": now - timedelta(hours=hours)}
+    mine = "" if warehouses is None else f" AND ({MESSAGE_WAREHOUSE}) IN ({in_list('wh', sorted(warehouses), p)})"
+    return c.all(f"""
+SELECT e.id AS erp_id, e.code AS erp_code, COUNT(*) AS n, MIN(m.created_at) AS since
+  FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
+ WHERE m.status IN ('pending', 'sent') AND m.created_at < %(t)s AND m.next_attempt_at < %(t)s{mine}
+   AND NOT EXISTS (SELECT 1 FROM {S}.outbox_message x WHERE x.erp_system_id = m.erp_system_id
+                     AND x.aggregate_kind = m.aggregate_kind AND x.aggregate_id = m.aggregate_id
+                     AND x.seq < m.seq AND x.status IN {OPEN})
+ GROUP BY e.id, e.code ORDER BY e.id""", p)
+
+
+def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2):
+    """The events of the warehouse to tell about now: [(kind, key, line of text)], without the known ones; at most
+    limit of a kind (None = all) - the older known ones must not push a new one out."""
     out = []
+
+    def fresh(rows, kind):
+        return [r for r in rows if f"{kind}:{r.id}" not in known][:limit]
     if "erp" in events:
         p = {"w": wh}
-        for r in c.all(f"""
+        for r in erp_waiting(c, now, erp_hours, [wh]):            # A15: once a day while the adapter does not run
+            key = f"erp_wait:{r.erp_id}:{now:%Y-%m-%d}"
+            if key not in known:
+                out.append(("erp", key, f"{r.erp_code}: {r.n} × [waiting] {_aware(r.since):%d.%m. %H:%M}"))
+        for r in fresh(c.all(f"""
 SELECT m.id, m.message_type, m.status, m.last_error, e.code AS erp_code, o.erp_doc_no
   FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
   LEFT JOIN {S}.outbound_order o ON o.id = m.aggregate_id AND m.aggregate_kind = 'outbound_order'
  WHERE m.status IN ('rejected', 'dead') AND ({MESSAGE_WAREHOUSE}) = %(w)s
- ORDER BY m.id""", p)[:MAX_EVENTS]:
+ ORDER BY m.id""", p), "erp"):
             out.append(("erp", f"erp:{r.id}", f"{r.erp_code} {r.message_type} {r.erp_doc_no or ''} [{r.status}] "
                                               f"{(r.last_error or '')[:200]}".replace("  ", " ")))
     if "short" in events:
         p = {"w": wh, "since": now - timedelta(days=SHORT_DAYS)}
-        for r in c.all(f"""
+        for r in fresh(c.all(f"""
 SELECT l.id, o.erp_doc_no, o.id AS order_id, i.sku, l.erp_item_code, l.qty_short, l.qty_ordered, l.short_reason
   FROM {S}.outbound_line l JOIN {S}.outbound_order o ON o.id = l.order_id LEFT JOIN {S}.item i ON i.id = l.item_id
  WHERE l.qty_short > 0 AND o.warehouse_id = %(w)s AND o.updated_at >= %(since)s
- ORDER BY l.id""", p)[:MAX_EVENTS]:
+ ORDER BY l.id""", p), "short"):
             out.append(("short", f"short:{r.id}", f"{r.erp_doc_no or r.order_id}: {r.sku or r.erp_item_code} "
                                                   f"{_q(r.qty_short)} / {_q(r.qty_ordered)}"
                                                   + (f" ({r.short_reason})" if r.short_reason else "")))
     if "new_goods" in events:
         p = {"w": wh, "since": now - timedelta(hours=hours)}
-        for r in c.all(f"""
+        for r in fresh(c.all(f"""
 SELECT n.id, n.qty, n.created_at, i.sku, n.barcode, loc.code AS location_code
   FROM {S}.new_goods n LEFT JOIN {S}.item i ON i.id = n.item_id LEFT JOIN {S}.location loc ON loc.id = n.location_id
  WHERE n.status = 'waiting' AND n.warehouse_id = %(w)s AND n.created_at < %(since)s
- ORDER BY n.id""", p)[:MAX_EVENTS]:
+ ORDER BY n.id""", p), "new_goods"):
             out.append(("new_goods", f"new_goods:{r.id}", f"{r.sku or r.barcode or '?'} {_q(r.qty)}"
                                                           f" @ {r.location_code or '—'} ({_aware(r.created_at):%d.%m. %H:%M})"))
+    if "refused" in events:                                        # Z104
+        for r in fresh(c.all(f"""
+SELECT r.id, r.command, r.code, r.client_time, d.code AS device, u.display_name
+  FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
+ WHERE r.late = %(final)s AND r.warehouse_id = %(w)s AND {WAITING}
+ ORDER BY r.id""", {"w": wh, "final": True}), "refused"):
+            out.append(("refused", f"refused:{r.id}", f"{_aware(r.client_time):%d.%m. %H:%M} {r.display_name or ''} "
+                                                      f"({r.device}): {r.command} [{r.code}]"))
     return out
 
 
 def _settings(c, wh):
     emails = [x for x in (setting(c, wh, "notify_emails") or "").split(",") if x]
     events = tuple(x for x in (setting(c, wh, "notify_events") or "").split(",") if x in EVENTS)
-    return emails, events, int(setting(c, wh, "notify_new_goods_hours"))
+    return emails, events, int(setting(c, wh, "notify_new_goods_hours")), int(setting(c, wh, "notify_erp_wait_hours"))
 
 
 def body(code, name, events, lang, hours):
-    titles = {"erp": Msg("Messages to the ERP that failed"), "short": Msg("Picked lines short"),
+    titles = {"erp": Msg("Messages to the ERP that failed"),
+              "refused": Msg("Steps of the scanners not written, sent long after the scan (page Not through)"), "short": Msg("Picked lines short"),
               "new_goods": Msg("New goods waiting longer than {hours} h", hours=hours)}
     lines = [tr(Msg("Warehouse {code} — {name}", code=code, name=name), lang), ""]
     for kind in EVENTS:
@@ -134,13 +169,13 @@ def body(code, name, events, lang, hours):
 def send_warehouse(db, wh, cfg, send, now, lang):
     """One warehouse: mails what is new; returns the number of events mailed (0 = nothing, also on the first round)."""
     with db.begin() as c:
-        emails, events, hours = _settings(c, wh)
+        emails, events, hours, erp_hours = _settings(c, wh)
         if not emails or not events:
             c.execute(f"DELETE FROM {S}.notice_sent WHERE warehouse_id = %(w)s", {"w": wh})
             return 0
         known = set(c.column(f"SELECT event_key FROM {S}.notice_sent WHERE warehouse_id = %(w)s", {"w": wh}))
-        new = [e for e in due(c, wh, now, events, hours) if e[1] not in known]
         first = START not in known
+        new = due(c, wh, now, events, hours, known=known, limit=None if first else MAX_EVENTS, erp_hours=erp_hours)
         for key in ([START] if first else []) + [e[1] for e in new]:
             insert(c, "notice_sent", {"warehouse_id": wh, "event_key": key}, returning=False)
         if first or not new:

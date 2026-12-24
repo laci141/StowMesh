@@ -149,6 +149,7 @@ SETTINGS = {
     "putaway_new_item": _choice("none", "nearest"), "abc_days": _int_range(1, 3650), "abc_split": _abc_split,
     "offline_max_steps": _int_range(0, 100000), "offline_max_hours": _int_range(1, 72),
     "notify_emails": _emails, "notify_events": _events, "notify_new_goods_hours": _int_range(1, 24 * 30),
+    "notify_erp_wait_hours": _int_range(1, 24 * 30), "receipt_part_min": _int_range(0, 1440),
     "loans_enabled": _choice("0", "1"), "batch_move": _choice(*BATCH_MOVE),
     "receipt_location_shelf": _choice("0", "1"),
     "profile": _choice("", *PROFILES),
@@ -1044,7 +1045,7 @@ def refill_ready_items(c, wh):
 def wave_tick(db, ctx, *, warehouse_id, now=None):
     """The scheduler (stowmesh/scheduler.py calls it every minute in the API process), in this order: abandoned runs back
     to the pool, unprocessed replan requests, re-allocation, release of template waves at times, at a count
-    and by carriers' departures. Each part is its own transaction — an error of one does not stop the others and is in
+    and by carriers' departures, parts of open receipts to the ERP (receipt_part_min). Each part is its own transaction — an error of one does not stop the others and is in
     the result (errors).
     U1: short orders for whose items there is allocatable stock are re-allocated (re-allocation after a step may have been
     lost by a crash between transactions, or stock was released by the cancellation of another order).
@@ -1052,7 +1053,7 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     from .domain import refill_items, run
     wh = warehouse_id
     side = Ctx(user_id=ctx.user_id)
-    out = {"abandoned": [], "released": [], "replans": [], "refilled": [], "errors": []}
+    out = {"abandoned": [], "released": [], "replans": [], "refilled": [], "receipt_parts": [], "errors": []}
 
     def part(name, **kw):
         try:
@@ -1060,7 +1061,7 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
         except Exception as e:  # noqa: BLE001 — U4: even a database or code error stops only this part
             if not isinstance(e, DomainError):
                 log.exception("scheduler: warehouse %s, %s %s", wh, name, kw)
-            out["errors"].append({"step": name, "id": kw.get("template_id") or kw.get("request_id"),
+            out["errors"].append({"step": name, "id": kw.get("template_id") or kw.get("request_id") or kw.get("order_id"),
                                   "code": getattr(e, "code", "internal"), "message": str(e)})
             return None
 
@@ -1088,6 +1089,13 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
     except Exception as e:  # noqa: BLE001
         log.exception("scheduler: warehouse %s, re-allocation", wh)
         out["errors"].append({"step": "refill", "id": wh, "code": getattr(e, "code", "internal"), "message": str(e)})
+    from .receipt import due_parts
+    with db.connect() as c:
+        receipts = due_parts(c, wh, now or db_now(c))
+    for oid in receipts:                  # Z35: the received goods can be allocated once the ERP confirms their part
+        res = part("close_receipt_part", order_id=oid)
+        if res and res["part_id"]:
+            out["receipt_parts"].append(res["part_id"])
     for tid in templates:
         res = part("tick_template", warehouse_id=wh, template_id=tid, now=now)
         if res:

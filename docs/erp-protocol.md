@@ -131,7 +131,7 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 ## 4. Partial receipts
 
 1. Scans go into the lot of the **open part** of the line.
-2. When the interval elapses (`close_receipt_part`), the part is `queued` and its `receipt.progress` message is
+2. When the interval elapses (`receipt_part_min`, or by hand `close_receipt_part`), the part is `queued` and its `receipt.progress` message is
    written; new scans go into a new part and lot.
 3. The ERP confirms the part (`receipt_part/ack`, version = send number) → the part is `confirmed`, its lots get
    `erp_confirmed_at` and become allocatable wherever their pieces lie. A repeated ack changes nothing; an answer
@@ -139,6 +139,8 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 4. The ERP refuses it (`receipt_part/nack` or outbox nack without retry) → `rejected`. The warehouse can still
    close the receipt, but the rejected message holds back the following messages of the receipt — later parts and
    `receipt.closed` — until the office sends the part again or confirms it was booked by hand (section 3).
+5. A receipt closed by mistake can be opened again only while its `receipt.closed` was never handed out: that message
+   becomes `resolved` and is not sent, the next closing writes a new one. An adapter needs nothing for it.
 
 ## 5. New versions and cancellation of outbound orders
 

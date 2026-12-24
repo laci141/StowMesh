@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, returns, runs,
+from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, refusals, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
 from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, Overloaded, is_retryable, is_unique_violation
@@ -35,7 +35,7 @@ log = logging.getLogger("stowmesh.domain")
 
 COMMANDS = {}
 for _mod in (items, orders, receipt, free_receipt, returns, issues, holds, loans, stockops, putaway, tagreturn, outbound, carts, dispatch,
-             shipments, parcel_checks, new_goods, counting, differences, signals, waves, space, admin, printing, carriers):
+             shipments, parcel_checks, new_goods, counting, differences, signals, waves, space, admin, printing, carriers, refusals):
     for _name in _mod.COMMANDS:
         COMMANDS[_name] = getattr(_mod, _name)
 
@@ -141,6 +141,8 @@ def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
             rows = locked(c, "client_command", STEP_KEY, key)
             if rows:
                 row = rows[0]
+                if row.final and json.loads(row.result).get("status") == refusals.SETTLED:              # Z104
+                    raise DomainError("step_settled", "The office already settled this step — it is not written again")
                 rejected = not row.final and json.loads(row.result).get("status") == "rejected"
                 if (row.command != command or row.fingerprint not in {fp, *older}) and not rejected:   # a refused step may
                     raise DomainError("step_conflict", "Step {step} was already used with other data ({command})",

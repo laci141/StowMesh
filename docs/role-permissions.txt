@@ -108,6 +108,7 @@ reject_receipt_part
 release
 release_stock
 release_wave
+reopen_receipt
 reprint_job
 request_carrier_labels
 resend_receipt_part
@@ -126,6 +127,7 @@ set_order_priority
 set_parcel_tracking
 set_pick_rules
 set_setting
+settle_refused_step
 undo_tag_adoption
 unrelease_wave
 upsert_borrower
@@ -282,6 +284,7 @@ release
 release_stock
 release_wave
 reopen_parcel
+reopen_receipt
 report_signal
 reprint_job
 request_carrier_labels
@@ -300,6 +303,7 @@ set_pick_area
 set_pick_rules
 set_setting
 set_work_scope
+settle_refused_step
 ship_order
 ship_shipment
 sort_item

@@ -384,6 +384,7 @@ const Map<String, String> en = {
   'err.task_closed': 'The task is already done or cancelled',
   'err.concurrent_change': 'Somebody changed it meanwhile — try again',
   'err.step_conflict': 'This step was already sent with other data',
+  'err.step_settled': 'The office already settled this step — it is not written again',
   'err.count_conflict': 'Somebody else entered meanwhile — check the total',
   'err.count_open': 'First decide the items not counted: Not found or Skip for now',
   'err.count_check': 'The count does not match — count once more',

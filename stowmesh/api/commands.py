@@ -21,9 +21,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from ..core import S
+from .. import refusals
+from ..core import S, DomainError
 from ..domain import COMMANDS, run
-from ..i18n import localize
+from ..i18n import from_json, localize
 from .auth import Principal, user
 from .errors import ApiError, request_lang
 from . import warehouse_scope
@@ -54,6 +55,8 @@ ROLES = {
     "correct_receipt": ("receiver", "supervisor"),
     "close_receipt_part": ("receiver", "supervisor"),
     "close_receipt": ("receiver", "supervisor", "office"),
+    "reopen_receipt": ("office", "supervisor"),               # closed by mistake, the ERP has not taken it yet
+    "settle_refused_step": ("office", "supervisor"),          # Z104: a step a scanner could not write
     "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
@@ -292,6 +295,7 @@ PARAMS = {
     "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
     "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "refused_step_id": INT,                                   # Z104
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area
@@ -307,7 +311,7 @@ PARAMS = {
 # and fire templates prematurely
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
+AREA = {"refusals": "stock", "items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
         "dispatch": "dispatch", "shipments": "dispatch", "parcel_checks": "dispatch", "new_goods": "receiving", "counting": "counting", "differences": "counting", "signals": "signals",
         "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing", "carriers": "dispatch"}
 
@@ -368,17 +372,36 @@ def request_model(name, fn):
     return create_model(f"{camel}Request", __config__=ConfigDict(extra="forbid"), **fields)
 
 
+def _refused(db, who, ctx, name, fn, kw, code, msg):
+    """Z104: a refused step of a person on a scanner is kept for the office (not of an ERP adapter)."""
+    if who.session_id is None or code in refusals.NOT_KEPT:
+        return
+    try:
+        wh = warehouse_scope.warehouse_of(db, who, fn, kw)
+    except Exception:  # noqa: BLE001 — the scanner gets its refusal in any case
+        log.exception("the warehouse of a refused step: %s", name)
+        wh = None
+    refusals.keep(db, ctx, name, kw, code, msg, wh)
+
+
 def _endpoint(name, model, roles, fn):
     def handler(body: model, request: Request, who: Principal = Depends(user)):
         if not who.roles & roles:
             log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))
             raise ApiError(403, "forbidden", "Command {name} needs one of the roles {roles}", name=name,
                            roles=", ".join(sorted(roles)))
+        db, ctx = request.app.state.db, who.ctx(body.step_id, body.client_time)
         kw = body.model_dump(exclude={"step_id", "client_time"})
-        check_erp_scope(request.app.state.db, who, name, roles, kw)
-        warehouse_scope.check_command(request.app.state.db, who, name, fn, kw)    # B3.4
-        result = run(request.app.state.db, who.ctx(body.step_id, body.client_time), name, **kw)
+        try:
+            check_erp_scope(db, who, name, roles, kw)
+            warehouse_scope.check_command(db, who, name, fn, kw)    # B3.4
+            result = run(db, ctx, name, **kw)
+        except (ApiError, DomainError) as e:
+            _refused(db, who, ctx, name, fn, kw, e.code, e.msg)
+            raise
         status = 202 if isinstance(result, dict) and result.get("status") == "pending_replan" else 200
+        if status == 202:                    # not written either: the order is planned again first (Z38)
+            _refused(db, who, ctx, name, fn, kw, result["code"], from_json(result["message_i18n"]))
         return JSONResponse(localize(result, request_lang(request)), status_code=status)
     handler.__name__ = name
     return handler

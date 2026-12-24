@@ -1,6 +1,7 @@
 """Receiving (4.1): scans into a lot of the open part, partial receipts to the ERP, confirmation, scan correction (Z12, Z35)."""
 import json
 import uuid
+from datetime import timedelta
 
 from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
                    locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, refuse_waiting_tag, require_role,
@@ -9,7 +10,7 @@ from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emi
 CONDITIONS = ("sellable", "damaged")
 
 COMMANDS = ("receive", "correct_receipt", "close_receipt_part", "ack_receipt_part", "reject_receipt_part",
-            "resend_receipt_part", "close_receipt")
+            "resend_receipt_part", "close_receipt", "reopen_receipt")
 
 
 def _open_part(c, ctx, order_id):
@@ -257,13 +258,27 @@ def _queue_part(c, ctx, order, part_id):
 
 
 def close_receipt_part(c, ctx, *, order_id):
-    """Z35: at the set interval — everything received since the previous part goes to the ERP as one message."""
+    """Z35: at the set interval (receipt_part_min, the scheduler) or by hand — everything received since the previous part goes to the ERP as one message."""
     order = lock(c, "inbound_order", order_id, Msg("Receipt"))
     rows = locked(c, "receipt_part", "order_id = %(o)s AND status = 'open'", {"o": order.id})
     if not rows:
         return {"order_id": order.id, "part_id": None}
     _queue_part(c, ctx, order, rows[0].id)
     return {"order_id": order.id, "part_id": rows[0].id}
+
+
+def due_parts(c, wh, now):
+    """Receipts whose open part waits longer than receipt_part_min (the scheduler sends it); a part whose scans were all
+    taken back has nothing to send."""
+    minutes = int(setting(c, wh, "receipt_part_min"))
+    if minutes == 0:
+        return []
+    return c.column(f"""
+SELECT o.id FROM {S}.receipt_part rp JOIN {S}.inbound_order o ON o.id = rp.order_id
+ WHERE rp.status = 'open' AND o.warehouse_id = %(w)s AND o.status IN ('receiving', 'received') AND rp.created_at < %(t)s
+   AND EXISTS (SELECT m.inbound_line_id FROM {S}.stock_movement m WHERE m.receipt_part_id = rp.id
+                  AND m.kind IN ('receipt', 'unreceive') GROUP BY m.inbound_line_id HAVING SUM({_SIGNED}) <> 0)
+ ORDER BY o.id""", {"w": wh, "t": now - timedelta(minutes=minutes)})
 
 
 def _lock_part(c, part_id):
@@ -388,6 +403,33 @@ def close_receipt(c, ctx, *, order_id, confirm_discrepancies=False):
           "lines": [_line_out(order, ln, damaged.get(ln.id, 0), expected=ln.qty_expected, received=ln.qty_received,
                               status=ln.status, error=ln.error_text) for ln in lines]})
     return {"order_id": order.id, "status": "closed", "discrepancies": len(diff)}
+
+
+def reopen_receipt(c, ctx, *, order_id, reason):
+    """A receipt closed by mistake is received on again (review v20 A13) while the ERP has not taken receipt.closed: the
+    message is taken back and the next closing sends a new one. Parts sent meanwhile stay — their goods did come."""
+    require_role(c, ctx, "office", "supervisor")
+    reason = str(reason or "").strip()
+    if not reason:
+        raise DomainError("reason_required", "Write why the receipt is opened again")
+    order = lock(c, "inbound_order", order_id, Msg("Receipt"))
+    if order.status != "closed":
+        raise DomainError("bad_state", "Receipt {doc} is {status}", doc=order.erp_doc_no, status=order.status)
+    if order.origin == "wms" and order.kind == "purchase":          # Z71: received and closed in one step
+        raise DomainError("bad_state", "Receipt {doc} was received without a document — receive the rest with a new one",
+                          doc=order.erp_doc_no)
+    mid = c.scalar(f"SELECT MAX(id) FROM {S}.outbox_message WHERE aggregate_kind = 'inbound_order' "
+                   "AND aggregate_id = %(o)s AND message_type = 'receipt.closed'", {"o": order.id})
+    if mid is not None:
+        m = lock(c, "outbox_message", mid, Msg("Message"))
+        if m.status != "pending" or m.handed_at is not None:
+            raise DomainError("bad_state", "The ERP already took the closed receipt {doc} — the rest needs a new document "
+                              "from the ERP", doc=order.erp_doc_no)
+        update(c, "outbox_message", m.id, {"status": "resolved", "resolved_by": ctx.user_id,
+                                           "resolved_note": f"Receipt opened again: {reason}"[:500]})
+    set_status(c, ctx, "inbound_order", order.id, "closed", "receiving", reason[:500],
+               extra={"discrepancies_confirmed_by": None, "discrepancies_confirmed_at": None})
+    return {"order_id": order.id, "status": "receiving"}
 
 
 def _discrepancies(order, lines):

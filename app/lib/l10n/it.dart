@@ -383,6 +383,7 @@ const Map<String, String> it = {
   'err.task_closed': 'Il compito è già fatto o annullato',
   'err.concurrent_change': 'Qualcuno l’ha cambiato nel frattempo – riprova',
   'err.step_conflict': 'Questo passo è già stato inviato con altri dati',
+  'err.step_settled': 'L’ufficio ha già risolto questo passo: non verrà registrato di nuovo',
   'err.count_conflict': 'Qualcun altro ha inserito nel frattempo – controlla il totale',
   'err.count_open': 'Prima decidi gli articoli non contati: Non trovato o Salta per ora',
   'err.count_check': 'La quantità non corrisponde — conta ancora una volta',

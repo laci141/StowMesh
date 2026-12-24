@@ -383,6 +383,7 @@ const Map<String, String> hu = {
   'err.task_closed': 'A feladat már kész vagy törölve',
   'err.concurrent_change': 'Közben valaki módosította – próbáld újra',
   'err.step_conflict': 'Ezt a lépést már más adatokkal elküldték',
+  'err.step_settled': 'Az iroda ezt a lépést már elintézte — nem lesz újra rögzítve',
   'err.count_conflict': 'Közben más is megadott értéket – ellenőrizd az összeget',
   'err.count_open': 'Előbb döntsd el a meg nem számolt cikkeket: Nem találtam vagy Most kihagyom',
   'err.count_check': 'A mennyiség nem egyezik — számold meg újra',

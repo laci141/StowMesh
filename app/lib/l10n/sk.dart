@@ -383,6 +383,7 @@ const Map<String, String> sk = {
   'err.task_closed': 'Úloha je už hotová alebo zrušená',
   'err.concurrent_change': 'Niekto to medzitým zmenil — skús znova',
   'err.step_conflict': 'Tento krok už bol poslaný s inými údajmi',
+  'err.step_settled': 'Kancelária tento krok už vybavila — znova sa nezapíše',
   'err.count_conflict': 'Medzitým zadal niekto iný — skontroluj súčet',
   'err.count_open': 'Najprv rozhodni nespočítané artikle: Nenašiel som alebo Zatiaľ preskočiť',
   'err.count_check': 'Nesedí počet — spočítaj ešte raz',

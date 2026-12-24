@@ -40,6 +40,7 @@ TARGET = {
     "stock_id": _one("stock"), "run_id": _one("pick_run"), "wave_id": _one("wave"), "shipment_id": _one("shipment"),
     "loan_id": _one("loan"), "batch_id": _one("difference_batch"), "tag_return_id": _one("tag_return"),
     "job_id": _one("print_job"), "rule_id": _one("putaway_zone_rule"), "request_id": _one("replan_request"),
+    "refused_step_id": f"SELECT COALESCE(warehouse_id, -1) FROM {S}.refused_step WHERE id = %(v)s",   # none known = not theirs
     "tag_code": f"SELECT warehouse_id FROM {S}.location WHERE code = %(v)s AND kind = 'tag'",
 }
 # order_id of receiving and returns is a receipt (inbound_order), elsewhere an order (outbound_order)
@@ -88,6 +89,24 @@ def check_command(db, who, name, fn, kw):
                 wh = c.scalar(sql, {"v": normalize_code(v) if tag else v})
                 if wh is not None and wh not in mine:
                     _refuse(name, f"{key}={v}")
+
+
+def warehouse_of(db, who, fn, kw):
+    """The warehouse of what a command names (for the record of a refused step), or None when nothing tells it."""
+    with db.connect() as c:
+        module = fn.__module__.rsplit(".", 1)[-1]
+        whs = c.column(f"SELECT id FROM {S}.warehouse")
+        if kw.get("warehouse_id") in whs:
+            return kw["warehouse_id"]
+        for key, value in kw.items():
+            sql = _target(module, key)
+            if sql is None or value is None or isinstance(value, list):
+                continue
+            wh = c.scalar(sql, {"v": normalize_code(value) if key == "tag_code" else value})
+            if wh in whs:
+                return wh
+        mine = who.warehouses or whs
+        return next(iter(mine)) if len(mine) == 1 else None
 
 
 def mine(request, who):

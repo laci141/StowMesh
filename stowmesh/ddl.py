@@ -101,7 +101,9 @@ def upgrade_web(db):
     (B3.4: the warehouses of a person); e-mail notifications (B3.9) — the table notice_sent and the settings
     notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
-    max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since. Repeating changes nothing. Returns a list of changes."""
+    max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since; refused steps
+    (Z104) — the table refused_step; the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
+    closed -> receiving (review v20). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -119,6 +121,10 @@ def upgrade_web(db):
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "notice_sent"}):
             c.execute(_statement(text, "CREATE TABLE stowmesh.notice_sent"))
             done.append("notice_sent")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "refused_step"}):                              # Z104
+            c.execute(_statement(text, "CREATE TABLE stowmesh.refused_step"))
+            c.execute(_statement(text, "CREATE INDEX refused_step_time"))
+            done.append("refused_step")
         capacity = []                                                               # B1 variant 4: capacity
         for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
                          ("max_weight_kg", "NUMERIC(10, 3)")):
@@ -136,12 +142,19 @@ def upgrade_web(db):
         if not c.scalar(HAS_COLUMN[db.dialect], {"t": "device", "c": "queue_since"}):
             c.execute("ALTER TABLE stowmesh.device ADD queue_since "
                       + {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect])
+        p = {"e": "inbound_order", "f": "closed", "t": "receiving"}
+        if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "
+                        "WHERE entity = %(e)s AND from_status = %(f)s AND to_status = %(t)s", p):
+            c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
+                      "VALUES (%(e)s, %(f)s, %(t)s)", p)
+            done.append("inbound_order: closed -> receiving")
         for name in ("notify_emails", "notify_events", "notify_new_goods_hours", "loans_enabled", "batch_move",
-                     "receipt_location_shelf", "profile"):                       # B4: the profile of a warehouse
+                     "receipt_location_shelf", "profile",                        # B4: the profile of a warehouse
+                     "receipt_part_min", "notify_erp_wait_hours"):               # review v20 A14, A15
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
         if db.dialect == PG and done:
-            for table in ("sso_pass", "user_warehouse", "notice_sent"):
+            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step"):
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):

@@ -18,10 +18,24 @@
 </form>
 
 {% set pr = problems %}
-{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length + pr.new_goods|length %}
+{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length + pr.new_goods|length + pr.refused|length + pr.erp_stopped|length %}
 <section id="problems" class="mb-6 rounded-lg border {{ 'border-rose-300 bg-rose-50' if n_problems else 'border-border bg-white' }} p-4">
     <h2 class="text-lg font-semibold {{ 'text-rose-700' if n_problems else 'text-text' }} flex items-center gap-2">{{ icon('alert-triangle', 'w-5 h-5') }}{{ _("Problems") }}{% if n_problems %} ({{ n_problems }}){% endif %}</h2>
     {% if not n_problems %}<p class="mt-1 text-sm text-text-mute">{{ _("No problems.") }}</p>{% endif %}
+
+    {% if pr.erp_stopped %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700"><a href="/web/erp-queue?view=waiting" class="hover:underline">{{ _("The ERP adapter does not take messages") }}</a></h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for e in pr.erp_stopped %}<li id="erp-stopped-{{ e.erp_id }}">{{ e.erp_code }} — {{ _("{n} messages wait, the oldest since {t}", n=e.n, t=e.since|when(tz)) }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.refused %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700"><a href="/web/refused" class="hover:underline">{{ _("Work on a scanner that did not get through") }}</a></h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for r in pr.refused %}<li>{{ (r.client_time or r.refused_at)|when(tz) }} {{ r.display_name or r.device }} — {{ commands.get(r.command, r.command) }}{% if r.what.sku %} <span class="font-mono text-xs">{{ r.what.sku }}</span>{% endif %}: {{ r.reason }}</li>{% endfor %}
+    </ul>
+    {% endif %}
 
     {% if pr.stale %}
     <h3 class="mt-3 text-sm font-semibold text-rose-700">{{ _("In progress longer than {h} h", h=f.hours) }}</h3>

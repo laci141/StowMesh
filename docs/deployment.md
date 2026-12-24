@@ -12,6 +12,16 @@ proxy, and the scanner app on the devices. Linux is the main platform; nothing i
   must listen only on localhost or a closed network behind the proxy. Device tokens, session tokens and PINs travel
   with every request; over plain HTTP anyone on the Wi-Fi can read them. The released app refuses `http://` unless
   the host was allowed when the APK was built (`app/README.md`).
+  The default limits of a proxy are small for Stowmesh: a scanner back from work without network asks for many steps in
+  one address and new goods come with photos (the API takes a body of at most 16 MB). For nginx:
+
+  ```
+  large_client_header_buffers 4 16k;     # the default 8k answers 414 to a long address
+  client_max_body_size 16m;              # the default 1m answers 413 to photos
+  proxy_read_timeout 120s;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header Host $host;           # the address in the connection codes of scanners
+  ```
 
 ## 2. Database
 

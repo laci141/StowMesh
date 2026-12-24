@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile', 'receipt_part_min', 'notify_erp_wait_hours')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -673,6 +673,36 @@ CREATE TABLE stowmesh.client_command (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at);
+
+-- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
+-- queue of a scanner without network), those the office settles.
+CREATE TABLE stowmesh.refused_step (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    device_id INTEGER NOT NULL,
+    client_step_id UUID NOT NULL,
+    user_id INTEGER,
+    warehouse_id SMALLINT,
+    command VARCHAR(40) NOT NULL,
+    args VARCHAR(4000) NOT NULL,
+    code VARCHAR(40) NOT NULL,
+    message VARCHAR(4000) NOT NULL,
+    client_time DATETIME(6),
+    refused_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    tries INTEGER DEFAULT 1 NOT NULL,
+    late BOOLEAN DEFAULT false NOT NULL,
+    settled_at DATETIME(6),
+    settled_by INTEGER,
+    note VARCHAR(500),
+    CONSTRAINT refused_step_pkey PRIMARY KEY (id),
+    CONSTRAINT refused_step_step_key UNIQUE (device_id, client_step_id),
+    CONSTRAINT refused_step_ck1 CHECK (settled_at IS NULL OR (settled_by IS NOT NULL AND note IS NOT NULL)),
+    CONSTRAINT refused_step_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT refused_step_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT refused_step_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT refused_step_settled_by_fkey FOREIGN KEY(settled_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -2305,6 +2335,7 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   ('inbound_order', 'receiving', 'received'),
   ('inbound_order', 'received', 'receiving'),
   ('inbound_order', 'received', 'closed'),
+  ('inbound_order', 'closed', 'receiving'),
   ('inbound_order', 'expected', 'cancelled'),
   ('inbound_line', '*', 'open'),
   ('inbound_line', '*', 'error'),

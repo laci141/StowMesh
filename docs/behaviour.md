@@ -62,10 +62,14 @@ Each process: trigger → steps → result → rules.
   goods may go only to a quarantine location, are put on hold (`receipt_damaged_hold`) as a lot of their own and
   count as received. The ERP gets the damaged quantity per line in `receipt.progress` and `receipt.closed`; a claim
   to the supplier or a credit note is up to the adapter — Stowmesh creates no document for it.
-- **Partial receipts to the ERP.** At a configurable interval (an hour, end of shift, daily) Stowmesh sends the ERP a
-  partial receipt (`receipt.progress`) with everything received since the previous part. A correction after a part
+- **Partial receipts to the ERP.** `receipt_part_min` minutes (60) after the first scan of a part the scheduler sends the
+  ERP a partial receipt (`receipt.progress`) with everything received since the previous part; the office can send it
+  sooner, 0 = only by hand and at closing. A correction after a part
   was sent goes into the next part as a negative line. Closing the receipt sends the last part and the differences
   (`receipt.closed`).
+- **Closed by mistake.** While the ERP has not taken `receipt.closed`, the office opens the receipt again
+  (`reopen_receipt` with a reason, web: the receipt): the message is taken back, the rest is received on the same
+  document and the next closing sends the final numbers. Later only a new document from the ERP helps.
 - **Goods are sellable once the ERP confirms them.** An ERP will not sell goods it does not officially have yet, so
   stock of a received part is not allocated until the ERP confirms that part. Each part is its own lot, so the
   confirmation releases exactly its pieces even after they were moved or split. It never releases a quality hold.
@@ -399,15 +403,16 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `putaway_new_item` | none | an item lying nowhere that no putaway rule sends to a zone: `none` = no suggestion (the worker scans a place), `nearest` = the empty place nearest to its goods (B1 variant 3) |
 | `abc_days`, `abc_split` | 90, 80,95 | ABC class of an item for putaway rules: its pick and issue lines of the last `abc_days` days; class A are the items making the first 80 % of the lines, B up to 95 %, C the rest and items not picked (counted once an hour) |
 | `offline_max_steps`, `offline_max_hours` | 2000, 8 | the queue of steps a scanner keeps for a person without network (B2): at most this many steps, and none taken once the oldest is this many hours old; `0` steps = no queue, every step waits for the network as before. With more warehouses the scanner uses the strictest one (`GET /v1/auth/me` → `offline`) |
-| `notify_emails`, `notify_events`, `notify_new_goods_hours` | empty, `erp,short,new_goods`, 24 | e-mail notifications of the office (B3.9, Z98): the addresses (separated by commas; empty = off) get one e-mail per scheduler round with the new problems — `erp` a message to the ERP rejected or given up, `short` a picked line short, `new_goods` new goods waiting longer than the hours; every event once, only events after the addresses were set. The server needs a mail server (`STOWMESH_SMTP_*`, docs/deployment.md) and the scheduler |
-| `profile` | empty | the profile of the warehouse (B4, Z99): `workshop` or `distribution` changes only the defaults of `tags_enabled`, `putaway_reserve_min`, `putaway_new_item`, `issue_unannounced`, `loans_enabled`, `batch_move`, `receipt_location_shelf` (`core.PROFILES`); a value set by hand wins, `reset_setting` goes back to the default of the profile, `keep` takes a profile without changing anything |
+| `receipt_part_min` | 60 | a part of an open receipt goes to the ERP this many minutes after its first scan; 0 = only by hand and at closing |
+| `notify_emails`, `notify_events`, `notify_erp_wait_hours`, `notify_new_goods_hours` | empty, `erp,short,new_goods,refused`, 2, 24 | e-mail notifications of the office (B3.9, Z98): the addresses (separated by commas; empty = off) get one e-mail per scheduler round with the new problems — `erp` a message to the ERP rejected or given up, and once a day an adapter that takes no messages for `notify_erp_wait_hours`, `refused` a late step of a scanner the server refused (Z104), `short` a picked line short, `new_goods` new goods waiting longer than the hours; every event once, only events after the addresses were set. The server needs a mail server (`STOWMESH_SMTP_*`, docs/deployment.md) and the scheduler |
+| `profile` | empty | the profile of the warehouse (B4, Z99): `workshop` or `distribution` changes only the defaults of `tags_enabled`, `putaway_reserve_min`, `putaway_new_item`, `issue_unannounced`, `loans_enabled`, `batch_move`, `receipt_location_shelf`, `pick_abandon_min` (`core.PROFILES`); a value set by hand wins, `reset_setting` goes back to the default of the profile, `keep` takes a profile without changing anything |
 | `loans_enabled`, `batch_move`, `receipt_location_shelf` | 1, `items`, 1 | loans of equipment (0 = no new loan, returning works); Batch move on the scanner (`items` tags and items, `tags` tags only, `off` not offered); the receipt location may be a shelf place (0 = only a receiving place) — B4, Z99 |
 | `sscc_prefix` | 0000000 | extension digit + GS1 company prefix of parcel codes (SSCC) printed by the system; the rest of 17 digits is a serial number (Z88) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |
 | `pick_group_key` | customer,ship_to,ship_date | what forms a shipment (order fields, `attrs.X`) |
 | `pick_release` | manual | manual, or continuous ("next work" builds a run) |
 | `pick_assign` | pull | pull (worker takes a run) or push (supervisor assigns) |
-| `pick_abandon_min` | 30 | an idle run returns to the pool after this many minutes |
+| `pick_abandon_min` | 30 | an idle run returns to the pool after this many minutes (profile `distribution`: 120, a picker may be without network) |
 | `route_start`, `route_end` | — | location codes where a run starts and ends |
 | `pick_alloc`, `pick_alloc_days` | fifo, 0 | stock selection: FIFO, or distance with a tolerance of days |
 | `pick_min_life_days` | 0 | FEFO: allocate only lots with at least this many days to best-before |

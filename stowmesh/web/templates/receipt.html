@@ -46,6 +46,17 @@
 </section>
 {% endif %}
 
+{% if can_reopen %}
+<section id="reopen" class="mb-6">
+<form method="post" class="card flex flex-wrap items-end gap-3" data-confirm="{{ _("Open the receipt again? The ERP has not taken it yet; it gets the new closing.") }}">
+    {{ ui.step_fields(csrf, step) }}
+    <input type="hidden" name="action" value="reopen">
+    {% call ui.field(_("Closed by mistake? Why")) %}<input type="text" name="reason" maxlength="500" required class="input w-80">{% endcall %}
+    <button type="submit" class="btn btn-md btn-secondary">{{ _("Open the receipt again") }}</button>
+</form>
+</section>
+{% endif %}
+
 <section id="parts" class="mb-6">
 <h2 class="mb-2 text-lg font-semibold text-text">{{ _("Parts sent to the ERP") }}</h2>
 <div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">

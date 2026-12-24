@@ -383,6 +383,7 @@ const Map<String, String> de = {
   'err.task_closed': 'Die Aufgabe ist bereits erledigt oder storniert',
   'err.concurrent_change': 'Inzwischen von jemand anderem geändert – erneut versuchen',
   'err.step_conflict': 'Dieser Schritt wurde bereits mit anderen Daten gesendet',
+  'err.step_settled': 'Das Büro hat diesen Schritt bereits erledigt — er wird nicht mehr gebucht',
   'err.count_conflict': 'Inzwischen hat jemand anderes erfasst – Summe prüfen',
   'err.count_open': 'Zuerst die nicht gezählten Artikel entscheiden: Nicht gefunden oder Vorerst überspringen',
   'err.count_check': 'Die Menge stimmt nicht — bitte noch einmal zählen',

@@ -68,7 +68,13 @@ INFO = {
                       "about each new problem below once (the server needs a mail server, STOWMESH_SMTP_HOST). Only what "
                       "happens after the addresses are set is mailed. Empty = no e-mails."), None),
     "notify_events": (Msg("Notify about"), Msg("Separated by commas: erp = a message to the ERP rejected or given up, "
-                      "short = a picked line short, new_goods = new goods waiting longer than the limit below."), None),
+                      "short = a picked line short, new_goods = new goods waiting longer than the limit below, refused = "
+                      "work on a scanner that did not get through (page Not through)."), None),
+    "notify_erp_wait_hours": (Msg("ERP adapter stopped (h)"), Msg("With erp above: an e-mail once a day while messages wait "
+                              "this many hours and the ERP adapter does not take them."), None),
+    "receipt_part_min": (Msg("Part of a receipt to the ERP (min)"), Msg("Goods of an open receipt go to the ERP this many "
+                         "minutes after the first scan of the part; once the ERP confirms them, they can be allocated. "
+                         "0 = only by hand and when the receipt is closed."), None),
     "notify_new_goods_hours": (Msg("New goods waiting (h)"), Msg("New goods waiting in the queue longer than this many "
                                "hours are notified."), None),
     "returns_unannounced": (Msg("Return without a document"), Msg("A worker may take a return without a document from the "
@@ -127,7 +133,7 @@ INFO = {
 GROUPS = [
     (Msg("Operation and labels"), ("profile", "live", "tags_enabled", "foreign_tag_pattern", "label_sheet", "label_printer",
                                    "release_labels", "sscc_prefix", "offline_max_steps", "offline_max_hours")),
-    (Msg("Receiving and putaway"), ("receipt_location", "receipt_damaged_hold", "surplus_pct", "surplus_qty",
+    (Msg("Receiving and putaway"), ("receipt_location", "receipt_part_min", "receipt_damaged_hold", "surplus_pct", "surplus_qty",
                                     "receipt_location_shelf", "putaway_reserve_min", "putaway_new_item", "batch_move",
                                     "abc_days", "abc_split")),
     (Msg("Returns, issues and loans"), ("returns_unannounced", "return_damaged_hold", "issue_unannounced", "loans_enabled",
@@ -139,7 +145,7 @@ GROUPS = [
     (Msg("Route"), ("route_start", "route_end", "pick_stop_s", "pick_speed_mps")),
     (Msg("Counting"), ("count_check", "pick_count_pct", "pick_count_cooldown_days", "recount_daily",
                        "recount_min_score", "signal_half_life_days")),
-    (Msg("Notifications"), ("notify_emails", "notify_events", "notify_new_goods_hours")),
+    (Msg("Notifications"), ("notify_emails", "notify_events", "notify_erp_wait_hours", "notify_new_goods_hours")),
 ]
 
 

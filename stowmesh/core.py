@@ -67,11 +67,14 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "offline_max_steps": "2000",    # B2 offline: steps a scanner keeps without network for a person (0 = none: online only)
     "offline_max_hours": "8",       # … nor longer than this many hours since the oldest of them
     "notify_emails": "",            # B3.9: e-mail notifications of the office to these addresses (empty = off)
-    "notify_events": "erp,short,new_goods",   # … about these events (alerts.EVENTS)
+    "notify_events": "erp,short,new_goods,refused",   # … about these events (alerts.EVENTS)
+    "notify_erp_wait_hours": "2",   # … a message the ERP adapter has not taken for this many hours (the adapter stopped)
     "notify_new_goods_hours": "24",  # … new goods waiting longer than this many hours
     "loans_enabled": "1",           # B4: loans of equipment (lend); returning a loan made before always works
     "batch_move": "items",          # B4: Batch move on the scanner: items = tags and items (1 pc / count), tags = tags only,
                                     # off = not offered
+    "receipt_part_min": "60",       # Z35: a part of an open receipt goes to the ERP this many minutes after its first scan;
+                                    # 0 = only by hand and when the receipt is closed
     "receipt_location_shelf": "1",  # B4: the receipt location may be a shelf place (its goods are not allocated, A5);
                                     # 0 = only a place of the kind receiving
     "profile": "",                  # B4: workshop / distribution changes only the defaults below (PROFILES); "" = none
@@ -97,10 +100,12 @@ PROFILES = {          # B4 (review v19 #2): the profile of a warehouse changes o
     "workshop": {     # a small workshop store: a few people, a label on every piece, issues and loans without a document
         "tags_enabled": "1", "putaway_reserve_min": "0", "putaway_new_item": "none", "issue_unannounced": "1",
         "loans_enabled": "1", "batch_move": "items", "receipt_location_shelf": "1",
+        "pick_abandon_min": "30",
     },
     "distribution": {  # a distribution warehouse: many people, zones, ERP documents for everything leaving
         "tags_enabled": "0", "putaway_reserve_min": "15", "putaway_new_item": "nearest", "issue_unannounced": "0",
         "loans_enabled": "0", "batch_move": "tags", "receipt_location_shelf": "0",
+        "pick_abandon_min": "120",      # a picker without network behind a rack does not lose the run (review v20 B5)
     },
 }
 
