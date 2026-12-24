@@ -252,8 +252,8 @@ goods**.
   the batch for the ERP until it is counted. If the office has them in a batch in progress, they leave it and the
   version checked before is refused (`batch_changed`); a batch already confirmed stays as sent. A tag
   carried on takes its waiting with it: the new place gets an open check too. The check closes only by a round that
-  counted all of the item there, loose and on tags, also a tag counted as gone whose difference still waits (the
-  round asks for it). A tag someone carried on meanwhile stays where it is now,
+  counted all of the item there, loose and on tags, also a tag counted as gone or loose goods booked to 0 whose
+  difference still waits (the round asks for them). A tag someone carried on meanwhile stays where it is now,
   also when he brought it back to the place where the system still had it.
 - **Counting in parts:** if the item moved between two entries of the same item (any movement, even one out and
   one in), the system cannot know whether the piece left the counted or uncounted part — the scanner asks to recount

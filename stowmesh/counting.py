@@ -204,9 +204,13 @@ def _start(c, ctx, doc, row):
     item_filter = ""
     if row.scope == "item":
         p["i"] = row.item_id
-        item_filter = "AND item_id = %(i)s"
-    for item_id in c.column(f"SELECT DISTINCT item_id FROM {S}.stock WHERE location_id = %(l)s AND qty > 0 "
-                            f"{item_filter} ORDER BY item_id", p):
+        item_filter = "AND x.item_id = %(i)s"
+    # also an item with nothing booked here any more whose difference waits for this count (Z101)
+    for item_id in c.column(f"SELECT x.item_id FROM {S}.stock x WHERE x.location_id = %(l)s AND x.qty > 0 {item_filter} "
+                            f"UNION SELECT x.item_id FROM {S}.stock_check x WHERE x.location_id = %(l)s {item_filter} "
+                            "AND x.status = 'open' AND x.reason = 'incomplete_count' "
+                            f"AND EXISTS (SELECT 1 FROM {S}.stock_difference d WHERE d.location_id = x.location_id "
+                            f"AND d.item_id = x.item_id AND {UNSENT}) ORDER BY item_id", p):
         _ensure_entry(c, row.id, item_id)
     row = one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": row.id}, Msg("Count round"))
     for tag in c.all(f"SELECT l.* FROM {S}.location l WHERE l.parent_id = %(l)s AND l.kind = 'tag' "
@@ -382,7 +386,7 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus, seen):
     """Difference of one item on a location/tag: new stock = current + (counted − snapshot of the last entry).
     A shortage on allocated stock goes to a replan request (Z5, N2) — finishing does not lock orders.
     seen = (location, item) pairs this round counted: a check of an unfinished count closes only when nothing of the
-    item on the place, loose or on a tag, was left out (Z101)."""
+    item on the place, loose or on a tag, was left out (Z101), nor a waiting difference where nothing is booked now."""
     delta = counted - e.expected_qty
     eff = effective(c, cl.location_id)
     held = deferred = Decimal(0)
@@ -446,7 +450,7 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus, seen):
                 f"SELECT s.location_id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id "
                 "WHERE (l.id = %(l)s OR l.parent_id = %(l)s) AND s.item_id = %(i)s AND s.qty > 0 "
                 f"UNION SELECT d.location_id FROM {S}.stock_difference d JOIN {S}.location l ON l.id = d.location_id "
-                f"WHERE l.parent_id = %(l)s AND d.item_id = %(i)s AND {UNSENT}",   # a tag counted as gone holds nothing
+                f"WHERE (l.id = %(l)s OR l.parent_id = %(l)s) AND d.item_id = %(i)s AND {UNSENT}",
                 {"l": eff.effective_id, "i": e.item_id})):
             continue
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,

@@ -251,6 +251,34 @@ def test_a_tag_counted_as_gone_waits_until_it_is_counted_where_it_is(world, foun
     assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2 if found else 1)
 
 
+@pytest.mark.parametrize("found", [5, 0])
+def test_loose_goods_booked_to_zero_wait_until_they_are_counted(world, found):
+    """The late step took the last booked loose pieces: a round that counted only a tag says nothing about them."""
+    w = world
+    w.set("count_check", "0")
+    n = 80 if found else 82
+    a, b = _loc(w, f"LM-{n}"), _loc(w, f"LM-{n + 1}")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    _count(w, a, 5)                                                  # 5 were carried away before the count
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=5)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y), _in_batch(w, a)) == (0, 1, 0)
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 4, to=a, tag_code=tag)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, tag_code=tag, qty=4)
+    r = w.do("finish_location", count_id=cid, location_id=a)
+    assert (r["status"], _checks(w, a, w.y), _in_batch(w, a)) == ("incomplete", 1, 0)
+    with w.db.connect() as c:
+        cid = c.scalar(f"SELECT count_id FROM {S}.count_location WHERE id = %(i)s",
+                       {"i": r["recount_count_location_id"]})
+    w.do("count_scan", count_id=cid, location_id=a, tag_code=tag, qty=4)
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=found, mode="set" if found else "not_found")
+    w.do("finish_location", count_id=cid, location_id=a)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (found, 0)
+    assert _in_batch(w, a) == (2 if found else 1)                    # -5 and +5 together, or -5 confirmed
+
+
 def test_an_issued_tag_returned_elsewhere_takes_its_waiting_difference_along(world):
     """The whole tag was issued before the recount; put back on another place it still has not been counted again."""
     w = world
