@@ -8,7 +8,7 @@ from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_repla
                    has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, parse_tag,
                    QTY_MAX, SUM_MAX, normalize_code, quantity, require_role, set_status, setting, signal, snapshot,
                    take_stock, update, Msg)
-from .differences import release_waiting
+from .differences import UNSENT, release_waiting
 
 COMMANDS = ("create_count", "count_scan", "finish_location", "close_count", "count_checks")
 COUNT_ROLES = ("counter", "supervisor")
@@ -136,9 +136,8 @@ def carry_check(c, ctx, tag, from_id, to_id):
     p = {"t": tag.id, "l": from_id, "i": tag.tag_item_id}
     k = c.one(f"SELECT MAX(count_location_id) AS cl, COUNT(*) AS n FROM {S}.stock_check WHERE location_id = %(l)s "
               "AND item_id = %(i)s AND status = 'open' AND reason = 'incomplete_count'", p)
-    if k.n and c.scalar(f"""SELECT COUNT(*) FROM {S}.stock_difference d WHERE d.location_id = %(t)s AND d.item_id = %(i)s
-   AND NOT EXISTS (SELECT 1 FROM {S}.difference_batch_line bl JOIN {S}.difference_batch b ON b.id = bl.batch_id
-                    WHERE bl.stock_difference_id = d.id AND b.status = 'confirmed')""", p):
+    if k.n and c.scalar(f"SELECT COUNT(*) FROM {S}.stock_difference d WHERE d.location_id = %(t)s AND d.item_id = %(i)s "
+                        f"AND {UNSENT}", p):
         _open_check(c, ctx, tag.warehouse_id, to_id, tag.tag_item_id, k.cl)
 
 
@@ -212,7 +211,11 @@ def _start(c, ctx, doc, row):
     row = one(c, f"SELECT * FROM {S}.count_location WHERE id = %(id)s", {"id": row.id}, Msg("Count round"))
     for tag in c.all(f"SELECT l.* FROM {S}.location l WHERE l.parent_id = %(l)s AND l.kind = 'tag' "
                      f"{'AND l.tag_item_id = %(i)s' if row.scope == 'item' else ''} "
-                     f"AND EXISTS (SELECT 1 FROM {S}.stock s WHERE s.location_id = l.id AND s.qty > 0) ORDER BY l.id", p):
+                     f"AND (EXISTS (SELECT 1 FROM {S}.stock s WHERE s.location_id = l.id AND s.qty > 0) "
+                     f"OR (EXISTS (SELECT 1 FROM {S}.stock_check k WHERE k.location_id = %(l)s "    # counted as gone, its
+                     "AND k.item_id = l.tag_item_id AND k.status = 'open' AND k.reason = 'incomplete_count') "  # difference
+                     f"AND EXISTS (SELECT 1 FROM {S}.stock_difference d WHERE d.location_id = l.id "            # waits (Z101)
+                     f"AND d.item_id = l.tag_item_id AND {UNSENT}))) ORDER BY l.id", p):
         _claim_tag(c, ctx, doc, row, tag)
     return row
 
@@ -440,8 +443,10 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus, seen):
     for sc in locked(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open'",
                      {"l": eff.effective_id, "i": e.item_id}):
         if sc.reason == "incomplete_count" and any((x, e.item_id) not in seen for x in c.column(
-                f"SELECT DISTINCT s.location_id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id "
-                "WHERE (l.id = %(l)s OR l.parent_id = %(l)s) AND s.item_id = %(i)s AND s.qty > 0",
+                f"SELECT s.location_id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id "
+                "WHERE (l.id = %(l)s OR l.parent_id = %(l)s) AND s.item_id = %(i)s AND s.qty > 0 "
+                f"UNION SELECT d.location_id FROM {S}.stock_difference d JOIN {S}.location l ON l.id = d.location_id "
+                f"WHERE l.parent_id = %(l)s AND d.item_id = %(i)s AND {UNSENT}",   # a tag counted as gone holds nothing
                 {"l": eff.effective_id, "i": e.item_id})):
             continue
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,

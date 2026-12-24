@@ -218,6 +218,39 @@ def test_a_tag_skipped_in_the_new_round_keeps_its_difference_waiting(world):
     assert (_checks(w, a, w.y), _in_batch(w, tid)) == (1, 0)
 
 
+@pytest.mark.parametrize("found", [10, 0])
+def test_a_tag_counted_as_gone_waits_until_it_is_counted_where_it_is(world, found):
+    """A colleague did not find the tag, because it had been carried away without the network: -10 and nothing on it."""
+    w = world
+    w.set("count_check", "0")
+    n = 62 if found else 64
+    a, d = _loc(w, f"LM-{n}"), _loc(w, f"LM-{n + 1}")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 10, to=a, tag_code=tag)
+    w.received_stock("Y200", 5, to=d)
+    scanned = _now(w)
+    _count_tag(w, a, tag, 0)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[d])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=d, item_id=w.y, qty=5)
+    run(w.db, _late(w, scanned), "tag_move", tag_code=tag, to_location_id=d)
+    with w.db.connect() as c:
+        tid = c.scalar(f"SELECT id FROM {S}.location WHERE code = %(t)s", {"t": tag})
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (1, 0)
+    w.do("finish_location", count_id=cid, location_id=d)             # this round did not count the tag
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (1, 0)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[d])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=d, item_id=w.y, qty=5)
+    r = w.do("finish_location", count_id=cid, location_id=d)         # the next one asks for it
+    assert (r["status"], _checks(w, d, w.y), _in_batch(w, tid)) == ("incomplete", 1, 0)
+    cid = r["recount_count_location_id"]
+    with w.db.connect() as c:
+        cid = c.scalar(f"SELECT count_id FROM {S}.count_location WHERE id = %(i)s", {"i": cid})
+    w.do("count_scan", count_id=cid, location_id=d, item_id=w.y, qty=5)
+    w.do("count_scan", count_id=cid, location_id=d, tag_code=tag, qty=found)
+    w.do("finish_location", count_id=cid, location_id=d)
+    assert (_checks(w, d, w.y), _in_batch(w, tid)) == (0, 2 if found else 1)
+
+
 def test_a_move_after_the_count_asks_for_nothing(world):
     w = world
     w.set("count_check", "0")

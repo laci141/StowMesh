@@ -21,6 +21,10 @@ _WAITS = f"""EXISTS (SELECT 1 FROM {S}.location_effective le JOIN {S}.stock_chec
                     WHERE le.id = d.location_id AND k.item_id = d.item_id AND k.status = 'open'
                       AND k.reason = 'incomplete_count')"""
 
+# the ERP does not have the difference d yet
+UNSENT = f"""NOT EXISTS (SELECT 1 FROM {S}.difference_batch_line bl JOIN {S}.difference_batch b ON b.id = bl.batch_id
+                      WHERE bl.stock_difference_id = d.id AND b.status = 'confirmed')"""
+
 _OPEN = f"""FROM {S}.stock_difference d JOIN {S}.item it ON it.id = d.item_id
  JOIN {S}.erp_system e ON e.owner_id = it.owner_id
  WHERE d.warehouse_id = %(w)s AND NOT EXISTS (SELECT 1 FROM {S}.difference_batch_line bl
