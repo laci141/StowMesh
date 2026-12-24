@@ -1,6 +1,7 @@
 """A step from the queue of a device that worked without the network comes after what others wrote meanwhile (design 20):
 a movement scanned before a count and written after it, a tag carried on by someone else, a run taken back as abandoned."""
 import threading
+import time
 import uuid
 from datetime import timedelta, timezone
 
@@ -19,8 +20,10 @@ S = "stowmesh"
 
 
 def _now(w):
+    """The time of a scan; what is written after it has a later time (the clock of SQL Server steps by 4 ms and more)."""
     with w.db.connect() as c:
         t = c.scalar(f"SELECT {NOW[c.dialect]}")
+    time.sleep(0.05)
     return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
 
 
