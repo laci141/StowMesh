@@ -287,10 +287,41 @@ def save_user(c, ctx, *, login, name, roles, is_active=True, warehouse_ids=None)
     work. An inactive user cannot log in and their open sessions end. An administrator must not take away their own
     admin role or deactivate themselves (nobody could set rights then); service accounts (role integration) are not changed here.
     warehouse_ids (B3.4): the warehouses the person works in — the whole list replaces the current one, an empty list =
-    every warehouse, not given = unchanged."""
+    every warehouse, not given = unchanged. An administrator limited to some warehouses changes only the people who work
+    only there (check_manages), never gives every warehouse, and a new person of theirs works where they do."""
     require_role(c, ctx, "admin")
+    login = str(login).strip()
+    mine = user_warehouses(c, ctx.user_id)
+    if mine:
+        uid = c.scalar(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+        if uid is not None:
+            check_manages(c, ctx.user_id, uid)
+        elif warehouse_ids is None:
+            warehouse_ids = mine
+        if warehouse_ids is not None and not warehouse_ids:
+            raise DomainError("warehouse_required", "Choose at least one warehouse — you do not manage every warehouse")
+        if set(warehouse_ids or ()) - set(mine):
+            raise DomainError("forbidden", "You do not work in this warehouse")
     return put_user(c, login=login, name=name, roles=roles, is_active=is_active, acting_user_id=ctx.user_id,
                     warehouse_ids=warehouse_ids)
+
+
+def user_warehouses(c, user_id):
+    """The warehouses of a person (B3.4); [] = every warehouse."""
+    return c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s ORDER BY warehouse_id",
+                    {"u": user_id})
+
+
+def manages(mine, theirs):
+    """May an administrator of the warehouses `mine` change a person of the warehouses `theirs` ([] = every one)?"""
+    return not mine or (bool(theirs) and set(theirs) <= set(mine))
+
+
+def check_manages(c, admin_id, user_id):
+    """Name, roles, PIN and card of a person belong to the administrator of all their warehouses: with a new PIN a
+    limited administrator could sign in as somebody who works elsewhere."""
+    if not manages(user_warehouses(c, admin_id), user_warehouses(c, user_id)):
+        raise DomainError("forbidden", "This person also works in a warehouse you do not manage")
 
 
 def _set_warehouses(c, uid, warehouse_ids):
@@ -343,8 +374,7 @@ def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None, ware
         c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role IN ({in_list('r', gone, p)})", p)
     for r in sorted(set(want) - have):
         insert(c, "user_role", dict(user_id=uid, role=r), returning=False)
-    whs = (_set_warehouses(c, uid, warehouse_ids) if warehouse_ids is not None else
-           c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s ORDER BY warehouse_id", {"u": uid}))
+    whs = _set_warehouses(c, uid, warehouse_ids) if warehouse_ids is not None else user_warehouses(c, uid)
     if not is_active:
         _end_sessions(c, uid)
     return {"user_id": uid, "login": login, "created": created, "roles": want, "is_active": bool(is_active),

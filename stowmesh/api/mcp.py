@@ -14,11 +14,13 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..core import S, DomainError, in_list, setting
-from ..domain import run
+from ..domain import COMMANDS, run
 from ..new_goods import _erp_kinds, _waiting_same, known_item
 from . import new_goods as NG
 from .auth import Principal, staff
 from .commands import ROLES
+from .errors import ApiError
+from .warehouse_scope import check_command, check_row
 
 router = APIRouter(tags=["mcp"])
 
@@ -92,9 +94,10 @@ def _queue(request, who, args):
     return _text({"rows": rows})
 
 
-def _photo(request, args):
+def _photo(request, who, args):
     gid, seq = _id(args, "new_goods_id"), _id(args, "seq")
     with request.app.state.db.connect() as c:
+        _own_row(c, request, who, gid)
         r = c.one(f"SELECT content_type, data FROM {S}.new_goods_photo WHERE new_goods_id = %(g)s AND seq = %(q)s",
                   {"g": gid, "q": seq})
     if r is None:
@@ -116,14 +119,27 @@ def _find(request, who, args):
     return _text({"rows": rows})
 
 
+def _own_row(c, request, who, gid):
+    """B3.4: new goods of a warehouse the person does not work in do not exist for them."""
+    check_row(request, who, c.scalar(f"SELECT warehouse_id FROM {S}.new_goods WHERE id = %(g)s", {"g": gid}),
+              "New goods {id} do not exist", id=gid)
+
+
+def _command(request, who, name, **kw):
+    """A command as through /v1: the same check of the warehouses of the person, then the domain step."""
+    check_command(request.app.state.db, who, name, COMMANDS[name], kw)
+    return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), name, **kw))
+
+
 def _allowed(who, command):
     if not who.roles & set(ROLES[command]):
         raise ToolError(f"Your user may not {command} (roles: {', '.join(sorted(ROLES[command]))})")
 
 
-def _preview(request, args):
+def _preview(request, who, args):
     gid = _id(args, "new_goods_id")
     with request.app.state.db.connect() as c:
+        _own_row(c, request, who, gid)
         g = c.one(f"SELECT g.id, g.status, g.warehouse_id, g.barcode, g.tag_code, g.qty, g.item_id, g.location_id, "
                   f"l.code AS place FROM {S}.new_goods g LEFT JOIN {S}.location l ON l.id = g.location_id "
                   "WHERE g.id = %(g)s", {"g": gid})
@@ -141,6 +157,7 @@ def _preview(request, args):
                        {"l": line_id})
             if ln is None:
                 raise ToolError(f"Receipt line {line_id} does not exist")
+            check_row(request, who, ln.warehouse_id, "Receipt line {id} does not exist", id=line_id)
             if item_id is not None and ln.item_id != item_id:
                 raise ToolError(f"Receipt line {line_id} is for another item")
             if ln.warehouse_id != g.warehouse_id:
@@ -189,7 +206,7 @@ def _preview(request, args):
 def _resolve(request, who, args):
     _allowed(who, "resolve_new_goods")
     if (args.get("mode") or "preview") != "apply":
-        return _preview(request, args)
+        return _preview(request, who, args)
     kw = {"new_goods_id": _id(args, "new_goods_id"), "note": args.get("note")}
     if args.get("inbound_line_id") is not None:
         kw["inbound_line_id"] = _id(args, "inbound_line_id")
@@ -198,20 +215,20 @@ def _resolve(request, who, args):
     elif args.get("sku") or args.get("name"):
         kw.update(sku=(args.get("sku") or "").strip(), name=(args.get("name") or "").strip(),
                   uom=args.get("uom") or "ks", category=args.get("category"), tag_tracked=bool(args.get("tag_tracked")))
-    return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), "resolve_new_goods", **kw))
+    return _command(request, who, "resolve_new_goods", **kw)
 
 
 def _reject(request, who, args):
     _allowed(who, "reject_new_goods")
-    return _text(run(request.app.state.db, who.ctx(uuid.uuid4()), "reject_new_goods",
-                     new_goods_id=_id(args, "new_goods_id"), note=args.get("note") or ""))
+    return _command(request, who, "reject_new_goods", new_goods_id=_id(args, "new_goods_id"),
+                    note=args.get("note") or "")
 
 
 def _call(request, who, name, args):
     if name == "new_goods_queue":
         return _queue(request, who, args)
     if name == "new_goods_photo":
-        return _photo(request, args)
+        return _photo(request, who, args)
     if name == "find_items":
         return _find(request, who, args)
     if name == "resolve_new_goods":
@@ -244,7 +261,7 @@ def _handle(request, who, msg):
             return _error(rid, -32602, "arguments must be an object")
         try:
             result = _call(request, who, params.get("name"), args)
-        except (ToolError, DomainError) as e:
+        except (ToolError, DomainError, ApiError) as e:
             result = {"content": [{"type": "text", "text": str(e)}], "isError": True}
     else:
         return _error(rid, -32601, f"Method not found: {method}")

@@ -7,7 +7,7 @@ warehouses; a document of another warehouse is "does not exist", the same as a f
 import inspect
 import logging
 
-from ..core import S, in_list
+from ..core import S, in_list, normalize_code
 from .errors import ApiError
 
 log = logging.getLogger("stowmesh.api")
@@ -46,6 +46,10 @@ TARGET = {
 INBOUND_MODULES = {"receipt", "returns"}
 
 
+# parameters whose meaning depends on the command: here they are codes of tags
+TAG_CODES = {("undo_tag_adoption", "code"), ("print_labels", "codes")}
+
+
 def _target(module, name):
     if name == "order_id" and module in INBOUND_MODULES:
         return _INBOUND
@@ -76,11 +80,12 @@ def check_command(db, who, name, fn, kw):
                 if foreign:
                     _refuse(name, f"{key}={foreign}")
                 continue
-            sql = _target(module, key)
+            tag = key == "tag_code" or ((name, key) in TAG_CODES and kw.get("kind") in (None, "tag"))
+            sql = TARGET["tag_code"] if tag else _target(module, key)
             if sql is None:
                 continue
             for v in (value if isinstance(value, list) else [value]):
-                wh = c.scalar(sql, {"v": v.strip().upper() if key == "tag_code" and isinstance(v, str) else v})
+                wh = c.scalar(sql, {"v": normalize_code(v) if tag else v})
                 if wh is not None and wh not in mine:
                     _refuse(name, f"{key}={v}")
 
@@ -133,6 +138,14 @@ def check_row(request, who, warehouse_id, message="The document does not exist",
     whs = mine(request, who)
     if whs is not None and warehouse_id is not None and warehouse_id not in whs:
         raise ApiError(404, "not_found", message, **kw)
+
+
+def check_tags(c, request, who, codes):
+    """Codes of tags in a read or a print: a tag of a warehouse the caller does not work in does not exist for them."""
+    if mine(request, who) is None:
+        return
+    for code in dict.fromkeys(normalize_code(x) for x in codes or ()):
+        check_row(request, who, c.scalar(TARGET["tag_code"], {"v": code}), "Tag {code} is not in the system", code=code)
 
 
 # the warehouse of the document of an ERP message (every aggregate_kind of core.emit); NULL = none known

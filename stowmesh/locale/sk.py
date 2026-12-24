@@ -2124,6 +2124,11 @@ MESSAGES = {
         "Sklady",
     "every warehouse":
         "všetky sklady",
+    "The person works only in the ticked warehouses.": "Osoba pracuje iba v zaškrtnutých skladoch.",
+    "works elsewhere too": "pracuje aj inde",
+    "Choose at least one warehouse — you do not manage every warehouse":
+        "Vyberte aspoň jeden sklad — nespravujete všetky sklady",
+    "This person also works in a warehouse you do not manage": "Táto osoba pracuje aj v sklade, ktorý nespravujete",
     "The person works only in the ticked warehouses; nothing ticked = every warehouse.":
         "Osoba pracuje len v zaškrtnutých skladoch; nič nezaškrtnuté = všetky sklady.",
     "{n} items":

@@ -14,7 +14,7 @@ from ..core import S
 from ..labels_pdf import A4, MAX_LABELS, render
 from .auth import staff
 from .errors import ApiError
-from .warehouse_scope import check_asked, check_row
+from .warehouse_scope import check_asked, check_row, check_tags
 from .reads import LIMIT, TOP, row_out
 
 router = APIRouter(prefix="/v1/labels", tags=["printing"], dependencies=[Depends(staff)])
@@ -95,6 +95,7 @@ def print_job_pdf(request: Request, job_id: int):
 def print_labels(body: LabelRequest, request: Request):
     with request.app.state.db.connect() as c:
         if body.kind == "tags":
+            check_tags(c, request, request.state.who, body.codes)
             items = labels.tag_labels(c, body.codes)
         elif body.kind == "items":
             items = labels.item_labels(c, body.item_ids)

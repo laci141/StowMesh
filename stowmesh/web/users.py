@@ -9,13 +9,13 @@ from urllib.parse import quote
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 
-from ..admin import ASSIGNABLE
+from ..admin import ASSIGNABLE, check_manages, manages
 from ..api import auth
-from ..core import S
+from ..core import S, DomainError
 from .reports import warehouses
 from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
-from .orders import EXPIRED, back, do, posted
+from .orders import EXPIRED, back, do, posted, say
 
 log = logging.getLogger("stowmesh.web")
 
@@ -46,7 +46,9 @@ def _page(request, me, status=200, errors=None, form=None, edit=None, badge=None
         for r in c.all(f"SELECT user_id, warehouse_id FROM {S}.user_warehouse ORDER BY warehouse_id"):
             mine.setdefault(r.user_id, []).append(r.warehouse_id)
     edit = edit or (q.get("edit") if form is None else form.get("login"))
-    current = next((r for r in rows if r.login == edit), None)
+    own = mine.get(me.who.user_id, [])
+    managed = {r.id for r in rows if manages(own, mine.get(r.id, []))}
+    current = next((r for r in rows if r.login == edit and r.id in managed), None)
     if form is None:
         form = {"login": current.login, "name": current.display_name, "roles": roles.get(current.id, []),
                 "warehouses": [str(w) for w in mine.get(current.id, [])],
@@ -54,7 +56,7 @@ def _page(request, me, status=200, errors=None, form=None, edit=None, badge=None
     codes = {w.id: w.code for w in whs}
     return render(request, "users.html", status, me=me, rows=rows, roles=roles, role_names=ROLE, whs=whs,
                   user_whs={u: [codes.get(w, w) for w in ws] for u, ws in mine.items()},
-                  assignable=ASSIGNABLE, form=form, editing=current is not None, errors=errors or [],
+                  managed=managed, limited=bool(own), assignable=ASSIGNABLE, form=form, editing=current is not None, errors=errors or [],
                   step=str(uuid.uuid4()), pin_min=auth.PIN_MIN_LEN, done=DONE.get(q.get("done")), badge=badge)
 
 
@@ -80,14 +82,24 @@ def _save(request, me, form):
     return back(f"/web/users?edit={quote((form.get('login') or '').strip())}", "saved")
 
 
+def _foreign(c, me, u):
+    """Why the signed-in administrator may not change this person (one of another warehouse), or None."""
+    try:
+        if u is not None:
+            check_manages(c, me.who.user_id, u.id)
+    except DomainError as e:
+        return say(e)
+
+
 def _pin(request, me, form):
     login, pin = (form.get("login") or "").strip(), (form.get("pin") or "").strip()
     with request.app.state.db.connect() as c:
         u = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+        foreign = _foreign(c, me, u)
         service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
                                              "AND role = 'integration'", {"u": u.id})
     err = (Msg("User {login} does not exist", login=login) if u is None else
-           Msg("{login} is a service account — it has no PIN", login=login) if service else
+           Msg("{login} is a service account — it has no PIN", login=login) if service else foreign if foreign else
            Msg("A PIN has {n} to 32 digits", n=auth.PIN_MIN_LEN)
            if not (pin.isdigit() and auth.PIN_MIN_LEN <= len(pin) <= 32) else None)
     if err:
@@ -103,10 +115,11 @@ def _badge(request, me, form):
     login, code, off = (form.get("login") or "").strip(), (form.get("badge") or "").strip(), form.get("action") == "badge_off"
     with request.app.state.db.connect() as c:
         u = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+        foreign = _foreign(c, me, u)
         service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
                                              "AND role = 'integration'", {"u": u.id})
     err = (Msg("User {login} does not exist", login=login) if u is None else
-           Msg("{login} is a service account — it has no card", login=login) if service else None)
+           Msg("{login} is a service account — it has no card", login=login) if service else foreign)
     if err:
         return _page(request, me, 400, [err], edit=login)
     try:

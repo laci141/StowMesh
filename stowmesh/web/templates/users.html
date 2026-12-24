@@ -22,7 +22,7 @@
                 {% if whs|length > 1 %}<td class="px-3 py-2">{{ user_whs.get(u.id, [])|join(", ") or _("every warehouse") }}</td>{% endif %}
                 <td class="px-3 py-2">{{ _("yes") if u.has_pin else _("no") }}</td>
                 <td class="px-3 py-2">{{ _("yes") if u.has_badge else _("no") }}</td>
-                <td class="px-3 py-2">{% if 'integration' in rs %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>{% else %}<a href="/web/users?edit={{ u.login|urlencode }}#form" class="text-primary hover:underline">{{ _("Edit") }}</a>{% endif %}</td>
+                <td class="px-3 py-2">{% if 'integration' in rs %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>{% elif u.id not in managed %}<span class="text-xs text-text-mute">{{ _("works elsewhere too") }}</span>{% else %}<a href="/web/users?edit={{ u.login|urlencode }}#form" class="text-primary hover:underline">{{ _("Edit") }}</a>{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -52,7 +52,7 @@
         <div class="flex flex-wrap gap-x-4 gap-y-1">
         {% for w in whs %}<label class="flex items-center gap-1 text-sm"><input type="checkbox" name="warehouses" value="{{ w.id }}" {% if w.id|string in form.warehouses %}checked{% endif %}> {{ w.code }} {{ w.name }}</label>{% endfor %}
         </div>
-        <p class="mt-1 text-xs text-text-mute">{{ _("The person works only in the ticked warehouses; nothing ticked = every warehouse.") }}</p>
+        <p class="mt-1 text-xs text-text-mute">{{ _("The person works only in the ticked warehouses.") if limited else _("The person works only in the ticked warehouses; nothing ticked = every warehouse.") }}</p>
     </fieldset>
     {% endif %}
     <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="active" value="1" {% if form.active %}checked{% endif %}> {{ _("May work (can sign in)") }}</label>
