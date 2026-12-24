@@ -5,9 +5,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 
 from stowmesh import alerts
-from stowmesh.core import S
+from stowmesh.api import commands
+from stowmesh.core import S, insert
+from stowmesh.db import DatabaseError, Overloaded, Unavailable
 from tests.test_user_warehouse import _web, get, two  # noqa: F401
 
 
@@ -129,6 +132,89 @@ def test_the_office_gets_an_email_about_a_late_refusal(closed):
     with w.db.connect() as c:
         events = alerts.due(c, w.wh, datetime.now(timezone.utc), ("refused",))
     assert f"refused:{_row(w, step).id}" in {k for _, k, _ in events}
+
+
+def _listed(w, step):
+    """The row of the step and its line on the page Not through (None = not listed)."""
+    row = _row(w, step)
+    assert row is not None, "the refused step was not kept"
+    tr = re.search(rf'<tr id="refused-{row.id}".*?</tr>', w.ac_anna.get("/web/refused").text, re.S)
+    return row, tr and tr.group(0)
+
+
+def test_a_role_taken_away_while_the_scanner_was_offline(closed):
+    """Review run 313: the roles are read with each request, so the steps already in the queue are refused."""
+    w = closed
+    with w.db.begin() as c:
+        gone = [r for r in c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": w.only_a})
+                if r in ("receiver", "supervisor")]
+        c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role IN ('receiver', 'supervisor')", {"u": w.only_a})
+    try:
+        step, r = _late_receive(w)
+        assert gone and (r.status_code, r.json()["error"]) == (403, "forbidden")
+        row, tr = _listed(w, step)
+        assert (row.command, row.code, row.user_id, row.warehouse_id, bool(row.late)) == \
+            ("receive", "forbidden", w.only_a, w.wh, True)
+        assert "Anna z A" in tr and "UW-A-1" in tr and ">3<" in tr
+    finally:
+        with w.db.begin() as c:
+            for role in gone:
+                insert(c, "user_role", dict(user_id=w.only_a, role=role), returning=False)
+
+
+def test_a_step_with_data_the_server_does_not_know(closed):
+    """Review run 313: a request that does not fit the command (another version of the app) never reaches it."""
+    w = closed
+    step, r = _late_receive(w, colour="red")
+    assert (r.status_code, r.json()["error"], r.json()["fields"][0]["field"]) == (422, "invalid_request", "colour")
+    row, tr = _listed(w, step)
+    assert (row.command, row.code, row.user_id, row.warehouse_id, bool(row.late)) == \
+        ("receive", "invalid_request", w.only_a, w.wh, True)
+    assert "Anna z A" in tr and "UW-A-1" in tr and "Neplatné údaje" in tr and "colour: red" in tr
+    # values of a wrong type or size are shown as text and do not break the page
+    step, r = _late_receive(w, qty="veľa", tag_code=5, note={"a": [1]})
+    assert r.status_code == 422 and "qty: veľa" in _listed(w, step)[1]
+    step = str(uuid.uuid4())
+    r = w.api.cmd("receive", w.anna, step_id=step, client_time=_ago(hours=1), inbound_line_id=2**70, qty=1)
+    assert r.status_code == 422 and _listed(w, step)[1]
+    # nothing to keep it under: no step_id, or not an object
+    head = {"Authorization": f"Bearer {w.anna}"}
+    for body in ({"qty": 1}, {"step_id": "x", "qty": 1}, [1], "x", None):
+        assert w.api.client.post("/v1/commands/receive", json=body, headers=head).status_code == 422
+
+
+def test_a_step_the_server_fails_on(closed, monkeypatch):
+    """Review run 313: a value the database refuses, and a step the server fails on (the app gives it up after several
+    tries). A database that is away is not a refusal: the scanner keeps the step."""
+    w = closed
+    client = TestClient(w.api.client.app, raise_server_exceptions=False)
+    broken = []
+
+    def run(db, ctx, name, **kw):
+        if broken[0] == "value":
+            with db.begin() as c:
+                insert(c, "device", dict(code=None, kind="scanner"))
+        raise broken[0]
+
+    def send(step):
+        return client.post("/v1/commands/receive", headers={"Authorization": f"Bearer {w.anna}"}, json={
+            "step_id": step, "client_time": _ago(hours=1), "inbound_line_id": w.line_a, "qty": 1, "location_id": w.dock})
+
+    with monkeypatch.context() as m:
+        m.setattr(commands, "run", run)
+        for what, status, code in (("value", 422, "invalid_value"), (RuntimeError("x"), 500, "internal"),
+                                   (DatabaseError(Exception("x")), 500, "internal")):
+            broken[:] = [what]
+            step = str(uuid.uuid4())
+            for _ in range(2):
+                r = send(step)
+                assert (r.status_code, r.json()["error"]) == (status, code), what
+            row, tr = _listed(w, step)
+            assert (row.code, row.tries, bool(row.late), row.warehouse_id) == (code, 2, True, w.wh) and "UW-A-1" in tr
+        for away in (Unavailable(Exception("x")), Overloaded("x")):
+            broken[:] = [away]
+            step = str(uuid.uuid4())
+            assert send(step).status_code == 503 and _row(w, step) is None
 
 
 def test_a_photo_is_not_kept(closed):

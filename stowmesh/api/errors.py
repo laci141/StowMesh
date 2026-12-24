@@ -89,6 +89,18 @@ OVERLOADED = "The server is overloaded, try again in a moment"
 UNAVAILABLE = "The database is not available, try again in a moment"
 INVALID_TOKEN = "Invalid or expired token"
 INTERNAL = "Internal server error"
+BAD_VALUE = "A value in the request is out of the allowed range"
+BAD_TEXT = "The text contains an invalid character"
+BAD_REQUEST = "Invalid data in the request"
+
+
+def answer_of(e):
+    """(status, code, message) of an exception that is neither a domain nor an API error."""
+    if isinstance(e, DatabaseError) and is_data_error(e):
+        return 422, "invalid_value", BAD_VALUE
+    if isinstance(e, UnicodeEncodeError):
+        return 422, "invalid_value", BAD_TEXT
+    return 500, "internal", INTERNAL
 
 
 def _needs_check(body):
@@ -294,16 +306,17 @@ def install(app: FastAPI):
 
     @app.exception_handler(DatabaseError)
     def database_error(request: Request, e: DatabaseError):
-        if is_data_error(e):          # a value outside the column or constraint (CHECK, length, range, foreign key) — K24
+        status, code, message = answer_of(e)
+        if status == 422:             # a value outside the column or constraint (CHECK, length, range, foreign key) — K24
             log.info("refused value %s %s: %s", request.method, request.url.path, e)
-            return reply(request, "invalid_value", "A value in the request is out of the allowed range", 422)
-        log.error("database error: %s %s", request.method, request.url.path, exc_info=e)
-        return reply(request, "internal", INTERNAL, 500)
+        else:
+            log.error("database error: %s %s", request.method, request.url.path, exc_info=e)
+        return reply(request, code, message, status)
 
     @app.exception_handler(UnicodeEncodeError)
     def unencodable(request: Request, e: UnicodeEncodeError):     # U3: a safety net behind InputGuard (e.g. text in a query)
         log.info("unencodable text %s %s", request.method, request.url.path)
-        return reply(request, "invalid_value", "The text contains an invalid character", 422)
+        return reply(request, "invalid_value", BAD_TEXT, 422)
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, e: Exception):
@@ -326,4 +339,6 @@ def install(app: FastAPI):
         fields = [{"field": ".".join(str(x) for x in err["loc"] if x != "body"), "message": err["msg"]}
                   for err in e.errors()]
         log.info("invalid request %s: %s", request.url.path, ", ".join(f["field"] for f in fields))
-        return reply(request, "invalid_request", "Invalid data in the request", 422, fields=fields)
+        from .commands import keep_invalid
+        keep_invalid(request, e)
+        return reply(request, "invalid_request", BAD_REQUEST, 422, fields=fields)
