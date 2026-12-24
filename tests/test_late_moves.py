@@ -1,5 +1,6 @@
 """A step from the queue of a device that worked without the network comes after what others wrote meanwhile (design 20):
 a movement scanned before a count and written after it, a tag carried on by someone else, a run taken back as abandoned."""
+import json
 import threading
 import time
 import uuid
@@ -8,8 +9,9 @@ from datetime import timedelta, timezone
 import pytest
 
 from stowmesh import counting
-from stowmesh.core import NOW
-from stowmesh.domain import Ctx, DomainError, run
+from stowmesh.core import NOW, insert
+from stowmesh.differences import batch_version, confirm_difference_batch
+from stowmesh.domain import Ctx, DomainError, _allowed, run
 
 from tests.test_e4 import _cart, _item, _order, _row
 from tests.test_e4 import _loc as _shelf
@@ -71,6 +73,88 @@ def test_the_difference_waits_until_the_place_is_counted_again(world):
     _count(w, a, 7)
     assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (7, 0)
     assert _in_batch(w, a) == 2                                      # -3 and +3: together nothing
+
+
+def _sent(w, batch):
+    """Quantities the batch sent to the ERP."""
+    with w.db.connect() as c:
+        rows = c.column(f"SELECT payload FROM {S}.outbox_message WHERE aggregate_kind = 'difference_batch' "
+                        "AND aggregate_id = %(b)s", {"b": batch})
+    return [float(ln["qty"]) for r in rows for ln in (json.loads(r) if isinstance(r, str) else r)["lines"]]
+
+
+def test_a_late_move_takes_the_difference_out_of_a_batch_in_progress(world):
+    """The office already has the draft open when the device comes back: the false shortage must not be confirmed."""
+    w = world
+    w.set("count_check", "0")
+    try:                                                             # differences of the tests before
+        old = w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)["batch_id"]
+        w.do("confirm_difference_batch", w.boss_ctx, batch_id=old)
+    except DomainError as e:
+        assert e.code == "nothing_to_batch"
+    a, b = _loc(w, "LM-40"), _loc(w, "LM-41")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    _count(w, a, 7)
+    batch = w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)["batch_id"]
+    with w.db.connect() as c:
+        seen = batch_version(c, batch)
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert _checks(w, a, w.y) == 1
+    with pytest.raises(DomainError) as e:
+        w.do("confirm_difference_batch", w.boss_ctx, batch_id=batch, version=seen)
+    assert e.value.code == "batch_changed"
+    assert w.do("confirm_difference_batch", w.boss_ctx, batch_id=batch)["lines"] == 0   # nothing is left in it
+    assert _sent(w, batch) == []
+    _count(w, a, 7)
+    assert _in_batch(w, a) == 2                                      # -3 and +3 go together in the next one
+
+
+def _counted_draft(w, n):
+    """Place a with 10 pcs counted as 7 and the difference in a draft; the late step (3 pcs a -> b) is still on the device."""
+    w.set("count_check", "0")
+    a, b = _loc(w, f"LM-{n}"), _loc(w, f"LM-{n + 1}")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    _count(w, a, 7)
+    batch = w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)["batch_id"]
+    return a, batch, lambda: run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+
+
+def test_a_check_opened_while_the_batch_was_created_stops_the_confirmation(world):
+    """The late step did not see the batch yet and the batch did not see its check yet."""
+    w = world
+    a, batch, _ = _counted_draft(w, 42)
+    with w.db.begin() as c:
+        insert(c, "stock_check", dict(warehouse_id=w.wh, location_id=a, item_id=w.y, reason="incomplete_count",
+                                      opened_by=w.worker))
+    with pytest.raises(DomainError) as e:
+        w.do("confirm_difference_batch", w.boss_ctx, batch_id=batch)
+    assert (e.value.code, _sent(w, batch)) == ("batch_changed", [])
+    w.do("cancel_difference_batch", w.boss_ctx, batch_id=batch, reason="test")
+    assert _in_batch(w, a) == 0
+    _count(w, a, 7)
+
+
+def test_a_late_move_during_the_confirmation_waits_and_leaves_the_batch_as_sent(world):
+    w = world
+    a, batch, late = _counted_draft(w, 44)
+    out = []
+    t = threading.Thread(target=lambda: out.append(late()))
+    with w.db.begin() as c:
+        c.allowed = _allowed(w.db, c)
+        confirm_difference_batch(c, w.boss_ctx, batch_id=batch)
+        t.start()
+        t.join(1)
+        assert t.is_alive()                                          # it waits for the batch, not past it
+    t.join(30)
+    assert len(out) == 1 and _checks(w, a, w.y) == 1
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT COUNT(*) FROM {S}.difference_batch_line bl JOIN {S}.stock_difference d "
+                        "ON d.id = bl.stock_difference_id WHERE bl.batch_id = %(b)s AND d.location_id = %(l)s",
+                        {"b": batch, "l": a}) == 1
+    _count(w, a, 7)
+    assert _in_batch(w, a) == 1                                      # +3 corrects it in the next one
 
 
 def test_a_move_after_the_count_asks_for_nothing(world):

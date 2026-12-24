@@ -8,6 +8,7 @@ from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_repla
                    has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, parse_tag,
                    QTY_MAX, SUM_MAX, normalize_code, quantity, require_role, set_status, setting, signal, snapshot,
                    take_stock, update, Msg)
+from .differences import release_waiting
 
 COMMANDS = ("create_count", "count_scan", "finish_location", "close_count", "count_checks")
 COUNT_ROLES = ("counter", "supervisor")
@@ -119,19 +120,21 @@ def _moved_since_scan(c, ctx, location_id, item_id):
 
 
 def _open_check(c, ctx, wh, location_id, item_id, count_location_id):
-    """An open check of the item on the place (once): the office gives it a round (count_checks)."""
+    """An open check of the item on the place (once): the office gives it a round (count_checks). Its differences
+    leave a batch in progress."""
     if not c.scalar(f"SELECT COUNT(*) FROM {S}.stock_check WHERE location_id = %(l)s AND item_id = %(i)s "
                     "AND status = 'open' AND reason = 'incomplete_count'", {"l": location_id, "i": item_id}):
         insert(c, "stock_check", dict(warehouse_id=wh, location_id=location_id, item_id=item_id,
                                       reason="incomplete_count", opened_by=ctx.user_id,
                                       count_location_id=count_location_id))
+    release_waiting(c, location_id, item_id)
 
 
 def late_moves(c, ctx, moved):
     """The other way round (review v20): goods moved before a count whose step comes after it. The counter saw the place
     without them (or with them), the difference was written, and the step now changes the stock a second time. An open
     round counts the item again; after a finished one the place × item gets an open check and its difference waits for
-    it (differences._OPEN). A count of the same device scanned before this step came in the right order."""
+    it (differences._WAITS), also when the office already has it in a batch in progress. A count of the same device scanned before this step came in the right order."""
     if not moved or ctx.device_id is None or ctx.scanned is None:
         return
     for loc, item in sorted(moved):

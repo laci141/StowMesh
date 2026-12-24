@@ -2191,6 +2191,8 @@ MESSAGES = {
     "Stock {id} not found":
         "Zásoba {id} neexistuje",
     # AI review v19 V6-V8: office
+    "Differences in batch {id} wait for a new count — cancel the batch and create a new one":
+        "Rozdiely v dávke {id} čakajú na nové spočítanie — zrušte dávku a vytvorte novú",
     "Batch {id} changed since it was shown — check it again":
         "Dávka {id} sa od zobrazenia zmenila — skontrolujte ju znova",
     "SKU":
