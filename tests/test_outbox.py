@@ -119,6 +119,27 @@ def test_lease_expiry_and_dead(world, erp):
     assert ids(outbox.fetch(w.db, erp)) == [later]
 
 
+def test_deferred_message_waits_without_spending_attempts(world, erp):
+    """Z106: the ERP has the message but does not work at night. The adapter puts it off as many times as needed:
+    it never dies, it is not handed out before its time and it still holds back the next message of the document."""
+    w = world
+    m, later = put(w, erp, ("order.ack", 12), ("pick.confirmed", 12))
+    for _ in range(outbox.MAX_ATTEMPTS * 2):
+        r = outbox.fetch(w.db, erp, lease=0)
+        assert ids(r) == [m] and r["messages"][0]["attempts"] == 1
+        assert outbox.defer(w.db, erp, r["messages"], 0) == {"deferred": [m], "lease_lost": []}
+    old, r = r, outbox.fetch(w.db, erp)
+    assert outbox.defer(w.db, erp, old["messages"], 0)["lease_lost"] == [m]           # another adapter holds it now
+    assert outbox.defer(w.db, w.erp, r["messages"], 0)["lease_lost"] == [m]           # nor a foreign ERP system
+    assert outbox.defer(w.db, erp, r["messages"], 600)["deferred"] == [m]
+    assert ids(outbox.fetch(w.db, erp)) == []                                         # its time has not come
+    assert outbox.ack(w.db, erp, r["messages"])["acked"] == [m]                       # the lease is still the adapter's
+    r = outbox.fetch(w.db, erp)
+    assert ids(r) == [later]
+    outbox.nack(w.db, erp, later, "refused", lease_token=tok(r)[later], retry=False)
+    assert outbox.defer(w.db, erp, r["messages"], 0)["lease_lost"] == [later]         # a decided message stays decided
+
+
 def test_K25_lease_token(world, erp):
     """Adapter A fetches a message, its lease expires and B fetches the message. A can no longer reject or
     confirm it (lease_lost); B confirms it. The old token is invalid even after confirmation."""

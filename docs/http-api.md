@@ -106,7 +106,7 @@ Commands by area (the generated description has the fields and roles of each):
 | Receiving | `receive`, `correct_receipt`, `close_receipt_part`, `close_receipt`, `reopen_receipt` (office: closed by mistake, the ERP has not taken it), `receive_free` (without an ERP, Z71) |
 | New goods (Z86) | `capture_new_goods` (worker: photos, maker's barcode and/or our tag, quantity, optional location), `resolve_new_goods` (office: existing item or a new one; barcode and photos go to the item, with a location the goods are received; `inbound_line_id` = received onto that line of a receipt from the ERP), `reject_new_goods`; goods not on a receipt: `receive_unexpected` (worker: known item, quantity, location, optional our tag and the receipt the goods came with — with an ERP a waiting row, without one received at once; `GET /v1/new-goods` gives the row its `receipt_lines` to pair with) |
 | Returns | `create_return`, `receive_return`, `cancel_return`, `upsert_return_reason` |
-| Stock | `putaway`, `tag_move`, `mark_full`, `clear_full` (office: takes a mark back, Z97), `save_putaway_rule` / `delete_putaway_rule` (putaway zones: `seq`, `zone_code` or `space_code` (an area of the space model), optional `category`, `abc`, `min_`/`max_volume_l`, `min_`/`max_weight_kg`, `is_active`; `rule_id` = change), `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `hold_stock`, `release_stock`, `upsert_hold_code`, `settle_refused_step` (office: a step a scanner could not write, Z104) |
+| Stock | `putaway`, `tag_move`, `mark_full`, `clear_full` (office: takes a mark back, Z97), `save_putaway_rule` / `delete_putaway_rule` (putaway zones: `seq`, `zone_code` or `space_code` (an area of the space model), optional `category`, `abc`, `min_`/`max_volume_l`, `min_`/`max_weight_kg`, `is_active`; `rule_id` = change), `print_tags`, `import_tags` (foreign tag codes, Z72), `opening`, `undo_opening` (before go-live: takes back a wrong row of a conversion), `hold_stock`, `release_stock`, `upsert_hold_code`, `settle_refused_step` (office: a step a scanner could not write, Z104) |
 | Issues and loans | `issue_stock` (optional `project`, Z74), `upsert_issue_reason`, `upsert_project`, `upsert_borrower`, `lend`, `return_loan`, `change_loan`, `lose_loan` |
 | Picking | `allocate`, `release`, `open_parcel`, `pick`, `pick_short`, `pick_later`, `process_replan`, `answer_check`, `move_allocated`, `collect_stop`, `sort_item`, `drop_cart`, `merge_order` |
 | Shipping | `close_parcel`, `reopen_parcel`, `cancel_parcel`, `pack_order`, `ship_order`, `ship_shipment`, `unpick` |
@@ -166,7 +166,7 @@ The recount list and counting work are visible only to `counter` and `supervisor
 ## 5. ERP exchange
 
 `POST /v1/inbox`, `GET /v1/inbox`, `GET /v1/inbox/{id}`, `POST /v1/inbox/process`, `POST /v1/outbox/fetch`,
-`POST /v1/outbox/ack`, `POST /v1/outbox/{id}/nack`, `POST /v1/outbox/{id}/requeue`, `POST /v1/outbox/{id}/resolve`,
+`POST /v1/outbox/ack`, `POST /v1/outbox/defer`, `POST /v1/outbox/{id}/nack`, `POST /v1/outbox/{id}/requeue`, `POST /v1/outbox/{id}/resolve`,
 `POST /v1/outbox/{id}/settle`, `GET /v1/outbox` — see [erp-protocol.md](erp-protocol.md).
 
 ## 6. Errors

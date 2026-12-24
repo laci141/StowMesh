@@ -1981,7 +1981,7 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck6 CHECK (kind <> 'unpick' OR (from_parcel_id IS NOT NULL AND to_location_id IS NOT NULL AND outbound_line_id IS NOT NULL)),
     CONSTRAINT stock_movement_ck7 CHECK (kind <> 'ship' OR (from_parcel_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck8 CHECK (kind <> 'receipt' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
-    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
+    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_parcel_id IS NULL AND (from_location_id IS NULL OR (to_location_id IS NULL AND to_parcel_id IS NULL)))),
     CONSTRAINT stock_movement_ck10 CHECK (kind <> 'count' OR count_id IS NOT NULL),
     CONSTRAINT stock_movement_ck11 CHECK (kind <> 'unreceive' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck12 CHECK (kind NOT IN ('hold', 'release') OR from_hold IS DISTINCT FROM to_hold),

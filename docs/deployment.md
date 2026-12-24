@@ -110,7 +110,9 @@ Everything else is done without SQL:
 - **Settings of the warehouse** at `/web/settings` (each with its meaning, default and history of changes): the
   place of received goods, tags, labels printed elsewhere, printers …
 
-Existing stock is loaded once with the `opening` command (role `admin`) before go-live. At go-live switch
+Existing stock is loaded once with the `opening` command (role `admin`) before go-live. Give it `fifo_date` — when the
+goods came to the old system — one call per place, item and date; without it all stock has today's date and the oldest
+goods no longer go out first, which cannot be put right after go-live. At go-live switch
 *Operation is live* (`live`) to *yes* at `/web/settings`; opening stock can then no longer be written, and the
 setting cannot be switched back.
 

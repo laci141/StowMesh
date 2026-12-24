@@ -9,7 +9,8 @@ from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add
                    setting, signal, tag_code, take_stock, update)
 from .putaway import release_reserve
 
-COMMANDS = ("putaway", "print_tags", "import_tags", "undo_tag_adoption", "tag_move", "opening")
+COMMANDS = ("putaway", "print_tags", "import_tags", "undo_tag_adoption", "tag_move", "opening",
+            "undo_opening")
 
 _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_ck1
 _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
@@ -279,9 +280,11 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
     return {"tag_id": tag.id, "moved": True, "from": frm, "to": dest.id, "replans": replans, "refilled": refilled}
 
 
-def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None):
+def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None,
+            fifo_date=None):
     """Z26: the opening balance when converting from the original system — only before operation is switched on; creates no difference or message.
-    best_before = use-by date of the converted lot (P1)."""
+    best_before = use-by date of the converted lot (P1); fifo_date = when the goods came to the original system, so that
+    the oldest go out first also after the conversion (default today)."""
     q = quantity(qty)
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
     goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor the cart of a run
@@ -290,8 +293,27 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
     target = loc
     if tag_code:
         target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id, adopt=True)  # the old system's labels
-    lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before))
+    lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before, **({"fifo_date": fifo_date} if fifo_date else {})))
     sid = add_stock(c, ctx, loc.warehouse_id, item_id, lot_id, q, location_id=target.id)
     move(c, ctx, "opening", loc.warehouse_id, item_id, lot_id, q, to_location_id=target.id, stock_to_id=sid,
          migration_id=migration_id)
     return {"stock_id": sid, "lot_id": lot_id, "location_id": target.id}
+
+
+def undo_opening(c, ctx, *, location_id, item_id, migration_id):
+    """Takes back what one conversion wrote of an item on a place (the original system was changed meanwhile, a wrong row) —
+    only before operation is switched on; the right quantity is then written with opening again. The movements stay: a row in
+    and a row out of the same conversion."""
+    loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
+    if setting(c, loc.warehouse_id, "live") == "1":
+        raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
+    rows = locked(c, "stock", "location_id = %(l)s AND item_id = %(i)s AND qty > 0 AND lot_id IN (SELECT lot_id FROM "
+                  f"{S}.stock_movement WHERE kind = 'opening' AND migration_id = %(m)s AND item_id = %(i)s)",
+                  {"l": loc.id, "i": item_id, "m": migration_id})
+    if not rows:
+        raise DomainError("not_found", "Conversion {id} has no stock of the item on {code}", id=migration_id, code=loc.code)
+    for st in rows:
+        take_stock(c, st.id, st.qty)
+        move(c, ctx, "opening", loc.warehouse_id, item_id, st.lot_id, st.qty, from_location_id=loc.id, stock_from_id=st.id,
+             migration_id=migration_id)
+    return {"location_id": loc.id, "qty": sum((st.qty for st in rows), Decimal(0))}

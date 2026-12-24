@@ -96,6 +96,10 @@ Every fetched message has:
   was taken over by another fetch is returned in `lease_lost` and not confirmed. Every id sent is returned in exactly
   one of `acked`, `already` (confirmed before), `rejected`, `resolved` (closed by the office or by settle meanwhile —
   final, do not confirm it again), `unknown` or `lease_lost`.
+- `POST /v1/outbox/defer {"messages": [{"id": 1, "lease_token": "…"}], "delay_s": 60}` — the ERP has the messages but has
+  not processed them yet (it reads them once a minute, or not at night). They stay `sent` with the same lease, come again
+  after `delay_s` (at most 3600) and the fetch is **not counted as an attempt**, so waiting never makes a message `dead`.
+  An adapter that lets the lease expire instead loses the message after 10 fetches.
 - `POST /v1/outbox/{id}/nack {"lease_token": "…", "error": "…", "retry": true}` — try later with growing back-off;
   after 10 attempts the message is `dead`. With `"retry": false` the ERP refuses the message: `rejected`.
 
@@ -162,7 +166,8 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 
 1. Send master data before documents; send each change as a new version of the same ERP document id.
 2. Post documents to `/v1/inbox`; read the per-line results (also from `order.ack`).
-3. Loop: `fetch` → write each message into the ERP, deduplicating by `idempotency_key` → `ack` (or `nack`).
+3. Loop: `fetch` → write each message into the ERP, deduplicating by `idempotency_key` → `ack` (or `nack`); `defer`
+   what the ERP has not processed yet.
 4. Confirm partial receipts as soon as the ERP has booked them — until then the goods cannot be allocated.
 5. Decide per ERP what a customer return becomes (credit note and receipt, or only a confirmation for a person to
    act on). Stowmesh does not assume what the ERP supports.

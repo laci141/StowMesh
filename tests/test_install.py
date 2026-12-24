@@ -99,8 +99,12 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
             c.execute("DROP INDEX app_user_email ON stowmesh.app_user" if dialect != PG
                       else "DROP INDEX stowmesh.app_user_email")
             c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN email")
+            c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_ck9")
+            c.execute("ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR "
+                      "(migration_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL))")
         assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse", "notice_sent", "refused_step",
-                                   "inbound_order: closed -> receiving", "setting.notify_emails"]
+                                   "inbound_order: closed -> receiving", "stock_movement_ck9",
+                                   "setting.notify_emails"]
         assert upgrade_web(db) == []
         with db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@example.com')")

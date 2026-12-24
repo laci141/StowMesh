@@ -89,6 +89,7 @@ ROLES = {
     "import_tags": ("office", "admin"),
     "undo_tag_adoption": ("office", "supervisor"),              # AI review v19 #2 A3
     "opening": ("admin",),
+    "undo_opening": ("admin",),
     "import_issued_tags": ("integration", "office", "admin"),
     "tag_return": FLOOR,
     "cancel_tag_return": ("office", "supervisor"),

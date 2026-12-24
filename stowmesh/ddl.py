@@ -103,7 +103,7 @@ def upgrade_web(db):
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
     max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since; refused steps
     (Z104) — the table refused_step; the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
-    closed -> receiving (review v20). Repeating changes nothing. Returns a list of changes."""
+    closed -> receiving, an opening balance taken back before go-live (review v20). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -148,6 +148,13 @@ def upgrade_web(db):
             c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
                       "VALUES (%(e)s, %(f)s, %(t)s)", p)
             done.append("inbound_order: closed -> receiving")
+        ck9 = c.scalar(CHECK_NOW[db.dialect], {"t": "stock_movement", "k": "stock_movement_ck9"})
+        if "to_location_id" not in (ck9 or ""):                                     # Z106: undo_opening
+            body = re.search(r"CONSTRAINT stock_movement_ck9 ([^\n]*?),?\r?\n", text).group(1)
+            if ck9:
+                c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_ck9")
+            c.execute(f"ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_ck9 {body}")
+            done.append("stock_movement_ck9")
         for name in ("notify_emails", "notify_events", "notify_new_goods_hours", "loans_enabled", "batch_move",
                      "receipt_location_shelf", "profile",                        # B4: the profile of a warehouse
                      "receipt_part_min", "notify_erp_wait_hours"):               # review v20 A14, A15

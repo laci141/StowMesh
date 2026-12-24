@@ -525,6 +525,9 @@ def me(request: Request, who: Principal = Depends(principal)):
            "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
            "server_commit": getattr(request.app.state, "commit", None)}         # review v19 #2 A15
+    if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
+        with request.app.state.db.connect() as c:
+            out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
             u = dict(c.one(f"SELECT login, display_name, lang, prefs FROM {S}.app_user WHERE id = %(u)s",

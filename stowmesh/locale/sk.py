@@ -459,6 +459,7 @@ MESSAGES = {
     "The tag cannot be moved to {code}": "Nálepku nemožno presunúť na {code}",
     "Operation is switched on — the opening balance can no longer be written":
         "Prevádzka je zapnutá — počiatočný stav sa už nedá zapisovať",
+    "Conversion {id} has no stock of the item on {code}": "Prevod {id} nemá na mieste {code} zásobu tohto artikla",
     # stowmesh/outbox.py
     "Message {id} does not exist for this ERP system": "Správa {id} pre tento systém ERP neexistuje",
     "Message {id} is {status}": "Správa {id} je {status}",
