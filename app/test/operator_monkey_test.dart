@@ -16,7 +16,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
-import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes;
+import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -332,6 +332,7 @@ class _Run {
   Future<void> tap(String key) async {
     if (!enabled(key)) return;
     log.add('tap $key');
+    await scrollToQueueButton(tester, key);
     await tester.tap(find.byKey(Key(key)), warnIfMissed: false);
     await settle();
   }

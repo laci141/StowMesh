@@ -99,6 +99,16 @@ class StateTable {
   }
 }
 
+/// A button of "Not through" under the edge of its list (a long refusal on the Zebra): the person scrolls to it. A tap
+/// without that lands on OK under the list and closes the panel (free receipt seed 986009).
+Future<void> scrollToQueueButton(WidgetTester tester, String key) async {
+  if (!key.startsWith('queue.') || key == 'queue.badge') return;
+  final f = find.byKey(Key(key)).first;
+  if (f.hitTestable().evaluate().isNotEmpty) return;
+  await tester.ensureVisible(f);
+  await tester.pump();
+}
+
 /// A person at the reader: scans, keys of the keypad, taps, Back; the Wi-Fi around them. Every action is logged,
 /// so a failure prints the seed and what happened.
 class Operator {
@@ -219,6 +229,7 @@ class Operator {
   Future<void> tap(String key) async {
     if (!enabled(key)) return;
     log.add('tap $key');
+    await scrollToQueueButton(tester, key);
     await tester.tap(find.byKey(Key(key)).first, warnIfMissed: false);
     await settle();
   }

@@ -38,6 +38,7 @@ const _regressionSeeds = <int>[
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
 const _outageRegressionSeeds = <int>[
   48, // 25.12.2026: a refused receipt dropped in "Not through": the word of it to the server was counted as a receipt
+  986009, // 25.12.2026, Zebra: "Drop" half under the edge of the list, the tap closed the panel instead (simulator)
 ];
 
 const _brakes = '8580000000001', _filters = '8580000000099';
