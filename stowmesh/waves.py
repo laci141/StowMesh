@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from . import pickrules, route, shipments
 from .core import (BATCH_MOVE, DBNOW, DEFAULTS, LABEL_SHEETS, MEASURE_MAX, NOW, PROFILES, S, D, Ctx, DomainError, Msg,
                    Retry, _FOREIGN_CODE, _history, default_of, in_list, insert, lock, lock_ids, new_status, normalize_code, one, quantity, sets, set_status, setting,
-                   simple_pattern, update)
+                   simple_pattern, update, works_in)
 from .db import Row
 from .parts import part_of
 from .pickrules import GROUPING, chunks, db_now
@@ -373,6 +373,8 @@ def set_carrier_departures(c, ctx, *, warehouse_id, carrier_code, times, days=No
 def set_work_scope(c, ctx, *, user_id, warehouse_id, zone_codes=None, space_codes=None):
     """Where a picker may take runs (zones, areas of the space model); empty = everywhere."""
     one(c, f"SELECT id FROM {S}.app_user WHERE id = %(u)s", {"u": user_id}, Msg("User {id}", id=user_id))
+    if zone_codes or space_codes:               # an old scope may always be taken away
+        works_in(c, user_id, warehouse_id)
     c.execute(f"DELETE FROM {S}.work_scope WHERE user_id = %(u)s AND warehouse_id = %(w)s",
               {"u": user_id, "w": warehouse_id})
     for col, table, codes in (("zone_id", "zone", zone_codes or []), ("space_id", "space", space_codes or [])):
@@ -1288,10 +1290,14 @@ def _continuous(c, ctx, wh, user_id, travel_mode):
 
 
 def _my_warehouse(c, user_id):
-    """The warehouse of a scanner that did not send it: the only warehouse of the scope of work, otherwise the only warehouse in the system."""
-    whs = c.column(f"SELECT DISTINCT warehouse_id FROM {S}.work_scope WHERE user_id = %(u)s", {"u": user_id})
+    """The warehouse of a scanner that did not send it: the only warehouse of the scope of work, otherwise the only warehouse
+    the person works in. A scope left over from a warehouse they no longer work in does not count."""
+    mine = c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": user_id}) \
+        or c.column(f"SELECT id FROM {S}.warehouse", {})
+    whs = [w for w in c.column(f"SELECT DISTINCT warehouse_id FROM {S}.work_scope WHERE user_id = %(u)s", {"u": user_id})
+           if w in mine]
     if len(whs) != 1:
-        whs = c.column(f"SELECT id FROM {S}.warehouse", {})
+        whs = mine
     if len(whs) != 1:
         raise DomainError("warehouse_required", "Give the warehouse (warehouse_id) or set the picker's scope of work")
     return whs[0]
@@ -1347,6 +1353,7 @@ def assign_run(c, ctx, *, run_id, user_id):
     if not c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role IN ('picker', 'supervisor')",
                     {"u": user_id}):            # a run goes to somebody who picks
         raise DomainError("not_picker", "User {id} does not pick (role picker or supervisor)", id=user_id)
+    works_in(c, user_id, r.warehouse_id)
     if r.status == "open":
         set_status(c, ctx, "pick_run", r.id, "open", "assigned", extra={"assigned_to": user_id,
                                                                          "last_seen_at": DBNOW})

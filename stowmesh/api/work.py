@@ -131,6 +131,8 @@ def pick(request: Request, who: Principal = Depends(user), warehouse_id: int | N
     """pick_area (V-D2): only the places of the part of a split order in that area ('' = the main area)."""
     with request.app.state.db.connect() as c:
         me = who.user_id
+        if order_id is not None:
+            check_row(request, who, c.scalar(f"SELECT warehouse_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": order_id}))
         one_order = order_id is not None          # the whole order: a helper needs the end of the route, not the first limit
         scope = list_filter(request, who, warehouse_id, "a.warehouse_id")
         p, rows = _pick_rows(c, who, scope, order_id, run_id, 20000 if one_order else limit, pick_area,

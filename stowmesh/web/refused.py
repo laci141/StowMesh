@@ -110,6 +110,16 @@ SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.code, r.message, r.client_tim
     return _later(c, _named(c, me, [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message))) for r in out]))
 
 
+def places_of(c, me, wh):
+    """Review v21 B2: {location_id: code} of the places the steps still waiting for the office speak of - their count
+    differences may not be true until the step is settled."""
+    from ..domain import _goods_of
+    ids = sorted({place for r in rows(c, me, "waiting", wh) for place, _ in _goods_of(c, r["args"])})
+    p = {}
+    return {r.id: r.code for r in c.all(f"SELECT id, code FROM {S}.location WHERE id IN ({in_list('p', ids, p)}) ORDER BY code", p)} \
+        if ids else {}
+
+
 def _page(request, me, status=200, errors=None):
     q = request.query_params
     view = q.get("view") if q.get("view") in VIEWS else "waiting"

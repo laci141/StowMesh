@@ -2521,4 +2521,16 @@ MESSAGES = {
         'Čítačka na tento krok nedostala odpoveď',
     'The command does not exist':
         'Príkaz neexistuje',
+    'Not everything conversion {id} wrote on {code} lies there: written {qty}, there {here}, elsewhere: {places}. Move it back, or put the stock right with a count.':
+        'Na mieste {code} neleží všetko, čo tam konverzia {id} zapísala: zapísané {qty}, na mieste {here}, inde: {places}. Presuň tovar späť alebo stav oprav inventúrou.',
+    'The person does not work in this warehouse':
+        'Táto osoba v tomto sklade nepracuje',
+    'The last person on {code} works in a warehouse you do not manage':
+        'Na zariadení {code} naposledy pracoval človek zo skladu, ktorý nespravuješ',
+    'The ERP has the messages but does not process them for more than a day':
+        'ERP správy má, ale viac ako deň ich nespracovalo',
+    'a refused step waits here':
+        'čaká tu odmietnutý krok',
+    'Steps of the scanners the server refused wait at these places: {places}. The goods may lie elsewhere — settle them on the page Not through first.':
+        'Na týchto miestach čakajú kroky čítačiek, ktoré server odmietol: {places}. Tovar môže ležať inde — najprv ich vybav na stránke Neprešlo.',
 }

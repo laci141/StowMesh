@@ -10,7 +10,9 @@ import segno
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 
+from ..admin import user_warehouses
 from ..api import auth
+from ..api.reads import LIMIT, TOP
 from ..core import NOW, S
 from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
@@ -108,18 +110,30 @@ def _add(request, me, form):
     return _issue(request, me, form, code, server)
 
 
-def _existing(request, form):
+def _elsewhere(c, me, device_id):
+    """A device belongs to no warehouse: for an administrator of some warehouses it is that of the last person on it."""
+    mine = me.who.warehouses
+    if mine is None:
+        return False
+    last = c.scalar(f"SELECT {TOP[c.dialect]} user_id FROM {S}.work_session WHERE device_id = %(d)s "
+                    f"ORDER BY id DESC {LIMIT[c.dialect]}", {"d": device_id, "limit": 1})
+    theirs = [] if last is None else user_warehouses(c, last)
+    return bool(theirs) and not set(theirs) & set(mine)
+
+
+def _existing(request, me, form):
     code = (form.get("code") or "").strip()
     with request.app.state.db.connect() as c:
         d = _device(c, code)
+        elsewhere = d is not None and _elsewhere(c, me, d.id)
     err = (Msg("Device {code} does not exist", code=code) if d is None else
-           Msg("{code} is a service account — it is changed on the server", code=code) if d.kind == "integration"
-           else None)
+           Msg("{code} is a service account — it is changed on the server", code=code) if d.kind == "integration" else
+           Msg("The last person on {code} works in a warehouse you do not manage", code=code) if elsewhere else None)
     return code, err
 
 
 def _reconnect(request, me, form):
-    code, err = _existing(request, form)
+    code, err = _existing(request, me, form)
     server = (form.get("server") or "").strip()
     if err is None and not _server_ok(server):
         err = Msg("The server address starts with http:// or https://")
@@ -134,7 +148,7 @@ def _reconnect(request, me, form):
 
 
 def _revoke(request, me, form):
-    code, err = _existing(request, form)
+    code, err = _existing(request, me, form)
     if err:
         return _page(request, me, 400, [err])
     n = auth.revoke_device(request.app.state.db, code)

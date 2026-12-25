@@ -20,6 +20,7 @@ from ..differences import batch_version
 from ..i18n import Msg, tr
 from . import csrf_ok, current_user, page_lang, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
+from .refused import places_of
 from .reports import EXPORTS, _int, export_response, own, warehouses, zone_of
 
 ROUNDS_MAX = 200
@@ -202,7 +203,7 @@ def _diff_page(request, me, status=200, errors=None, wh=None):
     q = request.query_params
     with request.app.state.db.connect() as c:
         whs, wh = _wh(c, me, q, wh)
-        free, batches, lines, systems = [], [], {}, []
+        free, batches, lines, systems, refused = [], [], {}, [], {}
         if wh is not None:
             p = {"w": wh, "limit": DIFFS_MAX}
             free = c.all(f"""
@@ -220,12 +221,18 @@ SELECT {TOP[c.dialect]} b.id, b.status, b.note, b.cancel_reason, b.created_at, b
  WHERE b.warehouse_id = %(w)s ORDER BY CASE WHEN b.status = 'draft' THEN 0 ELSE 1 END, b.id DESC {LIMIT[c.dialect]}""",
                             {"w": wh, "limit": BATCHES_MAX})
             opened, after = _int(q.get("batch")), _int(q.get("after")) or 0
+            refused = places_of(c, me, wh)
             for b in batches:
                 if b.status == "draft":
                     lines[b.id] = _draft_view(c, b.id, after if b.id == opened else 0)
+                    p = {"b": b.id}
+                    lines[b.id]["refused"] = c.column(
+                        f"SELECT DISTINCT loc.code FROM {S}.difference_batch_line bl JOIN {S}.stock_difference d "
+                        f"ON d.id = bl.stock_difference_id JOIN {S}.location loc ON loc.id = d.location_id WHERE bl.batch_id = %(b)s "
+                        f"AND loc.id IN ({in_list('p', refused, p)}) ORDER BY loc.code", p) if refused else []
         tz = zone_of(whs, wh)
     return render(request, "differences.html", status, me=me, whs=whs, wh=wh, free=free, systems=systems,
-                  batches=batches, lines=lines, tz=tz, batch_status=BATCH_STATUS, errors=errors or [],
+                  batches=batches, lines=lines, refused=refused, tz=tz, batch_status=BATCH_STATUS, errors=errors or [],
                   step=str(uuid.uuid4()), can_batch=can(me, "create_difference_batch"),
                   cut=len(free) == DIFFS_MAX, done=DONE.get(q.get("done")))
 

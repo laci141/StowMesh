@@ -2272,6 +2272,10 @@ GO
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::stowmesh TO stowmesh_app
 GO
 
+-- the check of the schema at the start reads the text of the constraints
+GRANT VIEW DEFINITION ON SCHEMA::stowmesh TO stowmesh_app
+GO
+
 DENY UPDATE, DELETE ON stowmesh.stock_movement TO stowmesh_app
 GO
 

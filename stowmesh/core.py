@@ -463,6 +463,13 @@ def has_role(c, user_id, *roles):
                     p) > 0
 
 
+def works_in(c, user_id, warehouse_id):
+    """Refuses to give work of a warehouse to a person who does not work in it (B3.4; no row = every warehouse)."""
+    whs = c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": user_id})
+    if whs and warehouse_id not in whs:
+        raise DomainError("forbidden", "The person does not work in this warehouse")
+
+
 def require_role(c, ctx, *roles):
     if not has_role(c, ctx.user_id, *roles):
         raise DomainError("forbidden", "The step requires the role {roles}", roles=" / ".join(roles))

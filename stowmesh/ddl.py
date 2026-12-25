@@ -165,6 +165,9 @@ def upgrade_web(db):
                      "receipt_part_min", "notify_erp_wait_hours"):               # review v20 A14, A15
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
+        if db.dialect == MS and c.scalar(NO_VIEW_DEFINITION):                                      # review v21
+            c.execute("GRANT VIEW DEFINITION ON SCHEMA::stowmesh TO stowmesh_app")
+            done.append("stowmesh_app: VIEW DEFINITION")
         if db.dialect == PG and done:
             for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step", "installation"):
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
@@ -175,6 +178,11 @@ def upgrade_web(db):
                 c.execute("GRANT SELECT (email) ON stowmesh.app_user TO stowmesh_read")
     return done
 
+
+# the role of the application does not see the text of the constraints yet (schema_state reads it)
+NO_VIEW_DEFINITION = """SELECT CASE WHEN DATABASE_PRINCIPAL_ID('stowmesh_app') IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM sys.database_permissions WHERE class = 3 AND major_id = SCHEMA_ID('stowmesh') AND permission_name = 'VIEW DEFINITION'
+ AND state IN ('G', 'W') AND grantee_principal_id = DATABASE_PRINCIPAL_ID('stowmesh_app')) THEN 1 ELSE 0 END"""
 
 CHECK_NOW = {
     PG: "SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace "

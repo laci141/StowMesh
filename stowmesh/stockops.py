@@ -320,15 +320,29 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
 def undo_opening(c, ctx, *, location_id, item_id, migration_id):
     """Takes back what one conversion wrote of an item on a place (the original system was changed meanwhile, a wrong row) —
     only before operation is switched on; the right quantity is then written with opening again. The movements stay: a row in
-    and a row out of the same conversion."""
+    and a row out of the same conversion. Only while all of it still lies there (review v21 A4): what was moved on would
+    stay in the stock beside the row written again."""
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
     if setting(c, loc.warehouse_id, "live") == "1":
         raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
-    rows = locked(c, "stock", "location_id = %(l)s AND item_id = %(i)s AND qty > 0 AND lot_id IN (SELECT lot_id FROM "
-                  f"{S}.stock_movement WHERE kind = 'opening' AND migration_id = %(m)s AND item_id = %(i)s)",
-                  {"l": loc.id, "i": item_id, "m": migration_id})
-    if not rows:
+    net = "SUM(CASE WHEN to_location_id = %(l)s THEN qty ELSE -qty END)"
+    lots = {r.lot_id: r.qty for r in c.all(
+        f"SELECT lot_id, {net} AS qty FROM {S}.stock_movement WHERE kind = 'opening' AND migration_id = %(m)s "
+        f"AND item_id = %(i)s AND (to_location_id = %(l)s OR from_location_id = %(l)s) GROUP BY lot_id HAVING {net} > 0",
+        {"l": loc.id, "i": item_id, "m": migration_id})}
+    if not lots:
         raise DomainError("not_found", "Conversion {id} has no stock of the item on {code}", id=migration_id, code=loc.code)
+    p = {}
+    rows = locked(c, "stock", f"qty > 0 AND lot_id IN ({in_list('k', sorted(lots), p)})", p)
+    away = [st for st in rows if st.location_id != loc.id]
+    here = sum((st.qty for st in rows if st.location_id == loc.id), Decimal(0))
+    if away or here != sum(lots.values()):
+        q = {}
+        ids = sorted({st.location_id for st in away if st.location_id})
+        codes = c.column(f"SELECT code FROM {S}.location WHERE id IN ({in_list('w', ids, q)}) ORDER BY code", q) if ids else []
+        raise DomainError("bad_state", "Not everything conversion {id} wrote on {code} lies there: written {qty}, there {here}, "
+                          "elsewhere: {places}. Move it back, or put the stock right with a count.", id=migration_id,
+                          code=loc.code, qty=sum(lots.values()), here=here, places=", ".join(codes) or "—")
     for st in rows:
         take_stock(c, st.id, st.qty)
         move(c, ctx, "opening", loc.warehouse_id, item_id, st.lot_id, st.qty, from_location_id=loc.id, stock_from_id=st.id,

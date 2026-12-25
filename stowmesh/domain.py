@@ -84,7 +84,7 @@ def fingerprint(command, kw):
 ADDED_PARAMS = {"receive": ("adopt",), "receive_return": ("adopt",), "putaway": ("adopt",),
                 "capture_new_goods": ("adopt",), "receive_unexpected": ("adopt",),
                 "create_count": ("zone_code", "code_prefix"), "confirm_difference_batch": ("version", "categories"),
-                "set_setting": ("keep",), "save_user": ("warehouse_ids",)}
+                "set_setting": ("keep",), "save_user": ("warehouse_ids",), "opening": ("fifo_date",)}
 
 
 def step_fingerprints(command, fn, kw):
