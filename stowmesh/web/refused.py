@@ -3,6 +3,7 @@ than the stock says, so the office looks at each, puts it right (a count, a rece
 note. A step the scanner sent again and the server wrote disappears by itself; a settled one is not written any more."""
 import json
 import uuid
+from datetime import timezone
 
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
@@ -59,6 +60,41 @@ def _named(c, me, rows):
     return rows
 
 
+# what a step names -> the movements of the same goods on the same document (or of the same stock row)
+LATER = {
+    "inbound_line_id": "{S}.inbound_line k JOIN {S}.stock_movement m ON m.item_id = k.item_id AND m.inbound_line_id = k.id",
+    "task_id": "{S}.task k JOIN {S}.stock_movement m ON m.item_id = k.item_id AND m.task_id = k.id",
+    "stock_id": "{S}.stock k JOIN {S}.stock_movement m ON m.stock_from_id = k.id",
+}
+
+
+def _utc(t):
+    return t if t is None or t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+
+
+def _later(c, found):
+    """Z108: r["later"] = what was written after the scan of the step for the same goods on its document — the worker
+    may have done the work again as a new step, so booking it by hand too would book it twice."""
+    open_ = [r for r in found if r["waiting"]]
+    for r in found:
+        r["later"] = []
+    for key, tables in LATER.items():
+        mine = [r for r in open_ if isinstance(r["args"].get(key), int)]
+        if not mine:
+            continue
+        p = {"since": min(_utc(r.client_time or r.refused_at) for r in mine)}
+        ids = in_list("i", sorted({r["args"][key] for r in mine}), p)
+        by = {}
+        for m in c.all(f"SELECT k.id AS k_id, m.qty, m.occurred_at, u.display_name FROM {tables.format(S=S)} "
+                       f"JOIN {S}.app_user u ON u.id = m.user_id WHERE k.id IN ({ids}) AND m.occurred_at > %(since)s "
+                       "ORDER BY m.occurred_at", p):
+            by.setdefault(m.k_id, []).append(m)
+        for r in mine:
+            since = _utc(r.client_time or r.refused_at)
+            r["later"] += [m for m in by.get(r["args"][key], ()) if _utc(m.occurred_at) > since]
+    return found
+
+
 def rows(c, me, view="waiting", wh=None, limit=ROWS_MAX):
     p = {"limit": limit, "final": True}
     where = {"waiting": f"r.late = %(final)s AND {WAITING}", "settled": "r.settled_at IS NOT NULL", "all": "1 = 1"}[view]
@@ -66,12 +102,12 @@ def rows(c, me, view="waiting", wh=None, limit=ROWS_MAX):
         where += f" AND {cond}"
     out = c.all(f"""
 SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.code, r.message, r.client_time, r.refused_at, r.tries, r.late,
-       r.settled_at, r.note, d.code AS device, u.display_name, s.display_name AS settled_name,
+       r.dropped_at, r.settled_at, r.note, d.code AS device, u.display_name, s.display_name AS settled_name,
        CASE WHEN {WAITING} THEN 1 ELSE 0 END AS waiting
   FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
   LEFT JOIN {S}.app_user s ON s.id = r.settled_by
  WHERE {where} ORDER BY r.id DESC {LIMIT[c.dialect]}""", p)
-    return _named(c, me, [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message))) for r in out])
+    return _later(c, _named(c, me, [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message))) for r in out]))
 
 
 def _page(request, me, status=200, errors=None):

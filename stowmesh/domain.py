@@ -171,8 +171,11 @@ def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
             key = {"s": step, "sc": ctx.step_scope}
             row = _step_record(c, ctx)
             if row is not None:
-                if row.final and json.loads(row.result).get("status") == refusals.SETTLED:              # Z104
+                closed = json.loads(row.result).get("status") if row.final else None
+                if closed == refusals.SETTLED:                                                            # Z104
                     raise DomainError("step_settled", "The office already settled this step — it is not written again")
+                if closed == refusals.DROPPED and command != "drop_refused_step":                         # Z108
+                    raise DomainError("step_dropped", "The step was dropped on the scanner — it is not written")
                 if (row.command != command or row.fingerprint not in {fp, *older}) and row.final:
                     raise DomainError("step_conflict", "Step {step} was already used with other data ({command})",
                                       step=step, command=row.command)

@@ -131,12 +131,15 @@ def test_steps_written_for_this_person(edge):
     r = rd.client.post("/v1/commands/putaway", headers=auth,
                        json={"step_id": str(done), "stock_id": stock, "qty": 1, "to_location_id": w.a2})
     assert r.status_code == 200, r.text
+    answer = r.json()
     r = rd.client.post("/v1/commands/putaway", headers=auth,
                        json={"step_id": str(refused), "stock_id": stock, "qty": 99, "to_location_id": w.a2})
     assert r.status_code >= 400, r.text
     got = rd.get("/v1/sync/steps", step_id=[str(unseen), str(refused), str(done), str(done).upper()])
     assert got.status_code == 200, got.text
     assert got.json() == {"written": [str(done)]}
+    got = rd.get("/v1/sync/steps", step_id=[str(unseen), str(refused), str(done)], results=True).json()
+    assert got == {"written": [str(done)], "results": {str(done): answer}}      # review v21 A7: the answer that was lost
 
     with w.db.begin() as c:
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.device WHERE code = 'RF-SYNC-2'"):

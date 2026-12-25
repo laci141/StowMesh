@@ -657,6 +657,7 @@ CREATE TABLE stowmesh.refused_step (
     refused_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     tries INTEGER DEFAULT 1 NOT NULL,
     late BOOLEAN DEFAULT false NOT NULL,
+    dropped_at TIMESTAMP WITH TIME ZONE,
     settled_at TIMESTAMP WITH TIME ZONE,
     settled_by INTEGER,
     note VARCHAR(500),

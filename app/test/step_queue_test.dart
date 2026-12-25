@@ -107,8 +107,10 @@ void main() {
     server.refuse[a1.id] = 'closed';
     await q.flush(server.send);
     await q.discard(q.refused.single);
+    final told = q.steps.first.step;
+    expect((told.command, told.args['dropped_step']), (StepQueue.dropCommand, a1.id));
     await q.flush(server.send);
-    expect(server.written, [a2.id]);
+    expect(server.written, [told.id, a2.id]);
     expect(q.length, 0);
     q.dispose();
   });

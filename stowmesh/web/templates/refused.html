@@ -33,7 +33,9 @@
                 <td class="px-3 py-2">{% if w.sku %}<span class="font-mono text-xs">{{ w.sku }}</span> {{ w.item_name }}{% else %}{{ w.erp_item_code or r.args.barcode or '—' }}{% endif %}{% if r.args.tag_code %}<div class="font-mono text-xs text-text-mute">{{ r.args.tag_code }}</div>{% endif %}</td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ r.args.qty|num if r.args.qty is defined else '—' }}</td>
                 <td class="px-3 py-2 font-mono text-xs">{% if w.from_code %}{{ w.from_code }} → {% endif %}{{ w.place or '—' }}</td>
-                <td class="px-3 py-2">{{ r.reason }}{% for k, v in (r.args.invalid or {}).items() %}<div class="font-mono text-xs text-text-mute">{{ k }}: {{ v }}</div>{% endfor %}</td>
+                <td class="px-3 py-2">{{ r.reason }}{% for k, v in (r.args.invalid or {}).items() %}<div class="font-mono text-xs text-text-mute">{{ k }}: {{ v }}</div>{% endfor %}
+                    {% if r.dropped_at %}<div class="font-semibold">{{ _("Dropped on the scanner {t} — it will not be written", t=r.dropped_at|when(tz)) }}</div>{% endif %}
+                    {% if r.later %}<div class="mt-1 text-xs">{{ _("Written later for the same goods:") }}{% for m in r.later[:3] %}<div class="tabular-nums">{{ m.qty|num }} · {{ m.display_name }} · {{ m.occurred_at|when(tz) }}</div>{% endfor %}{% if r.later|length > 3 %}<div>{{ _("and {n} more", n=r.later|length - 3) }}</div>{% endif %}</div>{% endif %}</td>
                 <td class="px-3 py-2">
                 {% if r.settled_at %}<div class="text-xs text-text-mute">{{ r.note }} · {{ r.settled_name }} {{ r.settled_at|when(tz) }}</div>
                 {% elif not r.waiting %}<span class="text-xs text-text-mute">{{ _("sent again and written") }}</span>

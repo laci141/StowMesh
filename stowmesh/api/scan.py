@@ -37,9 +37,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import gs1
 from ..core import (S, _FOREIGN_CODE, barcode_candidates, foreign_tag_shape, gtin_valid, normalize_code, raw_scan,
                     scanned_code, tag_check_digit)
+from ..i18n import localize
 from .auth import Principal, staff, user
 from .codes import BUCKETS, ITEM_COLUMNS, LOCATION_COLUMNS, code_buckets, warehouse_codes
-from .errors import ApiError
+from .errors import ApiError, request_lang
 from .warehouse_scope import check_asked, mine
 from .loans import BORROWER, BORROWER_FROM, PEOPLE_ROLES
 from .reads import find_items, find_locations, row_out
@@ -192,21 +193,25 @@ def sync_codes(request: Request, warehouse_id: int,
 
 @router.get("/sync/steps", summary="Which steps of the scanner the server has written (B2: a step whose answer is late "
                                    "or lost is counted once after a reload)")
-def sync_steps(request: Request, step_id: list[UUID] = Query(..., min_length=1, max_length=200),
+def sync_steps(request: Request, step_id: list[UUID] = Query(..., min_length=1, max_length=200), results: bool = False,
                who: Principal = Depends(user)):
     """Review run 256: a step of the queue of the device may be written though its answer has not come (slow or lost).
     The screen loads a document while the queue sends nothing and asks which of its waiting steps are written: those
     are in the totals of the server already, the rest it adds. Only the steps of the asking device and those the person
-    sent before the scanner was connected as another device (Z107); a refused step (final = false) is not written."""
+    sent before the scanner was connected as another device (Z107); a refused step (final = false) is not written.
+    results = also the answers of the written ones (review v21 A7): the queue takes there the one that keeps getting lost."""
     ids = list(dict.fromkeys(step_id))
     p = {f"s{i}": x for i, x in enumerate(ids)}
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT k.client_step_id FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
+        rows = c.all(f"SELECT k.client_step_id{', k.result' if results else ''} FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
                      "WHERE k.step_scope <> 0 AND (k.step_scope = %(d)s OR w.user_id = %(u)s) AND k.final = %(t)s "
                      f"AND k.client_step_id IN ({', '.join(f'%({k})s' for k in p)})",
                      {"d": who.device_id, "u": who.user_id, "t": True, **p})
     written = {str(r.client_step_id).lower() for r in rows}
-    return {"written": [str(x) for x in ids if str(x) in written]}
+    out = {"written": [str(x) for x in ids if str(x) in written]}
+    if results:
+        out["results"] = {str(r.client_step_id).lower(): localize(json.loads(r.result), request_lang(request)) for r in rows}
+    return out
 
 
 SYNC_TTL = 60.0

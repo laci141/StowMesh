@@ -686,6 +686,7 @@ CREATE TABLE stowmesh.refused_step (
     refused_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     tries INTEGER NOT NULL DEFAULT 1,
     late BIT NOT NULL DEFAULT 0,
+    dropped_at DATETIMEOFFSET NULL,
     settled_at DATETIMEOFFSET NULL,
     settled_by INTEGER NULL,
     note NVARCHAR(500) NULL,

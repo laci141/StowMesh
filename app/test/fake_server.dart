@@ -1444,7 +1444,11 @@ class FakeServer {
         syncStepsAsked++;
         final ids = r.url.queryParametersAll['step_id'] ?? const [];
         if (ids.isEmpty || ids.length > 200) return _json(422, {'error': 'invalid_request', 'message': 'step_id'});
-        return _json(200, {'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s]});
+        return _json(200, {
+          'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s],
+          if (r.url.queryParameters['results'] == 'true')
+            'results': {for (final s in ids.toSet()) if (_steps.containsKey(s)) s: {..._steps[s]!}},
+        });
       case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
         final codes = syncCodes;
         if (codes == null) return _json(404, {'error': 'not_found', 'message': ''});
@@ -1637,6 +1641,7 @@ class FakeServer {
     return userCommands.any((k) => k == name || (roles(k).isNotEmpty && roles(k).every(roles(name).contains)));
   }
 
+  final dropped = <String, Map<String, dynamic>>{}; // step id -> what the scanner told of the step it dropped
   final badRequests = <String>[]; // what _badRequest refused: a fault of the app, never of the person
 
   /// Z93 A3: a code of the label shape nobody has used yet becomes a tag only with adopt = true.
@@ -1710,6 +1715,12 @@ class FakeServer {
           'fields': [{'field': f, 'message': 'List should have at most 100 items'}]});
       }
     }
+    if (name == 'drop_refused_step') { // Z108: told by the queue, no work of the person
+      final id = b['dropped_step'] as String, written = _steps.containsKey(id);
+      if (!written) dropped[id] = b;
+      return _json(200, {'status': written ? 'written' : 'dropped'});
+    }
+    if (dropped.containsKey(step)) return _refuse('step_dropped', 'Krok bol na čítačke zahodený — nezapíše sa');
     commands.add({'command': name, ...b});
     final done = _steps[step];
     if (done != null) {

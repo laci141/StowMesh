@@ -58,6 +58,7 @@ ROLES = {
     "close_receipt": ("receiver", "supervisor", "office"),
     "reopen_receipt": ("office", "supervisor"),               # closed by mistake, the ERP has not taken it yet
     "settle_refused_step": ("office", "supervisor"),          # Z104: a step a scanner could not write
+    "drop_refused_step": FLOOR + ("office", "admin"),         # Z108: … its worker dropped it
     "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
@@ -298,6 +299,7 @@ PARAMS = {
     # administration (Z80)
     "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "refused_step_id": INT,                                   # Z104
+    "dropped_step": UUID, "dropped_command": str, "dropped_time": datetime, "dropped_args": dict,   # Z108
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area

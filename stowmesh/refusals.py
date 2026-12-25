@@ -4,26 +4,29 @@ A scanner without the network keeps its steps; one the server refuses later (the
 only by the worker, who may drop it, or the scanner is lost. So every refused step of a signed-in person is kept: who,
 when, what and why. The office gets the late ones (sent more than LATE_S after the scan) on the page Not through and
 settles them with a note. A step sent again and accepted is through by itself; one the office settled is never written
-later (its record in client_command is final), so the goods are not booked twice.
+later (its record in client_command is final), so the goods are not booked twice. So is one its worker dropped on the
+scanner (Z108, review v21 A10): it stays on the page as dropped, with what was written after it for the same goods.
 """
 import json
 import logging
+import re
 from datetime import timezone
 
-from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, require_role, update
+from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, normalize_code, require_role, update
 from .db import DatabaseError, IntegrityError
 from .i18n import Msg, to_json
 
 log = logging.getLogger("stowmesh.refusals")
 
-COMMANDS = ("settle_refused_step",)
+COMMANDS = ("settle_refused_step", "drop_refused_step")
 LATE_S = 60                     # an online refusal is seen by the worker at once; a later step came from the queue
 ARGS_MAX = 4000
 VALUE_MAX = 400                 # a photo is not kept
 SETTLED = "settled"
+DROPPED = "dropped"
 OFFICE = "0" * 64                # fingerprint of a record written by settling: no step came with it
-# the office dealt with the step already
-NOT_KEPT = {"step_settled"}
+# the office or the worker dealt with the step already
+NOT_KEPT = {"step_settled", "step_dropped"}
 
 
 def _args(kw):
@@ -43,7 +46,7 @@ def _utc(t):
 
 def keep(db, ctx, command, kw, code, msg, warehouse_id):
     """Records a refused step; a failure is only logged (the scanner gets its refusal in any case)."""
-    if code in NOT_KEPT or ctx.device_id is None or ctx.client_step_id is None:
+    if code in NOT_KEPT or command == "drop_refused_step" or ctx.device_id is None or ctx.client_step_id is None:
         return
     try:
         for last in (False, True):
@@ -83,24 +86,80 @@ def settle_refused_step(c, ctx, *, refused_step_id, note):
     row = lock(c, "refused_step", refused_step_id, Msg("Refused step"))
     if row.settled_at is not None:
         return {"refused_step_id": row.id, "status": SETTLED, "already": True}
-    key = "step_scope <> 0 AND client_step_id = %(s)s"            # Z107: under any device the scanner was connected as
-    p = {"s": row.client_step_id}
-    step = max(locked(c, "client_command", key, p), key=lambda r: r.final, default=None)
-    if step is not None and step.final:
+    status = _close(c, row.client_step_id, SETTLED, row.device_id, row.command, row.client_time)
+    if status not in (SETTLED, DROPPED):
         raise DomainError("bad_state", "The scanner sent the step again meanwhile and it is written")
-    stored = json.dumps({"status": SETTLED})
-    if step is None:
-        insert(c, "client_command", dict(step_scope=row.device_id, client_step_id=row.client_step_id,
-                                         device_id=row.device_id, command=row.command, fingerprint=OFFICE,
-                                         final=True, client_time=row.client_time, scan_time=row.client_time,
-                                         result=stored), returning=False)
-    else:
-        c.execute(f"UPDATE {S}.client_command SET final = %(f)s, result = %(r)s WHERE {key}",
-                  {**p, "f": True, "r": stored})
     update(c, "refused_step", row.id, {"settled_at": DBNOW, "settled_by": ctx.user_id, "note": note[:500]})
     return {"refused_step_id": row.id, "status": SETTLED}
 
 
-# a step that was sent again and written is through: it is not in the list
-WAITING = (f"r.settled_at IS NULL AND NOT EXISTS (SELECT 1 FROM {S}.client_command k WHERE k.step_scope <> 0 "
-           "AND k.client_step_id = r.client_step_id AND k.final = %(final)s)")
+def _close(c, step_id, status, device_id, command, scanned):
+    """Makes a step that is not written final, so it never is. Returns its status: the new one, the one it was closed
+    with before, or "written"."""
+    key, p = "step_scope <> 0 AND client_step_id = %(s)s", {"s": step_id}      # Z107: under any device it was connected as
+    step = max(locked(c, "client_command", key, p), key=lambda r: r.final, default=None)
+    if step is not None and step.final:
+        was = json.loads(step.result or "{}").get("status")
+        return was if was in (SETTLED, DROPPED) else "written"
+    stored = json.dumps({"status": status})
+    if step is None:
+        insert(c, "client_command", dict(step_scope=device_id, client_step_id=step_id, device_id=device_id,
+                                         command=command, fingerprint=OFFICE, final=True, client_time=scanned,
+                                         scan_time=scanned, result=stored), returning=False)
+    else:
+        c.execute(f"UPDATE {S}.client_command SET final = %(f)s, result = %(r)s WHERE {key}", {**p, "f": True, "r": stored})
+    return status
+
+
+# the warehouse of a step the server knows only from its worker
+_PLACE_OF = {"to_location_id": "location", "location_id": "location", "stock_id": "stock", "task_id": "task"}
+
+
+def _told(c, args):
+    """(arguments, warehouse) of a step the server never got, as the scanner tells them: only numbers of rows, the
+    quantity and the tag are kept."""
+    out = {k: v for k, v in (args or {}).items()
+           if (k.endswith("_id") and type(v) is int and 0 < v < 2 ** 31)
+           or (k == "qty" and re.fullmatch(r"\d{1,9}([.]\d{1,3})?", str(v)))
+           or (k == "tag_code" and isinstance(v, str) and len(v) <= 40)}
+    whs = [c.scalar(f"SELECT warehouse_id FROM {S}.{t} WHERE id = %(i)s", {"i": out[k]}) for k, t in _PLACE_OF.items() if k in out]
+    if "inbound_line_id" in out:
+        whs.append(c.scalar(f"SELECT o.warehouse_id FROM {S}.inbound_line l JOIN {S}.inbound_order o ON o.id = l.order_id "
+                            "WHERE l.id = %(i)s", {"i": out["inbound_line_id"]}))
+    if "tag_code" in out:
+        whs.append(c.scalar(f"SELECT warehouse_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
+                            {"t": normalize_code(out["tag_code"])}))
+    every = c.column(f"SELECT id FROM {S}.warehouse")
+    return out, next((w for w in whs if w is not None), every[0] if len(every) == 1 else None)
+
+
+def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None):
+    """The worker dropped a step on the scanner that the server refused or gave no answer to (Z108): it is never written,
+    and the office sees that the worker gave it up. Returns status "written" when the server has written it after all."""
+    if not re.fullmatch(r"[a-z_]{1,40}", dropped_command):
+        raise DomainError("invalid_value", "The command does not exist")
+    scan = None if dropped_time is None else _utc(dropped_time)
+    kept = locked(c, "refused_step", "client_step_id = %(s)s", {"s": dropped_step})
+    row = next((r for r in kept if r.user_id == ctx.user_id), None)
+    if row is None and (kept or c.scalar(
+            f"SELECT COUNT(*) FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
+            "WHERE k.step_scope <> 0 AND k.client_step_id = %(s)s AND (w.user_id IS NULL OR w.user_id <> %(u)s)",
+            {"s": dropped_step, "u": ctx.user_id})):                 # somebody else's (K11)
+        raise DomainError("not_found", "{what} does not exist", what=Msg("Refused step"))
+    status = _close(c, dropped_step, DROPPED, ctx.device_id, dropped_command, scan)
+    if status == DROPPED and row is None:                            # no answer: the server knows it only from the worker
+        args, wh = _told(c, dropped_args)
+        now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
+        insert(c, "refused_step", dict(
+            device_id=ctx.device_id, client_step_id=dropped_step, user_id=ctx.user_id, client_time=scan,
+            command=dropped_command, args=_args(args), code="no_answer", warehouse_id=wh, dropped_at=DBNOW,
+            message=json.dumps(to_json(Msg("The scanner got no answer to this step"))),
+            late=scan is not None and (now - scan).total_seconds() > LATE_S), returning=False)
+    elif status == DROPPED and row.dropped_at is None:
+        update(c, "refused_step", row.id, {"dropped_at": DBNOW})
+    return {"status": status}
+
+
+# a step that was sent again and written is through: it is not in the list; one the worker dropped waits for the office
+WAITING = (f"r.settled_at IS NULL AND (r.dropped_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM {S}.client_command k "
+           "WHERE k.step_scope <> 0 AND k.client_step_id = r.client_step_id AND k.final = %(final)s))")

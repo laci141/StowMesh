@@ -685,7 +685,32 @@ class Session extends ChangeNotifier {
     ..onLoggedOut = (() {
       if (stage == Stage.loggedIn) unawaited(sessionExpired()); // review v21 A20: else nobody knows the queue stands
     })
-    ..sentListeners.add((q, _) => unawaited(kept.written(q)));
+    ..ask = _askStep
+    ..sentListeners.add(_sent);
+
+  void _sent(QueuedStep q, Map<String, dynamic> r) {
+    if (q.step.command != StepQueue.dropCommand) return unawaited(kept.written(q));
+    if (r['status'] != 'written') return;
+    notice = ('drop_written', null); // the person was told to take the goods back, the server has them moved
+    notifyListeners();
+  }
+
+  /// Review v21 A7: null = the server answers nothing now, it is not this step.
+  Future<StepState?> _askStep(WorkStep step) async {
+    final client = api, token = _sessionToken;
+    if (client == null || token == null) return null;
+    try {
+      final r = await client.get('/v1/sync/steps', token: token, query: {'step_id': [step.id], 'results': true});
+      final result = r['results'] is Map ? (r['results'] as Map)[step.id] : null;
+      if (result is! Map<String, dynamic>) return (written: (r['written'] as List).contains(step.id), result: null);
+      // settled by the office or dropped: the step itself was not written
+      final closed = result['status'] == 'settled' || result['status'] == 'dropped';
+      return closed && step.command != StepQueue.dropCommand ? (written: false, result: null) : (written: true, result: result);
+    } on ApiException catch (e) {
+      // a server before this question answers, too
+      return e.status == 404 && !e.isUnanswered ? (written: false, result: null) : null;
+    }
+  }
 
   /// B2 offline (review run 263): the last loaded documents of the work screens, for a restart without network.
   final kept = KeptDocs();

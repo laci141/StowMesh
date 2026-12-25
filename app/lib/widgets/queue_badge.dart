@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../session.dart';
 import '../step_queue.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
@@ -94,7 +95,8 @@ Future<void> showQueue(BuildContext context) {
     builder: (ctx) => ListenableBuilder(
       listenable: queue,
       builder: (ctx, _) {
-        final refused = queue.refused;
+        final refused = queue.refused, stuck = queue.stuck;
+        final unanswered = [for (final q in refused) if (q.isLocal) q];
         final cs = Theme.of(ctx).colorScheme;
         final c = ctx.stowColors;
         return SafeArea(
@@ -126,6 +128,15 @@ Future<void> showQueue(BuildContext context) {
                 ),
               Flexible(
                 child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(12), children: [
+                  if (stuck != null) _Stuck(stuck),
+                  if (unanswered.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: FilledButton(
+                          key: const Key('queue.again_all'),
+                          onPressed: () => _again(app.session, unanswered),
+                          child: Text(t('offline.again_all', {'n': unanswered.length}))),
+                    ),
                   for (final q in refused) _Refused(q, key: ValueKey('queue.refused.${q.step.id}')),
                 ]),
               ),
@@ -154,6 +165,49 @@ Future<void> showQueue(BuildContext context) {
   );
 }
 
+Future<void> _again(Session session, List<QueuedStep> steps) async {
+  for (final q in steps) {
+    uiLog.add('msg', {'level': 'queue_again', 'step_id': q.step.id, 'command': q.step.command, 'code': q.refused?['code']});
+  }
+  await session.queue.again(steps);
+  await session.flushQueue();
+}
+
+/// Review v21 A7: the step at the head of the queue the server does not answer, though it answers otherwise.
+class _Stuck extends StatelessWidget {
+  const _Stuck(this.q);
+
+  final QueuedStep q;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = App.of(context).session, t = App.of(context).t, c = context.stowColors;
+    return Card(
+      key: const Key('queue.stuck'),
+      color: c.warnContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(q.label ?? q.step.command,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.onWarnContainer)),
+          const SizedBox(height: 4),
+          Text(t('offline.no_answer'), style: TextStyle(fontSize: 16, color: c.onWarnContainer)),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('queue.set_aside'),
+            onPressed: () async {
+              uiLog.add('msg', {'level': 'queue_set_aside', 'step_id': q.step.id, 'command': q.step.command});
+              await session.queue.setAside(q);
+              await session.flushQueue(); // the others go now
+            },
+            child: Text(t('offline.set_aside')),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 class _Refused extends StatelessWidget {
   const _Refused(this.q, {super.key});
 
@@ -178,9 +232,15 @@ class _Refused extends StatelessWidget {
           Text(q.label ?? q.step.command,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text('${q.refused?['message'] ?? ''}', style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
+          Text(
+              switch (q.refused?['code']) {
+                'set_aside' => t('offline.aside'),
+                _ when q.isLocal => t('offline.no_answer'),
+                _ => '${q.refused?['message'] ?? ''}',
+              },
+              style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(physicalAction(t, q.step.command),
+          Text(q.isLocal ? t('offline.act_again') : physicalAction(t, q.step.command),
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
@@ -204,24 +264,30 @@ class _Refused extends StatelessWidget {
                 child: Text(t('offline.discard')),
               ),
             ),
-            if (hasQty) ...[
-              const SizedBox(width: StowSizes.gapSecondary),
-              Expanded(
-                child: FilledButton(
-                  key: const Key('queue.resend'),
-                  onPressed: () async {
-                    final v = await askCode(context, t('offline.resend_qty'),
-                        const TextInputType.numberWithOptions(decimal: true));
-                    final qty = v == null ? null : parseQty(v);
-                    if (qty == null) return;
-                    await queue.resend(q, {...q.step.args, 'qty': qtyText(qty)});
-                    await app.session.flushQueue();
-                  },
-                  child: Text(t('offline.resend')),
-                ),
+            const SizedBox(width: StowSizes.gapSecondary),
+            Expanded(
+              child: FilledButton(
+                key: const Key('queue.again'),
+                onPressed: () => _again(app.session, [q]),
+                child: Text(t('offline.again'), textAlign: TextAlign.center),
               ),
-            ],
+            ),
           ]),
+          if (hasQty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('queue.resend'),
+              onPressed: () async {
+                final v = await askCode(context, t('offline.resend_qty'),
+                    const TextInputType.numberWithOptions(decimal: true));
+                final qty = v == null ? null : parseQty(v);
+                if (qty == null) return;
+                await queue.resend(q, {...q.step.args, 'qty': qtyText(qty)});
+                await app.session.flushQueue();
+              },
+              child: Text(t('offline.resend')),
+            ),
+          ],
         ]),
       ),
     );

@@ -371,7 +371,7 @@ void main() {
       await tester.pumpAndSettle();
       seen.add(shown());
       if (lost) {
-        expect(session.queue.waiting, 2);                 // the 4 still waits for its answer, the 3 for its turn
+        expect(session.queue.waiting, 1);                 // the 4 got its answer with the question (v21 A7), the 3 waits
         expect(seen.last, '7');                           // the server's 4 and the waiting 3, not 4 + 4 + 3
         server.commandsDown = false;
         await waitForQueue(tester);

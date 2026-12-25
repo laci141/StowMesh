@@ -707,6 +707,7 @@ CREATE TABLE stowmesh.refused_step (
     refused_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     tries INTEGER DEFAULT 1 NOT NULL,
     late BOOLEAN DEFAULT false NOT NULL,
+    dropped_at DATETIME(6),
     settled_at DATETIME(6),
     settled_by INTEGER,
     note VARCHAR(500),

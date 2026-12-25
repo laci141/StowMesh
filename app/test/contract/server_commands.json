@@ -747,6 +747,31 @@
    "supervisor"
   ]
  },
+ "drop_refused_step": {
+  "fields": [
+   "client_time",
+   "dropped_args",
+   "dropped_command",
+   "dropped_step",
+   "dropped_time",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "dropped_command",
+   "dropped_step",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "counter",
+   "office",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
  "finish_location": {
   "fields": [
    "client_time",

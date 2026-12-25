@@ -2509,4 +2509,16 @@ MESSAGES = {
         'poslané',
     '{n} messages wait, the oldest since {t}':
         'Čaká {n} správ, najstaršia od {t}',
+    'Dropped on the scanner {t} — it will not be written':
+        'Zahodený na čítačke {t} — už sa nezapíše',
+    'Written later for the same goods:':
+        'Neskôr zapísané pre ten istý tovar:',
+    'and {n} more':
+        'a ešte {n}',
+    'The step was dropped on the scanner — it is not written':
+        'Krok bol na čítačke zahodený — nezapíše sa',
+    'The scanner got no answer to this step':
+        'Čítačka na tento krok nedostala odpoveď',
+    'The command does not exist':
+        'Príkaz neexistuje',
 }

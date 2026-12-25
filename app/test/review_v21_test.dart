@@ -18,7 +18,7 @@ import 'fake_server.dart';
 
 /// Review v21 (25. 12. 2026, main 9458815): the queue belongs to the installation of the server (A8), the step kept apart
 /// does not overtake it (A16), only the server refuses a step (A17), a step held back does not end the work offline (A18),
-/// an ended session is said (A20).
+/// an ended session is said (A20), a step without an answer does not hold the others (A7), each goes again as it is (A9).
 
 const url = 'https://example.invalid', moved = 'https://sklad.example.invalid';
 
@@ -322,5 +322,188 @@ void main() {
     await s.flushQueue();
     expect(said, ['0', '1']);
     s.queue.close();
+  });
+
+  group('A7 a step the server does not answer', () {
+    /// [bad] never gets an answer; the question whether it is written gets [written] (null = no answer either).
+    Future<(FakeServer, Session, WorkStep, List<String>)> stuck({bool? written = false, bool results = true, MemoryStore? store}) async {
+      final server = serverOf('aaa'), bad = move(1), asked = <String>[];
+      final s = await hooked(server, store ?? MemoryStore(), (r) async {
+        if (r.url.path == '/v1/sync/steps') {
+          asked.add(r.url.queryParameters['step_id']!);
+          return written == null
+              ? ok({'error': 'unavailable', 'message': 'x'}, 503)
+              : ok({'written': [if (written) bad.id], if (written && results) 'results': {bad.id: {'needs_recount': true}}});
+        }
+        return r.body.contains(bad.id) ? ok({'error': 'unavailable', 'message': 'x'}, 503) : null;
+      });
+      await s.queue.add(bad, 'stock:1', label: 'the slow one');
+      await s.queue.add(carry(), 'tag:TG0000000034');
+      return (server, s, bad, asked);
+    }
+
+    Future<void> tryAgain(Session s, int times) async {
+      for (var i = 0; i < times; i++) {
+        await s.flushQueue();
+      }
+    }
+
+    test('goes to Not through when the server answers otherwise; the others go on and the office still counts it', () async {
+      final store = MemoryStore();
+      final (server, s, bad, asked) = await stuck(store: store);
+      const last = StepQueue.askAfter + StepQueue.maxSilent - 1;
+      await tryAgain(s, StepQueue.askAfter - 1);
+      expect((asked.length, s.queue.stuck), (0, null));
+      await tryAgain(s, last - StepQueue.askAfter);
+      expect((s.queue.waiting, s.queue.stuck?.step.id, sent(server).length), (2, bad.id, 0));
+      await tryAgain(s, 1);
+      expect(asked, List.filled(StepQueue.maxSilent, bad.id));
+      expect((s.queue.waiting, s.queue.refused.single.step.id, s.queue.refused.single.refused!['code']), (0, bad.id, 'no_answer'));
+      expect((sent(server).length, s.queue.online, s.queue.unsent.$1), (1, true, 1));
+      final again = StepQueue(store); // after a restart too
+      await again.open('inst:aaa', 5);
+      expect((again.refused.single.isLocal, again.unsent.$1), (true, 1));
+    });
+
+    test('waits when the whole server is out of reach', () async {
+      final (server, s, _, asked) = await stuck(written: null);
+      await tryAgain(s, 20);
+      expect((asked.length, s.queue.refused.length, s.queue.waiting, s.queue.online), (15, 0, 2, false));
+      expect((sent(server).length, s.queue.stuck), (0, null));
+      s.queue.close();
+    });
+
+    test('is through when the server has written it and only the answer is lost each time', () async {
+      final (server, s, bad, _) = await stuck(written: true);
+      final answers = <(String, Object?)>[];
+      s.queue.sentListeners.add((q, r) => answers.add((q.step.id, r['needs_recount'])));
+      await tryAgain(s, StepQueue.askAfter);
+      expect((s.queue.length, sent(server).length, s.queue.online), (0, 1, true));
+      expect(answers.first, (bad.id, true)); // the screen gets the answer that was lost
+    });
+
+    test('waits for its answer when an older server says only that it is written', () async {
+      final (_, s, _, _) = await stuck(written: true, results: false);
+      await tryAgain(s, 20);
+      expect((s.queue.waiting, s.queue.refused.length), (2, 0));
+      s.queue.close();
+    });
+
+    test('at the age limit it gives way at once, so the work goes on with the network', () async {
+      var now = DateTime.now().toUtc();
+      final q = StepQueue(MemoryStore(), clock: () => now)..ask = (_) async => (written: false, result: null);
+      await q.open(url, 5);
+      final bad = move(1);
+      await q.add(bad, 'stock:1');
+      Future<Map<String, dynamic>> send(WorkStep s) async => throw ApiException(504, 'http_504', 'HTTP 504');
+      await q.flush(send);
+      expect(q.waiting, 1);
+      now = now.add(const Duration(hours: 9));
+      expect(q.full, isTrue);
+      await q.flush(send);
+      expect((q.refused.single.step.id, q.full, q.hasNext), (bad.id, false, false));
+      expect(await q.add(move(2), 'stock:2'), isTrue);
+      q.close();
+    });
+
+    testWidgets('can be set aside at once and sent again with its id', (tester) async {
+      final (server, s, bad, _) = await stuck();
+      final hub = ScanHub();
+      addTearDown(hub.dispose);
+      await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+      await tester.pumpAndSettle();
+      await tryAgain(s, 1);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('queue.badge')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('queue.set_aside')), findsNothing); // one lost answer is an ordinary thing
+      await tryAgain(s, StepQueue.askAfter - 1);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue.set_aside')));
+      await tester.pumpAndSettle();
+      expect((sent(server).length, s.queue.refused.single.step.id, s.queue.unsent.$1), (1, bad.id, 1));
+      expect(find.text(T('sk')('offline.aside')), findsOneWidget);
+      expect(find.text(T('sk')('offline.act_again')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('queue.again')));
+      await tester.pumpAndSettle();
+      expect((s.queue.refused.length, s.queue.steps.single.step.id), (0, bad.id)); // waits again, no answer yet
+      s.queue.close();
+    });
+  });
+
+  group('A10 the server is told of a dropped step', () {
+    Future<(FakeServer, Session, WorkStep)> refused() async {
+      final server = serverOf('aaa'), s = await loggedIn(server, MemoryStore()), step = carry();
+      server.refuseNext = ('tag_move', 'bad_state', 'x');
+      await s.queue.add(step, 'tag:TG0000000034');
+      await s.queue.add(carry(103), 'tag:TG0000000034');
+      await s.flushQueue();
+      expect((s.queue.refused.single.step.id, s.queue.waiting), (step.id, 1));
+      return (server, s, step);
+    }
+
+    test('also after an outage and a restart, before the later steps of its document', () async {
+      final (server, s, step) = await refused();
+      server.down = true;
+      await s.queue.discard(s.queue.refused.single);
+      await s.flushQueue();
+      expect((server.dropped.length, s.queue.waiting), (0, 2));
+      s.queue.close();
+      server.down = false;
+      final again = newSession(server, s.store as MemoryStore);
+      await again.start();
+      await again.flushQueue();
+      final told = server.dropped[step.id]!;
+      expect((told['dropped_command'], told['dropped_time']), ('tag_move', step.at.toIso8601String()));
+      expect(told['dropped_args'], {'tag_code': 'TG0000000034', 'to_location_id': 102});
+      expect((again.queue.length, sent(server).length, again.notice), (0, 1, null));
+    });
+
+    test('a server that does not know the command holds nothing back', () async {
+      final (server, s, _) = await refused();
+      server.refuseNext = ('drop_refused_step', 'not_found', 'x');
+      await s.queue.discard(s.queue.refused.single);
+      await s.flushQueue();
+      expect((s.queue.length, server.dropped.length, sent(server).length), (0, 0, 1));
+    });
+
+    test('a step the server has written after all is said to the person', () async {
+      final (server, s, step) = await refused();
+      server.stepResults[step.id] = {'ok': true};
+      await s.queue.discard(s.queue.refused.single);
+      await s.flushQueue();
+      expect((s.notice?.$1, s.queue.length), ('drop_written', 0));
+      expect(T('sk')('home.drop_written'), contains('vedúcemu'));
+    });
+  });
+
+  testWidgets('A9 steps the failed server did not process go again all at once: the same ids, in order; one refused by the '
+      'server goes again on its own', (tester) async {
+    final server = serverOf('aaa'), s = await loggedIn(server, MemoryStore());
+    final hub = ScanHub();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    final steps = [carry(), carry(103), carry(104)];
+    for (final (i, step) in steps.indexed) {
+      await s.queue.add(step, 'tag:$i');
+    }
+    for (var i = 0; i < StepQueue.maxServerErrors * 2; i++) {
+      await s.queue.flush((x) async => throw x.id == steps[2].id
+          ? ApiException(409, 'bad_state', 'refused')
+          : ApiException(500, 'internal', 'Internal server error'));
+    }
+    await tester.pumpAndSettle();
+    expect([for (final q in s.queue.refused) q.isLocal], [true, true, false]);
+    await tester.tap(find.byKey(const Key('queue.badge')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('queue.again_all')));
+    await tester.pumpAndSettle();
+    expect(sent(server), [steps[0].id, steps[1].id]);
+    expect(find.byKey(const Key('queue.resend')), findsNothing); // no quantity to correct
+    await tester.tap(find.byKey(const Key('queue.again')));
+    await tester.pumpAndSettle();
+    expect((sent(server).last, s.queue.length), (steps[2].id, 0));
   });
 }
