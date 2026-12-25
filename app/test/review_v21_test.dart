@@ -517,7 +517,7 @@ void main() {
       final step = WorkStep('receive_free', {
         'warehouse_id': 1,
         'receipt_lines': [
-          {'item_id': 11, 'qty': '5', 'location_id': 102, 'best_before': '2027-01-01'},
+          {'item_id': 11, 'qty': '5', 'location_id': 102, 'best_before': '2031-01-01'},
           {'item_id': 12, 'qty': '1.5', 'location_id': null, 'tag_code': 'TG0000000034', 'adopt': false},
         ],
         'note': 'x',

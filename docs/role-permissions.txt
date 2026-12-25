@@ -6,6 +6,7 @@ create_location
 create_locations
 delete_putaway_rule
 derive_walk_seq
+drop_refused_step
 generate_layout
 import_issued_tags
 import_space_model
@@ -37,6 +38,7 @@ answer_check
 count_checks
 count_scan
 create_count
+drop_refused_step
 finish_location
 finish_parcel_check
 found_here
@@ -92,6 +94,7 @@ create_inbound_order
 create_outbound_order
 create_wave
 delete_putaway_rule
+drop_refused_step
 finish_parcel_check
 hold_stock
 import_issued_tags
@@ -150,6 +153,7 @@ answer_check
 cancel_parcel
 close_carrier_day
 close_parcel
+drop_refused_step
 finish_parcel_check
 found_here
 merge_order
@@ -174,6 +178,7 @@ answer_check
 close_parcel
 collect_stop
 drop_cart
+drop_refused_step
 finish_parcel_check
 found_here
 leave_run
@@ -204,6 +209,7 @@ close_receipt
 close_receipt_part
 correct_receipt
 create_return
+drop_refused_step
 finish_parcel_check
 found_here
 learn_barcode
@@ -251,6 +257,7 @@ create_wave
 delete_putaway_rule
 derive_walk_seq
 drop_cart
+drop_refused_step
 finish_location
 finish_parcel_check
 found_here
