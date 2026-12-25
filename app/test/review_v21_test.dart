@@ -544,6 +544,52 @@ void main() {
       expect((s.queue.length, server.dropped.length, sent(server).length), (0, 0, 1));
     });
 
+    for (final (status, code, times) in [
+      (500, 'internal', StepQueue.maxServerErrors),
+      (503, 'unavailable', StepQueue.askAfter + StepQueue.maxSilent - 1),
+    ]) {
+      testWidgets('a server that fails on it ($status) learns of it later (review run 333)', (tester) async {
+        final server = serverOf('aaa'), store = MemoryStore(), step = carry(), ids = <Object?>{};
+        var failing = true;
+        final s = await hooked(server, store, (r) async {
+          if (failing && r.url.path == '/v1/sync/steps') return ok({'written': <String>[]});
+          if (!r.url.path.endsWith('/drop_refused_step')) return null;
+          ids.add((jsonDecode(r.body) as Map)['step_id']);
+          return failing ? ok({'error': code, 'message': 'x'}, status) : null;
+        });
+        server.refuseNext = ('tag_move', 'bad_state', 'x');
+        await s.queue.add(step, 'tag:TG0000000034', label: 'the pallet');
+        await s.queue.add(carry(103), 'tag:TG0000000034');
+        await s.flushQueue();
+        await s.queue.discard(s.queue.refused.single);
+        for (var i = 0; i < times; i++) {
+          await s.flushQueue();
+        }
+        // the later step of the document goes on, the drop is kept, also over a restart, and the office counts it
+        expect((sent(server).length, server.dropped.length, s.queue.waiting), (1, 0, 0));
+        expect((s.queue.refused.single.step.args['dropped_step'], s.queue.unsent.$1), (step.id, 1));
+        final kept = StepQueue(store);
+        await kept.open('inst:aaa', 5);
+        expect((kept.refused.single.step.id, kept.refused.single.isLocal), (s.queue.refused.single.step.id, true));
+
+        final hub = ScanHub();
+        addTearDown(hub.dispose);
+        await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('queue.badge')));
+        await tester.pumpAndSettle();
+        expect(find.text('the pallet'), findsOneWidget);
+        expect(find.text(T('sk')('offline.drop_untold')), findsOneWidget);
+        expect(find.text(T('sk')('offline.act_move')), findsOneWidget); // not "leave the goods and send the step"
+        expect(find.byKey(const Key('queue.discard')), findsNothing); // dropped already
+        expect(tester.takeException(), isNull);
+        failing = false;
+        await tester.tap(find.byKey(const Key('queue.again')));
+        await tester.pumpAndSettle();
+        expect((server.dropped.keys.single, s.queue.length, ids.length), (step.id, 0, 1));
+      });
+    }
+
     test('a step the server has written after all is said to the person', () async {
       final (server, s, step) = await refused();
       server.stepResults[step.id] = {'ok': true};

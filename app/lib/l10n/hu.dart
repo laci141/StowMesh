@@ -1050,6 +1050,7 @@ const Map<String, String> hu = {
   'offline.no_answer': 'A szerver ezt a lépést nem dolgozta fel, bár egyébként válaszol.',
   'offline.aside': 'Félretéve — a szerver még nem kapta meg.',
   'offline.act_again': 'Hagyd az árut, ahol van, és küldd el újra a lépést.',
+  'offline.drop_untold': 'Elvetve — a szerver még nem tud róla. Küldd el újra.',
   'offline.resend': 'Javítva küldés',
   'offline.resend_qty': 'A helyes mennyiség',
   'lines.unfinished_q': '{sku}: {qty} beírva, még nincs hozzáadva. Hozzáadod a listához?',

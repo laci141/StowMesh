@@ -1084,6 +1084,7 @@ const Map<String, String> pl = {
   'offline.no_answer': 'Serwer nie przetworzył tego kroku, choć poza tym odpowiada.',
   'offline.aside': 'Odłożony — serwer jeszcze go nie ma.',
   'offline.act_again': 'Zostaw towar tam, gdzie jest, i wyślij krok ponownie.',
+  'offline.drop_untold': 'Odrzucony — serwer jeszcze o tym nie wie. Wyślij to ponownie.',
   'offline.resend': 'Wyślij poprawiony',
   'offline.resend_qty': 'Właściwa ilość',
   'lines.unfinished_q': '{sku}: wpisano {qty}, jeszcze nie dodano. Dodać do listy?',

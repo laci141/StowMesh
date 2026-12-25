@@ -385,7 +385,7 @@ class StepQueue extends ChangeNotifier {
             return;
           }
           _failures = 0;
-          if (next.step.command == dropCommand) {
+          if (next.step.command == dropCommand && !e.isUnanswered) {
             _steps.remove(next); // a server that does not know it (older): the person has decided, nothing more to do
           } else {
             next.refused = {

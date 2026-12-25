@@ -219,6 +219,8 @@ class _Refused extends StatelessWidget {
     final t = app.t;
     final c = context.stowColors;
     final queue = app.session.queue;
+    // dropped already, only the server failed to take that (review run 333): it can but go again
+    final dropped = q.step.command == StepQueue.dropCommand;
     // a colleague counted the place meanwhile (count_conflict): another quantity would be refused the same way, the
     // place is counted again (review v20 A21)
     final hasQty = q.step.args['qty'] != null &&
@@ -234,37 +236,43 @@ class _Refused extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
               switch (q.refused?['code']) {
+                _ when dropped => t('offline.drop_untold'),
                 'set_aside' => t('offline.aside'),
                 _ when q.isLocal => t('offline.no_answer'),
                 _ => '${q.refused?['message'] ?? ''}',
               },
               style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(q.isLocal ? t('offline.act_again') : physicalAction(t, q.step.command),
+          Text(
+              q.isLocal && !dropped
+                  ? t('offline.act_again')
+                  : physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                key: const Key('queue.discard'),
-                onPressed: () async {
-                  final yes = await _ask(context, t('offline.discard_q'), physicalAction(t, q.step.command));
-                  if (yes != true) return;
-                  uiLog.add('msg', {
-                    'level': 'queue_discard',
-                    'step_id': q.step.id,
-                    'command': q.step.command,
-                    'doc': q.doc,
-                    'code': q.refused?['code'],
-                  });
-                  await queue.discard(q);
-                  await app.session.flushQueue(); // the later steps of its document it held back go now
-                },
-                child: Text(t('offline.discard')),
+            if (!dropped) ...[
+              Expanded(
+                child: OutlinedButton(
+                  key: const Key('queue.discard'),
+                  onPressed: () async {
+                    final yes = await _ask(context, t('offline.discard_q'), physicalAction(t, q.step.command));
+                    if (yes != true) return;
+                    uiLog.add('msg', {
+                      'level': 'queue_discard',
+                      'step_id': q.step.id,
+                      'command': q.step.command,
+                      'doc': q.doc,
+                      'code': q.refused?['code'],
+                    });
+                    await queue.discard(q);
+                    await app.session.flushQueue(); // the later steps of its document it held back go now
+                  },
+                  child: Text(t('offline.discard')),
+                ),
               ),
-            ),
-            const SizedBox(width: StowSizes.gapSecondary),
+              const SizedBox(width: StowSizes.gapSecondary),
+            ],
             Expanded(
               child: FilledButton(
                 key: const Key('queue.again'),

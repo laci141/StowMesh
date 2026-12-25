@@ -1067,6 +1067,7 @@ const Map<String, String> ro = {
   'offline.no_answer': 'Serverul nu a procesat acest pas, deși în rest răspunde.',
   'offline.aside': 'Amânat — serverul nu îl are încă.',
   'offline.act_again': 'Lasă marfa unde este și trimite pasul din nou.',
+  'offline.drop_untold': 'Pas la care ai renunțat — serverul nu știe încă. Trimite din nou.',
   'offline.resend': 'Trimite corectat',
   'offline.resend_qty': 'Cantitatea corectă',
   'lines.unfinished_q': '{sku}: {qty} introdus, încă neadăugat. Îl adaugi în listă?',

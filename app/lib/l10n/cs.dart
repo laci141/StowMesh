@@ -1067,6 +1067,7 @@ const Map<String, String> cs = {
   'offline.no_answer': 'Server tento krok nezpracoval, i když jinak odpovídá.',
   'offline.aside': 'Odložený — server ho ještě nemá.',
   'offline.act_again': 'Zboží nech, kde je, a pošli krok znovu.',
+  'offline.drop_untold': 'Zahozený — server o tom ještě neví. Pošli to znovu.',
   'offline.resend': 'Poslat opravený',
   'offline.resend_qty': 'Správné množství',
   'lines.unfinished_q': '{sku}: zadáno {qty}, ještě nepřidáno. Přidat do seznamu?',

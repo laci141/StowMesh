@@ -1050,6 +1050,7 @@ const Map<String, String> nl = {
   'offline.no_answer': 'De server heeft deze stap niet verwerkt, hoewel hij verder wel antwoordt.',
   'offline.aside': 'Opzijgezet — de server heeft hem nog niet.',
   'offline.act_again': 'Laat de goederen waar ze zijn en verzend de stap opnieuw.',
+  'offline.drop_untold': 'Verworpen — de server weet het nog niet. Verzend het opnieuw.',
   'offline.resend': 'Gecorrigeerd verzenden',
   'offline.resend_qty': 'De juiste hoeveelheid',
   'lines.unfinished_q': '{sku}: {qty} ingetypt, nog niet toegevoegd. Aan de lijst toevoegen?',

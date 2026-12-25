@@ -1050,6 +1050,7 @@ const Map<String, String> it = {
   'offline.no_answer': 'Il server non ha elaborato questo passo, anche se per il resto risponde.',
   'offline.aside': 'Messo da parte — il server non ce l’ha ancora.',
   'offline.act_again': 'Lascia la merce dov’è e invia di nuovo il passo.',
+  'offline.drop_untold': 'Scartato — il server non lo sa ancora. Invialo di nuovo.',
   'offline.resend': 'Invia corretto',
   'offline.resend_qty': 'La quantità giusta',
   'lines.unfinished_q': '{sku}: {qty} inserito, non ancora aggiunto. Aggiungerlo alla lista?',
