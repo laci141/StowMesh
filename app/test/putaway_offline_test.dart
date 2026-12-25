@@ -207,6 +207,140 @@ void main() {
     expect(find.text('6 ks'), findsOneWidget);
   });
 
+  // review run 348: the row was taken while an earlier move of it was in "Not through" (or waiting); the form follows it
+  String qtyShown(WidgetTester tester) =>
+      tester.widget<TextField>(find.descendant(
+          of: find.byKey(const Key('put.qty')), matching: find.byType(TextField), matchRoot: true)).controller!.text;
+
+  testWidgets('a move sent again while the same goods are taken: the form offers only what is left', (tester) async {
+    for (final typed in [null, '3', '8']) {
+      final (server, hub, session) = await openQueued(tester);
+      server.commandsDown = true;
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'a-01-02');
+      await typeOnKeypad(tester, '4');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      await session.queue.setAside(session.queue.steps.single);
+      await tester.pumpAndSettle();
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'a-01-02');
+      expect(qtyShown(tester), '10');
+      if (typed != null) await typeOnKeypad(tester, typed);
+      await session.queue.again(session.queue.refused);
+      await tester.pumpAndSettle();
+      expect(qtyShown(tester), typed ?? '6');                   // what the person typed stays
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      if (typed == '8') {
+        expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
+        expect(session.queue.waiting, 1);
+      } else {
+        expect(session.queue.steps.map((q) => q.step.args['qty']), ['4', typed ?? '6']);
+      }
+      server.commandsDown = false;
+      await waitForQueue(tester);
+      expect(session.queue.refused, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('all of the goods sent again while they are taken: the form closes', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));     // all 10
+    await tester.pumpAndSettle();
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '8580000000001');
+    expect(find.byKey(const Key('put.sku')), findsOneWidget);
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('put.sku')), findsNothing);
+    expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsNothing);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.sent('putaway').map((s) => s['qty']), ['10']);
+  });
+
+  testWidgets('without network all of the goods sent again while they are taken: the form closes from the copy',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.down = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));     // all 10
+    await tester.pumpAndSettle();
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '8580000000001');
+    expect(find.byKey(const Key('put.sku')), findsOneWidget);
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('put.sku')), findsNothing);
+    expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsNothing);
+    expect(find.byKey(const Key('work.error')), findsNothing);
+    session.queue.close();
+  });
+
+  testWidgets('goods taken at a place whose list does not read back after "Send again": nothing is moved before it is read',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server
+      ..putawayCodes = ['8580000000001', 'A-01-02', 'B-05-01']
+      ..commandsDown = true;
+    await scan(tester, hub, 'B-05-01');                         // 3 lie there, 1 of them reserved
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '1');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    expect(qtyShown(tester), '2');
+    server.down = true;
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('put.confirm')));     // what is left is not known: read first
+    await tester.pumpAndSettle();
+    expect(session.queue.waiting, 1);
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    server.down = false;
+    await tester.tap(find.byKey(const Key('put.confirm')));     // 2 confirmed, 1 is left: said, not queued
+    await tester.pumpAndSettle();
+    expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
+    expect(session.queue.waiting, 1);
+    await typeOnKeypad(tester, '1');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.steps.map((q) => q.step.args['qty']), ['1', '1']);
+    session.queue.close();
+  });
+
+  testWidgets('a move set aside while the same goods are taken: the form takes the goods given back', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '4');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    expect(qtyShown(tester), '6');
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(qtyShown(tester), '10');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.steps.where((q) => q.refused == null).map((q) => q.step.args['qty']), ['10']);
+    session.queue.close();
+  });
+
   testWidgets('a move set aside whose list does not read back keeps "Retry": its goods are missing there', (tester) async {
     final (server, hub, session) = await openQueued(tester);
     server.commandsDown = true;

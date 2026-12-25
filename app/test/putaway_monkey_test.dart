@@ -41,6 +41,7 @@ const _outageRegressionSeeds = <int>[
 const _silentRegressionSeeds = <int>[
   44, 51, 5029, // 25.12.2026: a move sent again from "Not through" was offered a second time; its list lost
   748774, // 25.12.2026: a move kept in the queue before the ramp had loaded showed an empty ramp without Retry
+  720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
@@ -376,7 +377,19 @@ class _Storekeeper extends Operator {
         violation = 'the queue kept a move of more than lies there: ${q.label} (${q.step.args})';
       }
     }
-    if (!onScreen || stage != 'source' || has('work.retry') || busy || has('ask.yes')) return;
+    if (!onScreen || has('work.retry') || busy || has('ask.yes')) return;
+    if (stage == 'target' || stage == 'qty') {
+      // the form of a row taken offers what is left of it, also after a move of it was set aside or sent again (run 348)
+      final row = (tester.state(find.byType(PutawayScreen)) as dynamic).taken as PutRow, id = row.stockId;
+      if (row.placeCode != 'RAMPA' || stale(id) || (fromKept && aside.contains(id))) return;
+      final left = rampWithQueue[id] ?? 0;
+      if ((_num(row.qty) - left).abs() > 0.0005) {
+        violation = 'the form of row $id offers ${row.qty}, $left is left (queue: '
+            '${[for (final q in session.queue.steps) '${q.step.command} ${q.step.args} ${q.refused ?? ''}']})';
+      }
+      return;
+    }
+    if (stage != 'source') return;
     final shown = await allListed(), want = rampWithQueue;
     final bad = {
       for (final id in {...shown.keys, ...want.keys})
