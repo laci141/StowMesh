@@ -250,7 +250,7 @@ def _recorded_reject(db, ctx, command, fp, err):
             _pause(attempt)
 
 
-def _late_refused(db, ctx, command, kw):
+def late_refused(db, ctx, command, kw):
     """A refused step does not mean the goods were not carried: when its places were counted after the scan, their
     differences wait for a check as after a step that went through (counting.late_moves). Once: a step sent again and
     refused again does not ask for another count of a place counted since."""
@@ -433,7 +433,7 @@ def run(db, ctx, command, *, in_step=None, **kw):
             result = _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step)
             return _follow_up(db, ctx, follow, result)
         except DomainError as e:
-            _late_refused(db, ctx, command, kw)
+            late_refused(db, ctx, command, kw)
             if e.signals or e.replans:
                 res = _recorded_reject(db, ctx, command, fp, e)
                 if res is not None:

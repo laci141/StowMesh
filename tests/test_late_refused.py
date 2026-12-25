@@ -90,6 +90,33 @@ def test_a_step_refused_again_does_not_open_the_check_again(world):
     assert _checks(w, a, w.y) == 0
 
 
+@pytest.mark.parametrize("why", ["role", "warehouse", "data"])
+def test_a_step_refused_before_its_command(world, why):
+    """The person lost the role or the warehouse while the scanner was offline, or the app is of another version."""
+    w = world
+    a, b = _loc(w, f"LR-R{why[0].upper()}"), _loc(w, f"LR-T{why[0].upper()}")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "stock_id": st, "to_location_id": b, "qty": 3}
+    _count(w, a, w.y, 0)
+    with w.db.begin() as c:
+        roles = c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": w.worker})
+        if why == "role":
+            c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s", {"u": w.worker})
+        elif why == "warehouse":
+            other = insert(c, "warehouse", dict(code="LR2", name="Other"))
+            insert(c, "user_warehouse", dict(user_id=w.worker, warehouse_id=other), returning=False)
+        else:
+            body["speed"] = 1
+    r = client.post("/v1/commands/putaway", headers=h, json=body)
+    with w.db.begin() as c:                                      # the world is shared by the tests of the module
+        c.execute(f"DELETE FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": w.worker})
+        for role in roles if why == "role" else ():
+            insert(c, "user_role", dict(user_id=w.worker, role=role), returning=False)
+    assert r.status_code == (422 if why == "data" else 403), r.text
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
 def test_an_online_refusal_asks_for_nothing(world):
     w = world
     a, b = _loc(w, "LR-06"), _loc(w, "LR-07")
