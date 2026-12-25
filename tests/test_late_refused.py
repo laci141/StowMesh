@@ -99,6 +99,72 @@ def test_an_online_refusal_asks_for_nothing(world):
     assert _checks(w, a, w.y) == 0
 
 
+def _boss_late(w):
+    return Ctx(user_id=w.boss, device_id=w.device, client_step_id=uuid.uuid4(), client_time=_now(w))
+
+
+def _reason(w):
+    with w.db.begin() as c:
+        if not c.scalar(f"SELECT COUNT(*) FROM {S}.issue_reason WHERE code = 'LRISS'"):
+            insert(c, "issue_reason", dict(code="LRISS", name="Test"), returning=False)
+    return "LRISS"
+
+
+def test_an_issue_of_pieces_written_off_by_a_count(world):
+    """The places of an issue are in its lines; only the counted one asks for a check."""
+    w = world
+    a, b = _loc(w, "LR-08"), _loc(w, "LR-09")
+    w.received_stock("Y200", 3, to=a)
+    w.received_stock("X100", 4, to=b)
+    step = _boss_late(w)
+    _count(w, a, w.y, 0)
+    assert _refused(w, step, "issue_stock", warehouse_id=w.wh, reason=_reason(w), issue_lines=[
+        {"location_id": b, "item_id": w.x, "qty": 1}, {"location_id": a, "item_id": w.y, "qty": 3}]) == "insufficient_stock"
+    assert (_checks(w, a, w.y), _in_batch(w, a), _checks(w, b, w.x)) == (1, 0, 0)
+
+
+def test_an_issue_of_two_counted_places_does_not_mix_their_items(world):
+    """Each line is a place and its item: the other item counted on the same place is not asked for."""
+    w = world
+    a, b = _loc(w, "LR-0A"), _loc(w, "LR-0B")
+    for loc in (a, b):
+        w.received_stock("Y200", 3, to=loc)
+        w.received_stock("X100", 3, to=loc)
+    step = _boss_late(w)
+    for loc in (a, b):
+        cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[loc])["count_id"]
+        for item in (w.x, w.y):
+            w.do("count_scan", w.boss_ctx, count_id=cid, location_id=loc, item_id=item, qty=1, mode="set")
+        w.do("finish_location", w.boss_ctx, count_id=cid, location_id=loc)
+    assert _refused(w, step, "issue_stock", warehouse_id=w.wh, reason=_reason(w), issue_lines=[
+        {"location_id": a, "item_id": w.y, "qty": 2}, {"location_id": b, "item_id": w.x, "qty": 2}]) == "insufficient_stock"
+    assert [_checks(w, loc, item) for loc in (a, b) for item in (w.x, w.y)] == [0, 1, 1, 0]
+
+
+def test_a_receipt_without_a_document_put_down_before_a_count(world):
+    """The warehouse has an ERP, so the receipt is refused; the count already found the goods."""
+    w = world
+    a = _loc(w, "LR-0C")
+    w.received_stock("Y200", 10, to=a)
+    step = _boss_late(w)
+    _count(w, a, w.y, 15)
+    _refused(w, step, "receive_free", warehouse_id=w.wh, receipt_lines=[{"location_id": a, "item_id": w.y, "qty": 5}])
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_returned_loan_put_down_before_a_count(world):
+    """The office closed the loan meanwhile; the step names the loan, not its item."""
+    w = world
+    a, b, _ = _loc(w, "LR-0D"), _loc(w, "LR-0E"), _loc(w, "LR-0F", kind="loan")
+    w.received_stock("Y200", 5, to=a)
+    loan = w.do("lend", w.boss_ctx, location_id=a, item_id=w.y, qty=2, ident="LR-1", name="Test")["loan_id"]
+    step = _boss_late(w)
+    _count(w, a, w.y, 5)
+    w.do("return_loan", w.boss_ctx, loan_id=loan, qty=2, location_id=b)
+    assert _refused(w, step, "return_loan", loan_id=loan, qty=2, location_id=a) == "bad_state"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
 # ------------------------------------------------------------------ two people on one scanner
 
 def test_the_queue_of_a_person_comes_after_the_count_of_a_colleague_on_the_same_scanner(world):
