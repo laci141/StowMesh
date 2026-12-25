@@ -160,7 +160,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
     pending = step;
     final session = _session = App.of(context).session;
-    session.unsent = UnsentStep(step, session.user?.id);
+    session.unsent = UnsentStep(step, session.user?.id, label);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
@@ -361,7 +361,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (fresh.isEmpty || !mounted) return;
       _afterRefusal = true;
       reload().whenComplete(() => _afterRefusal = false).then((_) {
-        if (mounted) fail(t('offline.refused_here', {'label': fresh.first.label ?? fresh.first.step.command}));
+        if (mounted) fail(t('offline.refused_here', {'label': (fresh.first.label ?? fresh.first.step.command).split('\n').first}));
       });
     });
   }

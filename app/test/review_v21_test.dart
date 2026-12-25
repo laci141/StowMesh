@@ -14,7 +14,9 @@ import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/steps.dart';
 import 'package:stowmesh_scanner/strings.dart';
 
+import 'count_test.dart' show scan, tap;
 import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
 
 /// Review v21 (25. 12. 2026, main 9458815): the queue belongs to the installation of the server (A8), the step kept apart
 /// does not overtake it (A16), only the server refuses a step (A17), a step held back does not end the work offline (A18),
@@ -429,6 +431,56 @@ void main() {
       await tester.pumpAndSettle();
       expect((s.queue.refused.length, s.queue.steps.single.step.id), (0, bad.id)); // waits again, no answer yet
       s.queue.close();
+    });
+  });
+
+  group('a step sent again from the home screen and refused', () {
+    testWidgets('an issue of two lines stays in Not through with its lines, and goes again with its id', (tester) async {
+      final server = serverOf('aaa')..userCommands = ['issue_stock'], store = MemoryStore();
+      final s = await loggedIn(server, store), hub = ScanHub();
+      addTearDown(hub.dispose);
+      await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.issue')));
+      await tester.pumpAndSettle();
+      hub.startKeyboard();
+      for (final qty in ['2', '3']) {
+        await scan(tester, hub, 'B-05-01');
+        await scan(tester, hub, '8580000000001');
+        await typeOnKeypad(tester, qty);
+        await tap(tester, 'iss.add');
+      }
+      await tap(tester, 'iss.reason.DAMAGED');
+      server.loseNextRequest = true;
+      await tap(tester, 'iss.send');
+      await tap(tester, 'ask.yes');
+      final step = s.unsent!.step;
+      final again = newSession(server, store); // the app was killed: the screen with the lines is gone
+      await again.start();
+      server.refuseNext = ('issue_stock', 'insufficient_stock', 'Na mieste toľko nie je');
+      await again.retryUnsent();
+      expect((again.notice?.$1, again.unsent), ('unsent_refused', null));
+      await tester.pumpWidget(StowmeshApp(key: UniqueKey(), session: again, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue.badge')));
+      await tester.pumpAndSettle();
+      final shown = again.queue.refused.single.label!.split('\n');
+      expect(shown, ['2 riadky · B-05-01', '2 ks · BRZ-100 · B-05-01', '3 ks · BRZ-100 · B-05-01']);
+      expect(find.text(shown.join('\n')), findsOneWidget);
+      expect(find.text(T('sk')('offline.act_pick')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('queue.again')));
+      await tester.pumpAndSettle();
+      final body = server.commands.lastWhere((c) => c['command'] == 'issue_stock');
+      expect((body['step_id'], (body['issue_lines'] as List).length, again.queue.length), (step.id, 2, 0));
+    });
+
+    test('a step without goods only says so', () async {
+      final server = serverOf('aaa')..userCommands = ['close_receipt'], s = await loggedIn(server, MemoryStore());
+      s.unsent = UnsentStep(WorkStep('close_receipt', {'order_id': 7}), 5);
+      server.refuseNext = ('close_receipt', 'bad_state', 'x');
+      await s.retryUnsent();
+      expect((s.notice?.$1, s.queue.length, s.unsent), ('unsent_refused', 0, null));
     });
   });
 

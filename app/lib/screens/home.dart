@@ -299,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
           Icon(ok ? Icons.check_circle : Icons.warning, size: 30, color: fg),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(t('home.$code', {'error': e == null ? '' : errorText(t, e), 'n': s.stepsElsewhere}),
+            child: Text(t('home.$code', {'error': e == null ? '' : errorMessage(t, e), 'n': s.stepsElsewhere}),
                 key: const Key('home.notice'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),

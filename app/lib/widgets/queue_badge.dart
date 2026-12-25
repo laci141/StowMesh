@@ -77,7 +77,7 @@ class QueueBadge extends StatelessWidget {
 /// What the person does with the goods of a refused step (design 20, table 4.1).
 String physicalAction(T t, String command) => t(switch (command) {
       'count_scan' || 'finish_location' => 'offline.act_count',
-      'pick' || 'pick_later' || 'collect_stop' || 'sort_item' || 'pick_short' => 'offline.act_pick',
+      'pick' || 'pick_later' || 'collect_stop' || 'sort_item' || 'pick_short' || 'issue_stock' || 'lend' => 'offline.act_pick',
       'putaway' || 'tag_move' => 'offline.act_move',
       _ => 'offline.act_receive',
     });

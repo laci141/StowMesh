@@ -483,6 +483,21 @@ class StepQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A step kept apart (sent again from the home screen or after a login) that the server refused: the screen with its
+  /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods.
+  Future<void> keepRefused(WorkStep step, ApiException e, {String? label}) async {
+    final goods = step.args.keys.any((k) => k == 'qty' || k.endsWith('_lines'));
+    if (_key == null || !goods || _steps.any((q) => q.step.id == step.id)) return;
+    _steps.add(QueuedStep(step, 'step:${step.id}',
+        label: label, refused: {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang}));
+    try {
+      await _save();
+    } catch (_) {
+      // a full device: shown until the app ends, the server has its record of the refusal
+    }
+    notifyListeners();
+  }
+
   /// The person sets aside a step the server does not answer: it waits in "Not through", the other documents go on.
   Future<void> setAside(QueuedStep q) async {
     if (q.refused != null || !_steps.contains(q)) return;

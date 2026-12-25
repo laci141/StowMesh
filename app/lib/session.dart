@@ -62,10 +62,13 @@ enum Stage { starting, disconnected, loggedOut, loggedIn }
 /// after the idle limit with the reader in a pocket. It is kept and sent again with the same id when the same
 /// person logs in, so the server writes it at most once (review v16 A6).
 class UnsentStep {
-  const UnsentStep(this.step, this.userId);
+  const UnsentStep(this.step, this.userId, [this.label]);
 
   final WorkStep step;
   final int? userId;
+
+  /// What the person did, in words ([QueuedStep.label]).
+  final String? label;
 }
 
 /// Who is working on this device: the server, the device token and the logged-in person.
@@ -165,7 +168,7 @@ class Session extends ChangeNotifier {
     final who = u?.userId ?? _unsent?.userId ?? user?.id, server = _home ?? api?.baseUrl;
     _unsent = u;
     if (server == null || who == null) return;
-    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson()}));
+    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson(), 'label': ?u.label}));
   }
 
   UnsentStep? _unsent;
@@ -186,7 +189,7 @@ class Session extends ChangeNotifier {
     }
     if (j is! Map) return null;
     final step = WorkStep.fromJson(j['step']);
-    return step == null ? null : UnsentStep(step, who);
+    return step == null ? null : UnsentStep(step, who, j['label'] is String ? j['label'] as String : null);
   }
 
   /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
@@ -535,6 +538,7 @@ class Session extends ChangeNotifier {
       if (e.isUnanswered || e.isLoggedOut) {
         notice = ('unsent_unknown', null);
       } else {
+        await queue.keepRefused(u.step, e, label: u.label); // before its record goes: its lines are nowhere else
         unsent = null;
         notice = ('unsent_refused', e);
       }

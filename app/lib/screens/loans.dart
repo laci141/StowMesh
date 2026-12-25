@@ -360,7 +360,8 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    final label = '${step.args['qty']} ${_item!['uom'] ?? ''} · ${_item!['sku']} · ${_place!.code} · ${_who!.name}';
+    await guard(() async => r = await run(step, label: label));
     if (r == null || !mounted) return;
     final item = _item!;
     final who = _who!;
@@ -552,9 +553,9 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   }
 
   Future<void> _send(WorkStep step, [String? place]) async {
-    final r = await run(step);
-    if (r == null || !mounted) return;
     final l = widget.loan;
+    final r = await run(step, label: '${step.args['qty']} ${l['uom'] ?? ''} · ${l['sku']}${place == null ? '' : ' · $place'}');
+    if (r == null || !mounted) return;
     final args = {'qty': step.args['qty'], 'uom': l['uom'] ?? '', 'sku': l['sku']};
     Navigator.pop(
         context,

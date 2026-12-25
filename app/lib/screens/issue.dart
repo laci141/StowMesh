@@ -353,7 +353,8 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     if (carry != null) _carry = carry;
     _inStep = true;
     keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
-    await guard(() async => r = await run(step));
+    final label = linesLabel(t, [for (final l in _lines) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
+    await guard(() async => r = await run(step, label: label));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {

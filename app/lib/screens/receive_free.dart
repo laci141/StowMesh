@@ -325,10 +325,10 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     // (its own document). A piece-tracked item gets new tags to print and a new label needs the server: they wait.
     final lines = (step.args['receipt_lines'] as List).cast<Map<String, Object?>>();
     final foretold = lines.every((l) => l['adopt'] != true) && _lines.every((l) => !l.perPiece);
+    final label = linesLabel(t, [for (final l in _lines) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
     await guard(() async => r = foretold
-        ? await runQueued(step, 'free:${step.id}',
-            label: '${t.n('iss.lines', lines.length)} · ${_lines.isEmpty ? '' : _lines.first.place}')
-        : await run(step));
+        ? await runQueued(step, 'free:${step.id}', label: label)
+        : await run(step, label: label));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {
