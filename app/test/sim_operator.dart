@@ -437,7 +437,8 @@ class Operator {
   /// The fast operator: does the next thing before the answer to the first one came. The Wi-Fi is fast, slow, or
   /// slower than the app waits (16 s > 15 s: the answer is lost, the step written later). One step of [command] at
   /// most. [ownWork]: the second action is work of its own (another tag of a series), so it may be written too when the
-  /// first one was written and the screen was free again before it (tag store seed 562154).
+  /// first one was written (or kept in the queue of the device, seed 645056) and the screen was free again before it
+  /// (tag store seed 562154).
   Future<void> overlap(
     List<(String, Future<void> Function())> first,
     List<(String, Future<void> Function())> second,
@@ -455,7 +456,9 @@ class Operator {
     await doA();
     await tester.pump();
     await tester.pump(Duration(milliseconds: gap));
-    final through = ownWork && !busy && !has('work.retry') ? written(command, before, kept) : const <String>{};
+    final through = ownWork && !busy && !has('work.retry')
+        ? {...written(command, before, kept), ...keptSteps.difference(kept)}
+        : const <String>{};
     await doB();
     await settle();
     server.latency = latency;

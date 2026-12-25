@@ -25,7 +25,7 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[19, 561826, 562129, 562154, 363513];
+const _regressionSeeds = <int>[19, 561826, 562129, 562154, 363513, 645056];
 
 const _tags = ['1127D1LD', '1127D1LE', 'TG0000000034'];
 const _start = {'1127D1LD': 109, '1127D1LE': 109, 'TG0000000034': 103}; // NEZARADENE, RAMPA
