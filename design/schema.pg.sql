@@ -616,6 +616,7 @@ CREATE TABLE stowmesh.client_command (
     fingerprint CHAR(64) NOT NULL,
     final BOOLEAN DEFAULT true NOT NULL,
     client_time TIMESTAMP WITH TIME ZONE,
+    scan_time TIMESTAMP WITH TIME ZONE,
     received_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     result JSONB NOT NULL,
     CONSTRAINT client_command_pkey PRIMARY KEY (step_scope, client_step_id),
@@ -1581,6 +1582,8 @@ CREATE UNIQUE INDEX count_location_active ON stowmesh.count_location (location_i
 
 CREATE INDEX count_location_coverage ON stowmesh.count_location (location_id, done_at DESC) WHERE status = 'done';
 
+CREATE INDEX count_location_place ON stowmesh.count_location (location_id, status);
+
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
 CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL;
@@ -1616,6 +1619,8 @@ CREATE TABLE stowmesh.count_entry (
     CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 );
+
+CREATE INDEX count_entry_recount ON stowmesh.count_entry (recount_location_id) WHERE recount_location_id IS NOT NULL;
 
 -- Z18: every entry (immutable)
 CREATE TABLE stowmesh.count_entry_log (

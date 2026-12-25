@@ -1,0 +1,312 @@
+"""Late steps and counts, the rest of Z101 (review v21): a late step the server refuses, two people on one scanner, goods not
+on a receipt, tags, a count at the same moment, and checks of a place whose goods left."""
+import threading
+import uuid
+
+import pytest
+
+from stowmesh import counting, outbound
+from stowmesh.core import insert
+from stowmesh.domain import Ctx, DomainError, run
+
+from tests.test_e4 import _order
+from tests.test_late_moves import _checks, _count_tag, _in_batch, _late, _now, _waiting_tag
+from tests.test_putaway import _client
+from tests.test_review_v4e import _loc, _tag_id
+
+S = "stowmesh"
+
+
+@pytest.fixture(autouse=True)
+def _one_count(request):
+    """Counts without a check count, unless the test sets it."""
+    if "world" in request.fixturenames:
+        request.getfixturevalue("world").set("count_check", "0")
+
+
+def _count(w, loc, item, qty, ctx=None):
+    ctx = ctx or (lambda: w.boss_ctx)
+    cid = w.do("create_count", ctx(), warehouse_id=w.wh, location_ids=[loc])["count_id"]
+    w.do("count_scan", ctx(), count_id=cid, location_id=loc, item_id=item, qty=qty, mode="set" if qty else "not_found")
+    return w.do("finish_location", ctx(), count_id=cid, location_id=loc)
+
+
+def _refused(w, ctx, command, **kw):
+    with pytest.raises(DomainError) as e:
+        run(w.db, ctx, command, **kw)
+    return e.value.code
+
+
+def _device(w, code):
+    with w.db.begin() as c:
+        return insert(c, "device", dict(code=code, kind="scanner"))
+
+
+# ------------------------------------------------------------------ a refused step
+
+def test_the_last_pieces_carried_away_before_a_count(world):
+    """The count wrote off just the pieces the worker carried away: the step has nothing to move, the goods lie elsewhere."""
+    w = world
+    a, b = _loc(w, "LR-01"), _loc(w, "LR-02")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    step = _late(w, _now(w))
+    _count(w, a, w.y, 0)
+    assert _refused(w, step, "putaway", stock_id=st, to_location_id=b, qty=3) == "insufficient_stock"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_pick_of_all_reserved_pieces_before_a_count(world):
+    w = world
+    a = _loc(w, "LR-03")
+    w.received_stock("X100", 3, to=a)
+    order = _order(w, [("1", "X100", 3)])
+    w.do("release", order_id=order)
+    with w.db.connect() as c:
+        task = c.scalar(f"SELECT task_id FROM {S}.allocation WHERE order_id = %(o)s", {"o": order})
+    parcel = w.do("open_parcel", order_id=order, sscc=f"3589999900000{order:05d}")["parcel_id"]
+    step = _late(w, _now(w))
+    _count(w, a, w.x, 0)
+    try:
+        r = run(w.db, step, "pick", task_id=task, location_id=a, qty=3, parcel_id=parcel)
+        assert r["status"] == "pending_replan"
+    except DomainError:
+        pass
+    assert _in_batch(w, a) == 0
+
+
+def test_a_step_refused_again_does_not_open_the_check_again(world):
+    """The worker presses Send again after the office counted the place: no other count is asked for."""
+    w = world
+    a, b = _loc(w, "LR-04"), _loc(w, "LR-05")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "stock_id": st, "to_location_id": b, "qty": 3}
+    _count(w, a, w.y, 0)
+    assert client.post("/v1/commands/putaway", headers=h, json=body).status_code == 409
+    assert _checks(w, a, w.y) == 1
+    _count(w, a, w.y, 0)
+    assert _checks(w, a, w.y) == 0
+    assert client.post("/v1/commands/putaway", headers=h, json=body).status_code == 409
+    assert _checks(w, a, w.y) == 0
+
+
+def test_an_online_refusal_asks_for_nothing(world):
+    w = world
+    a, b = _loc(w, "LR-06"), _loc(w, "LR-07")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    _count(w, a, w.y, 3)
+    assert _refused(w, _late(w, _now(w)), "putaway", stock_id=st, to_location_id=b, qty=9) == "insufficient_stock"
+    assert _checks(w, a, w.y) == 0
+
+
+# ------------------------------------------------------------------ two people on one scanner
+
+def test_the_queue_of_a_person_comes_after_the_count_of_a_colleague_on_the_same_scanner(world):
+    """The person signs in again only after the colleague: client_time of the step moves to that sign-in, past the count."""
+    w = world
+    a, b, shared = _loc(w, "LR-10"), _loc(w, "LR-11"), _device(w, "RF-LR9")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    scanned = _now(w)
+    _count(w, a, w.y, 7, lambda: Ctx(user_id=w.boss, device_id=shared, client_step_id=uuid.uuid4(), client_time=_now(w)))
+    with w.db.begin() as c:
+        session = insert(c, "work_session", dict(user_id=w.worker, device_id=shared))
+    run(w.db, Ctx(user_id=w.worker, device_id=shared, session_id=session, client_step_id=uuid.uuid4(), client_time=scanned),
+        "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_tag_move_of_an_earlier_session_is_older_than_the_one_of_a_colleague(world):
+    """client_time is moved to the start of the new session; the scan itself decides which move is the later one."""
+    w = world
+    a, b, d = (_loc(w, f"LR-1{i}") for i in (2, 3, 4))
+    mine, other = _device(w, "RF-LR0"), _device(w, "RF-LR1")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 5, to=a, tag_code=tag)
+    first, second = _now(w), _now(w)
+    with w.db.begin() as c:
+        session = insert(c, "work_session", dict(user_id=w.worker, device_id=mine))
+    run(w.db, Ctx(user_id=w.worker, device_id=mine, session_id=session, client_step_id=uuid.uuid4(), client_time=first),
+        "tag_move", tag_code=tag, to_location_id=b)
+    run(w.db, Ctx(user_id=w.boss, device_id=other, client_step_id=uuid.uuid4(), client_time=second), "tag_move",
+        tag_code=tag, to_location_id=d)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(t)s", {"t": tag}) == d
+
+
+# ------------------------------------------------------------------ goods not on a receipt, tags
+
+def test_goods_not_on_a_receipt_put_down_before_a_count(world):
+    w = world
+    a = _loc(w, "LR-20")
+    w.received_stock("Y200", 10, to=a)
+    step = _late(w, _now(w))
+    _count(w, a, w.y, 15)
+    run(w.db, step, "receive_unexpected", item_id=w.y, qty=5, location_id=a)
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+@pytest.mark.parametrize("who, again", [("worker", True), ("boss", False)])
+def test_a_late_count_and_goods_not_on_a_receipt(world, monkeypatch, who, again):
+    """Put down by someone else after the count: count again. By the counter: they come from the same queue in order."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a = _loc(w, f"LR-2{1 + again}")
+    w.received_stock("Y200", 10, to=a)
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+    t = _now(w)
+    w.do("receive_unexpected", Ctx(user_id=getattr(w, who)), item_id=w.y, qty=5, location_id=a)
+    ctx = Ctx(user_id=w.boss, device_id=w.device, client_step_id=uuid.uuid4(), client_time=t)
+    assert run(w.db, ctx, "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=10)["needs_recount"] is again
+
+
+def test_goods_of_a_new_tag_counted_as_loose(world):
+    """The system does not know the tag yet, so the counter enters its goods without it; the step then adds them again."""
+    w = world
+    a, b = _loc(w, "LR-30"), _loc(w, "LR-31")
+    tag = w.tags(1)[0]
+    st = w.received_stock("Y200", 5, to=b)["to_stock_id"]
+    step = _late(w, _now(w))
+    _count(w, a, w.y, 5)
+    run(w.db, step, "putaway", stock_id=st, to_location_id=a, qty=5, tag_code=tag)
+    assert float(w.stock(_tag_id(w, tag), w.y)[0]) == 5
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_late_not_found_of_a_tag_that_came_back(world, monkeypatch):
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, b = _loc(w, "LR-32"), _loc(w, "LR-33")
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 8, to=a, tag_code=tag)
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("tag_move", tag_code=tag, to_location_id=b)
+    looked = _now(w)
+    w.do("tag_move", tag_code=tag, to_location_id=a)
+    ctx = Ctx(user_id=w.boss, device_id=_device(w, "RF-LR2"), client_step_id=uuid.uuid4(), client_time=looked)
+    assert run(w.db, ctx, "count_scan", count_id=cid, location_id=a, tag_code=tag, qty=0, mode="not_found")["needs_recount"]
+
+
+def test_a_superseded_tag_move_is_compared_with_the_count_before_it(world):
+    w = world
+    a, b, d = (_loc(w, f"LR-3{i}") for i in (4, 5, 6))
+    tag = w.tags(1)[0]
+    w.received_stock("Y200", 8, to=a, tag_code=tag)
+    step = _late(w, _now(w))
+    _count_tag(w, a, tag, 0)
+    run(w.db, Ctx(user_id=w.boss, device_id=_device(w, "RF-LR3"), client_step_id=uuid.uuid4(), client_time=_now(w)),
+        "tag_move", tag_code=tag, to_location_id=d)
+    assert run(w.db, step, "tag_move", tag_code=tag, to_location_id=b)["superseded"]
+    assert (_checks(w, d, w.y), _in_batch(w, _tag_id(w, tag))) == (1, 0)
+
+
+# ------------------------------------------------------------------ a count at the same moment
+
+@pytest.mark.parametrize("what", ["finish", "scan"])
+def test_a_count_and_a_late_move_at_the_same_moment_wait_for_each_other(world, monkeypatch, what):
+    """finish: the target has no stock row the two could meet on; scan: the count would read the stock before the move."""
+    w = world
+    n = 40 if what == "finish" else 42
+    a, b = _loc(w, f"LR-{n}"), _loc(w, f"LR-{n + 1}")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    step = _late(w, _now(w))
+    place, qty = (b, 3) if what == "finish" else (a, 7)
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[place])["count_id"]
+    if what == "finish":
+        w.do("count_scan", w.boss_ctx, count_id=cid, location_id=b, item_id=w.y, qty=3)
+    looked, done, real, errors = threading.Event(), threading.Event(), counting.late_moves, []
+
+    def slow(c, ctx, moved):
+        real(c, ctx, moved)
+        if threading.current_thread().name == "late":            # just before its commit
+            looked.set()
+            done.wait(2)
+    monkeypatch.setattr(counting, "late_moves", slow)
+
+    def go(fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - shown by the assert below
+            errors.append(e)
+    late = threading.Thread(name="late", target=go, args=(
+        lambda: run(w.db, step, "putaway", stock_id=st, to_location_id=b, qty=3),))
+    late.start()
+    assert looked.wait(10)
+    if what == "finish":
+        count = threading.Thread(target=go, args=(lambda: w.do("finish_location", w.boss_ctx, count_id=cid, location_id=b),))
+    else:
+        count = threading.Thread(target=go, args=(
+            lambda: w.do("count_scan", w.boss_ctx, count_id=cid, location_id=a, item_id=w.y, qty=7),))
+    count.start()
+    count.join(20)
+    done.set()
+    late.join(20)
+    assert errors == []
+    if what == "scan":
+        w.do("finish_location", w.boss_ctx, count_id=cid, location_id=a)
+    assert float(w.stock(place, w.y)[0]) == qty or (_checks(w, place, w.y), _in_batch(w, place)) == (1, 0)
+
+
+# ------------------------------------------------------------------ checks that end
+
+def _finish_checks(w, loc):
+    """The office gives the open checks a round and the place is finished with what the round lists. Returns (status, listed)."""
+    cid = w.do("count_checks", w.boss_ctx, warehouse_id=w.wh)["count_id"]
+    r = w.do("finish_location", w.boss_ctx, count_id=cid, location_id=loc)
+    with w.db.connect() as c:
+        listed = c.column(f"SELECT e.item_id FROM {S}.count_entry e JOIN {S}.count_location cl ON cl.id = e.count_location_id "
+                          "WHERE cl.count_id = %(c)s", {"c": cid})
+    return r["status"], listed
+
+
+def test_the_check_of_a_place_the_tag_left_ends_with_its_round(world):
+    w = world
+    a, d, tag, _ = _waiting_tag(w, 50)
+    w.do("tag_move", tag_code=tag, to_location_id=d)
+    _count_tag(w, d, tag, 7)
+    assert _checks(w, a, w.y) == 1
+    assert _finish_checks(w, a) == ("done", [])
+    assert _checks(w, a, w.y) == 0
+
+
+def test_goods_booked_to_zero_after_the_batch_was_sent_are_listed(world):
+    """The shortage is with the ERP and the late step took the rest: nothing is booked, 3 pieces lie there."""
+    w = world
+    a, b = _loc(w, "LR-60"), _loc(w, "LR-61")
+    st = w.received_stock("Y200", 6, to=a)["to_stock_id"]
+    step = _late(w, _now(w))
+    _count(w, a, w.y, 3)
+    batch = w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)["batch_id"]
+    w.do("confirm_difference_batch", w.boss_ctx, batch_id=batch)
+    run(w.db, step, "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (0, 1)
+    assert _finish_checks(w, a) == ("incomplete", [w.y])
+    _count(w, a, w.y, 3)
+    assert (float(w.stock(a, w.y)[0]), _checks(w, a, w.y)) == (3, 0)
+
+
+# ------------------------------------------------------------------ allocation
+
+@pytest.mark.parametrize("kind", ["cart", "receiving"])
+def test_goods_carried_off_while_an_order_is_allocated_are_not_reserved(world, monkeypatch, kind):
+    w = world
+    a, to = _loc(w, f"LR-7{kind[0].upper()}"), _loc(w, f"LR-8{kind[0].upper()}", kind=kind)
+    tag = w.tags(1)[0]
+    w.received_stock("X100", 5, to=a, tag_code=tag)
+    doc, real, carried = w.next_doc("LR"), outbound.plan_candidates, []
+    order = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+                 lines=[("1", "X100", 5)])["order_id"]
+
+    def plan(*args, **kw):
+        p = real(*args, **kw)
+        if not carried:                                          # the candidates are read, their stock not locked yet
+            carried.append(1)
+            t = threading.Thread(target=lambda: w.do("tag_move", tag_code=tag, to_location_id=to))
+            t.start()
+            t.join(10)
+        return p
+    monkeypatch.setattr(outbound, "plan_candidates", plan)
+    w.do("allocate", order_id=order)
+    with w.db.connect() as c:
+        assert not c.scalar(f"SELECT COUNT(*) FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+                            f"JOIN {S}.location_effective le ON le.id = s.location_id WHERE a.order_id = %(o)s "
+                            "AND a.status = 'open' AND le.effective_kind = %(k)s", {"o": order, "k": kind})

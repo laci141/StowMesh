@@ -91,7 +91,8 @@ def settle_refused_step(c, ctx, *, refused_step_id, note):
     if step is None:
         insert(c, "client_command", dict(step_scope=row.device_id, client_step_id=row.client_step_id,
                                          device_id=row.device_id, command=row.command, fingerprint="0" * 64,
-                                         final=True, client_time=row.client_time, result=stored), returning=False)
+                                         final=True, client_time=row.client_time, scan_time=row.client_time,
+                                         result=stored), returning=False)
     else:
         c.execute(f"UPDATE {S}.client_command SET final = %(f)s, result = %(r)s WHERE {key}",
                   {**p, "f": True, "r": stored})

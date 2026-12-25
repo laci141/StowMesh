@@ -227,7 +227,8 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
 
 def tag_moved_since(c, ctx, tag_id):
     """A step from the queue of a device comes late (design 20): was the tag moved after its scan? Both times are of the
-    scan; of the same device those kept within the session, so the order of its queue holds."""
+    scan (scan_time: client_time may be moved to the start of a later session). A move of the same person on the same
+    device scanned before waited in the same queue."""
     if ctx.device_id is None or ctx.scanned is None:
         return False
     if c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE id = %(g)s AND tag_seen_at > %(t)s",
@@ -236,9 +237,8 @@ def tag_moved_since(c, ctx, tag_id):
     return bool(c.scalar(f"""
 SELECT COUNT(*) FROM {S}.tag_move m
   LEFT JOIN {S}.client_command k ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id
- WHERE m.tag_id = %(g)s AND m.moved_at > %(t)s AND COALESCE(k.client_time, m.moved_at) > %(t)s
-   AND (m.device_id IS NULL OR m.device_id <> %(d)s OR k.client_time IS NULL OR k.client_time > %(ct)s)""",
-                         {"g": tag_id, "t": ctx.scanned, "d": ctx.device_id, "ct": ctx.client_time}))
+ WHERE m.tag_id = %(g)s AND m.moved_at > %(t)s AND COALESCE(k.scan_time, k.client_time, m.moved_at) > %(t)s""",
+                         {"g": tag_id, "t": ctx.scanned}))
 
 
 def tag_seen(c, ctx, tag_id):
@@ -265,13 +265,13 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
     if dest.kind == "tag":
         raise DomainError("bad_location", "The tag cannot be moved to {code}", code=dest.code)
     goods_target(c, dest, tag.warehouse_id)
+    if count_location_id is None:                # also when the tag does not move: a count since the scan may have missed it
+        note_moved(c, tag.tag_item_id, tag.id)
     if dest.id == tag.parent_id:
         tag_seen(c, ctx, tag.id)
         return {"tag_id": tag.id, "moved": False}
     if tag_moved_since(c, ctx, tag.id):          # a late step: the tag was carried on meanwhile, it lies where it is now
         return {"tag_id": tag.id, "moved": False, "superseded": True}
-    if count_location_id is None:
-        note_moved(c, tag.tag_item_id, tag.id)
     frm = tag.parent_id
     update(c, "location", tag.id, {"parent_id": dest.id, "parent_kind": dest.kind})
     insert(c, "tag_move", dict(warehouse_id=tag.warehouse_id, tag_id=tag.id, from_parent_id=frm, to_parent_id=dest.id,

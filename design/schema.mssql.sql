@@ -639,6 +639,7 @@ CREATE TABLE stowmesh.client_command (
     fingerprint CHAR(64) NOT NULL,
     final BIT NOT NULL DEFAULT 1,
     client_time DATETIMEOFFSET NULL,
+    scan_time DATETIMEOFFSET NULL,
     received_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     result NVARCHAR(max) NOT NULL,
     CONSTRAINT client_command_pkey PRIMARY KEY (step_scope, client_step_id),
@@ -1673,6 +1674,9 @@ GO
 CREATE INDEX count_location_coverage ON stowmesh.count_location (location_id, done_at DESC) WHERE status = 'done'
 GO
 
+CREATE INDEX count_location_place ON stowmesh.count_location (location_id, status)
+GO
+
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id)
 GO
 
@@ -1707,6 +1711,9 @@ CREATE TABLE stowmesh.count_entry (
     CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 )
+GO
+
+CREATE INDEX count_entry_recount ON stowmesh.count_entry (recount_location_id) WHERE recount_location_id IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.count_entry_log (

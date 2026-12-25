@@ -176,6 +176,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   statement of the transaction; a repeated step hits the key, the transaction rolls back and the stored result is
   returned. A fingerprint of the command and its normalised arguments is stored — the same id with other arguments is
   a `step_conflict`. A step refused because of a pending replan is stored with `final = false` and may be repeated.
+  `client_time` is kept within the session of the person, `scan_time` is the time the device gave: late steps are
+  compared by it (Z101).
 - **`status_history`** — who, from which device and session, when and why changed the status of any document.
   Immutable (trigger + permissions); a transition to `cancelled` / `rejected` without a reason is refused.
 - **`event_log`** — operational log for diagnostics (logins, scan errors, slow queries).
