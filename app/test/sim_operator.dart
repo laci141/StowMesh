@@ -153,6 +153,12 @@ class Operator {
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.last).busy;
   }
 
+  /// A question (or another panel) is on top of the work screen: scans and keys go to it.
+  bool get covered {
+    final f = find.byType(WorkScaffold);
+    return f.evaluate().isNotEmpty && !(ModalRoute.of(tester.element(f.last))?.isCurrent ?? true);
+  }
+
   /// The work screen on top shows the copy of its document kept on the device (the server did not answer, review run
   /// 263): it is the copy with the steps since, not what the server has now — the server is asked again in the
   /// background.
@@ -398,7 +404,8 @@ class Operator {
     }
     if (busyFor >= 600 && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(3); i > 0; i--) {
-      final wasBusy = busy, sent = server.calls.length;
+      // a question on top takes the press and says so itself; the screen under it may be loading (seed 938037)
+      final wasBusy = busy && !covered, sent = server.calls.length;
       await press(rnd.nextInt(4));
       await tester.pump();
       await tester.pump();

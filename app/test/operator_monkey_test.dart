@@ -63,6 +63,7 @@ const _outageRegressionSeeds = <int>[
   211720, // 23.12.2026: Retry of a failed load left the screen looking idle; a second Retry loaded twice, no wait card
   140756, // 23.12.2026: a load the screen started by itself during the wait was counted as busy since the press
   85, // 24.12.2026: with a colleague: fails when the screen does not load the order again after a refused step
+  938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -448,6 +449,12 @@ class _Run {
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.first).busy;
   }
 
+  /// A question (or another panel) is on top of the work screen: scans and keys go to it.
+  bool get covered {
+    final f = find.byType(WorkScaffold);
+    return f.evaluate().isNotEmpty && !(ModalRoute.of(tester.element(f.first))?.isCurrent ?? true);
+  }
+
   /// Picks sent since [before] (a step sent again — Retry, replan — is one pick), not the steps the queue of the
   /// device [kept] before and writes now that the Wi-Fi is back (B2).
   int _picksSince(int before, Set<String> kept) => {
@@ -504,7 +511,8 @@ class _Run {
     }
     if (busyFor >= 600 && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(4); i > 0; i--) {
-      final wasBusy = busy, sent = server.calls.length;
+      // a question on top takes the press and says so itself; the screen under it may be loading (seed 938037)
+      final wasBusy = busy && !covered, sent = server.calls.length;
       await press(rnd.nextInt(5));
       await tester.pump();
       await tester.pump();
