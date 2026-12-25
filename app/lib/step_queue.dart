@@ -296,6 +296,16 @@ class StepQueue extends ChangeNotifier {
     await _write(key, _steps.isEmpty ? null : [for (final q in _steps) q.toJson()]);
   }
 
+  /// [_save] after a change the older record on the device can stand in for: when it cannot be written (a full device),
+  /// a step sent goes again after a restart with its id, written once, and one dropped is in "Not through" again.
+  Future<void> _keep() async {
+    try {
+      await _save();
+    } catch (_) {
+      // the queue in the memory goes on; the next change writes it again
+    }
+  }
+
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full, not
   /// open, or the device could not write it (then the step is not in the queue either, review v20 A4) — the screen
   /// sends the step online as before, with the same id.
@@ -391,11 +401,7 @@ class StepQueue extends ChangeNotifier {
         _sending = null;
       }
       _forget(next.step.id);
-      try {
-        await _save();
-      } catch (_) {
-        // the older record stays on the device: after a restart the step goes again with its id, written once
-      }
+      await _keep();
       notifyListeners();
     }
   }
@@ -454,7 +460,7 @@ class StepQueue extends ChangeNotifier {
         }),
         'drop:${s.id}',
         label: q.label);
-    await _save();
+    await _keep();
     notifyListeners();
   }
 
@@ -462,7 +468,7 @@ class StepQueue extends ChangeNotifier {
   /// K26); it keeps its place in the order.
   Future<void> resend(QueuedStep q, Map<String, Object?> args) async {
     _renew(q, args);
-    await _save();
+    await _keep();
     notifyListeners();
   }
 
@@ -479,7 +485,7 @@ class StepQueue extends ChangeNotifier {
     for (final q in [...refused]) {
       _renew(q, q.step.args);
     }
-    await _save();
+    await _keep();
     notifyListeners();
   }
 
@@ -490,11 +496,7 @@ class StepQueue extends ChangeNotifier {
     if (_key == null || !goods || _steps.any((q) => q.step.id == step.id)) return;
     _steps.add(QueuedStep(step, 'step:${step.id}',
         label: label, refused: {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang}));
-    try {
-      await _save();
-    } catch (_) {
-      // a full device: shown until the app ends, the server has its record of the refusal
-    }
+    await _keep();
     notifyListeners();
   }
 
@@ -504,7 +506,7 @@ class StepQueue extends ChangeNotifier {
     q.refused = {'code': 'set_aside', 'local': true};
     _forget(q.step.id);
     _failures = 0;
-    await _save();
+    await _keep();
     notifyListeners();
   }
 

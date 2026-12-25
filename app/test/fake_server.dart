@@ -2286,7 +2286,7 @@ class FakeServer {
   Iterable<Map<String, dynamic>> sent(String command) => commands.where((c) => c['command'] == command);
 }
 
-Session newSession(FakeServer server, [MemoryStore? store]) {
+Session newSession(FakeServer server, [Store? store]) {
   codesDir = () async => throw UnsupportedError('the codes of the warehouse in memory only'); // no files in widget tests
   keptDocsDir = () async => throw UnsupportedError('the documents kept in the memory of the process');
   if (store == null) KeptDocs.memory.clear(); // a new device; the same store = the same device after a restart

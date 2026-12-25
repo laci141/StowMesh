@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api.dart' show apiLanguage;
 import 'app_scope.dart';
+import 'file_store.dart';
 import 'scan.dart';
 import 'screens/connect.dart';
 import 'screens/home.dart';
@@ -29,7 +30,7 @@ final padShortcuts = <ShortcutActivator, Intent>{
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final store = SecureStore();
+  final store = FileStore(SecureStore());
   await uiLog.open(store);
   // faults of the app go to the record of the app use (our own server, nothing to third parties)
   final shown = FlutterError.onError;

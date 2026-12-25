@@ -329,7 +329,7 @@ class Session extends ChangeNotifier {
   /// [draft] null = nothing kept any more (sent, or dropped by the person).
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
     final k = _draftKey(screen);
-    return k == null ? Future.value() : _put(k, draft);
+    return k == null ? Future.value() : _put(k, draft).catchError((Object _) {}); // a full device: only on the screen
   }
 
   /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
@@ -373,7 +373,11 @@ class Session extends ChangeNotifier {
         for (final k in await _draftKeys()) {
           _isStep(k) ? steps.add(k) : await store.write(k, null);
         }
-        await store.write('draft_keys', steps.isEmpty ? null : jsonEncode(steps));
+        try {
+          await store.write('draft_keys', steps.isEmpty ? null : jsonEncode(steps));
+        } on Object {
+          // a full device: the list names dropped drafts too, that does no harm
+        }
         await kept.dropAll();
       });
 
