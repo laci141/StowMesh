@@ -90,6 +90,73 @@ def test_a_step_refused_again_does_not_open_the_check_again(world):
     assert _checks(w, a, w.y) == 0
 
 
+@pytest.mark.parametrize("before", [True, False])
+def test_a_step_refused_before_a_count_and_again_after_it(world, before):
+    """The first refusal had nothing to ask for; the corrected step sent again finds the pieces written off meanwhile. The
+    same as a step refused only after the count."""
+    w = world
+    a, b = _loc(w, f"LR-S{before:d}"), _loc(w, f"LR-U{before:d}")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "stock_id": st, "to_location_id": b, "qty": 3}
+    if before:
+        r = client.post("/v1/commands/putaway", headers=h, json={**body, "qty": 9})
+        assert (r.status_code, r.json()["error"]) == (409, "insufficient_stock"), r.text
+        assert _checks(w, a, w.y) == 0
+    _count(w, a, w.y, 0)
+    for _ in range(2):
+        r = client.post("/v1/commands/putaway", headers=h, json=body)
+        assert (r.status_code, r.json()["error"]) == (409, "insufficient_stock"), r.text
+        assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+    _count(w, a, w.y, 0)
+    assert client.post("/v1/commands/putaway", headers=h, json=body).status_code == 409
+    assert _checks(w, a, w.y) == 0
+
+
+def test_a_step_refused_in_an_open_round_asks_once(world):
+    """The round counts the item again; a step sent again after that asks neither the round nor the office."""
+    w = world
+    a, b = _loc(w, "LR-V0"), _loc(w, "LR-V1")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    step = _late(w, _now(w))
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", w.boss_ctx, count_id=cid, location_id=a, item_id=w.y, qty=3)
+
+    def recount():
+        with w.db.connect() as c:
+            return bool(c.scalar(f"SELECT needs_recount FROM {S}.count_entry e JOIN {S}.count_location l ON l.id = "
+                                 "e.count_location_id WHERE l.count_id = %(c)s", {"c": cid}))
+    assert _refused(w, step, "putaway", stock_id=st, to_location_id=b, qty=9) == "insufficient_stock"
+    assert recount()
+    w.do("count_scan", w.boss_ctx, count_id=cid, location_id=a, item_id=w.y, qty=3, mode="recount")
+    assert _refused(w, step, "putaway", stock_id=st, to_location_id=b, qty=9) == "insufficient_stock"
+    assert not recount()
+    w.do("finish_location", w.boss_ctx, count_id=cid, location_id=a)
+    assert _refused(w, step, "putaway", stock_id=st, to_location_id=b, qty=9) == "insufficient_stock"
+    assert _checks(w, a, w.y) == 0
+
+
+@pytest.mark.parametrize("closed", ["settled", "dropped"])
+def test_a_closed_step_sent_again_after_a_count_asks_for_nothing(world, closed):
+    """The office or the worker dealt with it; the count came after that."""
+    w = world
+    a, b = _loc(w, f"LR-W{closed[0].upper()}"), _loc(w, f"LR-X{closed[0].upper()}")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "stock_id": st, "to_location_id": b, "qty": 9}
+    assert client.post("/v1/commands/putaway", headers=h, json=body).status_code == 409
+    if closed == "dropped":
+        assert _drop(w, _now(w), "putaway", body["step_id"], stock_id=st, to_location_id=b, qty="9") == "dropped"
+    else:
+        with w.db.connect() as c:
+            row = c.scalar(f"SELECT id FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": uuid.UUID(body["step_id"])})
+        w.do("settle_refused_step", w.boss_ctx, refused_step_id=row, note="Test")
+    _count(w, a, w.y, 2)
+    r = client.post("/v1/commands/putaway", headers=h, json=body)
+    assert (r.status_code, r.json()["error"]) == (409, f"step_{closed}"), r.text
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (0, 1)
+
+
 @pytest.mark.parametrize("why", ["role", "warehouse", "data"])
 def test_a_step_refused_before_its_command(world, why):
     """The person lost the role or the warehouse while the scanner was offline, or the app is of another version."""

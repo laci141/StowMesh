@@ -156,13 +156,14 @@ def carry_check(c, ctx, tag, from_id, to_id):
         _open_check(c, ctx, tag.warehouse_id, to_id, tag.tag_item_id, k.cl)
 
 
-def late_moves(c, ctx, moved):
+def late_moves(c, ctx, moved, refused=False):
     """The other way round (review v20): goods moved before a count whose step comes after it. The counter saw the place
     without them (or with them), the difference was written, and the step now changes the stock a second time. An open
     round counts the item again; after a finished one the place × item gets an open check and its difference waits for
     it (differences._WAITS), also when the office already has it in a batch in progress. A count of the same person on
     the same device scanned before this step came in the right order. The step takes the open rounds of its places before
-    it looks: a count being entered or finished at the same moment waits for it, or it for the count."""
+    it looks: a count being entered or finished at the same moment waits for it, or it for the count.
+    refused: the step was not written and may come again; it asks for each place × item once."""
     if not moved or ctx.device_id is None or ctx.scanned is None:
         return
     pairs, p = set(moved) | _under_new_tags(c, ctx, moved), {}
@@ -181,13 +182,25 @@ SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
                        OR COALESCE(k.scan_time, k.client_time) IS NULL OR COALESCE(k.scan_time, k.client_time) > %(t)s))
  ORDER BY cl.id""", {"i": item, "l": loc, "t": ctx.scanned, "st": ctx.client_step_id, "d": ctx.device_id,
                      "u": ctx.user_id})
+        if refused and rows and _asked(c, ctx, rows[0].warehouse_id, loc, item):
+            continue
         for r in rows:
+            eff = effective(c, loc).effective_id
             if r.status == "counting":
                 update(c, "count_entry", r.entry_id, {"needs_recount": True, "check_qty": None, "check_by": None})
-            else:
-                eff = effective(c, loc).effective_id
+            if r.status != "counting" or refused:
                 signal(c, ctx, r.warehouse_id, eff, item, "incomplete_count", note="late step", count_location_id=r.id)
+            if r.status != "counting":
                 _open_check(c, ctx, r.warehouse_id, eff, item, r.id)
+
+
+def _asked(c, ctx, wh, location_id, item_id):
+    """Whether this step, refused before, already asked for a new count of the item on the place: its signal tells."""
+    return ctx.client_step_id is not None and bool(c.scalar(
+        f"SELECT COUNT(*) FROM {S}.stock_signal s JOIN {S}.count_location cl ON cl.id = s.count_location_id "
+        "WHERE s.warehouse_id = %(w)s AND s.occurred_at >= %(t)s AND s.client_step_id = %(st)s AND s.item_id = %(i)s "
+        "AND s.kind = 'incomplete_count' AND cl.location_id = %(l)s",
+        {"w": wh, "t": ctx.scanned, "st": ctx.client_step_id, "i": item_id, "l": location_id}))
 
 
 def goods_of(c, kw):

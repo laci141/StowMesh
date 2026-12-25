@@ -255,17 +255,16 @@ def _recorded_reject(db, ctx, command, fp, err):
 
 def late_refused(db, ctx, command, kw):
     """A refused step does not mean the goods were not carried: when its places were counted after the scan, their
-    differences wait for a check as after a step that went through (counting.late_moves). Once: a step sent again and
-    refused again does not ask for another count of a place counted since."""
+    differences wait for a check as after a step that went through (counting.late_moves). Once for each place: a step
+    sent again and refused again does not ask for another count of a place counted since. One refused before the count
+    has not asked yet."""
     if ctx.device_id is None or ctx.scanned is None or command in counting.COMMANDS:
         return
     for attempt in range(MAX_TRIES):
         try:
             with db.begin() as c:
-                if ctx.client_step_id is None or not c.scalar(
-                        f"SELECT COUNT(*) FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": ctx.client_step_id}):
-                    c.allowed = _allowed(db, c)
-                    counting.late_moves(c, _clamped(c, ctx), counting.goods_of(c, kw))
+                c.allowed = _allowed(db, c)
+                counting.late_moves(c, _clamped(c, ctx), counting.goods_of(c, kw), refused=True)
             return
         except Exception as e:  # noqa: BLE001 — the scanner gets its refusal in any case
             if attempt + 1 == MAX_TRIES or not (isinstance(e, (IntegrityError, DatabaseError)) and is_retryable(e)):
@@ -409,7 +408,8 @@ def run(db, ctx, command, *, in_step=None, **kw):
             result = _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step)
             return _follow_up(db, ctx, follow, result)
         except DomainError as e:
-            late_refused(db, ctx, command, kw)
+            if e.code not in refusals.NOT_KEPT:
+                late_refused(db, ctx, command, kw)
             if e.signals or e.replans:
                 res = _recorded_reject(db, ctx, command, fp, e)
                 if res is not None:

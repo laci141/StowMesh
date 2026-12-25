@@ -9,9 +9,10 @@ from datetime import timezone
 
 import pytest
 
-from stowmesh import counting
+from stowmesh import counting, refusals
 from stowmesh.core import NOW, insert
 from stowmesh.domain import Ctx, DomainError, _insert, run
+from stowmesh.i18n import Msg
 
 from tests.test_e4 import _item, _order
 from tests.test_review_v4e import _loc, _stock_id
@@ -134,7 +135,7 @@ class Floor:
                     self.refused = {k: x for k, x in self.refused.items() if k not in touched or x > t}
                 self.sent(d, ctx, command, touched, kw)
             except DomainError as e:
-                self.refused |= dict.fromkeys(touched, t)
+                self.refused |= {k: max(t, self.refused.get(k, t)) for k in touched}     # an older one may come again
                 self.log.append(f"   {d} REFUSED {command} {kw}: {e.code}")
                 self.sent(d, ctx, command, touched, kw, e.code)
             if command == "finish_location":
@@ -191,14 +192,18 @@ def test_the_stock_is_right_or_somebody_is_asked_to_count(world, monkeypatch, se
 class Crew(Floor):
     """Review v21: both people on one scanner, each signing in again with steps waiting (A2), or each on an own scanner
     that is connected as another device after an answer got lost (A3); the office sends differences to the ERP meanwhile.
-    A refused step (A1) is no excuse where its place was counted after the scan: the server itself must ask for a count."""
+    A refused step (A1) is no excuse where its place was counted after the scan: the server itself must ask for a count.
+    A refused step may be sent again later (A9), some were refused only for a mistyped quantity."""
 
     most = 40                           # often everything: a count before the late step leaves it nothing to move
 
     def __init__(self, w, seed, shared):
         super().__init__(w, f"{seed}{'S' if shared else 'D'}")
         self.shared, self.signed, self.session, self.last = shared, None, [None, None], [None, None]
-        self.finished, self.seen = {}, {"refused": 0, "replayed": 0, "confirmed": 0}
+        self.finished, self.seen = {}, {"refused": 0, "replayed": 0, "confirmed": 0, "again": 0, "asked_later": 0}
+        self.hand = random.Random(f"{seed} again")
+        self.ids, self.right, self.redo = {}, {}, [[], []]      # by the time of the scan
+        self.asked = {}                 # time of the scan -> place x item the refused step asked to count
         if shared:
             self.devices[1] = (w.device, w.boss)
         for d in (0, 1):
@@ -217,7 +222,14 @@ class Crew(Floor):
         if self.shared and self.signed != d:
             self.login(d)
         device, user = self.devices[d]
-        return Ctx(user_id=user, device_id=device, session_id=self.session[d], client_step_id=uuid.uuid4(), client_time=t)
+        return Ctx(user_id=user, device_id=device, session_id=self.session[d], client_time=t,
+                   client_step_id=self.ids.setdefault(t, uuid.uuid4()))
+
+    def scan(self, d, command, touched, **kw):
+        super().scan(d, command, touched, **kw)
+        if command == "putaway" and self.hand.random() < 0.15:
+            t = self.queue[d][-1][0]
+            self.right[t], self.queue[d][-1] = kw, (t, command, touched, {**kw, "qty": 9999})
 
     def reconnect(self, d):
         """The answer to the last step got lost, the scanner gets a new code and sends the step again."""
@@ -243,18 +255,30 @@ class Crew(Floor):
             return
         if command in counting.COMMANDS:
             return
-        self.seen["refused"] += 1
+        refusals.keep(self.w.db, ctx, command, kw, code, Msg(code), self.w.wh)      # as the API does after a refusal
+        t = ctx.client_time
+        first = t not in self.asked
+        self.seen["refused" if first else "again"] += 1
+        self.redo[d].append((t, command, touched, self.right.get(t, kw)))
         with self.w.db.connect() as c:
             asked = {(r.location_id, r.item_id) for r in c.all(
                 f"SELECT location_id, item_id FROM {S}.stock_check WHERE status = 'open' UNION "
                 f"SELECT location_id, item_id FROM {S}.count_location WHERE status IN ('pending', 'counting')")}
         for k in touched:
-            late = [x for x in self.finished.get(k, ()) if x[0] > ctx.client_time and (x[2] != who or x[1] > ctx.client_time)]
-            assert not late or k in asked, f"{k} was counted after the refused step\n" + "\n".join(self.log)
+            late = [x for x in self.finished.get(k, ()) if x[0] > t and (x[2] != who or x[1] > t)]
+            if late and k not in self.asked.get(t, ()):         # once: what is counted after that is right
+                assert k in asked, f"{k} was counted after the refused step\n" + "\n".join(self.log)
+                self.asked.setdefault(t, set()).add(k)
+                self.seen["asked_later"] += not first
+        self.asked.setdefault(t, set())
 
     def between(self, d):
         if self.online[d] and self.rnd.random() < 0.1:
             self.login(d) if self.shared else self.reconnect(d)
+        if self.redo[d] and self.hand.random() < 0.2:           # Send again
+            self.queue[d].insert(0, self.redo[d].pop(self.hand.randrange(len(self.redo[d]))))
+            if self.online[d]:
+                self.send(d, 1)
         if self.rnd.random() < 0.15:
             self.office()
 
