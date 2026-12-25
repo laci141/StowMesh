@@ -399,8 +399,11 @@ void main() {
     await typeOnKeypad(tester, '4');
     await tap(tester, 'recv.confirm');
     await scan(tester, hub, '8580000000001');             // the next piece of the same item is being counted
+    expect(find.text('Prijaté 4 z 10 ks'), findsOneWidget);
     await session.queue.setAside(session.queue.steps.single);
     await tester.pumpAndSettle();
+    expect(shown(), '0');
+    expect(find.text('Prijaté 0 z 10 ks'), findsOneWidget); // the card read while counting too (review run 346)
     await typeOnKeypad(tester, '3');
     await tap(tester, 'recv.confirm');
     expect(message(tester), contains('spolu 3 z 10'));    // not the refused 4 and 3

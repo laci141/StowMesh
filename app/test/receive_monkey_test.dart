@@ -177,17 +177,23 @@ class _Receiver extends Operator {
     if (!outages || !onOrder || busy || has('work.retry') || datePicker) return;
     for (final l in _came.keys) {
       final f = find.descendant(of: find.byKey(Key('recv.line.$l')), matching: find.byType(CountOf));
-      if (f.evaluate().isEmpty) continue;
-      final shown = num.parse(tester.widget<CountOf>(f.first).value);
+      final card = find.byKey(const Key('recv.so_far')); // the card of the item being counted (review run 346)
+      final onCard = card.evaluate().isNotEmpty &&
+          tester.widget<Text>(find.byKey(const Key('recv.sku'))).data == _skuOf[l];
       final waiting = [
         for (final q in session.queue.steps)
           if (q.doc == 'receipt:7' && q.refused == null && q.step.command == 'receive' &&
               q.step.args['inbound_line_id'] == l && !server.acceptedSteps.contains(q.step.id))
             num.parse('${q.step.args['qty']}'),
       ].fold<num>(0, (s, q) => s + q);
-      if (shown != received(l) + waiting) {
-        violation = 'line $l shows $shown, the server has ${received(l)} and $waiting waits in the queue '
-            '(refused: ${[for (final q in session.queue.refused) '${q.step.command} ${q.step.args} ${q.refused}']})';
+      for (final (where, shown) in [
+        if (f.evaluate().isNotEmpty) ('line', tester.widget<CountOf>(f.first).value),
+        if (onCard) ('card of line', tester.widget<Text>(card).data!.split(' ')[1]), // "Prijaté 4 z 10 ks"
+      ]) {
+        if (num.parse(shown) != received(l) + waiting) {
+          violation = '$where $l shows $shown, the server has ${received(l)} and $waiting waits in the queue '
+              '(refused: ${[for (final q in session.queue.refused) '${q.step.command} ${q.step.args} ${q.refused}']})';
+        }
       }
     }
   }

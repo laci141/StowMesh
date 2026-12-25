@@ -491,6 +491,10 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
   }
 
+  /// The line as the list has it now: [_line] stays as it was scanned, a load that came since (a waiting step refused)
+  /// changed only the list. Goods not on the receipt are not in the list.
+  RecvLine _now(RecvLine l) => _lines?.where((x) => x.id == l.id).firstOrNull ?? l;
+
   /// B2 offline: the steps of this receipt in the queue of the device.
   String get _doc => 'receipt:${widget.orderId}';
 
@@ -517,7 +521,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         final qty = '${step.args['qty']}';
         // the total of the list, not of the line as it was scanned: a waiting step may have been refused since, and a
         // load that came meanwhile may count this step already (receive monkey with outages, seed 179624)
-        final now = _lines?.where((x) => x.id == l.id).firstOrNull ?? l;
+        final now = _now(l);
         final total = kept
             ? now.received + (_counted.contains(step.id) ? 0 : num.parse(qty))
             : num.parse('${res['qty_received']}');
@@ -705,7 +709,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           Text(t('recv.place_hint'), key: const Key('recv.place_hint'), style: const TextStyle(fontSize: 16)),
         ]),
       if (_stage == RecvStage.quarantine) _quarantineCard(),
-      if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
+      if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(_now(line)),
       if (_lines != null) ...[
         const SizedBox(height: 16),
         FieldLabel(t('recv.lines_left', {'n': left, 'of': lines.length}), key: const Key('recv.lines_left')),
@@ -793,7 +797,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       else
         Text(t('recv.so_far', {
           'received': qtyText(l.received), 'expected': qtyText(l.expected), 'uom': l.uom,
-        }), style: const TextStyle(fontSize: 16)),
+        }), key: const Key('recv.so_far'), style: const TextStyle(fontSize: 16)),
       if (_tag != null) checkLine(true, t('put.new_tag', {'tag': _tag})),
       const SizedBox(height: 12),
       QtyField(controller: _qty, uom: l.uom, fieldKey: const Key('recv.qty')),
