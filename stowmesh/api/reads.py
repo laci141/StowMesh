@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from ..core import (S, barcode_candidates, foreign_tag_shape, gtin_valid, in_list, normalize_code, raw_scan,
                     scanned_code)
 from ..items import code_key
-from ..db import MY, PG
+from ..db import MS, MY, PG
 from .auth import Principal, staff, user
 from .errors import ApiError
 from .warehouse_scope import list_filter, mine
@@ -121,11 +121,14 @@ def find_items(c, code):
     database comparing case) or a barcode (exact match, a GTIN also without leading zeros)."""
     p = {"c": raw_scan(code), "u": normalize_code(raw_scan(code))}
     bcs = in_list("bc", barcode_candidates(code), p)
-    return c.all(f"""
+    head = f"""
 SELECT i.id AS item_id, i.owner_id, i.sku, i.name, i.uom, i.tag_tracked, i.is_active
-  FROM {S}.item i
+  FROM {S}.item i"""
+    rows = c.all(f"""{head}
  WHERE i.sku IN (%(c)s, %(u)s) OR i.id IN (SELECT item_id FROM {S}.item_barcode WHERE barcode IN ({bcs}))
  ORDER BY i.id""", p)
+    # A28: an SKU saved in mixed case (Skrutka-M8), scanned or typed another way; SQL Server found it above
+    return rows or (c.all(f"{head} WHERE UPPER(i.sku) = %(u)s ORDER BY i.id", p) if c.dialect != MS else [])
 
 
 SEARCH_MAX = 50

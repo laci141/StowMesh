@@ -159,6 +159,15 @@ def outbox_ack(body: Ack, request: Request, who: Principal = Depends(adapter)):
     return outbox.ack(request.app.state.db, who.erp_system_id, [m.model_dump() for m in body.messages])
 
 
+class Defer(Ack):
+    delay_s: int = Field(outbox.LEASE, ge=0, le=3600, description="When the messages are handed out again")
+
+
+@router.post("/outbox/defer", summary="The ERP has not processed the messages yet — a longer lease, not counted as an attempt")
+def outbox_defer(body: Defer, request: Request, who: Principal = Depends(adapter)):
+    return outbox.defer(request.app.state.db, who.erp_system_id, [m.model_dump() for m in body.messages], body.delay_s)
+
+
 @router.post("/outbox/{message_id}/nack", summary="The ERP did not process the message (try later or rejected)")
 def outbox_nack(message_id: int, body: Nack, request: Request, who: Principal = Depends(adapter)):
     return outbox.nack(request.app.state.db, who.erp_system_id, message_id, body.error, lease_token=body.lease_token,

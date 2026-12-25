@@ -2,14 +2,15 @@
 import re
 from decimal import Decimal
 
-from .core import (PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
+from .core import (NOW, PICKABLE, S, DomainError, Msg, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
                    goods_target, in_list, insert, normalize_code, receipt_location_id,
-                   lock, lock_ids, lock_stock, locked, move, one, open_writeoff, parse_tag, quantity, refuse_waiting_tag,
+                   lock, lock_ids, lock_stock, locked, move, note_moved, one, open_writeoff, parse_tag, quantity, refuse_waiting_tag,
                    repoint_allocation, require_role,
                    setting, signal, tag_code, take_stock, update)
 from .putaway import release_reserve
 
-COMMANDS = ("putaway", "print_tags", "import_tags", "undo_tag_adoption", "tag_move", "opening")
+COMMANDS = ("putaway", "print_tags", "import_tags", "undo_tag_adoption", "tag_move", "opening",
+            "undo_opening")
 
 _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_ck1
 _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
@@ -224,25 +225,61 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
                     count_location_id=count_location_id)
 
 
+def tag_moved_since(c, ctx, tag_id):
+    """A step from the queue of a device comes late (design 20): was the tag moved after its scan? Both times are of the
+    scan; of the same device those kept within the session, so the order of its queue holds."""
+    if ctx.device_id is None or ctx.scanned is None:
+        return False
+    if c.scalar(f"SELECT COUNT(*) FROM {S}.location WHERE id = %(g)s AND tag_seen_at > %(t)s",
+                {"g": tag_id, "t": ctx.scanned}):
+        return True
+    return bool(c.scalar(f"""
+SELECT COUNT(*) FROM {S}.tag_move m
+  LEFT JOIN {S}.client_command k ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id
+ WHERE m.tag_id = %(g)s AND m.moved_at > %(t)s AND COALESCE(k.client_time, m.moved_at) > %(t)s
+   AND (m.device_id IS NULL OR m.device_id <> %(d)s OR k.client_time IS NULL OR k.client_time > %(ct)s)""",
+                         {"g": tag_id, "t": ctx.scanned, "d": ctx.device_id, "ct": ctx.client_time}))
+
+
+def tag_seen(c, ctx, tag_id):
+    """The tag was put where it is recorded already: nothing moves, but a late step scanned before must not carry it
+    away (someone took it from there without the network and it came back)."""
+    p = {"g": tag_id} if ctx.scanned is None else {"g": tag_id, "t": ctx.scanned}
+    t = NOW[c.dialect] if ctx.scanned is None else "%(t)s"
+    c.execute(f"UPDATE {S}.location SET tag_seen_at = {t} WHERE id = %(g)s AND (tag_seen_at IS NULL OR tag_seen_at < {t})",
+              p)
+
+
 def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
     """tag_move."""
     code = parse_tag(c, tag_code, lookup=True)
     t0 = find_tag(c, code)
     if t0 is None:
         raise DomainError("not_found", "Tag {code} is not in the system", code=code)
+    if count_location_id is None and ctx.scanned is not None:
+        # a count of the place being finished holds this stock: a late move waits for its result, or it for the move
+        # (late_moves), never past each other (Z101); before the tag, the order in which finishing takes them
+        lock_stock(c, c.column(f"SELECT id FROM {S}.stock WHERE location_id = %(t)s", {"t": t0.id}))
     tag = lock(c, "location", t0.id, Msg("Tag"))
     dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, Msg("Location"))
     if dest.kind == "tag":
         raise DomainError("bad_location", "The tag cannot be moved to {code}", code=dest.code)
     goods_target(c, dest, tag.warehouse_id)
     if dest.id == tag.parent_id:
+        tag_seen(c, ctx, tag.id)
         return {"tag_id": tag.id, "moved": False}
+    if tag_moved_since(c, ctx, tag.id):          # a late step: the tag was carried on meanwhile, it lies where it is now
+        return {"tag_id": tag.id, "moved": False, "superseded": True}
+    if count_location_id is None:
+        note_moved(c, tag.tag_item_id, tag.id)
     frm = tag.parent_id
     update(c, "location", tag.id, {"parent_id": dest.id, "parent_kind": dest.kind})
     insert(c, "tag_move", dict(warehouse_id=tag.warehouse_id, tag_id=tag.id, from_parent_id=frm, to_parent_id=dest.id,
                                count_location_id=count_location_id, reason=reason, user_id=ctx.user_id,
                                device_id=ctx.device_id, session_id=ctx.session_id,
                                client_step_id=ctx.client_step_id))
+    from .counting import carry_check
+    carry_check(c, ctx, tag, frm, dest.id)
     replans = []
     if dest.kind not in PICKABLE:
         for a in c.all(f"SELECT a.id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
@@ -260,9 +297,11 @@ def move_tag(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
     return {"tag_id": tag.id, "moved": True, "from": frm, "to": dest.id, "replans": replans, "refilled": refilled}
 
 
-def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None):
+def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None,
+            fifo_date=None):
     """Z26: the opening balance when converting from the original system — only before operation is switched on; creates no difference or message.
-    best_before = use-by date of the converted lot (P1)."""
+    best_before = use-by date of the converted lot (P1); fifo_date = when the goods came to the original system, so that
+    the oldest go out first also after the conversion (default today)."""
     q = quantity(qty)
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
     goods_target(c, loc, loc.warehouse_id)       # M3: not loans (lending comes later) nor the cart of a run
@@ -271,8 +310,27 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
     target = loc
     if tag_code:
         target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id, adopt=True)  # the old system's labels
-    lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before))
+    lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before, **({"fifo_date": fifo_date} if fifo_date else {})))
     sid = add_stock(c, ctx, loc.warehouse_id, item_id, lot_id, q, location_id=target.id)
     move(c, ctx, "opening", loc.warehouse_id, item_id, lot_id, q, to_location_id=target.id, stock_to_id=sid,
          migration_id=migration_id)
     return {"stock_id": sid, "lot_id": lot_id, "location_id": target.id}
+
+
+def undo_opening(c, ctx, *, location_id, item_id, migration_id):
+    """Takes back what one conversion wrote of an item on a place (the original system was changed meanwhile, a wrong row) —
+    only before operation is switched on; the right quantity is then written with opening again. The movements stay: a row in
+    and a row out of the same conversion."""
+    loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, Msg("Location"))
+    if setting(c, loc.warehouse_id, "live") == "1":
+        raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
+    rows = locked(c, "stock", "location_id = %(l)s AND item_id = %(i)s AND qty > 0 AND lot_id IN (SELECT lot_id FROM "
+                  f"{S}.stock_movement WHERE kind = 'opening' AND migration_id = %(m)s AND item_id = %(i)s)",
+                  {"l": loc.id, "i": item_id, "m": migration_id})
+    if not rows:
+        raise DomainError("not_found", "Conversion {id} has no stock of the item on {code}", id=migration_id, code=loc.code)
+    for st in rows:
+        take_stock(c, st.id, st.qty)
+        move(c, ctx, "opening", loc.warehouse_id, item_id, st.lot_id, st.qty, from_location_id=loc.id, stock_from_id=st.id,
+             migration_id=migration_id)
+    return {"location_id": loc.id, "qty": sum((st.qty for st in rows), Decimal(0))}

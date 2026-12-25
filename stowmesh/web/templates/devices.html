@@ -22,7 +22,7 @@
 <div class="mb-6 overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
     <table class="min-w-full text-sm">
         <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
-            <tr>{{ ui.th(_("Device")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Connected")) }}{{ ui.th(_("Works on it")) }}{{ ui.th(_("Last seen")) }}{{ ui.th("") }}</tr>
+            <tr>{{ ui.th(_("Device")) }}{{ ui.th(_("Kind")) }}{{ ui.th(_("Connected")) }}{{ ui.th(_("Works on it")) }}{{ ui.th(_("Waiting steps")) }}{{ ui.th(_("Last seen")) }}{{ ui.th("") }}</tr>
         </thead>
         <tbody class="divide-y divide-border">
             {% for d in rows %}
@@ -32,16 +32,17 @@
                 <td class="px-3 py-2">{{ device_kinds.get(d.kind, d.kind) }}</td>
                 <td class="px-3 py-2">{{ _("yes") if d.tokens else _("no") }}</td>
                 <td class="px-3 py-2">{% if w %}{{ w.display_name }} <span class="text-xs text-text-mute">{{ _("since") }} {{ w.started_at|when(tz) }}</span>{% else %}—{% endif %}</td>
+                <td class="px-3 py-2 whitespace-nowrap">{% if d.queue_steps %}<span class="font-semibold text-amber-700" title="{{ _("Work done without the network that the server does not have yet. It is sent once the device is back on the network and the person who did it is signed in on it.") }}">{{ d.queue_steps }}</span> <span class="text-xs text-text-mute">{{ _("since") }} {{ d.queue_since|when(tz) }}</span>{% else %}—{% endif %}</td>
                 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ d.last_seen|when(tz) }}</td>
                 <td class="px-3 py-2">
                 {% if d.kind == 'integration' %}<span class="text-xs text-text-mute">{{ _("service account") }}</span>
                 {% else %}
                 <div class="flex flex-wrap gap-2">
                     <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reconnect">
-                        <input type="hidden" name="code" value="{{ d.code }}"><input type="hidden" name="server" value="{{ form.server }}">
+                        <input type="hidden" name="code" value="{{ d.code }}"><input type="hidden" name="server" value="{{ form.server }}"><input type="hidden" name="newest" value="{{ d.newest_code }}">
                         <button type="submit" class="btn btn-md btn-secondary">{{ _("New connection code") }}</button></form>
                     {% if d.tokens or w %}
-                    <form method="post" data-confirm="{{ _("Disconnect {code}? It stops working at once.", code=d.code) }}">
+                    <form method="post" data-confirm="{{ _("{n} steps wait on {code} and will not reach the server until it is connected again. Disconnect it?", n=d.queue_steps, code=d.code) if d.queue_steps else _("Disconnect {code}? It stops working at once.", code=d.code) }}">
                         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke">
                         <input type="hidden" name="code" value="{{ d.code }}">
                         <button type="submit" class="btn btn-md btn-ghost text-rose-700">{{ _("Disconnect") }}</button></form>
@@ -51,11 +52,21 @@
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="6">{{ ui.empty(_("No device yet.")) }}</td></tr>
+            <tr><td colspan="7">{{ ui.empty(_("No device yet.")) }}</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+
+{% if web %}
+<section id="web" class="mb-6">
+<h2 class="mb-2 text-lg font-semibold text-text">{{ _("Signed in to the office web now") }}</h2>
+<ul class="space-y-1 text-sm">
+    {% for d in web %}<li id="device-{{ d.id }}" class="flex flex-wrap items-center gap-2">{{ d.display_name }} <span class="text-xs text-text-mute">{{ _("since") }} {{ d.started_at|when(tz) }}</span>
+        <form method="post" data-confirm="{{ _("Sign {name} out of the web?", name=d.display_name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="code" value="{{ d.code }}"><button type="submit" class="text-xs text-rose-700 hover:underline">{{ _("Sign out") }}</button></form></li>{% endfor %}
+</ul>
+</section>
+{% endif %}
 
 <form method="post" id="form" class="card mb-6 max-w-xl space-y-3">
     <h2 class="text-lg font-semibold text-text">{{ _("New device") }}</h2>

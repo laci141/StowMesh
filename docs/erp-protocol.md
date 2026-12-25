@@ -80,8 +80,10 @@ Messages carry ERP item codes, never internal ids. Messages that change the ERP'
 Every fetched message has:
 
 - `schema_version` (currently 1) — raised on an incompatible change,
-- `idempotency_key` — the message id; for a partial receipt `receipt_part:<id>:<send_no>`. **The ERP deduplicates
-  by this key**, because delivery is at least once,
+- `idempotency_key` — an opaque text of at most 100 characters, random for every message (a partial receipt
+  `receipt_part:<id>:<send_no>:<random>`; messages written by older versions have the message id). **The ERP
+  deduplicates by this key**, because delivery is at least once. Do not deduplicate by the message id: after the
+  database is restored from a backup, ids come again for other messages (section 3.4),
 - `lease_token` — new for every fetch,
 - `message_type`, `aggregate_kind`, `aggregate_id`, `seq`, `payload`, `attempts`, `created_at`.
 
@@ -94,6 +96,10 @@ Every fetched message has:
   was taken over by another fetch is returned in `lease_lost` and not confirmed. Every id sent is returned in exactly
   one of `acked`, `already` (confirmed before), `rejected`, `resolved` (closed by the office or by settle meanwhile —
   final, do not confirm it again), `unknown` or `lease_lost`.
+- `POST /v1/outbox/defer {"messages": [{"id": 1, "lease_token": "…"}], "delay_s": 60}` — the ERP has the messages but has
+  not processed them yet (it reads them once a minute, or not at night). They stay `sent` with the same lease, come again
+  after `delay_s` (at most 3600) and the fetch is **not counted as an attempt**, so waiting never makes a message `dead`.
+  An adapter that lets the lease expire instead loses the message after 10 fetches.
 - `POST /v1/outbox/{id}/nack {"lease_token": "…", "error": "…", "retry": true}` — try later with growing back-off;
   after 10 attempts the message is `dead`. With `"retry": false` the ERP refuses the message: `rejected`.
 
@@ -117,10 +123,19 @@ the document moves on.
 A partial receipt is decided by its own commands instead: `resend_receipt_part` (the same message goes back to the
 queue with a new send number and key) or `ack_receipt_part` by the office (booked by hand in the ERP).
 
+### 3.4 Restoring the database from a backup
+
+1. Stop the adapter and the API. Restore the Stowmesh database; keep the adapter's own record of done keys as it is
+   (do not restore it to the same time).
+2. Start the API, then the adapter. A message that was in the backup keeps its key, so what the ERP already booked is
+   recognized and only confirmed; a message written after the restore has a new key and is booked.
+3. What people did between the backup and the failure is not in Stowmesh, but the ERP may have booked it. Compare the
+   stock (section 7) and count the places worked on in that time before the difference batch.
+
 ## 4. Partial receipts
 
 1. Scans go into the lot of the **open part** of the line.
-2. When the interval elapses (`close_receipt_part`), the part is `queued` and its `receipt.progress` message is
+2. When the interval elapses (`receipt_part_min`, or by hand `close_receipt_part`), the part is `queued` and its `receipt.progress` message is
    written; new scans go into a new part and lot.
 3. The ERP confirms the part (`receipt_part/ack`, version = send number) → the part is `confirmed`, its lots get
    `erp_confirmed_at` and become allocatable wherever their pieces lie. A repeated ack changes nothing; an answer
@@ -128,6 +143,8 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 4. The ERP refuses it (`receipt_part/nack` or outbox nack without retry) → `rejected`. The warehouse can still
    close the receipt, but the rejected message holds back the following messages of the receipt — later parts and
    `receipt.closed` — until the office sends the part again or confirms it was booked by hand (section 3).
+5. A receipt closed by mistake can be opened again only while its `receipt.closed` was never handed out: that message
+   becomes `resolved` and is not sent, the next closing writes a new one. An adapter needs nothing for it.
 
 ## 5. New versions and cancellation of outbound orders
 
@@ -149,7 +166,8 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 
 1. Send master data before documents; send each change as a new version of the same ERP document id.
 2. Post documents to `/v1/inbox`; read the per-line results (also from `order.ack`).
-3. Loop: `fetch` → write each message into the ERP, deduplicating by `idempotency_key` → `ack` (or `nack`).
+3. Loop: `fetch` → write each message into the ERP, deduplicating by `idempotency_key` → `ack` (or `nack`); `defer`
+   what the ERP has not processed yet.
 4. Confirm partial receipts as soon as the ERP has booked them — until then the goods cannot be allocated.
 5. Decide per ERP what a customer return becomes (credit note and receipt, or only a confirmation for a person to
    act on). Stowmesh does not assume what the ERP supports.

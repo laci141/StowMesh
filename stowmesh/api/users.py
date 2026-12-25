@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import S
-from ..admin import ASSIGNABLE
+from ..admin import ASSIGNABLE, check_manages
 from . import auth
 from .auth import Principal, user
 from .errors import ApiError
@@ -57,6 +57,8 @@ def set_pin(login: str, body: PinRequest, request: Request, who: Principal = Dep
         u = c.one(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": login})
         service = u is not None and c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s "
                                              "AND role = 'integration'", {"u": u.id})
+        if u is not None:
+            check_manages(c, who.user_id, u.id)
     if u is None:
         raise ApiError(404, "not_found", "User {login} does not exist", login=login)
     if service:

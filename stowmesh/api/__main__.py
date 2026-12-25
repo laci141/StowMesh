@@ -21,7 +21,7 @@ Connection to the database from environment variables:
     python -m stowmesh.api badge jano --code 004711           # a card with an own code (e.g. an attendance card)
     python -m stowmesh.api badge jano --clear                 # cancels the card
     python -m stowmesh.api revoke RF-07                       # a lost device: invalidates the tokens
-    python -m stowmesh.api upgrade-roles                      # an older database: new roles (e.g. locations)
+    python -m stowmesh.api upgrade                            # after installing newer code: the database to its version
     python -m stowmesh.api purge-ui-events                    # from cron: deletes the old record of the app's controls
 """
 import argparse
@@ -83,6 +83,8 @@ def main():
     bx.add_argument("--clear", action="store_true", help="cancels the card")
     r = sub.add_parser("revoke")
     r.add_argument("code")
+    sub.add_parser("upgrade", help="an existing database: everything this version of the code needs (all the upgrade-* "
+                   "commands below at once); run it after every installation of newer code, repeating changes nothing")
     sub.add_parser("upgrade-roles", help="an existing database: adds user roles from today's schema")
     sub.add_parser("upgrade-web", help="an existing database: app_user.email and sso_pass for the web (docs/web-sso.md), "
                    "user_warehouse (B3.4), notice_sent and the notify_* settings (B3.9), the profile of a "
@@ -109,8 +111,12 @@ def main():
     try:
         if a.cmd == "serve":
             import uvicorn
-            from .app import create_app
+            from .app import create_app, require_schema
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+            try:
+                require_schema(db)
+            except RuntimeError as e:
+                raise SystemExit(str(e)) from None
             tick = a.tick_seconds
             if tick is None and "STOWMESH_TICK_SECONDS" not in os.environ:
                 tick = 60                                  # serve: the scheduler runs by default (create_app: off)
@@ -150,6 +156,10 @@ def main():
                 raise SystemExit(str(e)) from None
         elif a.cmd == "revoke":
             print(f"invalidated tokens: {auth.revoke_device(db, a.code)}")
+        elif a.cmd == "upgrade":
+            from ..schema_state import upgrade_all
+            done = upgrade_all(db)
+            print(f"added: {', '.join(done)}" if done else "the database is up to date")
         elif a.cmd == "upgrade-roles":
             from ..ddl import upgrade_roles
             added = upgrade_roles(db)

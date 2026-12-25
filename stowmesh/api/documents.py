@@ -96,7 +96,7 @@ SELECT l.id AS line_id, l.line_no, l.erp_line_id, l.erp_item_code, l.item_id, i.
   FROM {S}.inbound_line l LEFT JOIN {S}.item i ON i.id = l.item_id
  WHERE l.order_id = %(o)s ORDER BY l.line_no""", p)
         parts = c.all(f"""
-SELECT rp.id AS part_id, rp.part_no, rp.status, rp.cancel_reason, rp.created_at, rp.queued_at, rp.confirmed_at,
+SELECT rp.id AS part_id, rp.part_no, rp.send_no, rp.status, rp.cancel_reason, rp.created_at, rp.queued_at, rp.confirmed_at,
        COALESCE(q.qty, 0) AS qty_received
   FROM {S}.receipt_part rp
   LEFT JOIN (SELECT m.receipt_part_id, SUM(CASE WHEN m.kind = 'receipt' THEN m.qty ELSE -m.qty END) AS qty

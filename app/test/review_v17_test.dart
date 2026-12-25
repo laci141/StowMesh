@@ -35,7 +35,7 @@ void main() {
 
   // V5 — the step kept over a logout lost its id when the resend after the login lost its answer too
   test('V5 another outage on recovery keeps the original step', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     final step = receipt(1);
     s.unsent = UnsentStep(step, s.user!.id);
@@ -52,7 +52,7 @@ void main() {
   });
 
   test('V5 written on the server, answer lost on recovery: sent again it is written once', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     final step = receipt(1);
     s.unsent = UnsentStep(step, s.user!.id);
@@ -66,7 +66,7 @@ void main() {
   });
 
   test('V5 the kept step survives a restart of the app, for this server and person only', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final store = MemoryStore();
     final s = await signedIn(server, store);
     final step = receipt(1);
@@ -81,14 +81,18 @@ void main() {
     expect(again.notice?.$1, 'unsent_unknown'); // offered, never sent on its own
     expect(server.commands.where((c) => c['step_id'] == step.id), isEmpty);
 
-    await again.disconnect(); // another registration of the device: nothing kept
+    await again.disconnect(); // another registration of the device: the step still waits for its person (review v20 A3)
     await Future<void>.delayed(Duration.zero);
+    expect(again.unsent, isNull);
+    expect(await store.read('unsent|https://example.invalid|5'), isNotNull);
+    await again.connect('https://example.invalid', deviceToken);
+    await again.login('jano', '1234');
+    expect(server.commands.where((c) => c['step_id'] == step.id), hasLength(1));
     expect(await store.read('unsent|https://example.invalid|5'), isNull);
-    expect(await store.read('draft_keys'), isNull);
   });
 
   test('V5 a kept step of another person is not sent under this one', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     s.unsent = UnsentStep(receipt(1), -1);
     await s.sessionExpired();
@@ -100,7 +104,7 @@ void main() {
 
   // V6 — an unreadable success was taken as a refusal and the pending step was dropped
   test('V6 a malformed success reply leaves the result unknown', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     server.failNext = (200, '{');
     await expectLater(runStep(s, receipt(1)),
@@ -108,7 +112,7 @@ void main() {
   });
 
   test('V6 an empty 200 after a real write: unknown, the same id writes it once', () async {
-    final server = FakeServer();
+    final server = FakeServer()..userCommands = ['receive_free', 'putaway', 'tag_move'];
     final s = await signedIn(server);
     final step = receipt(1);
     server
@@ -203,7 +207,7 @@ void main() {
 
   // S4 — one step takes at most 100 lines; the reader let the person collect more and the API refused them all
   test('S4 the fake enforces the real API limit on lines', () async {
-    final s = await signedIn(FakeServer());
+    final s = await signedIn(FakeServer()..userCommands = ['receive_free']);
     await expectLater(runStep(s, receipt(101)),
         throwsA(isA<ApiException>().having((e) => e.status, 'HTTP 4xx', inInclusiveRange(400, 499))));
     await runStep(s, receipt(100));

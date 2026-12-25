@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
 from .. import parts, putaway
+from ..alerts import erp_waiting
 from ..api.work import _customers
 from ..core import S, in_list, setting
 from ..db import Row
@@ -24,12 +25,14 @@ from ..i18n import Msg
 from . import csrf_ok, current_user, env, render, router, to_login
 from .orders import ACTIVE, EXPIRED, PRIORITIES, can, do, posted
 from ..api.warehouse_scope import MESSAGE_WAREHOUSE
+from .refused import COMMAND, rows as refused_rows
 from .reports import _date, _int, asked, own, query_url, scope, warehouses, zone_of
 
 BOARD_MAX = 1000
 PROBLEMS_MAX = 200
 PICKS_MAX = 50_000                    # picks per day for the pickers and the charts
 HOURS = (1, 2, 4, 8, 24, 48)          # "in progress longer than" — choice on the page
+ERP_WAIT_HOURS = 2                    # the ERP adapter takes no messages this long
 INBOX_DAYS = 7                        # documents from ERP not processed, over the last N days
 STAGES = (                            # (key, column title, order states)
     ("waiting", Msg("Waiting"), ("new", "allocated", "short", "released")),
@@ -96,7 +99,7 @@ SELECT {TOP[c.dialect]} {OUTBOUND},
     return out
 
 
-def _problems(c, f, board, now):
+def _problems(c, me, f, board, now):
     p = {"d0": f["d0"], "d1": f["d1"], "limit": PROBLEMS_MAX}
     short = c.all(f"""
 SELECT {TOP[c.dialect]} o.id AS order_id, o.erp_doc_no, i.sku, i.name AS item_name, i.uom, l.erp_item_code,
@@ -146,7 +149,9 @@ SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS i
   FROM {S}.new_goods n LEFT JOIN {S}.item i ON i.id = n.item_id LEFT JOIN {S}.location loc ON loc.id = n.location_id
  WHERE n.status = 'waiting' AND n.created_at < %(since)s{gwh}
  ORDER BY n.id {LIMIT[c.dialect]}""", g)
-    return {"short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
+    refused = refused_rows(c, me, "waiting", f.get("warehouse"), PROBLEMS_MAX)
+    erp_stopped = erp_waiting(c, now, ERP_WAIT_HOURS, [f["warehouse"]] if f.get("warehouse") else f.get("mine"))
+    return {"refused": refused, "erp_stopped": erp_stopped, "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
             "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX], "new_goods": new_goods}
 
 
@@ -246,13 +251,13 @@ def picking_page(request: Request):
         f["d0"] = datetime(day.year, day.month, day.day, tzinfo=tz)
         f["d1"] = f["d0"] + timedelta(days=1)
         board = _board(c, f, now)
-        problems = _problems(c, f, board, now)
+        problems = _problems(c, me, f, board, now)
         day_stats = _day(c, f, board, tz, now)
     columns = [(key, title, [r for r in board if r.status in states]) for key, title, states in STAGES]
     params = {"warehouse": f["warehouse"], "hours": f["hours"], "day": day.isoformat()}
     return render(request, "picking.html", me=me, columns=columns, problems=problems, stats=day_stats, whs=whs, tz=tz,
                   now=now,
-                  f=params, hours=HOURS, high=HIGH, priorities=PRIORITIES, duration=duration, inbox_days=INBOX_DAYS,
+                  f=params, hours=HOURS, commands=COMMAND, high=HIGH, priorities=PRIORITIES, duration=duration, inbox_days=INBOX_DAYS,
                   cut=BOARD_MAX if len(board) == BOARD_MAX else 0, today=day == now.astimezone(tz).date(),
                   self_url=query_url("/web/picking", params))
 

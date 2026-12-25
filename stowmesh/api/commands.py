@@ -19,13 +19,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, create_model
 
-from ..core import S
+from .. import refusals
+from ..core import S, DomainError
+from ..db import Overloaded, Unavailable
 from ..domain import COMMANDS, run
-from ..i18n import localize
+from ..i18n import Msg, from_json, localize
 from .auth import Principal, user
-from .errors import ApiError, request_lang
+from .errors import BAD_REQUEST, ApiError, answer_of, request_lang
 from . import warehouse_scope
 
 log = logging.getLogger("stowmesh.api")
@@ -54,6 +56,8 @@ ROLES = {
     "correct_receipt": ("receiver", "supervisor"),
     "close_receipt_part": ("receiver", "supervisor"),
     "close_receipt": ("receiver", "supervisor", "office"),
+    "reopen_receipt": ("office", "supervisor"),               # closed by mistake, the ERP has not taken it yet
+    "settle_refused_step": ("office", "supervisor"),          # Z104: a step a scanner could not write
     "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
@@ -86,6 +90,7 @@ ROLES = {
     "import_tags": ("office", "admin"),
     "undo_tag_adoption": ("office", "supervisor"),              # AI review v19 #2 A3
     "opening": ("admin",),
+    "undo_opening": ("admin",),
     "import_issued_tags": ("integration", "office", "admin"),
     "tag_return": FLOOR,
     "cancel_tag_return": ("office", "supervisor"),
@@ -292,6 +297,7 @@ PARAMS = {
     "version": Annotated[str, Field(max_length=64)],          # AI review v19 V6: the version of the batch checked
     # administration (Z80)
     "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
+    "refused_step_id": INT,                                   # Z104
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area
@@ -307,7 +313,7 @@ PARAMS = {
 # and fire templates prematurely
 LOCAL_ONLY = {"now"}
 
-AREA = {"items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
+AREA = {"refusals": "stock", "items": "master data", "orders": "ERP documents", "receipt": "receiving", "free_receipt": "receiving", "returns": "returns", "issues": "issue without a document", "loans": "loans", "stockops": "stock", "putaway": "stock", "tagreturn": "stock", "holds": "stock", "outbound": "picking", "carts": "picking",
         "dispatch": "dispatch", "shipments": "dispatch", "parcel_checks": "dispatch", "new_goods": "receiving", "counting": "counting", "differences": "counting", "signals": "signals",
         "waves": "waves and runs", "space": "space and route", "admin": "administration", "printing": "printing", "carriers": "dispatch"}
 
@@ -368,23 +374,77 @@ def request_model(name, fn):
     return create_model(f"{camel}Request", __config__=ConfigDict(extra="forbid"), **fields)
 
 
+def _refused(db, who, ctx, name, fn, kw, code, msg, odd=None):
+    """Z104: a refused step of a person on a scanner is kept for the office (not of an ERP adapter); odd = arguments
+    that do not fit the command."""
+    if who.session_id is None or code in refusals.NOT_KEPT:
+        return
+    try:
+        wh = warehouse_scope.warehouse_of(db, who, fn, kw)
+    except Exception:  # noqa: BLE001 — the scanner gets its refusal in any case
+        log.exception("the warehouse of a refused step: %s", name)
+        wh = None
+    refusals.keep(db, ctx, name, {**kw, **({"invalid": odd} if odd else {})}, code, msg, wh)
+
+
+PREFIX = "/v1/commands"
+_UUID, _TIME = TypeAdapter(UUID), TypeAdapter(datetime)
+
+
+def _parsed(typ, value):
+    try:
+        return typ.validate_python(value)
+    except ValidationError:
+        return None
+
+
+def keep_invalid(request, e):
+    """Z104: a step whose data do not fit the command (e.g. another version of the app) never reaches the endpoint.
+    The arguments that do not fit are kept apart, as text (args["invalid"])."""
+    name, who, body = request.scope["path"].rsplit("/", 1)[-1], getattr(request.state, "who", None), e.body
+    if request.scope["path"] != f"{PREFIX}/{name}" or name not in COMMANDS or who is None or who.user_id is None \
+            or not isinstance(body, dict):
+        return
+    step_id = _parsed(_UUID, body.get("step_id"))
+    if step_id is None:
+        return
+    bad = {err["loc"][1] for err in e.errors() if len(err["loc"]) > 1}
+    good = {k: v for k, v in body.items() if k not in bad and k not in ("step_id", "client_time")}
+    odd = {str(k)[:40]: str(v)[:80] for k, v in body.items() if k in bad and k not in ("step_id", "client_time")}
+    _refused(request.app.state.db, who, who.ctx(step_id, _parsed(_TIME, body.get("client_time"))), name,
+             COMMANDS[name], good, "invalid_request", Msg(BAD_REQUEST), odd)
+
+
 def _endpoint(name, model, roles, fn):
     def handler(body: model, request: Request, who: Principal = Depends(user)):
-        if not who.roles & roles:
-            log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))
-            raise ApiError(403, "forbidden", "Command {name} needs one of the roles {roles}", name=name,
-                           roles=", ".join(sorted(roles)))
+        db, ctx = request.app.state.db, who.ctx(body.step_id, body.client_time)
         kw = body.model_dump(exclude={"step_id", "client_time"})
-        check_erp_scope(request.app.state.db, who, name, roles, kw)
-        warehouse_scope.check_command(request.app.state.db, who, name, fn, kw)    # B3.4
-        result = run(request.app.state.db, who.ctx(body.step_id, body.client_time), name, **kw)
+        try:
+            if not who.roles & roles:            # also a role taken away while the scanner was offline
+                log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))
+                raise ApiError(403, "forbidden", "Command {name} needs one of the roles {roles}", name=name,
+                               roles=", ".join(sorted(roles)))
+            check_erp_scope(db, who, name, roles, kw)
+            warehouse_scope.check_command(db, who, name, fn, kw)    # B3.4
+            result = run(db, ctx, name, **kw)
+        except (ApiError, DomainError) as e:
+            _refused(db, who, ctx, name, fn, kw, e.code, e.msg)
+            raise
+        except (Overloaded, Unavailable):        # not a refusal: the scanner keeps the step and sends it again
+            raise
+        except Exception as e:                   # the scanner gives up a step the server keeps failing on
+            _, code, message = answer_of(e)
+            _refused(db, who, ctx, name, fn, kw, code, Msg(message))
+            raise
         status = 202 if isinstance(result, dict) and result.get("status") == "pending_replan" else 200
+        if status == 202:                    # not written either: the order is planned again first (Z38)
+            _refused(db, who, ctx, name, fn, kw, result["code"], from_json(result["message_i18n"]))
         return JSONResponse(localize(result, request_lang(request)), status_code=status)
     handler.__name__ = name
     return handler
 
 
-router = APIRouter(prefix="/v1/commands")
+router = APIRouter(prefix=PREFIX)
 for _name, _fn in sorted(COMMANDS.items()):
     _roles = frozenset(ROLES[_name])
     _doc = inspect.getdoc(_fn) or ""

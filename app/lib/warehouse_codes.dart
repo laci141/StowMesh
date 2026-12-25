@@ -21,6 +21,13 @@ class WarehouseCodes {
   final Duration every;
   DateTime Function() clock = DateTime.now;
 
+  DateTime? _lostUntil;
+
+  /// The server did not answer a scan just now: for a minute the codes kept here are read first, so each scan does not
+  /// wait out the whole limit of the call (Wi-Fi without a way to the server, review v20 A17).
+  bool get serverLost => _lostUntil != null && clock().isBefore(_lostUntil!);
+  set serverLost(bool lost) => _lostUntil = lost ? clock().add(const Duration(minutes: 1)) : null;
+
   String? _server;
   final _codes = <int, _Codes>{};
 

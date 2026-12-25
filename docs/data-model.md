@@ -143,7 +143,9 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 - **`tag_print`** — every printed series (from–to, who, when, device); codes come only from `tag_code_seq`.
 - **`tag_import`** — foreign tag codes taken over from a previous system (code, source, who, when; Z72). A tag
   location has either a printed `TG…` code or a code from this table; no other location may have the `TG…` shape.
-- **`tag_move`** — immutable record of moving a tag (from, to, who, step, task or count).
+- **`tag_move`** — immutable record of moving a tag (from, to, who, step, task or count). A scan that found the tag on
+  its recorded place moves nothing and leaves only its time in `location.tag_seen_at` (Z101: a late step older than it
+  does not carry the tag away).
 
 ### 1.8 Issues and loans
 

@@ -165,7 +165,11 @@ class _Refused extends StatelessWidget {
     final t = app.t;
     final c = context.stowColors;
     final queue = app.session.queue;
-    final hasQty = q.step.args['qty'] != null && q.step.args['mode'] != 'not_found';
+    // a colleague counted the place meanwhile (count_conflict): another quantity would be refused the same way, the
+    // place is counted again (review v20 A21)
+    final hasQty = q.step.args['qty'] != null &&
+        q.step.args['mode'] != 'not_found' &&
+        q.refused?['code'] != 'count_conflict';
     return Card(
       color: c.errorContainer,
       child: Padding(

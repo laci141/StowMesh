@@ -334,4 +334,44 @@ void main() {
     expect(prompt(tester), 'Naskenuj artikel z rampy alebo miesto, odkiaľ presúvaš');   // the cart is empty
     expect(find.byKey(const Key('put.cart.112')), findsNothing);
   });
+
+  group('a colleague takes goods from the ramp meanwhile (review v20):', () {
+    testWidgets('the refusal is said and the row shows what is left', (tester) async {
+      final (server, hub) = await openPutaway(tester);
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'A-01-02');
+      server.colleagueTakes(201, 7, 'NEZARADENE');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('put.qty'))).controller!.text, '3');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      expect(message(tester), 'Presunuté 3 ks na A-01-02');
+    });
+
+    testWidgets('a row he emptied leaves the list, whether it was chosen already or not', (tester) async {
+      final (server, hub) = await openPutaway(tester);
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'A-01-02');
+      server.colleagueTakes(201, 10, 'NEZARADENE');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      expect(find.byKey(const Key('put.row.201')), findsNothing);
+      expect(find.byKey(const Key('put.row.202')), findsOneWidget);
+      expect(server.acceptedSteps, isEmpty);
+
+      server.stock.add(FakeServer.stockRow(206, 40, 'RAMPA', 'RAMPA', '6.000'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      server.colleagueTakes(206, 6, 'NEZARADENE');
+      await tester.tap(find.byKey(const Key('put.row.206')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      expect(find.byKey(const Key('put.row.206')), findsNothing);
+    });
+  });
 }

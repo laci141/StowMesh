@@ -201,4 +201,43 @@ void main() {
     expect(find.text('2 ks'), findsOneWidget);                  // the server's ramp, the refused move not taken off
     expect(message(tester), startsWith('Neprešlo'));
   });
+
+  // gate 24.12.2026, putaway monkey seed 33046: the ramp opened from its copy while the queue was writing the next move
+  testWidgets('putaway monkey: a move written while the lists come from the device is not offered again',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.stock.add(FakeServer.stockRow(206, 41, 'RAMPA', 'RAMPA', '6.000'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('put.row.206'), skipOffstage: false), findsOneWidget);
+    server.down = true;
+    for (final id in [201, 206]) {
+      await tester.ensureVisible(find.byKey(Key('put.row.$id'), skipOffstage: false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('put.row.$id')));
+      await tester.pumpAndSettle();
+      await scan(tester, hub, 'a-01-02');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+    }
+    expect(session.queue.waiting, 2);
+    server.stock.firstWhere((s) => s['stock_id'] == 201)['qty'] = '2.000'; // a colleague took 8: the first is refused
+    server
+      ..down = false
+      ..loseNextGet = '/v1/work/putaway';                       // the lists read after the refusal are lost
+    for (var i = 0; i < 400 && session.queue.waiting > 0; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump(const Duration(milliseconds: 100));       // before the lists are asked again in the background
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);
+    expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsOneWidget);
+    expect(find.byKey(const Key('put.row.206'), skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.text('2 ks'), findsOneWidget);                  // the server's ramp again
+    expect(find.byKey(const Key('put.row.206'), skipOffstage: false), findsNothing);
+  });
 }

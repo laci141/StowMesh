@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% import '_ui.html' as ui %}
+{% block title %}{{ _("Not through") }} · {{ app_name }}{% endblock %}
+{% block crumb %}{{ _("Not through") }}{% endblock %}
+{% block content %}
+{{ ui.header(_("Not through"), _("Work done on a scanner without the network that the server refused when it came. The goods may lie elsewhere than the stock says: check the place, put it right and settle the step with a note.")) }}
+{{ ui.done(done) }}
+{{ ui.errors(errors) }}
+
+<form method="get" class="card mb-4 flex flex-wrap items-end gap-3">
+    {{ ui.warehouse_select(whs, wh) }}
+    {% call ui.field(_("Show")) %}
+    <select name="view" class="input">
+        {% for k, t in views.items() %}<option value="{{ k }}" {% if view == k %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {{ ui.filter_submit() }}
+</form>
+{% if cut %}{{ ui.notice(_("Only the newest {n} steps are shown.", n=cut)) }}{% endif %}
+
+<div class="overflow-x-auto rounded-lg border border-border bg-white shadow-sm">
+    <table class="min-w-full text-sm">
+        <thead class="bg-surface text-text-mute text-xs uppercase tracking-wide">
+            <tr>{{ ui.th(_("Scanned")) }}{{ ui.th(_("Who")) }}{{ ui.th(_("Step")) }}{{ ui.th(_("Goods")) }}{{ ui.th(_("Pcs"), True) }}{{ ui.th(_("Place")) }}{{ ui.th(_("Why it was refused")) }}{{ ui.th("") }}</tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+            {% for r in rows %}
+            {% set w = r.what %}
+            <tr id="refused-{{ r.id }}" class="hover:bg-surface align-top">
+                <td class="px-3 py-2 text-xs whitespace-nowrap">{{ (r.client_time or r.refused_at)|when(tz) }}<div class="text-text-mute">{{ _("sent") }} {{ r.refused_at|when(tz) }}{% if r.tries > 1 %} ({{ r.tries }}×){% endif %}</div></td>
+                <td class="px-3 py-2">{{ r.display_name or '—' }}<div class="font-mono text-xs text-text-mute">{{ r.device }}</div></td>
+                <td class="px-3 py-2">{{ commands.get(r.command, r.command) }}{% if w.doc %}<div class="text-xs">{% if w.receipt_id %}<a href="/web/receipts/{{ w.receipt_id }}" class="font-mono text-primary hover:underline">{{ w.doc }}</a>{% elif w.outbound_id %}<a href="/web/orders/{{ w.outbound_id }}" class="font-mono text-primary hover:underline">{{ w.doc }}</a>{% endif %}</div>{% endif %}</td>
+                <td class="px-3 py-2">{% if w.sku %}<span class="font-mono text-xs">{{ w.sku }}</span> {{ w.item_name }}{% else %}{{ w.erp_item_code or r.args.barcode or '—' }}{% endif %}{% if r.args.tag_code %}<div class="font-mono text-xs text-text-mute">{{ r.args.tag_code }}</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.args.qty|num if r.args.qty is defined else '—' }}</td>
+                <td class="px-3 py-2 font-mono text-xs">{% if w.from_code %}{{ w.from_code }} → {% endif %}{{ w.place or '—' }}</td>
+                <td class="px-3 py-2">{{ r.reason }}{% for k, v in (r.args.invalid or {}).items() %}<div class="font-mono text-xs text-text-mute">{{ k }}: {{ v }}</div>{% endfor %}</td>
+                <td class="px-3 py-2">
+                {% if r.settled_at %}<div class="text-xs text-text-mute">{{ r.note }} · {{ r.settled_name }} {{ r.settled_at|when(tz) }}</div>
+                {% elif not r.waiting %}<span class="text-xs text-text-mute">{{ _("sent again and written") }}</span>
+                {% elif can_settle %}
+                <form method="post" class="flex flex-wrap items-center gap-2">{{ ui.step_fields(csrf, step) }}<input type="hidden" name="refused" value="{{ r.id }}"><input type="text" name="note" maxlength="500" required placeholder="{{ _("How it was put right") }}" class="input w-56"><button type="submit" class="btn btn-md btn-secondary">{{ _("Settle") }}</button></form>
+                {% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="8">{{ ui.empty(_("No step.")) }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

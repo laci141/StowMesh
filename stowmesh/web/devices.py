@@ -11,7 +11,7 @@ from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 
 from ..api import auth
-from ..core import S
+from ..core import NOW, S
 from ..i18n import Msg
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, back, posted
@@ -23,6 +23,9 @@ KINDS = {"scanner": Msg("Scanner"), "printer": Msg("Printer"), "pc": Msg("Comput
          "integration": Msg("Service account")}
 CODE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 DONE = {"revoked": Msg("The device is disconnected — it signs in again only with a new connection code.")}
+WEB_LOGIN = "d.kind = 'pc' AND d.code LIKE 'web-%%'"
+# the newest connection code of a device: a form sent again (a reload of the page with the QR) names an older one
+NEWEST_CODE = f"(SELECT COALESCE(MAX(t.id), 0) FROM {S}.api_token t WHERE t.device_id = d.id AND t.user_id IS NULL)"
 FORBIDDEN = Msg("Devices are managed only by the role admin.")
 
 
@@ -36,15 +39,22 @@ def _server(request):
 
 def _page(request, me, status=200, errors=None, form=None, issued=None):
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, (SELECT COUNT(*) FROM {S}.api_token t "
-                     "WHERE t.device_id = d.id AND t.revoked_at IS NULL AND t.user_id IS NULL) AS tokens "
-                     f"FROM {S}.device d ORDER BY d.kind, d.code")
+        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, d.queue_steps, d.queue_since, (SELECT COUNT(*) FROM {S}.api_token t "
+                     "WHERE t.device_id = d.id AND t.revoked_at IS NULL AND t.user_id IS NULL) AS tokens, "
+                     f"{NEWEST_CODE} AS newest_code FROM {S}.device d WHERE NOT ({WEB_LOGIN}) "
+                     "ORDER BY CASE WHEN d.kind = 'scanner' THEN 0 ELSE 1 END, d.kind, d.code")
+        # every sign-in to the web is a device of its own (web-…): only those signed in now, apart from the scanners
+        web = c.all(f"SELECT d.id, d.code, d.last_seen, s.started_at, u.display_name FROM {S}.device d "
+                    f"JOIN {S}.work_session s ON s.device_id = d.id AND s.ended_at IS NULL JOIN {S}.app_user u ON u.id = s.user_id "
+                    f"WHERE {WEB_LOGIN} AND EXISTS (SELECT 1 FROM {S}.api_token t WHERE t.session_id = s.id "
+                    f"AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > {NOW[c.dialect]})) "
+                    "ORDER BY u.display_name, s.started_at DESC")
         working = {}
         for s in c.all(f"SELECT s.device_id, s.started_at, u.display_name FROM {S}.work_session s "
                        f"JOIN {S}.app_user u ON u.id = s.user_id WHERE s.ended_at IS NULL ORDER BY s.started_at"):
             working[s.device_id] = s           # the newest open session of the device
         tz = zone_of(warehouses(c, me), None)
-    return render(request, "devices.html", status, me=me, rows=rows, working=working, device_kinds=KINDS, tz=tz,
+    return render(request, "devices.html", status, me=me, rows=rows, web=web, working=working, device_kinds=KINDS, tz=tz,
                   form=form or {"kind": "scanner", "server": _server(request)}, errors=errors or [],
                   issued=issued, done=DONE.get(request.query_params.get("done")))
 
@@ -115,6 +125,11 @@ def _reconnect(request, me, form):
         err = Msg("The server address starts with http:// or https://")
     if err:
         return _page(request, me, 400, [err])
+    with request.app.state.db.connect() as c:
+        newest = c.scalar(f"SELECT {NEWEST_CODE} FROM {S}.device d WHERE d.code = %(c)s", {"c": code})
+    if form.get("newest") != str(newest):         # the scanner may already work with the code shown before
+        return _page(request, me, 409, [Msg("A connection code of {code} was issued meanwhile and stays valid. If no scanner "
+                                            "scanned it, press New connection code once more.", code=code)])
     return _issue(request, me, {"kind": "scanner", "server": server}, code, server)
 
 

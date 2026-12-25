@@ -74,9 +74,20 @@ class Session extends ChangeNotifier {
       {ApiClient Function(String server)? clientFactory,
       this.idleLimit = const Duration(minutes: 30), // until the server says otherwise
       DateTime Function()? clock})
-      : _clientFactory = clientFactory ?? ((s) => ApiClient(s)),
+      : _newClient = clientFactory ?? ((s) => ApiClient(s)),
         _clock = clock ?? DateTime.now {
     uiLog.sender = _sendUiEvents;
+    onServerClock = _keepClock;
+  }
+
+  Duration? _keptClock;
+
+  /// The offset of the server's clock on the device; the whole seconds of the Date header are no change.
+  void _keepClock(Duration offset) {
+    final kept = _keptClock;
+    if (kept != null && (offset - kept).abs() < const Duration(seconds: 2)) return;
+    _keptClock = offset;
+    unawaited(store.write('clock_offset_ms', '${offset.inMilliseconds}').catchError((Object _) => _keptClock = null));
   }
 
   /// A batch of the record of the app use: with the session token, before login with the device token.
@@ -87,7 +98,21 @@ class Session extends ChangeNotifier {
   }
 
   final Store store;
-  final ApiClient Function(String server) _clientFactory;
+  final ApiClient Function(String server) _newClient;
+  ApiClient _clientFactory(String server) => _newClient(server)..queueReport = _queueReport;
+
+  /// Steps of other persons waiting on this device for this server, read at the login.
+  (int, DateTime?) _othersUnsent = (0, null);
+
+  /// Z102: the steps of everybody waiting on this device; null = nobody is logged in, their queues are not read.
+  String? _queueReport() {
+    if (!queue.isOpen) return null;
+    final (own, since) = queue.unsent;
+    final (others, othersSince) = _othersUnsent;
+    final oldest = [?since, ?othersSince];
+    final age = oldest.isEmpty ? 0 : serverNow().difference(oldest.reduce((a, b) => a.isBefore(b) ? a : b)).inSeconds;
+    return '${own + others};${age < 0 ? 0 : age}';
+  }
 
   /// A shared device left alone this long logs the person out (the server ends such a session too). The server
   /// sends its own limit at login; null = no limit.
@@ -209,6 +234,8 @@ class Session extends ChangeNotifier {
 
   Future<void> start() async {
     deviceLang = await store.read('lang');
+    final offset = int.tryParse(await store.read('clock_offset_ms') ?? '');
+    if (offset != null) serverClockOffset = _keptClock = Duration(milliseconds: offset);
     final server = await store.read('server');
     _deviceToken = await store.read('device_token');
     _sessionToken = await store.read('session_token');
@@ -265,8 +292,8 @@ class Session extends ChangeNotifier {
     }
     api = client;
     if (deviceToken.trim() != _deviceToken) {
-      unsent = null; // a new registration: nothing kept from the old one
-      await _dropDrafts();
+      _unsent = null;
+      await _dropDrafts(); // a new registration: no drafts of the old one, the steps not sent yet stay
     }
     _deviceToken = deviceToken.trim();
     await store.write('server', client.baseUrl);
@@ -308,12 +335,19 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> _put(String k, Object? value) => _drafts = _drafts.then((_) async {
+  Future<void> _put(String k, Object? value) => _write(() async {
         final keys = await _draftKeys();
         value == null ? keys.remove(k) : keys.add(k);
         await store.write(k, value == null ? null : jsonEncode(value));
         await store.write('draft_keys', jsonEncode(keys.toList()));
       });
+
+  /// One write after another; one that fails (a full device) tells its caller and does not stop the next (v20 A4).
+  Future<void> _write(Future<void> Function() work) {
+    final done = _drafts.then((_) => work());
+    _drafts = done.catchError((Object _) {});
+    return done;
+  }
 
   Future<Set<String>> _draftKeys() async {
     try {
@@ -324,20 +358,22 @@ class Session extends ChangeNotifier {
     }
   }
 
-  /// A new registration of the device: drafts and kept steps of the old one are dropped.
-  Future<void> _dropDrafts() => _drafts = _drafts.then((_) async {
+  /// A new registration of the device drops the drafts of the old one. The steps not sent yet (the queues and the
+  /// step without an answer) stay for their server and person: the goods are already moved, and a new connection code
+  /// after "the reader has a problem" must not lose a morning of work (review v20 A3).
+  Future<void> _dropDrafts() => _write(() async {
+        final steps = <String>[];
         for (final k in await _draftKeys()) {
-          await store.write(k, null);
+          k.startsWith('queue|') || k.startsWith('unsent|') ? steps.add(k) : await store.write(k, null);
         }
-        await store.write('draft_keys', null);
-        await store.write('unsent_step', null);
+        await store.write('draft_keys', steps.isEmpty ? null : jsonEncode(steps));
         await kept.dropAll();
       });
 
   /// Disconnect by the person ([why] null), or 'revoked' when the server no longer accepts the device token.
   Future<void> disconnect({String? why}) async {
     final t = _sessionToken, client = api;
-    unsent = null; // a kept step belongs to this device registration
+    _unsent = null; // its record stays for the next login of the person (review v20 A3)
     await _dropDrafts();
     await _dropSession();
     // end the session on the server too, but do not wait for it: without network the device would hang for the
@@ -376,6 +412,7 @@ class Session extends ChangeNotifier {
     await _sendUnsent();
     await _openQueue();
     if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
+    if (notice == null && _othersUnsent.$1 > 0) notice = ('queue_other', null);
     _set(Stage.loggedIn);
   }
 
@@ -387,6 +424,20 @@ class Session extends ChangeNotifier {
     if ((await _draftKeys()).any((k) => k.startsWith(others) && k != own)) return true;
     final old = await _get('unsent_step');
     return old is Map && old['server'] == server && old['user_id'] != who;
+  }
+
+  /// Steps of another person wait in the queue of this device (review v20 A22): only their own login sends them.
+  Future<void> _readOthersQueue(String server, int who) async {
+    final own = StepQueue.keyOf(server, who);
+    var steps = 0;
+    DateTime? since;
+    for (final k in await _draftKeys()) {
+      if (!k.startsWith('queue|$server|') || k == own) continue;
+      final (n, at) = StepQueue.unsentIn(await store.read(k));
+      steps += n;
+      if (at != null && (since == null || at.isBefore(since))) since = at;
+    }
+    _othersUnsent = (steps, since);
   }
 
   /// The step kept from before the logout: again with its id for the same person, never under another name.
@@ -558,7 +609,9 @@ class Session extends ChangeNotifier {
 
   Future<void> _openQueue() async {
     await _drafts;
+    await _readOthersQueue(api!.baseUrl, user!.id);
     await queue.open(api!.baseUrl, user!.id);
+    if (queue.broken) notice = ('queue_broken', null);
     kept.open(api!.baseUrl, user!.id);
     unawaited(flushQueue());
     codes.open(api!.baseUrl);

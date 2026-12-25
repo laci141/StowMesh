@@ -156,6 +156,9 @@ def test_receipt_flow_over_http(api):
     assert (clash.status_code, clash.json()["error"]) == (409, "step_conflict")
 
     part = api.cmd("close_receipt_part", jano, order_id=o.json()["order_id"]).json()["part_id"]
+    (seen,) = api.client.get(f"/v1/inbound-orders/{o.json()['order_id']}",
+                             headers={"Authorization": f"Bearer {jano}"}).json()["parts"]
+    assert (seen["part_id"], seen["status"], seen["send_no"]) == (part, "queued", 1)      # what the ERP confirms it with
     assert api.cmd("ack_receipt_part", api.erp, part_id=part).status_code == 200
     p = api.cmd("putaway", jano, stock_id=r.json()["stock_id"], qty=5, to_location_id=w.a1)
     assert p.status_code == 200, p.text

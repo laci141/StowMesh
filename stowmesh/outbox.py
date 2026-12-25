@@ -3,11 +3,13 @@
 fetch() hands out the oldest messages whose time has come and leases them for LEASE seconds (state sent): if the adapter
 does not confirm by then, the message comes again (at-least-once delivery — the ERP recognizes a repeat by idempotency_key).
 Two adapters at once do not get the same message (PG FOR UPDATE SKIP LOCKED, SQL Server UPDLOCK + READPAST).
-Every message has an envelope: schema_version and idempotency_key (message id, for a receipt part receipt_part:<id>:<number
-of the sending>). Every fetch gives its messages a new lease_token; ack and nack must send it — an adapter whose
+Every message has an envelope: schema_version and idempotency_key (random, for a receipt part receipt_part:<id>:<number
+of the sending>:<random>; a message written before review v20 B4 has its id). Every fetch gives its messages a new lease_token; ack and nack must send it — an adapter whose
 lease expired and whose message another fetch handed out meanwhile can no longer confirm or reject it (K25).
 Order within a document: a message is handed out only when the older messages of the same document (seq) are settled, so
 shipment.confirmed does not overtake pick.confirmed; an error of one document does not stop the others (R4, R7).
+defer = the ERP has the message but has not processed it yet: the lease is prolonged and the pick-up does not count as an
+attempt, so a message may wait for the ERP a whole night (Z106).
 ack = the ERP processed the message; nack with retry = try later (growing delay), after MAX_ATTEMPTS dead;
 nack without retry = the ERP rejected the message (rejected). A rejected and a dead message block further messages of the document (O2)
 until the office decides: requeue = send again, resolve = the matter was solved manually in the ERP (resolved, with a note).
@@ -113,6 +115,20 @@ def ack(db, erp_system_id, leases):
             "rejected": [i for i in ids if i in rows and rows[i].status == "rejected"],
             "resolved": [i for i in ids if i in rows and rows[i].status == "resolved"],
             "lease_lost": [i for i in live if i not in todo]}
+
+
+def defer(db, erp_system_id, leases, delay):
+    """The ERP has not processed the messages yet: they stay with the adapter (sent, the same lease) and are handed out again
+    after delay seconds. The pick-up is taken back from the attempts - waiting is not a failure and never makes a message dead.
+    Only messages whose lease the adapter holds; the others are in lease_lost."""
+    want = _leases(leases)
+    with db.begin() as c:
+        done = [i for i in sorted(want) if c.execute(
+            f"UPDATE {S}.outbox_message SET next_attempt_at = {LATER[c.dialect]}, "
+            "attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END "
+            "WHERE id = %(i)s AND erp_system_id = %(e)s AND status = 'sent' AND lease_token = %(t)s",
+            {"i": i, "e": erp_system_id, "t": want[i], "sec": int(delay)}) == 1]
+    return {"deferred": done, "lease_lost": [i for i in sorted(want) if i not in done]}
 
 
 def _row(c, erp_system_id, message_id):

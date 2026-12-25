@@ -92,12 +92,19 @@ def test_upgrade_web_adds_email_and_sso_pass_once(dialect):
             c.execute("DROP TABLE stowmesh.sso_pass")
             c.execute("DROP TABLE stowmesh.user_warehouse")
             c.execute("DROP TABLE stowmesh.notice_sent")
+            c.execute("DROP TABLE stowmesh.refused_step")
+            c.execute("DELETE FROM stowmesh.status_transition WHERE entity = 'inbound_order' AND from_status = 'closed'")
             c.execute("ALTER TABLE stowmesh.setting DROP CONSTRAINT setting_ck1")
             c.execute("ALTER TABLE stowmesh.setting ADD CONSTRAINT setting_ck1 CHECK (name IN ('live'))")
             c.execute("DROP INDEX app_user_email ON stowmesh.app_user" if dialect != PG
                       else "DROP INDEX stowmesh.app_user_email")
             c.execute("ALTER TABLE stowmesh.app_user DROP COLUMN email")
-        assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse", "notice_sent", "setting.notify_emails"]
+            c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_ck9")
+            c.execute("ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR "
+                      "(migration_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL))")
+        assert upgrade_web(db) == ["app_user.email", "sso_pass", "user_warehouse", "notice_sent", "refused_step",
+                                   "inbound_order: closed -> receiving", "stock_movement_ck9",
+                                   "setting.notify_emails"]
         assert upgrade_web(db) == []
         with db.begin() as c:
             c.execute("INSERT INTO stowmesh.app_user (login, display_name, email) VALUES ('a', 'A', 'a@example.com')")

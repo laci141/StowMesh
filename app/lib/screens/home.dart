@@ -303,7 +303,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
             icon: const Icon(Icons.close),
             onPressed: () => setState(() {
               s.notice = null;
-              s.unsent = null;
+              if (code.startsWith('unsent')) s.unsent = null;
             }),
           ),
         ]),
@@ -357,7 +357,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 'settings' => Navigator.push(
                     context, MaterialPageRoute<void>(builder: (_) => const SoundSettingsScreen())),
                 'update' => _checkUpdate(context),
-                _ => s.logout(),
+                _ => _logout(context, s),
               },
               itemBuilder: (_) => [
                 _menuItem('settings', 'home.settings', Icons.settings, t('home.settings')),
@@ -369,6 +369,32 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
         ),
       ),
     );
+  }
+
+  /// Steps still on the device go only after the next login of the same person — said before the logout, so the
+  /// reader is not handed over or put away with them (review v20 A22).
+  Future<void> _logout(BuildContext context, Session s) async {
+    final t = App.of(context).t;
+    if (s.queue.waiting > 0) await s.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
+    if (!context.mounted) return;
+    if (s.queue.length > 0) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(t('offline.logout_q', {'n': s.queue.length}),
+              key: const Key('home.logout_q'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          actions: [
+            TextButton(
+                key: const Key('home.logout_yes'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(t('home.logout'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('common.cancel'))),
+          ],
+        ),
+      );
+      if (yes != true) return;
+    }
+    await s.logout();
   }
 
   /// ⋮ → Check for updates: a newer app shows the update band on top, otherwise a short line says why not.

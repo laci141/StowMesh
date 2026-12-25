@@ -75,14 +75,16 @@ def classify(c, code, warehouse_id=None, context="any", allowed=None):
     rows, found, corrected = find_locations(c, asked, {"c": asked},
                                             fuzzy=not items and not any(gtin_valid(x) for x in barcode_candidates(code)))
     suggested = None
+    if allowed is not None:
+        there, rows = rows, [r for r in rows if r.warehouse_id in allowed]
+        if corrected is not None and there and not rows:
+            corrected, found = None, asked             # nor a suggestion of a place of another warehouse
     if corrected is not None:
         # #2 A2: the corrected code is only a suggestion — the code as scanned is classified (6C21K8BO may be a new
         # label next to the old 6C21K8B0); the screen asks before it takes the other code
         suggested = {"code": found, "kind": "tag" if not rows or rows[0].kind == "tag" else "location",
                      "location": row_out(rows[0]) if rows else None}
         rows, found = [], asked
-    if allowed is not None:
-        rows = [r for r in rows if r.warehouse_id in allowed]
     # #2 A9: without a warehouse the patterns of labels apply only on a server of one warehouse
     pattern_wh = warehouse_id
     if pattern_wh is None:

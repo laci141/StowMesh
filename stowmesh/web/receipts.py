@@ -36,6 +36,7 @@ MESSAGE_STATUS = {"pending": Msg("Waiting to be sent"), "sent": Msg("Handed to t
 VIEWS = {"open": Msg("Open"), "unconfirmed": Msg("With parts not confirmed by the ERP"),
          "closed": Msg("Closed and cancelled"), "all": Msg("All")}
 DONE = {"closed": Msg("The receipt is closed — its differences went to the ERP."),
+        "reopened": Msg("The receipt is open again — receive the rest and close it."),
         "part": Msg("The part is sent to the ERP."),
         "resent": Msg("The part is sent to the ERP again with the same part ID."),
         "acked": Msg("The part is confirmed — its goods can be allocated.")}
@@ -85,6 +86,14 @@ def receipts_page(request: Request):
                   tz=zone_of(whs, wh), cut=LIST_MAX if len(rows) == LIST_MAX else 0)
 
 
+def _can_reopen(head, messages):
+    """The same rule as receipt.reopen_receipt (which decides): closed and the ERP has not taken receipt.closed."""
+    if head.status != "closed" or (head.origin == "wms" and head.kind == "purchase"):
+        return False
+    last = next((m for m in reversed(messages) if m.message_type == "receipt.closed"), None)
+    return last is None or (last.status == "pending" and last.handed_at is None)
+
+
 def _detail(request, me, order_id, status=200, errors=None):
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {INBOUND}, {INBOUND_SUMS} FROM {S}.inbound_order o {INBOUND_JOIN} WHERE o.id = %(o)s",
@@ -106,7 +115,7 @@ SELECT rp.id, rp.part_no, rp.status, rp.send_no, rp.cancel_reason, rp.created_at
               GROUP BY m.receipt_part_id) q ON q.receipt_part_id = rp.id
  WHERE rp.order_id = %(o)s ORDER BY rp.part_no""", {"o": order_id})
         messages = c.all(f"""
-SELECT m.id, m.message_type, m.seq, m.status, m.attempts, m.last_error, m.created_at, m.payload, m.resolved_note
+SELECT m.id, m.message_type, m.seq, m.status, m.attempts, m.last_error, m.created_at, m.handed_at, m.payload, m.resolved_note
   FROM {S}.outbox_message m
  WHERE m.aggregate_kind = 'inbound_order' AND m.aggregate_id = %(o)s ORDER BY m.seq""", {"o": order_id})
         whs = warehouses(c, me)
@@ -120,6 +129,7 @@ SELECT m.id, m.message_type, m.seq, m.status, m.attempts, m.last_error, m.create
     return render(request, "receipt.html", status, me=me, o=head, lines=lines, diff=diff, parts=parts,
                   messages=messages, tz=zone_of(whs, head.warehouse_id), errors=errors or [],
                   step=str(uuid.uuid4()), open_=head.status in ("receiving", "received"),
+                  can_reopen=can(me, "reopen_receipt") and _can_reopen(head, messages),
                   can_close=can(me, "close_receipt"), can_part=can(me, "close_receipt_part"),
                   can_resend=can(me, "resend_receipt_part"), can_ack=can(me, "ack_receipt_part"),
                   done=DONE.get(request.query_params.get("done")))
@@ -139,6 +149,9 @@ def _act(request, me, order_id, form):
         _, err = do(request, me, "close_receipt", step, order_id=order_id,
                     confirm_discrepancies=form.get("confirm") == "1")
         done = "closed"
+    elif action == "reopen":
+        _, err = do(request, me, "reopen_receipt", step, order_id=order_id, reason=form.get("reason") or "")
+        done = "reopened"
     elif action == "part":
         _, err = do(request, me, "close_receipt_part", step, order_id=order_id)
         done = "part"

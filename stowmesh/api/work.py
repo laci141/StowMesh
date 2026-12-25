@@ -492,20 +492,22 @@ def putaway(request: Request, who: Principal = Depends(user), warehouse_id: int 
     with request.app.state.db.connect() as c:
         waiting = _waiting(c, p, list_filter(request, who, warehouse_id, "s.warehouse_id"), location_id, item_id)
         p_rows = {**p, "limit": limit}
+        # the page is chosen first, the details are read only for its rows (a ramp of 2 000 rows, 20 workers at once)
         rows = c.all(f"""
-SELECT {TOP[c.dialect]} s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
+SELECT s.id AS stock_id, s.warehouse_id, s.item_id, i.sku, i.name AS item_name, i.uom, s.lot_id,
        s.location_id, le.code AS location_code, le.kind AS location_kind, le.effective_id AS place_id,
        le.effective_code AS place_code, le.effective_kind AS place_kind, s.hold_code, s.qty, s.allocated_qty,
        CASE WHEN lt.receipt_part_id IS NOT NULL AND lt.erp_confirmed_at IS NULL THEN 1 ELSE 0 END AS erp_pending,
        lt.received_at, il.order_id, io.erp_doc_no
-  FROM {waiting[0]}
+  FROM (SELECT {TOP[c.dialect]} s.id FROM {waiting[0]} JOIN {S}.lot lt ON lt.id = s.lot_id
+         WHERE {waiting[1]} ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}) page
+  JOIN {S}.stock s ON s.id = page.id
   JOIN {S}.item i ON i.id = s.item_id
   JOIN {S}.lot lt ON lt.id = s.lot_id
   LEFT JOIN {S}.inbound_line il ON il.id = lt.inbound_line_id
   LEFT JOIN {S}.inbound_order io ON io.id = il.order_id
   JOIN {S}.location_effective le ON le.id = s.location_id
- WHERE {waiting[1]}
- ORDER BY lt.received_at, s.id {LIMIT[c.dialect]}""", p_rows)
+ ORDER BY lt.received_at, s.id""", p_rows)
         # all rows waiting, not only the listed ones (Dielňa: 1600 rows on the receipt location)
         total = len(rows) if len(rows) < limit else _count_waiting(c, waiting, p)
         # by the warehouse, the source and the item (review v19 S1: one item on two ramps keeps the place nearest to

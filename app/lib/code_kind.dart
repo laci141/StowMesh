@@ -68,16 +68,22 @@ Future<Scanned> scanCode(
 }) async {
   final local = extra.isEmpty ? known?.read(code, warehouseId) : null;
   if (local != null) return local;
+  // the waiting rows of new goods only add to the answer (a known item is received offline, design 20 4.1); the
+  // borrower of a card needs the server
+  final plain = extra.keys.every((k) => k == 'new_goods');
+  if (offline != null && plain && offline.serverLost) {
+    final kept = offline.read(code, warehouseId);
+    if (kept != null) return kept;
+  }
   final Scanned s;
   try {
     s = await _scanOnce(get, code, context, warehouseId, extra);
+    offline?.serverLost = false;
   } on ApiException catch (e) {
     // B2 (design 20 chapter 5): without the network the codes of the warehouse kept on the device; a code they do not
     // know is "not known without the network" — never "unknown" (the storeman must not stick a new label for nothing)
-    // the waiting rows of new goods only add to the answer (a known item is received offline, design 20 4.1); the
-    // borrower of a card needs the server
-    final plain = extra.keys.every((k) => k == 'new_goods');
     if (!e.isNetwork || offline == null || !plain || e.code == 'insecure_http') rethrow;
+    offline.serverLost = true;
     return offline.read(code, warehouseId) ?? (throw ApiException(0, 'offline_code', e.message));
   }
   final other = s.suggested;
@@ -99,7 +105,7 @@ class KnownCodes {
 
   int get length => _answers.length;
 
-  /// Asks the server for the [codes] not asked yet, 200 in a call (as GET /v1/scan/batch takes them). Never throws:
+  /// Asks the server for the [codes] not asked yet, 100 in a call (the server takes 200 parameters at most, review v20 A18). Never throws:
   /// a lost answer leaves its codes to be asked when scanned. Codes of another warehouse than before start anew.
   Future<void> learn(Getter get, Iterable<Object?> codes, {int? warehouseId}) async {
     if (warehouseId != _warehouseId) {
@@ -108,8 +114,8 @@ class KnownCodes {
       _warehouseId = warehouseId;
     }
     final fresh = [for (final c in codes) if (c is String && c.trim().isNotEmpty && _asked.add(c.trim())) c.trim()];
-    for (var k = 0; k < fresh.length; k += 200) {
-      final part = fresh.sublist(k, k + 200 > fresh.length ? fresh.length : k + 200);
+    for (var k = 0; k < fresh.length; k += 100) {
+      final part = fresh.sublist(k, k + 100 > fresh.length ? fresh.length : k + 100);
       try {
         final r = await get('/v1/scan/batch', {'code': part, 'context': 'any', 'warehouse_id': ?warehouseId});
         if (warehouseId != _warehouseId) return; // another document meanwhile

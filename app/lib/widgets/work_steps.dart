@@ -161,6 +161,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     pending = step;
     final session = _session = App.of(context).session;
     session.unsent = UnsentStep(step, session.user?.id);
+    if (session.queue.hasNext) {
+      // one order for all steps (review v20 A2): what the person did before goes to the server before this step
+      await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (!mounted) return null;
+      if (session.queue.hasNext) {
+        fail(t('offline.queue_first', {'n': session.queue.waiting}));
+        return null; // "Retry" sends it with the same id
+      }
+    }
     try {
       final r = await withSession(context, (s) => runStep(s, step));
       pending = null;
@@ -192,12 +201,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   }
 
   /// B2 offline (design 20, chapter 4): a step whose result the screen foretells from the data of the task. Without
-  /// network — or behind steps of the same document still in the queue — it goes into the queue of the person and the
+  /// network — or behind any step still waiting in the queue, a refused one of its document too — it goes into the queue of the person and the
   /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
   Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
     final session = App.of(context).session, queue = session.queue;
-    if ((!queue.online || queue.hasDoc(doc)) && await queue.add(step, doc, label: label, shown: shown)) {
+    if ((!queue.online || queue.hasNext || queue.hasDoc(doc)) && await queue.add(step, doc, label: label, shown: shown)) {
       if (pending == step) {
         pending = null; // "Retry" of a step that went into the queue meanwhile
         session.unsent = null;
@@ -223,8 +232,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     try {
       return await queue.hold(() async {
         final ids = [for (final q in queue.steps) if (mine(q) && q.refused == null && !_written.contains(q.step.id)) q.step.id];
-        for (var k = 0; k < ids.length && mounted; k += 200) {
-          final part = ids.skip(k).take(200).toList();
+        for (var k = 0; k < ids.length && mounted; k += 100) { // a longer address is refused by a proxy (v20 A26)
+          final part = ids.skip(k).take(100).toList();
           try {
             final r = await withSession(context, (s) => s.api!.get('/v1/sync/steps', token: s.token, query: {'step_id': part}));
             _written.addAll([for (final x in r['written'] as List) '$x']);
@@ -276,6 +285,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       // on an open screen says so and the screen goes on with what it shows (review v16 R2) — but not after a refusal:
       // what it shows holds the refused step, the copy does not (receive, like count seed 589736)
       if (!e.isUnanswered || !mounted || (_loadedDoc == doc && fromKept == null && !_afterRefusal)) rethrow;
+      // a step on the way now may be written before the screen shows the copy: then it is neither in the copy nor in the
+      // queue any more, and the goods it moved would be offered again (putaway monkey, seed 33046)
+      final waiting = [for (final q in session.queue.steps) if (q.refused == null && KeptDocs.takes(doc, q.doc)) q];
       final k = await session.kept.read(doc);
       if (k == null || !mounted) rethrow;
       final first = fromKept == null;
@@ -303,7 +315,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _written
         ..clear()
         ..addAll(k.included);
-      _keptAfter = [for (final q in k.after) if (!k.included.contains(q.step.id)) q];
+      final after = {for (final q in k.after) q.step.id};
+      _keptAfter = [
+        for (final q in [...k.after, for (final w in waiting) if (!after.contains(w.step.id)) w])
+          if (!k.included.contains(q.step.id)) q,
+      ];
       final wh = k.warehouseId;
       if (session.lastWarehouse == null && wh != null && session.warehouseIds.contains(wh)) session.lastWarehouse = wh;
       if (k.codes != null) knownCodes.restore(k.codes!);
@@ -356,7 +372,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The steps of [doc] (null = of every document) still waiting in the queue (not refused, not written by the
   /// server), in their order — on a copy kept on the device first the steps the server wrote after it ([loadDoc]).
   Iterable<QueuedStep> waitingOf(String? doc) {
-    final after = fromKept != null && (doc == null || doc == _keptDoc) ? _keptAfter : const <QueuedStep>[];
+    final after = fromKept != null && (doc == null || doc == _keptDoc)
+        ? [for (final q in _keptAfter) if (q.refused == null) q] // refused since the copy was read: not in its totals
+        : const <QueuedStep>[];
     final ids = {for (final q in after) q.step.id};
     return [
       ...after,

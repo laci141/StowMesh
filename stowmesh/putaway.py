@@ -265,18 +265,24 @@ SELECT s.item_id, le.effective_id AS location_id, le.effective_code AS location_
     return out, near, full
 
 
+_EMPTY_COLS = ("walk_seq", "zone_id", "space_id", "node_id", "x", "y", "z", "max_qty", "max_volume_l", "max_weight_kg")
+
+
 def empty_places(c, wh):
-    """Active shelf places of the warehouse with no goods (neither loose nor on a tag). Two plain reads and the difference
-    in Python (review v19 T3): MariaDB evaluated NOT EXISTS over the view for every place — 90 s at 14 000 places."""
-    p = {"w": wh}
-    used = set(c.column(f"""
-SELECT DISTINCT COALESCE(t.parent_id, t.id) FROM {S}.stock s JOIN {S}.location t ON t.id = s.location_id
- WHERE s.warehouse_id = %(w)s AND s.qty > 0""", p))
-    return [r for r in c.all(f"""
-SELECT id AS location_id, code AS location_code, walk_seq, is_active, zone_id, space_id, node_id, x, y, z,
-       max_qty, max_volume_l, max_weight_kg
-  FROM {S}.location WHERE warehouse_id = %(w)s AND kind IN ('storage', 'pick')""", p)
-            if r.is_active and r.location_id not in used]
+    """Active shelf places of the warehouse with no goods (neither loose nor on a tag). Only the empty places are read.
+    One grouping of the places and the used places, no join or NOT IN between them: with statistics older than the data
+    SQL Server read the whole stock again for every place (120 s at 14 000 places), MariaDB did so for NOT EXISTS over
+    the view (90 s, review v19 T3) and PostgreSQL chose a nested loop for a join (8 s)."""
+    return c.all(f"""
+SELECT p.id AS location_id, MAX(p.code) AS location_code, {', '.join(f'MAX(p.{k}) AS {k}' for k in _EMPTY_COLS)}
+  FROM (SELECT l.id, l.code, {', '.join(f'l.{k}' for k in _EMPTY_COLS)}, 0 AS used
+          FROM {S}.location l
+         WHERE l.warehouse_id = %(w)s AND l.kind IN ('storage', 'pick') AND l.is_active = %(t)s
+        UNION ALL
+        SELECT COALESCE(t.parent_id, t.id), NULL, {', '.join('NULL' for _ in _EMPTY_COLS)}, 1
+          FROM {S}.stock s JOIN {S}.location t ON t.id = s.location_id
+         WHERE s.warehouse_id = %(w)s AND s.qty > 0) p
+ GROUP BY p.id HAVING MAX(p.used) = 0""", {"w": wh, "t": True})
 
 
 # ---- capacity of a place (B1 variant 4) ----

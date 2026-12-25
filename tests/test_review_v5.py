@@ -16,7 +16,7 @@ K4, K20, K21, K22 (state reconciliation with ERP, Z34 — DROPPED with reconcili
     regression test verifies that reconciliation (commands, tables, inbox, acked_through) is not in the WMS.
 K6 (high, FIXED — regression test): resend_receipt_part on a part still in the queue (queued) added another
     receipt.progress message — ERP got the receipt several times. Now only from rejected and only office/supervisor, and
-    each send has its own number and key receipt_part:<id>:<send_no>.
+    each send has its own number and key receipt_part:<id>:<send_no>:<random>.
 K18 (medium, FIXED — regression test): receipt.closed (aggregate inbound_order) overtook the last receipt.progress
     (aggregate receipt_part). Now part messages are under the receipt document; a rejected part (inbox nack or outbox
     nack without retry) has a rejected message that holds back receipt.closed, and resend sends the same message again.
@@ -425,7 +425,7 @@ def test_K6_resend_only_rejected_receipt_part(world):
         outbox.ack(w.db, w.erp, f)
         keys += [m["idempotency_key"] for m in f
                  if m["message_type"] == "receipt.progress" and m["payload"]["part_id"] == part]
-    assert keys == [f"receipt_part:{part}:2"]                           # ERP recognizes the new send
+    assert len(keys) == 1 and keys[0].startswith(f"receipt_part:{part}:2:")     # ERP recognizes the new send
     w.do("ack_receipt_part", part_id=part)
     _drain(w)
     w.do("close_receipt", order_id=o["order_id"], confirm_discrepancies=True)
@@ -500,7 +500,8 @@ def test_K6_requeued_dead_part_still_counts_as_handed(world):
     while f := outbox.fetch(w.db, w.erp, limit=500)["messages"]:
         outbox.ack(w.db, w.erp, f)
         keys += [m["idempotency_key"] for m in f if m["id"] == mid]
-    assert keys == [f"receipt_part:{part}:1"]                           # requeue = the same send, not a new one
+    assert keys == [m["idempotency_key"] for m in got if m["id"] == mid]        # requeue = the same send, not a new one
+    assert keys[0].startswith(f"receipt_part:{part}:1:")
 
 
 # ------------------------------------------------------------------ K18
@@ -579,7 +580,8 @@ def test_K18_rejected_part_blocks_receipt_closed(world):
         assert e.value.code == "bad_state"
     w.do("resend_receipt_part", ctx=w.clerk_ctx, part_id=part)
     (again,) = _mine(w, "inbound_order", oid)
-    assert (again["id"], again["idempotency_key"], again["payload"]["send_no"]) == (prog["id"], f"receipt_part:{part}:2", 2)
+    assert (again["id"], again["payload"]["send_no"]) == (prog["id"], 2)
+    assert again["idempotency_key"].startswith(f"receipt_part:{part}:2:")
     outbox.ack(w.db, w.erp, [again])
     assert [m["message_type"] for m in _mine(w, "inbound_order", oid)] == ["receipt.closed"]
     send("receipt_part", "ack", str(part), 2, {})
@@ -659,7 +661,7 @@ def test_K25_messages_without_internal_ids(world):
     outbox.ack(w.db, w.erp, f["messages"])
     (m,) = [m for m in f["messages"] if m["aggregate_id"] == oid and m["message_type"] == "pick.confirmed"]
     assert [set(ln) for ln in m["payload"]["lines"]] == [{"erp_line_id", "erp_item_code", "picked", "short"}]
-    assert (m["schema_version"], m["idempotency_key"]) == (1, str(m["id"]))
+    assert m["schema_version"] == 1 and m["idempotency_key"]
 
 def test_K25_receipt_part_answer_by_send_no(world):
     """Part rejected (send_no 1), the office resends it (send_no 2). A late confirmation of the first send
@@ -807,7 +809,8 @@ def test_K8_cross_scan_swaps_only_needed_qty(world):
 
 def test_K9_order_stuck_in_picking_after_moot_replan(world):
     """B scans a location allocated to A (replan for allocation A); A then picks the whole allocation.
-    process_replan has nothing left to do — order A should move to picked; today it stays picking, cannot be packed."""
+    process_replan has nothing left to do — order A should move to picked; it stayed picking, could not be packed.
+    Review v20: the request ends right after that pick, not only when the scheduler comes."""
     w = world
     _item(w, "V5C2")
     a, b = _loc(w, "V5C2-01", 10), _loc(w, "V5C2-02", 20)
@@ -818,8 +821,7 @@ def test_K9_order_stuck_in_picking_after_moot_replan(world):
     r = w.do("pick", task_id=_task(w, lb), qty=5, parcel_id=pb, location_id=a)
     assert r["code"] == "reserved_by_other"
     w.do("pick", task_id=_task(w, la), qty=5, parcel_id=pa, location_id=a)
-    res = w.do("process_replan", ctx=w.boss_ctx, request_id=r["replan_ids"][0])
-    assert res["lines"] == []
+    assert _q(w, f"SELECT status FROM {S}.replan_request WHERE id = %(i)s", i=r["replan_ids"][0])[0].status == "done"
     assert _q(w, f"SELECT status FROM {S}.outbound_line WHERE id = %(l)s", l=la)[0].status == "picked"
     assert _q(w, f"SELECT status FROM {S}.outbound_order WHERE id = %(o)s", o=oa)[0].status == "picked"
     w.do("close_parcel", parcel_id=pa)

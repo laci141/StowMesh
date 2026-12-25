@@ -87,6 +87,13 @@ def test_outbox_over_http(api):
     leases = [{"id": m["id"], "lease_token": m["lease_token"]} for m in first["messages"]]
     assert {m["schema_version"] for m in first["messages"]} == {1}
     assert api.post("/v1/outbox/ack", api.adapter, ids=ids).status_code == 422     # without a lease token (K25)
+    r = api.post("/v1/outbox/defer", api.adapter2, messages=leases, delay_s=60).json()     # Z106
+    assert r["deferred"] == [] and r["lease_lost"] == ids
+    assert api.post("/v1/outbox/defer", api.adapter, messages=leases, delay_s=60).json()["deferred"] == ids
+    assert api.post("/v1/outbox/defer", api.office, messages=leases, delay_s=60).status_code == 403
+    assert api.post("/v1/outbox/defer", api.adapter, messages=leases, delay_s=9999).status_code == 422
+    assert api.get("/v1/auth/me", api.adapter).json()["warehouses"] == ["W1"]     # the adapter checks its map
+    assert "warehouses" not in api.get("/v1/auth/me", api.office).json()
     r = api.post("/v1/outbox/ack", api.adapter, messages=leases).json()
     assert r["acked"] == ids and "acked_through" not in r
     assert api.post("/v1/outbox/ack", api.adapter2, messages=leases).json()["unknown"] == ids

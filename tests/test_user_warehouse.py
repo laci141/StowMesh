@@ -306,3 +306,139 @@ def test_erp_messages_of_another_warehouse(b_world):
     assert get(w, w.anna, "/v1/inbox").json()["rows"] == []        # a message from the ERP has no warehouse yet
     with w.db.connect() as c:
         assert c.scalar(f"SELECT status FROM {S}.outbox_message WHERE id = %(m)s", {"m": w.msg_b}) == "dead"
+
+
+# ------------------------------------------------------------------ the assistant, scans, labels and users
+
+def mcp(w, token, tool, **args):
+    r = w.api.client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def new_goods_b(w, barcode):
+    """New goods waiting at the place B-01, with a photo."""
+    with w.db.begin() as c:
+        gid = _insert(c, "new_goods", dict(warehouse_id=w.wh2, status="waiting", barcode=barcode, qty=4,
+                                           location_id=w.loc_b, created_by=w.only_b))
+        _insert(c, "new_goods_photo", dict(new_goods_id=gid, seq=1, content_type="image/jpeg", data=b"\xff\xd8B",
+                                           size_bytes=3, sha256="0" * 64), returning=False)
+    return gid
+
+
+def test_mcp_works_in_the_warehouses_of_the_person(two):
+    w = two
+    gid = new_goods_b(w, "4006381333931")
+    before = w.stock(w.loc_b, w.x)
+    calls = [("new_goods_photo", dict(new_goods_id=gid, seq=1)),
+             ("resolve_new_goods", dict(new_goods_id=gid, sku="UW-NEW", name="x")),
+             ("resolve_new_goods", dict(new_goods_id=gid, item_id=w.x, inbound_line_id=w.line_b, mode="apply")),
+             ("reject_new_goods", dict(new_goods_id=gid, note="x"))]
+    for tool, args in calls:
+        r = mcp(w, w.anna, tool, **args)
+        assert r.get("isError") and "B-01" not in json.dumps(r) and "UW-B-" not in json.dumps(r), (tool, args, r)
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT status FROM {S}.new_goods WHERE id = %(g)s", {"g": gid}) == "waiting"
+    assert w.stock(w.loc_b, w.x) == before
+    for tool, args in calls[:2] + calls[3:]:                       # the person of B does the same
+        r = mcp(w, w.boris, tool, **args)
+        assert not r.get("isError"), (tool, args, r)
+
+
+def test_scan_correction_stays_in_the_warehouses_of_the_person(two):
+    """O read for 0: the place B-01 is suggested to Boris; to Anna the code is unknown, as the exact one."""
+    w = two
+    r = get(w, w.anna, "/v1/scan", code="B-O1").json()
+    assert (r["kind"], r["suggested"]) == ("unknown", None) and "B-01" not in json.dumps(r)
+    assert get(w, w.boris, "/v1/scan", code="B-O1").json()["suggested"] == "B-01"
+
+
+def test_tag_codes_belong_to_their_warehouse(two):
+    """Commands and prints that name a tag only by its code."""
+    w = two
+    tag = w.do("print_tags", ctx=w.admin2_ctx, warehouse_id=w.wh2, count=1)["codes"][0]
+    with w.db.begin() as c:
+        _insert(c, "tag_import", dict(code="UW-900", source="scan", imported_by=w.only_b), returning=False)
+        for code in ("UW-900", tag):
+            _insert(c, "location", dict(warehouse_id=w.wh2, code=code, kind="tag", parent_id=w.loc_b,
+                                        parent_kind="storage", tag_item_id=w.x))
+
+    def pdf(token):
+        return w.api.client.post("/v1/labels", headers={"Authorization": f"Bearer {token}"},
+                                 json={"kind": "tags", "codes": [tag]}).status_code
+    assert (pdf(w.anna), pdf(w.boris)) == (404, 200)
+    r = w.api.cmd("print_labels", w.anna, warehouse_id=w.wh, kind="tag", codes=[tag])
+    assert (r.status_code, r.json()["message"]) == (403, FOREIGN)
+    assert w.api.cmd("undo_tag_adoption", w.anna, code="uw-900").status_code == 403
+    assert w.api.cmd("undo_tag_adoption", w.boris, code="uw-900").status_code == 200
+
+
+@pytest.fixture(scope="module")
+def limited(two):
+    """Ada administers A and B of three warehouses, Adam only A."""
+    w = two
+    with w.db.begin() as c:
+        w.wh3 = _insert(c, "warehouse", dict(code="WC", name="Sklad C"))
+        put_user(c, login="ada", name="Ada", roles=["admin"], warehouse_ids=[w.wh, w.wh2])
+        put_user(c, login="adam", name="Adam", roles=["admin"], warehouse_ids=[w.wh])
+        put_user(c, login="cecil", name="Cecil", roles=["picker"], warehouse_ids=[w.wh3])
+        put_user(c, login="acko", name="Acko", roles=["picker"], warehouse_ids=[w.wh, w.wh3])
+        put_user(c, login="vsade", name="Vsade", roles=["admin"])
+        put_user(c, login="alenka", name="Alenka", roles=["picker"], warehouse_ids=[w.wh])
+    for login in ("ada", "adam"):
+        set_pin(w.db, login, "141421")
+    register_device(w.db, "RF-09", "scanner")
+    w.adam = w.api.login(issue_token(w.db, "RF-09"), "adam", "141421")
+    return w
+
+
+def test_a_limited_administrator_manages_only_their_people(limited):
+    w = limited
+
+    def save(login, **kw):
+        return w.api.cmd("save_user", w.adam, login=login, name=login.title() + " N", roles=["picker"], **kw)
+
+    r = w.api.cmd("save_user", w.adam, login="adam", name="Adam", roles=["admin"], warehouse_ids=[])
+    assert (r.status_code, r.json()["error"]) == (422, "warehouse_required")
+    for login in ("cecil", "acko", "vsade"):                        # they work elsewhere too
+        assert save(login).status_code == 403, login
+        r = w.api.client.post(f"/v1/users/{login}/pin", headers={"Authorization": f"Bearer {w.adam}"},
+                              json={"pin": "999999"})
+        assert r.status_code == 403, login
+    assert (whs_of(w, "adam"), whs_of(w, "cecil"), whs_of(w, "acko"), whs_of(w, "vsade")) == \
+        ([w.wh], [w.wh3], sorted([w.wh, w.wh3]), [])
+    assert save("alenka").status_code == 200 and whs_of(w, "alenka") == [w.wh]
+    assert save("novy").status_code == 200 and whs_of(w, "novy") == [w.wh]     # a new person works where Adam does
+    r = w.api.client.post("/v1/users/alenka/pin", headers={"Authorization": f"Bearer {w.adam}"}, json={"pin": "999999"})
+    assert r.status_code == 200, r.text
+
+
+def test_web_users_of_a_limited_administrator(limited):
+    w = limited
+    web = _web(w)
+    ac = web.client()
+    assert web.login(ac, "ada", "141421").status_code == 303
+    page = ac.get("/web/users").text
+    assert "/web/users?edit=alenka#form" in page
+    for login in ("cecil", "acko", "vsade"):
+        assert f"/web/users?edit={login}#form" not in page
+        assert 'id="pin"' not in ac.get(f"/web/users?edit={login}").text
+
+    def post(**data):
+        step = re.search(r'name="step" value="([0-9a-f-]{36})"', ac.get("/web/users").text).group(1)
+        return ac.post("/web/users", data={"csrf": ac.cookies.get("sm_csrf"), "step": step, **data})
+
+    with w.db.connect() as c:
+        before = c.all(f"SELECT login, display_name, pin_hash, badge FROM {S}.app_user ORDER BY id")
+    for login in ("cecil", "acko", "vsade"):
+        for data in (dict(action="save", name="Iny", roles="picker", active="1", warehouses_shown="1"),
+                     dict(action="pin", pin="999999"), dict(action="badge", badge="KARTA-9"), dict(action="badge_off")):
+            assert post(login=login, **data).status_code in (400, 409), (login, data)
+    r = post(action="save", login="alenka", name="Iny", roles="picker", active="1", warehouses_shown="1")
+    assert r.status_code == 409 and whs_of(w, "alenka") == [w.wh]   # nothing ticked is not every warehouse here
+    with w.db.connect() as c:
+        assert c.all(f"SELECT login, display_name, pin_hash, badge FROM {S}.app_user ORDER BY id") == before
+    r = post(action="save", login="alenka", name="Alena", roles="picker", active="1", warehouses_shown="1",
+             warehouses=[str(w.wh2)])
+    assert r.status_code == 303 and whs_of(w, "alenka") == [w.wh2]

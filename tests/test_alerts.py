@@ -172,3 +172,54 @@ def test_mail_config_and_smtp(monkeypatch):
     assert calls == [("connect", "smtp.example.com", 587), ("starttls",), ("login", "wms@example.com", "tajne"),
                      ("send", "kancel@example.com, veduci@example.com", "Stowmesh W1: 1 nových problémov", "telo"),
                      ("quit",)]
+
+
+def test_a_new_event_is_mailed_with_many_older_ones_known(world, box):
+    """Review v20 A16: the limit of a round counts new events only; the first round marks everything that is there."""
+    w = world
+    with w.db.begin() as c:
+        for i in range(alerts.MAX_EVENTS + 5):
+            _insert(c, "new_goods", dict(warehouse_id=w.wh, barcode=str(100000 + i), qty=1, created_by=w.worker,
+                                         created_at=datetime.now(timezone.utc) - timedelta(hours=30)), returning=False)
+    w.set("notify_emails", "kancel@example.com")
+    assert _round(w, box) == 0 and _round(w, box) == 0 and box.mails == []
+    _new_goods(w, 30, "8591111111111")
+    assert _round(w, box) == 1 and "8591111111111" in box.mails[0][2]
+    with w.db.begin() as c:
+        c.execute(f"DELETE FROM {S}.new_goods WHERE warehouse_id = %(w)s", {"w": w.wh})
+
+
+def test_a_stopped_adapter_is_mailed_once_a_day(world, box):
+    """Review v20 A15: messages nobody takes; not one the adapter put off nor one held by a rejected message."""
+    w = world
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'acked' WHERE status IN ('pending', 'sent', 'dead', 'rejected')")
+    now = datetime.now(timezone.utc)
+    oid, _ = _order(w)
+
+    def message(aggregate_id, seq, **kw):
+        with w.db.begin() as c:
+            return _insert(c, "outbox_message", {**dict(
+                erp_system_id=w.erp, message_type="pick.confirmed", aggregate_kind="outbound_order", aggregate_id=aggregate_id,
+                seq=seq, payload="{}", status="pending", created_at=now - timedelta(hours=5),
+                next_attempt_at=now - timedelta(hours=5)), **kw})
+
+    def waits(at=now):
+        with w.db.connect() as c:
+            return [k for _, k, _ in alerts.due(c, w.wh, at, ("erp",)) if k.startswith("erp_wait")]
+
+    message(oid, 900, next_attempt_at=now + timedelta(hours=1))              # put off by the adapter
+    other, _ = _order(w)
+    message(other, 900, status="rejected", last_error="x", attempts=1)
+    message(other, 901)                                                      # held by the rejected one
+    third, _ = _order(w)
+    message(third, 900, created_at=now - timedelta(hours=1), next_attempt_at=now - timedelta(hours=1))
+    assert waits() == []
+    assert len(waits(now + timedelta(minutes=70))) == 1                      # the third one after two hours
+    w.set("notify_emails", "kancel@example.com")
+    assert _round(w, box) == 0
+    fourth, _ = _order(w)
+    message(fourth, 900)
+    assert _round(w, box) == 1 and "[waiting]" in box.mails[0][2]
+    assert _round(w, box) == 0                                               # once a day
+    assert alerts.send_due(w.db, CFG, box, now=now + timedelta(days=1), lang="sk").get(w.wh) >= 1

@@ -49,6 +49,7 @@ class WorkStep {
 Future<Map<String, dynamic>> runStep(Session s, WorkStep step, {int maxReplans = 3}) async {
   for (var round = 0;; round++) {
     final r = await s.api!.post('/v1/commands/${step.command}', token: s.token, body: step.body);
+    s.codes.serverLost = false; // it answers again: the next scan asks it where things lie (tag store seed 19)
     if (r['status'] != 'pending_replan') return r;
     if (round >= maxReplans) {
       throw ApiException(409, 'pending_replan', '${r['message'] ?? ''}', r, r['lang'] as String?);

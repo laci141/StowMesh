@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../app_scope.dart';
+import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
 import '../theme/activity.dart';
@@ -49,7 +50,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void onScan(Scan scan) {
     if (blocked) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    guard(() => _scan(scan.code.trim().toUpperCase(), typed: scan.manual));
+    guard(() => _scan(scan.code.trim(), typed: scan.manual));
   }
 
   /// Keypad while a found tag or a ramp row waits: the quantity and Enter = put it back / move it.
@@ -62,23 +63,32 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
 
   /// GET /v1/locations; without the network the place or tag from the codes of the warehouse kept on the device (B2).
   Future<Map<String, dynamic>> _locations(String code, bool typed) async {
+    final s = App.of(context).session;
+    Map<String, dynamic> kept(Scanned k) =>
+        {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null, 'offline': true};
+    if (s.codes.serverLost) {
+      final k = s.codes.read(code, s.scanWarehouseId);
+      if (k != null && k.isPlace) return kept(k);
+    }
     try {
-      return await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+      final r = await _get('/v1/locations', {'code': code, if (typed) 'typed': 'true'});
+      s.codes.serverLost = false;
+      return r;
     } on ApiException catch (e) {
       if (!e.isNetwork || !mounted) rethrow;
-      final s = App.of(context).session;
+      s.codes.serverLost = true;
       final k = s.codes.read(code, s.scanWarehouseId);
       if (k == null) throw ApiException(0, 'offline_code', e.message);
       if (!k.isPlace) rethrow; // an item needs the lists of the server (what lies where)
-      return {'rows': [k.location], 'code': k.code, 'corrected_from': null, 'issued': null, 'offline': true};
+      return kept(k);
     }
   }
 
   Future<void> _scan(String code, {bool typed = false}) async {
-    final r = await _locations(code, typed);
+    final r = await _locations(code.toUpperCase(), typed); // an item is asked as scanned: an SKU may be Skrutka-M8 (v20 A28)
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     final issued = r['issued'] as Map<String, dynamic>?;
-    final found = '${r['code'] ?? code}';
+    final found = '${r['code'] ?? code.toUpperCase()}';
     _note = r['corrected_from'] != null ? t('ts.corrected', {'typed': code, 'code': found}) : null;
     setState(() => _issued = _row = null); // another scan leaves a found tag or a counted row waiting
     if (issued != null) {

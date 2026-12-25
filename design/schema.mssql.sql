@@ -32,7 +32,7 @@ CREATE TABLE stowmesh.setting (
     name NVARCHAR(40) NOT NULL,
     value NVARCHAR(200) NOT NULL,
     CONSTRAINT setting_pkey PRIMARY KEY (warehouse_id, name),
-    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check', 'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix', 'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile')),
+    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check', 'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix', 'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile', 'receipt_part_min', 'notify_erp_wait_hours')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 )
 GO
@@ -150,6 +150,8 @@ CREATE TABLE stowmesh.device (
     code NVARCHAR(40) NOT NULL,
     kind NVARCHAR(20) NOT NULL CONSTRAINT device_kind_check CHECK (kind IN ('scanner', 'printer', 'pc', 'scale', 'integration')),
     last_seen DATETIMEOFFSET NULL,
+    queue_steps INTEGER NULL,
+    queue_since DATETIMEOFFSET NULL,
     CONSTRAINT device_pkey PRIMARY KEY (id),
     CONSTRAINT device_code_key UNIQUE (code)
 )
@@ -456,6 +458,8 @@ CREATE TABLE stowmesh.location (
     max_qty NUMERIC(12, 3) NULL CONSTRAINT location_max_qty_check CHECK (max_qty > 0 AND max_qty <= 1000000000),
     max_volume_l NUMERIC(10, 3) NULL CONSTRAINT location_max_volume_l_check CHECK (max_volume_l > 0),
     max_weight_kg NUMERIC(10, 3) NULL CONSTRAINT location_max_weight_kg_check CHECK (max_weight_kg > 0),
+    -- Z101: the last scan that found the tag where it is recorded (such a step moves nothing)
+    tag_seen_at DATETIMEOFFSET NULL,
     is_active BIT NOT NULL DEFAULT 1,
     created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     CONSTRAINT location_pkey PRIMARY KEY (id),
@@ -646,6 +650,38 @@ CREATE TABLE stowmesh.client_command (
 GO
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at)
+GO
+
+-- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
+-- queue of a scanner without network), those the office settles.
+CREATE TABLE stowmesh.refused_step (
+    id BIGINT NOT NULL IDENTITY(1,1),
+    device_id INTEGER NOT NULL,
+    client_step_id UNIQUEIDENTIFIER NOT NULL,
+    user_id INTEGER NULL,
+    warehouse_id SMALLINT NULL,
+    command NVARCHAR(40) NOT NULL,
+    args NVARCHAR(4000) NOT NULL,
+    code NVARCHAR(40) NOT NULL,
+    message NVARCHAR(4000) NOT NULL,
+    client_time DATETIMEOFFSET NULL,
+    refused_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    tries INTEGER NOT NULL DEFAULT 1,
+    late BIT NOT NULL DEFAULT 0,
+    settled_at DATETIMEOFFSET NULL,
+    settled_by INTEGER NULL,
+    note NVARCHAR(500) NULL,
+    CONSTRAINT refused_step_pkey PRIMARY KEY (id),
+    CONSTRAINT refused_step_step_key UNIQUE (device_id, client_step_id),
+    CONSTRAINT refused_step_ck1 CHECK (settled_at IS NULL OR (settled_by IS NOT NULL AND note IS NOT NULL)),
+    CONSTRAINT refused_step_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT refused_step_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT refused_step_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT refused_step_settled_by_fkey FOREIGN KEY(settled_by) REFERENCES stowmesh.app_user (id)
+)
+GO
+
+CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at)
 GO
 
 CREATE TABLE stowmesh.status_history (
@@ -2053,7 +2089,7 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck6 CHECK (kind <> 'unpick' OR (from_parcel_id IS NOT NULL AND to_location_id IS NOT NULL AND outbound_line_id IS NOT NULL)),
     CONSTRAINT stock_movement_ck7 CHECK (kind <> 'ship' OR (from_parcel_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck8 CHECK (kind <> 'receipt' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
-    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
+    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_parcel_id IS NULL AND (from_location_id IS NULL OR (to_location_id IS NULL AND to_parcel_id IS NULL)))),
     CONSTRAINT stock_movement_ck10 CHECK (kind <> 'count' OR count_id IS NOT NULL),
     CONSTRAINT stock_movement_ck11 CHECK (kind <> 'unreceive' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck12 CHECK (kind NOT IN ('hold', 'release') OR NOT (from_hold = to_hold OR (from_hold IS NULL AND to_hold IS NULL))),
@@ -2292,6 +2328,7 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   (N'inbound_order', N'receiving', N'received'),
   (N'inbound_order', N'received', N'receiving'),
   (N'inbound_order', N'received', N'closed'),
+  (N'inbound_order', N'closed', N'receiving'),
   (N'inbound_order', N'expected', N'cancelled'),
   (N'inbound_line', N'*', N'open'),
   (N'inbound_line', N'*', N'error'),

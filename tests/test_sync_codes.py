@@ -9,6 +9,8 @@ from stowmesh.api.auth import issue_token
 from stowmesh.api.codes import BUCKETS, bucket_of
 from stowmesh.domain import _insert
 from tests.test_api_reads import st  # noqa: F401 (fixture)
+from tests.test_e4 import _item
+from tests.test_review_v4e import _loc, _order, _start_pick
 from tests.test_task_codes import _plain
 
 S = "stowmesh"
@@ -145,3 +147,28 @@ def test_steps_written_for_this_device_only(edge):
     assert login.status_code == 200, login.text
     assert rd.get("/v1/sync/steps", token=login.json()["token"], step_id=[str(done)]).json() == {"written": []}
     assert rd.get("/v1/sync/steps", step_id=["no-uuid"]).status_code == 422
+
+
+def test_a_step_waiting_for_a_replan_is_not_written(edge):
+    """Review v20 chapter C: the pick hit goods of another order and waits (202, final = false) — nothing is picked yet,
+    so the device must keep the step; the same step after the replan is written."""
+    rd, _ = edge
+    w = rd.w
+    _item(w, "SYNC1")
+    here, there = _loc(w, "SY-01", walk=10), _loc(w, "SY-02", walk=20)
+    w.received_stock("SYNC1", 10, to=here)
+    _order(w, "SYNC1", 10)
+    w.received_stock("SYNC1", 1, to=there)
+    parcel, allocation = _start_pick(w, _order(w, "SYNC1", 1), "970000000000000002")
+    step = str(uuid.uuid4())
+    body = {"step_id": step, "task_id": w.task(allocation), "qty": 1, "parcel_id": parcel, "location_id": here}
+    auth = {"Authorization": f"Bearer {rd.token}"}
+    with w.deferred_replans():
+        r = rd.client.post("/v1/commands/pick", headers=auth, json=body)
+        assert (r.status_code, r.json()["status"]) == (202, "pending_replan"), r.text
+        assert rd.get("/v1/sync/steps", step_id=[step]).json() == {"written": []}
+    for rid in r.json()["replan_ids"]:
+        w.do("process_replan", ctx=w.boss_ctx, request_id=rid)
+    r = rd.client.post("/v1/commands/pick", headers=auth, json=body)
+    assert r.status_code == 200, r.text
+    assert rd.get("/v1/sync/steps", step_id=[step]).json() == {"written": [step]}

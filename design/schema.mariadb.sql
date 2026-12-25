@@ -38,7 +38,7 @@ CREATE TABLE stowmesh.setting (
     'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
     'issue_unannounced', 'loan_days', 'hold_erp_codes', 'count_check',
                                           'pick_help_places', 'parcel_check_block', 'short_release', 'sscc_prefix',
-                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile')),
+                                          'release_labels', 'label_printer', 'receipt_location', 'foreign_tag_pattern', 'label_sheet', 'putaway_reserve_min', 'putaway_new_item', 'abc_days', 'abc_split', 'offline_max_steps', 'offline_max_hours', 'notify_emails', 'notify_events', 'notify_new_goods_hours', 'loans_enabled', 'batch_move', 'receipt_location_shelf', 'profile', 'receipt_part_min', 'notify_erp_wait_hours')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -149,6 +149,8 @@ CREATE TABLE stowmesh.device (
     code VARCHAR(40) NOT NULL,
     kind VARCHAR(20) NOT NULL,
     last_seen DATETIME(6),
+    queue_steps INTEGER,
+    queue_since DATETIME(6),
     CONSTRAINT device_kind_check CHECK (kind IN ('scanner', 'printer', 'pc', 'scale', 'integration')),
     CONSTRAINT device_pkey PRIMARY KEY (id),
     CONSTRAINT device_code_key UNIQUE (code)
@@ -483,6 +485,8 @@ CREATE TABLE stowmesh.location (
     max_qty NUMERIC(12, 3),
     max_volume_l NUMERIC(10, 3),
     max_weight_kg NUMERIC(10, 3),
+    -- Z101: the last scan that found the tag where it is recorded (such a step moves nothing)
+    tag_seen_at DATETIME(6),
     is_active BOOLEAN DEFAULT true NOT NULL,
     created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     CONSTRAINT location_kind_check CHECK (kind IN ('storage', 'pick', 'receiving', 'shipping', 'cart', 'quarantine', 'tag', 'loan')),
@@ -671,6 +675,36 @@ CREATE TABLE stowmesh.client_command (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at);
+
+-- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
+-- queue of a scanner without network), those the office settles.
+CREATE TABLE stowmesh.refused_step (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    device_id INTEGER NOT NULL,
+    client_step_id UUID NOT NULL,
+    user_id INTEGER,
+    warehouse_id SMALLINT,
+    command VARCHAR(40) NOT NULL,
+    args VARCHAR(4000) NOT NULL,
+    code VARCHAR(40) NOT NULL,
+    message VARCHAR(4000) NOT NULL,
+    client_time DATETIME(6),
+    refused_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    tries INTEGER DEFAULT 1 NOT NULL,
+    late BOOLEAN DEFAULT false NOT NULL,
+    settled_at DATETIME(6),
+    settled_by INTEGER,
+    note VARCHAR(500),
+    CONSTRAINT refused_step_pkey PRIMARY KEY (id),
+    CONSTRAINT refused_step_step_key UNIQUE (device_id, client_step_id),
+    CONSTRAINT refused_step_ck1 CHECK (settled_at IS NULL OR (settled_by IS NOT NULL AND note IS NOT NULL)),
+    CONSTRAINT refused_step_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT refused_step_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT refused_step_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id),
+    CONSTRAINT refused_step_settled_by_fkey FOREIGN KEY(settled_by) REFERENCES stowmesh.app_user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -2125,7 +2159,7 @@ CREATE TABLE stowmesh.stock_movement (
     CONSTRAINT stock_movement_ck6 CHECK (kind <> 'unpick' OR (from_parcel_id IS NOT NULL AND to_location_id IS NOT NULL AND outbound_line_id IS NOT NULL)),
     CONSTRAINT stock_movement_ck7 CHECK (kind <> 'ship' OR (from_parcel_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck8 CHECK (kind <> 'receipt' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
-    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_location_id IS NULL AND from_parcel_id IS NULL)),
+    CONSTRAINT stock_movement_ck9 CHECK (kind <> 'opening' OR (migration_id IS NOT NULL AND from_parcel_id IS NULL AND (from_location_id IS NULL OR (to_location_id IS NULL AND to_parcel_id IS NULL)))),
     CONSTRAINT stock_movement_ck10 CHECK (kind <> 'count' OR count_id IS NOT NULL),
     CONSTRAINT stock_movement_ck11 CHECK (kind <> 'unreceive' OR (inbound_line_id IS NOT NULL AND receipt_part_id IS NOT NULL AND from_location_id IS NOT NULL AND to_location_id IS NULL AND to_parcel_id IS NULL)),
     CONSTRAINT stock_movement_ck12 CHECK (kind NOT IN ('hold', 'release') OR NOT (from_hold <=> to_hold)),
@@ -2303,6 +2337,7 @@ INSERT INTO stowmesh.status_transition (entity, from_status, to_status) VALUES
   ('inbound_order', 'receiving', 'received'),
   ('inbound_order', 'received', 'receiving'),
   ('inbound_order', 'received', 'closed'),
+  ('inbound_order', 'closed', 'receiving'),
   ('inbound_order', 'expected', 'cancelled'),
   ('inbound_line', '*', 'open'),
   ('inbound_line', '*', 'error'),

@@ -273,8 +273,9 @@ def _locations(c, f):
         where.append("z.code = %(z)s")
         p["z"] = f["zone"]
     if f.get("q"):
-        where.append("l.code LIKE %(q)s ESCAPE '!'")             # start of the code
-        p["q"] = scanned_code(f["q"]).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        where.append("LEFT(l.code, %(n)s) = %(q)s")              # start of the code; not LIKE (counting._places)
+        p["q"] = scanned_code(f["q"])
+        p["n"] = len(p["q"])
     if not f.get("all"):
         where.append("l.is_active = %(t)s")
         p["t"] = True

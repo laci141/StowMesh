@@ -11,15 +11,19 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
+import time
 import urllib.parse
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..core import BATCH_MOVE, LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting
+from ..core import (BATCH_MOVE, DBNOW, LOCAL_DOCS, NOW, S, Ctx, foreign_tag_patterns, insert, receipt_location_id, setting,
+                    update)
 from ..db import MY, PG, DatabaseError, is_unique_violation
 from .errors import ApiError
 from . import warehouse_scope
@@ -187,6 +191,7 @@ class Principal:
     erp_system_id: int | None = None
     lang: str | None = None           # language of the user (messages of the server are written in it)
     warehouses: frozenset | None = None   # B3.4: the warehouses the user works in, None = every warehouse
+    queue_steps: int | None = None        # Z102: the steps waiting on the device as last written
 
     def ctx(self, step_id, client_time=None):
         return Ctx(user_id=self.user_id, device_id=self.device_id, session_id=self.session_id,
@@ -218,8 +223,9 @@ def authenticate(db, token, idle_minutes=0, session_hours=24):
     idle_minutes > 0: a session token without a request for longer than idle_minutes expires (M15, shared scanners)."""
     with db.connect() as c:
         t = c.one(f"""
-SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang
+SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.queue_steps
   FROM {S}.api_token t
+  LEFT JOIN {S}.device d ON d.id = t.device_id
   LEFT JOIN {S}.app_user u ON u.id = t.user_id
   LEFT JOIN {S}.work_session s ON s.id = t.session_id
  WHERE t.token_hash = %(h)s AND t.revoked_at IS NULL
@@ -233,7 +239,31 @@ SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang
         whs = warehouse_scope.allowed(c, t.user_id)                  # in the same connection: no second one per request
     if idle_minutes > 0 and t.session_id is not None:
         _touch_session(db, t.id, idle_minutes, session_hours)
-    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs)
+    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs, t.queue_steps)
+
+
+QUEUE_HEADER = "X-Stowmesh-Queue"      # "steps;seconds": how many steps wait on the device and how old the oldest one is
+QUEUE_EVERY_S = 10                    # a queue being sent changes with each step: written at most this often
+_queue_written = {}
+
+
+def _note_queue(request, who):
+    """Z102: a device says with each call how many steps wait on it; the office sees them on the page Devices. Written
+    only when the number changed; the first and the last waiting step at once."""
+    m = re.fullmatch(r"(\d{1,6});(\d{1,8})", request.headers.get(QUEUE_HEADER, ""))
+    if m is None or who.device_id is None:
+        return
+    steps, age = int(m.group(1)), int(m.group(2))
+    if steps == who.queue_steps:
+        return
+    now = time.monotonic()
+    if steps and who.queue_steps and now - _queue_written.get(who.device_id, -QUEUE_EVERY_S) < QUEUE_EVERY_S:
+        return
+    _queue_written[who.device_id] = now
+    with request.app.state.db.begin() as c:
+        update(c, "device", who.device_id, {
+            "queue_steps": steps, "last_seen": DBNOW,
+            "queue_since": datetime.now(timezone.utc) - timedelta(seconds=age) if steps else None})
 
 
 _bearer = HTTPBearer(auto_error=False)
@@ -249,6 +279,7 @@ def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depe
         raise ApiError(401, "invalid_token", "Invalid or expired token")
     request.state.who = who
     request.state.lang = who.lang
+    _note_queue(request, who)
     _asked_warehouse(request, who)
     return who
 
@@ -494,6 +525,9 @@ def me(request: Request, who: Principal = Depends(principal)):
            "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
            "server_commit": getattr(request.app.state, "commit", None)}         # review v19 #2 A15
+    if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
+        with request.app.state.db.connect() as c:
+            out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
             u = dict(c.one(f"SELECT login, display_name, lang, prefs FROM {S}.app_user WHERE id = %(u)s",

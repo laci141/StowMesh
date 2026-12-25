@@ -7,6 +7,7 @@ A location is not locked; the exception is the row of a tag when the tag is move
 """
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -66,11 +67,14 @@ DEFAULTS = {          # warehouse settings (table setting) when the customer has
     "offline_max_steps": "2000",    # B2 offline: steps a scanner keeps without network for a person (0 = none: online only)
     "offline_max_hours": "8",       # … nor longer than this many hours since the oldest of them
     "notify_emails": "",            # B3.9: e-mail notifications of the office to these addresses (empty = off)
-    "notify_events": "erp,short,new_goods",   # … about these events (alerts.EVENTS)
+    "notify_events": "erp,short,new_goods,refused",   # … about these events (alerts.EVENTS)
+    "notify_erp_wait_hours": "2",   # … a message the ERP adapter has not taken for this many hours (the adapter stopped)
     "notify_new_goods_hours": "24",  # … new goods waiting longer than this many hours
     "loans_enabled": "1",           # B4: loans of equipment (lend); returning a loan made before always works
     "batch_move": "items",          # B4: Batch move on the scanner: items = tags and items (1 pc / count), tags = tags only,
                                     # off = not offered
+    "receipt_part_min": "60",       # Z35: a part of an open receipt goes to the ERP this many minutes after its first scan;
+                                    # 0 = only by hand and when the receipt is closed
     "receipt_location_shelf": "1",  # B4: the receipt location may be a shelf place (its goods are not allocated, A5);
                                     # 0 = only a place of the kind receiving
     "profile": "",                  # B4: workshop / distribution changes only the defaults below (PROFILES); "" = none
@@ -96,10 +100,12 @@ PROFILES = {          # B4 (review v19 #2): the profile of a warehouse changes o
     "workshop": {     # a small workshop store: a few people, a label on every piece, issues and loans without a document
         "tags_enabled": "1", "putaway_reserve_min": "0", "putaway_new_item": "none", "issue_unannounced": "1",
         "loans_enabled": "1", "batch_move": "items", "receipt_location_shelf": "1",
+        "pick_abandon_min": "30",
     },
     "distribution": {  # a distribution warehouse: many people, zones, ERP documents for everything leaving
         "tags_enabled": "0", "putaway_reserve_min": "15", "putaway_new_item": "nearest", "issue_unannounced": "0",
         "loans_enabled": "0", "batch_move": "tags", "receipt_location_shelf": "0",
+        "pick_abandon_min": "120",      # a picker without network behind a rack does not lose the run (review v20 B5)
     },
 }
 
@@ -136,6 +142,12 @@ class Ctx:
     client_step_id: UUID | None = None
     client_time: datetime | None = None
     inbox: bool = False          # Z57: a step of an ERP message — its own step space, not the device's
+    scan_time: datetime | None = None   # the time the device gave when client_time was moved to the start of the session
+
+    @property
+    def scanned(self):
+        """When the step was really done — to compare with what others wrote meanwhile (late steps, design 20)."""
+        return self.scan_time or self.client_time
 
     @property
     def step_scope(self):
@@ -279,7 +291,7 @@ def new_status(c, ctx, entity, row_id, status):
     _history(c, ctx, entity, row_id, None, status)
 
 
-def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
+def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None, sub_id=None):
     """State transition: checks it is allowed, writes the state (relative, with a guard) and history. entity = table."""
     if frm == to:
         if extra:
@@ -293,7 +305,7 @@ def set_status(c, ctx, entity, row_id, frm, to, reason=None, extra=None):
     n = c.execute(f"UPDATE {S}.{entity} SET {sets(c, vals, p)} WHERE id = %(row_id)s AND status = %(from_status)s", p)
     if n != 1:
         raise DomainError("concurrent_change", "{entity} {id} changed its state meanwhile", entity=entity, id=row_id)
-    _history(c, ctx, entity, row_id, frm, to, reason)
+    _history(c, ctx, entity, row_id, frm, to, reason, sub_id)
 
 
 # ------------------------------------------------------------------ stock and movements
@@ -303,6 +315,15 @@ def move(c, ctx, kind, wh, item_id, lot_id, q, **refs):
         kind=kind, warehouse_id=wh, item_id=item_id, lot_id=lot_id, qty=q, user_id=ctx.user_id,
         device_id=ctx.device_id, session_id=ctx.session_id, client_step_id=ctx.client_step_id,
         client_time=ctx.client_time, **refs), returning=False)
+    if kind != "count":
+        note_moved(c, item_id, refs.get("from_location_id"), refs.get("to_location_id"))
+
+
+def note_moved(c, item_id, *location_ids):
+    """Places × item whose goods this step moved — compared with the counts written since its scan (counting.late_moves)."""
+    moved = getattr(c, "moved", None)
+    if moved is not None:
+        moved.update((loc, item_id) for loc in location_ids if loc is not None)
 
 
 def stock_where(lot_id, location_id, parcel_id, hold, order_id=None):
@@ -391,7 +412,9 @@ def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, 
     stock_effect = [(ERP item code, ±quantity)]: how the message changes stock in the ERP. A tool outside the WMS that
     compares stock with the ERP (Z61) computes goods in transit from it (messages the ERP has not confirmed yet) — every
     kind of message that changes stock must state it.
-    idempotency_key = the key by which the ERP recognises a repeat (K6); without it the key is the message id."""
+    idempotency_key = the key by which the ERP recognises a repeat (K6); without it a random one. Never the message id
+    alone: after the database is restored from a backup the ids come again for other messages and the adapter would take
+    them as already done (review v20 B4)."""
     if no_erp(c, erp_system_id):
         return
     if stock_effect is not None:
@@ -404,7 +427,8 @@ def emit(c, erp_system_id, message_type, aggregate_kind, aggregate_id, payload, 
                    "WHERE erp_system_id = %(erp)s AND aggregate_kind = %(kind)s AND aggregate_id = %(agg)s", p)
     insert(c, "outbox_message", dict(erp_system_id=erp_system_id, message_type=message_type,
                                      aggregate_kind=aggregate_kind, aggregate_id=aggregate_id, seq=seq,
-                                     payload=json.dumps(j(payload)), idempotency_key=idempotency_key),
+                                     payload=json.dumps(j(payload)),
+                                     idempotency_key=idempotency_key or uuid.uuid4().hex),
            returning=False)
 
 
@@ -753,6 +777,17 @@ def repoint_allocation(c, ctx, a, new_stock_id, q, reason="relocated"):
     return nid
 
 
+def finish_replans(c, alloc_id):
+    """An allocation closed (picked, moved, released) while a replan request waits on it, e.g. a swap for a colleague who
+    scanned its goods: run() processes the request right after the commit - it lapses and the orders move on. Otherwise
+    it stayed open until the scheduler took it (found by the chaos test of review v20: 12_replan_closed_allocation)."""
+    waiting = getattr(c, "new_replans", None)
+    if waiting is not None:
+        waiting += [r for r in c.column(f"SELECT id FROM {S}.replan_request WHERE status = 'open' AND (allocation_id = "
+                                        "%(a)s OR for_allocation_id = %(a)s) ORDER BY id", {"a": alloc_id})
+                    if r not in waiting]
+
+
 def shrink_allocation(c, ctx, a, q, reason):
     """Shrinks the open remainder of an allocation by q (stock and line unchanged): nothing picked = cancelled,
     else qty = picked + short -> done, or just a smaller qty."""
@@ -762,6 +797,7 @@ def shrink_allocation(c, ctx, a, q, reason):
             set_status(c, ctx, "allocation", a.id, "open", "cancelled", reason)
         else:
             set_status(c, ctx, "allocation", a.id, "open", "done", extra={"qty": done})
+        finish_replans(c, a.id)
     else:
         if c.execute(f"UPDATE {S}.allocation SET qty = qty - %(q)s WHERE id = %(id)s AND status = 'open' "
                      "AND qty - %(q)s >= picked_qty + short_qty", {"q": q, "id": a.id}) != 1:

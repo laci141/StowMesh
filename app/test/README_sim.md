@@ -22,7 +22,7 @@ Warehouse rules checked after every move of every simulator and flow (#241):
   closed receipt held, after every request, independently of its command handlers; any later change (or a cancelled
   parcel opened again) is a violation (`FakeServer.worldViolations`, `fake_world_test.dart`). Picking also never
   gets a `task_closed` or `bad_parcel` refusal: every retry repeats its step, so such a refusal means the screen
-  offered again what was already written.
+  offered again what was already written (in the runs "and a colleague" only a task he picked may be closed).
 - **The list shows everything unfinished.** Whenever the picker is on the loaded list of documents, an order with
   tasks left or a parcel open is on it.
 - At the end (see the table): every piece picked or reported missing, no parcel left open (the open parcel is

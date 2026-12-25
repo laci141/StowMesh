@@ -30,6 +30,12 @@ import 'zebra_screen.dart';
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[];
 
+/// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
+/// every gate.
+const _outageRegressionSeeds = <int>[
+  33046, // 24.12.2026: with a colleague: a step written while the list opened from its copy was offered again
+];
+
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
 /// tag TG0000000034 on the ramp + 6 loose on the ramp.
 const _total = {40: 13, 41: 10};
@@ -70,7 +76,8 @@ Future<(FakeServer, Session)> _open(WidgetTester tester, ScanHub hub, {bool outa
 num _num(Object? q) => num.tryParse('$q'.replaceAll(',', '.')) ?? 0;
 
 class _Storekeeper extends Operator {
-  _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false}) {
+  _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session,
+      {this.outages = false, this.colleague = false}) {
     if (outages) session.queue.addListener(_noteQueued);
   }
 
@@ -78,6 +85,24 @@ class _Storekeeper extends Operator {
 
   /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
   final bool outages;
+
+  /// A colleague with the network takes goods from the same ramp (review v20 chapter C): the list on the screen is then
+  /// old until it is read again, and a move of goods he took is refused and told, never lost or written twice.
+  final bool colleague;
+  final taken = <int, int>{}; // stock id -> lists of the ramp delivered before he took from it
+  bool stale(int id) => taken.containsKey(id) && server.ramps.length <= taken[id]!;
+
+  /// He takes only what really lies there: what the server has less what this person carried away without the network.
+  Future<void> colleagueTakes() async {
+    final there = rampWithQueue.entries.where((e) => e.value >= 1).toList();
+    if (there.isEmpty) return;
+    final MapEntry(key: id, value: free) = there[rnd.nextInt(there.length)];
+    final tag = server.stock.firstWhere((s) => s['stock_id'] == id)['location_kind'] == 'tag';
+    final qty = tag ? free : 1 + rnd.nextInt(free.floor());
+    log.add('a colleague takes $qty of row $id');
+    server.colleagueTakes(id, qty, 'NEZARADENE');
+    taken[id] = server.ramps.length;
+  }
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
@@ -216,6 +241,7 @@ class _Storekeeper extends Operator {
       (1, () => type('${rnd.nextInt(10)}')),
       (1, () => enter()),
       (1, () => key(LogicalKeyboardKey.escape)),
+      if (colleague) (3, colleagueTakes),
       ...outage,
     ];
     switch (stage) {
@@ -282,7 +308,7 @@ class _Storekeeper extends Operator {
       if ((now - total).abs() > 0.0005) violation = 'item $item: $now in the warehouse, $total at the start';
     }
     for (final q in session.queue.refused) {
-      if (q.refused?['code'] == 'insufficient_stock') {
+      if (q.refused?['code'] == 'insufficient_stock' && !taken.containsKey(q.step.args['stock_id'])) {
         violation = 'the queue kept a move of more than lies there: ${q.label} (${q.step.args})';
       }
     }
@@ -290,7 +316,7 @@ class _Storekeeper extends Operator {
     final shown = await allListed(), want = rampWithQueue;
     final bad = {
       for (final id in {...shown.keys, ...want.keys})
-        if (((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
+        if (!stale(id) && ((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
     };
     if (bad.isNotEmpty) {
       violation = 'the ramp listed is not the server${outages ? ' less the queue' : ''}: $bad'
@@ -302,6 +328,7 @@ class _Storekeeper extends Operator {
   /// The careful storekeeper: answers, retries, cancels a row half done, then puts each ramp row whole onto A-01-03.
   Future<bool> finish() async {
     for (var i = 0; i < 60; i++) {
+      if (await resolveRefused()) continue; // a move of goods the colleague took: read and dropped
       if (has('ask.no')) {
         await tap('ask.no'); // a question open (the Back question #2 A28, a new label): stay
       } else if (has('work.retry')) {
@@ -338,14 +365,15 @@ void main() {
   });
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false}) {
-    testWidgets('careless putaway storekeeper${outages ? ' with Wi-Fi outages' : ''}, seed $seed'
+  void careless(int seed, {bool outages = false, bool colleague = false}) {
+    testWidgets('careless putaway storekeeper${outages ? ' with Wi-Fi outages' : ''}'
+        '${colleague ? ' and a colleague' : ''}, seed $seed'
         '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
       final hub = ScanHub();
       addTearDown(hub.dispose);
       final (server, session) = await _open(tester, hub, outages: outages);
-      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages);
+      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages, colleague: colleague);
       run.table.runs++;
       for (var i = 0; i < steps; i++) {
         final refusedBefore = server.refusalCodes.length, queuedBefore = run.queued.length;
@@ -394,7 +422,8 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
+    careless(seed, outages: true, colleague: true);
   }
 }

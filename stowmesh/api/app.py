@@ -13,8 +13,10 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from .. import web
+from .. import schema_state, web
+from ..db import Unavailable
 from ..i18n import DEFAULT_LANG, languages, pick_language
 from ..scheduler import Scheduler
 from ..server_commit import server_commit
@@ -58,6 +60,19 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
 def ui_events_days(days=None):
     """Days the record of the app's controls is kept (review v17 B3): days, otherwise STOWMESH_UI_EVENTS_DAYS, otherwise 30."""
     return _env_number("STOWMESH_UI_EVENTS_DAYS", days, ui_log.KEEP_DAYS, kind=int, upper=3650, least=1, zero=False)
+
+
+def require_schema(db):
+    """Review v20 A11: a server on a database older than its code does not start - printing or the move list would answer
+    500 in the middle of a shift. A database that is not reachable now does not stop the start (/v1/health says it)."""
+    try:
+        lacks = schema_state.missing(db)
+    except Unavailable:
+        log.exception("the database is not reachable, its version was not checked")
+        return
+    if lacks:
+        raise RuntimeError("The database is older than this code. Run: python -m stowmesh.api upgrade   (missing: "
+                           + ", ".join(lacks[:20]) + (" ..." if len(lacks) > 20 else "") + ")")
 
 
 def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None,
@@ -111,6 +126,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.state.ui_events = ui_events == 1
     app.state.ui_events_days = keep_days
     app.state.lang = lang
+    app.state.schema_ok = False
     app.state.commit = server_commit()                 # review v19 #2 A15: which code answers
     errors.install(app)
     app.add_middleware(errors.InputGuard)
@@ -149,6 +165,12 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     def health():
         with db.connect() as c:
             c.scalar("SELECT 1")
+        if not app.state.schema_ok:                    # asked until the database is up to date, then never again
+            lacks = schema_state.missing(db)
+            if lacks:
+                log.error("the database is older than this code, run python -m stowmesh.api upgrade: %s", ", ".join(lacks))
+                return JSONResponse({"status": "upgrade_needed", "commit": app.state.commit}, status_code=503)
+            app.state.schema_ok = True
         return {"status": "ok", "commit": app.state.commit}
 
     # review v19 #2 A4: FastAPI builds the routes of the included routers on the first request that walks them (~0.1 s
@@ -164,4 +186,6 @@ def from_env():
     runner, e.g. several server processes: gunicorn -w 4 -k uvicorn.workers.UvicornWorker 'stowmesh.api.app:from_env()'
     (review v19 #2 A4, docs/deployment.md)."""
     from .__main__ import database
-    return create_app(database())
+    db = database()
+    require_schema(db)
+    return create_app(db)

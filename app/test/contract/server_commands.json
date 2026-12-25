@@ -1,0 +1,2673 @@
+{
+ "ack_receipt_part": {
+  "fields": [
+   "client_time",
+   "part_id",
+   "send_no",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "part_id",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "add_item_barcodes": {
+  "fields": [
+   "barcodes",
+   "client_time",
+   "erp_code",
+   "erp_system_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "barcodes",
+   "erp_code",
+   "erp_system_id",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "allocate": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "answer_check": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "location_id",
+   "ok",
+   "question",
+   "seen_qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "ok",
+   "question",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "assign_parcel_check": {
+  "fields": [
+   "client_time",
+   "mode",
+   "note",
+   "parcel_id",
+   "step_id",
+   "user_id"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "assign_run": {
+  "fields": [
+   "client_time",
+   "run_id",
+   "step_id",
+   "user_id"
+  ],
+  "lines": {},
+  "required": [
+   "run_id",
+   "step_id",
+   "user_id"
+  ],
+  "roles": [
+   "supervisor"
+  ]
+ },
+ "cancel_carrier_shipment": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "cancel_difference_batch": {
+  "fields": [
+   "batch_id",
+   "client_time",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "batch_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "cancel_order": {
+  "fields": [
+   "client_time",
+   "erp_version",
+   "order_id",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office",
+   "supervisor"
+  ]
+ },
+ "cancel_parcel": {
+  "fields": [
+   "client_time",
+   "parcel_id",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "supervisor"
+  ]
+ },
+ "cancel_return": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "cancel_tag_return": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "tag_return_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "tag_return_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "cancel_wave": {
+  "fields": [
+   "client_time",
+   "reason",
+   "step_id",
+   "wave_id"
+  ],
+  "lines": {},
+  "required": [
+   "reason",
+   "step_id",
+   "wave_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "capture_new_goods": {
+  "fields": [
+   "adopt",
+   "barcode",
+   "client_time",
+   "location_id",
+   "note",
+   "photos",
+   "qty",
+   "step_id",
+   "tag_code",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "change_loan": {
+  "fields": [
+   "client_time",
+   "due_on",
+   "loan_id",
+   "note",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "loan_id",
+   "step_id"
+  ],
+  "roles": [
+   "lender",
+   "office",
+   "supervisor"
+  ]
+ },
+ "change_outbound_order": {
+  "fields": [
+   "attrs",
+   "carrier_code",
+   "channel",
+   "client_time",
+   "customer_ref",
+   "due_at",
+   "erp_version",
+   "line_notes",
+   "lines",
+   "note",
+   "order_id",
+   "priority",
+   "ship_to",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "erp_version",
+   "lines",
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "clear_full": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "location_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "close_carrier_day": {
+  "fields": [
+   "carrier_code",
+   "client_time",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "carrier_code",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "supervisor"
+  ]
+ },
+ "close_count": {
+  "fields": [
+   "client_time",
+   "count_id",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "count_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "supervisor"
+  ]
+ },
+ "close_parcel": {
+  "fields": [
+   "client_time",
+   "parcel_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "close_receipt": {
+  "fields": [
+   "client_time",
+   "confirm_discrepancies",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "close_receipt_part": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "collect_stop": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "item_id",
+   "location_id",
+   "qty",
+   "run_id",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "qty",
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "confirm_difference_batch": {
+  "fields": [
+   "batch_id",
+   "categories",
+   "client_time",
+   "step_id",
+   "version"
+  ],
+  "lines": {},
+  "required": [
+   "batch_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "correct_receipt": {
+  "fields": [
+   "client_time",
+   "qty",
+   "reason",
+   "step_id",
+   "stock_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "reason",
+   "step_id",
+   "stock_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "count_checks": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "counter",
+   "supervisor"
+  ]
+ },
+ "count_scan": {
+  "fields": [
+   "client_time",
+   "count_id",
+   "from_qty",
+   "item_id",
+   "location_id",
+   "mode",
+   "qty",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "count_id",
+   "location_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "supervisor"
+  ]
+ },
+ "create_count": {
+  "fields": [
+   "client_time",
+   "code_prefix",
+   "item_id",
+   "kind",
+   "location_ids",
+   "scope",
+   "step_id",
+   "warehouse_id",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "counter",
+   "supervisor"
+  ]
+ },
+ "create_difference_batch": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "note",
+   "step_id",
+   "until",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "create_inbound_order": {
+  "fields": [
+   "client_time",
+   "erp_doc_id",
+   "erp_doc_no",
+   "erp_system_id",
+   "erp_version",
+   "hold_on_receipt",
+   "kind",
+   "lines",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "erp_doc_id",
+   "erp_doc_no",
+   "erp_system_id",
+   "lines",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "create_location": {
+  "fields": [
+   "client_time",
+   "code",
+   "kind",
+   "step_id",
+   "warehouse_id",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "step_id",
+   "zone_code"
+  ],
+  "roles": [
+   "admin",
+   "locations"
+  ]
+ },
+ "create_locations": {
+  "fields": [
+   "client_time",
+   "codes",
+   "kind",
+   "preview",
+   "step_id",
+   "template",
+   "warehouse_id",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "zone_code"
+  ],
+  "roles": [
+   "admin",
+   "locations"
+  ]
+ },
+ "create_outbound_order": {
+  "fields": [
+   "attrs",
+   "carrier_code",
+   "channel",
+   "client_time",
+   "customer_ref",
+   "due_at",
+   "erp_doc_id",
+   "erp_doc_no",
+   "erp_system_id",
+   "erp_version",
+   "kind",
+   "line_notes",
+   "lines",
+   "note",
+   "priority",
+   "ship_to",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "erp_doc_id",
+   "erp_doc_no",
+   "erp_system_id",
+   "lines",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "create_return": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "orig_doc_no",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "create_wave": {
+  "fields": [
+   "client_time",
+   "order_ids",
+   "release",
+   "step_id",
+   "template_code",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "delete_putaway_rule": {
+  "fields": [
+   "client_time",
+   "rule_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "rule_id",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "derive_walk_seq": {
+  "fields": [
+   "client_time",
+   "start_code",
+   "step",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "drop_cart": {
+  "fields": [
+   "client_time",
+   "location_id",
+   "run_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "location_id",
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "finish_location": {
+  "fields": [
+   "client_time",
+   "count_id",
+   "location_id",
+   "partial",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "count_id",
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "supervisor"
+  ]
+ },
+ "finish_parcel_check": {
+  "fields": [
+   "check_id",
+   "client_time",
+   "codes",
+   "counts",
+   "mode",
+   "parcel_id",
+   "step_id"
+  ],
+  "lines": {
+   "counts": {
+    "fields": [
+     "item_id",
+     "qty"
+    ],
+    "required": [
+     "item_id",
+     "qty"
+    ]
+   }
+  },
+  "required": [
+   "counts",
+   "mode",
+   "parcel_id",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "office",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "found_here": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "location_id",
+   "qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "generate_layout": {
+  "fields": [
+   "client_time",
+   "code",
+   "name",
+   "parent_code",
+   "step_id",
+   "template",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "hold_stock": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "hold",
+   "qty",
+   "reason",
+   "step_id",
+   "stock_id"
+  ],
+  "lines": {},
+  "required": [
+   "hold",
+   "qty",
+   "step_id",
+   "stock_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "import_issued_tags": {
+  "fields": [
+   "client_time",
+   "issued_lines",
+   "source",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {
+   "issued_lines": {
+    "fields": [
+     "code",
+     "issued_on",
+     "issued_to",
+     "item_code",
+     "qty"
+    ],
+    "required": [
+     "code",
+     "issued_on",
+     "item_code",
+     "qty"
+    ]
+   }
+  },
+  "required": [
+   "issued_lines",
+   "source",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "integration",
+   "office"
+  ]
+ },
+ "import_space_model": {
+  "fields": [
+   "client_time",
+   "csv",
+   "model",
+   "scope",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "import_tags": {
+  "fields": [
+   "client_time",
+   "codes",
+   "source",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "codes",
+   "source",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office"
+  ]
+ },
+ "issue_stock": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "issue_lines",
+   "note",
+   "project",
+   "reason",
+   "recipient",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {
+   "issue_lines": {
+    "fields": [
+     "hold",
+     "item_id",
+     "location_id",
+     "qty"
+    ],
+    "required": [
+     "item_id",
+     "location_id",
+     "qty"
+    ]
+   }
+  },
+  "required": [
+   "issue_lines",
+   "reason",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "learn_barcode": {
+  "fields": [
+   "barcode",
+   "client_time",
+   "item_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "barcode",
+   "item_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "leave_run": {
+  "fields": [
+   "client_time",
+   "run_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "lend": {
+  "fields": [
+   "borrower_id",
+   "client_time",
+   "due_on",
+   "ident",
+   "item_id",
+   "location_id",
+   "name",
+   "note",
+   "qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "lender",
+   "office",
+   "supervisor"
+  ]
+ },
+ "lose_loan": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "loan_id",
+   "note",
+   "qty",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "loan_id",
+   "qty",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "mark_full": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "location_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "merge_order": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "order_id",
+   "parcel_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "parcel_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "move_allocated": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "location_id",
+   "qty",
+   "step_id",
+   "tag_code",
+   "task_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "step_id",
+   "task_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "open_parcel": {
+  "fields": [
+   "client_time",
+   "close_open",
+   "order_id",
+   "parcel_type_code",
+   "pick_area",
+   "shipment_id",
+   "sscc",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "sscc",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "opening": {
+  "fields": [
+   "best_before",
+   "client_time",
+   "fifo_date",
+   "item_id",
+   "location_id",
+   "migration_id",
+   "qty",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "migration_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "pack_order": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "supervisor"
+  ]
+ },
+ "pick": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "location_id",
+   "parcel_id",
+   "qty",
+   "step_id",
+   "tag_code",
+   "task_id"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "qty",
+   "step_id",
+   "task_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "pick_later": {
+  "fields": [
+   "client_time",
+   "location_id",
+   "step_id",
+   "task_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "task_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "pick_short": {
+  "fields": [
+   "client_time",
+   "location_id",
+   "reason",
+   "short_reason",
+   "step_id",
+   "task_id"
+  ],
+  "lines": {},
+  "required": [
+   "location_id",
+   "step_id",
+   "task_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "print_labels": {
+  "fields": [
+   "client_time",
+   "codes",
+   "item_ids",
+   "kind",
+   "printer_code",
+   "step_id",
+   "template_code",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "kind",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "print_parcel_labels": {
+  "fields": [
+   "client_time",
+   "count",
+   "order_id",
+   "printer_code",
+   "step_id",
+   "template_code"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "print_tags": {
+  "fields": [
+   "client_time",
+   "count",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "count",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "packer",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "process_replan": {
+  "fields": [
+   "client_time",
+   "request_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "request_id",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "putaway": {
+  "fields": [
+   "adopt",
+   "client_time",
+   "entry_method",
+   "qty",
+   "reason",
+   "step_id",
+   "stock_id",
+   "tag_code",
+   "task_id",
+   "to_location_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "step_id",
+   "stock_id"
+  ],
+  "roles": [
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "receive": {
+  "fields": [
+   "adopt",
+   "best_before",
+   "client_time",
+   "condition",
+   "fifo_date",
+   "inbound_line_id",
+   "location_id",
+   "qty",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "inbound_line_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "receive_free": {
+  "fields": [
+   "client_time",
+   "delivery_note",
+   "erp_system_id",
+   "note",
+   "receipt_lines",
+   "step_id",
+   "supplier",
+   "warehouse_id"
+  ],
+  "lines": {
+   "receipt_lines": {
+    "fields": [
+     "adopt",
+     "best_before",
+     "item_id",
+     "location_id",
+     "per_piece",
+     "qty",
+     "tag_code"
+    ],
+    "required": [
+     "item_id",
+     "qty"
+    ]
+   }
+  },
+  "required": [
+   "receipt_lines",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "office",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "receive_return": {
+  "fields": [
+   "adopt",
+   "best_before",
+   "client_time",
+   "condition",
+   "fifo_date",
+   "item_id",
+   "location_id",
+   "order_id",
+   "qty",
+   "reason",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "condition",
+   "item_id",
+   "location_id",
+   "order_id",
+   "qty",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "receive_unexpected": {
+  "fields": [
+   "adopt",
+   "client_time",
+   "inbound_order_id",
+   "item_id",
+   "location_id",
+   "note",
+   "qty",
+   "step_id",
+   "tag_code"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "recount_list": {
+  "fields": [
+   "client_time",
+   "limit",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "counter",
+   "supervisor"
+  ]
+ },
+ "reject_new_goods": {
+  "fields": [
+   "client_time",
+   "new_goods_id",
+   "note",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "new_goods_id",
+   "note",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "reject_receipt_part": {
+  "fields": [
+   "client_time",
+   "part_id",
+   "reason",
+   "send_no",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "part_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "release": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "release_stock": {
+  "fields": [
+   "client_time",
+   "erp_system_id",
+   "qty",
+   "reason",
+   "step_id",
+   "stock_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "step_id",
+   "stock_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "release_wave": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "wave_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "wave_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "reopen_parcel": {
+  "fields": [
+   "client_time",
+   "close_open",
+   "parcel_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "reopen_receipt": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "reason",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "reason",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "report_signal": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "kind",
+   "location_id",
+   "note",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "kind",
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "counter",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "reprint_job": {
+  "fields": [
+   "client_time",
+   "job_id",
+   "printer_code",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "job_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "supervisor"
+  ]
+ },
+ "request_carrier_labels": {
+  "fields": [
+   "carrier_code",
+   "client_time",
+   "order_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "supervisor"
+  ]
+ },
+ "resend_receipt_part": {
+  "fields": [
+   "client_time",
+   "part_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "part_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "reset_setting": {
+  "fields": [
+   "client_time",
+   "name",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "name",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "resolve_new_goods": {
+  "fields": [
+   "category",
+   "client_time",
+   "erp_system_id",
+   "inbound_line_id",
+   "item_id",
+   "name",
+   "new_goods_id",
+   "note",
+   "sku",
+   "step_id",
+   "tag_tracked",
+   "uom"
+  ],
+  "lines": {},
+  "required": [
+   "new_goods_id",
+   "step_id"
+  ],
+  "roles": [
+   "office"
+  ]
+ },
+ "resolve_parcel_check": {
+  "fields": [
+   "check_id",
+   "client_time",
+   "note",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "check_id",
+   "note",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "return_loan": {
+  "fields": [
+   "client_time",
+   "condition",
+   "loan_id",
+   "location_id",
+   "note",
+   "qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "loan_id",
+   "location_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "lender",
+   "office",
+   "supervisor"
+  ]
+ },
+ "save_item": {
+  "fields": [
+   "barcodes",
+   "category",
+   "client_time",
+   "erp_system_id",
+   "fragile",
+   "is_active",
+   "item_id",
+   "min_qty",
+   "name",
+   "sku",
+   "step_id",
+   "tag_tracked",
+   "uom",
+   "volume_l",
+   "weight_kg"
+  ],
+  "lines": {},
+  "required": [
+   "erp_system_id",
+   "name",
+   "sku",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office"
+  ]
+ },
+ "save_putaway_rule": {
+  "fields": [
+   "abc",
+   "category",
+   "client_time",
+   "is_active",
+   "max_volume_l",
+   "max_weight_kg",
+   "min_volume_l",
+   "min_weight_kg",
+   "rule_id",
+   "seq",
+   "space_code",
+   "step_id",
+   "warehouse_id",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "seq",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "save_user": {
+  "fields": [
+   "client_time",
+   "is_active",
+   "login",
+   "name",
+   "roles",
+   "step_id",
+   "warehouse_ids"
+  ],
+  "lines": {},
+  "required": [
+   "login",
+   "name",
+   "roles",
+   "step_id"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "set_carrier_departures": {
+  "fields": [
+   "carrier_code",
+   "client_time",
+   "days",
+   "lead_min",
+   "step_id",
+   "times",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "carrier_code",
+   "step_id",
+   "times",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_difference_category": {
+  "fields": [
+   "batch_id",
+   "categories",
+   "client_time",
+   "step_id"
+  ],
+  "lines": {
+   "categories": {
+    "fields": [
+     "category",
+     "stock_difference_id"
+    ],
+    "required": [
+     "stock_difference_id"
+    ]
+   }
+  },
+  "required": [
+   "batch_id",
+   "categories",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_item_handling": {
+  "fields": [
+   "client_time",
+   "critical",
+   "item_id",
+   "pack_qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_item_image": {
+  "fields": [
+   "client_time",
+   "content_type",
+   "data_base64",
+   "erp_code",
+   "erp_system_id",
+   "seq",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "erp_code",
+   "erp_system_id",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "set_label_template": {
+  "fields": [
+   "body",
+   "client_time",
+   "code",
+   "kind",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_order_priority": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "priority",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_parcel_tracking": {
+  "fields": [
+   "carrier_code",
+   "client_time",
+   "parcel_id",
+   "step_id",
+   "tracking_no"
+  ],
+  "lines": {},
+  "required": [
+   "parcel_id",
+   "step_id",
+   "tracking_no"
+  ],
+  "roles": [
+   "office",
+   "packer",
+   "supervisor"
+  ]
+ },
+ "set_pick_area": {
+  "fields": [
+   "client_time",
+   "pick_area",
+   "step_id",
+   "warehouse_id",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "zone_code"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "set_pick_rules": {
+  "fields": [
+   "client_time",
+   "reason",
+   "rules",
+   "step_id",
+   "valid_from",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "reason",
+   "rules",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_setting": {
+  "fields": [
+   "client_time",
+   "keep",
+   "name",
+   "step_id",
+   "value",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "name",
+   "step_id",
+   "value",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "set_work_scope": {
+  "fields": [
+   "client_time",
+   "space_codes",
+   "step_id",
+   "user_id",
+   "warehouse_id",
+   "zone_codes"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "user_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "settle_refused_step": {
+  "fields": [
+   "client_time",
+   "note",
+   "refused_step_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "note",
+   "refused_step_id",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "ship_order": {
+  "fields": [
+   "client_time",
+   "order_id",
+   "step_id",
+   "tracking"
+  ],
+  "lines": {},
+  "required": [
+   "order_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "supervisor"
+  ]
+ },
+ "ship_shipment": {
+  "fields": [
+   "carrier_doc_no",
+   "client_time",
+   "shipment_id",
+   "step_id",
+   "tracking"
+  ],
+  "lines": {},
+  "required": [
+   "shipment_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "supervisor"
+  ]
+ },
+ "sort_item": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "item_id",
+   "parcel_id",
+   "qty",
+   "run_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "parcel_id",
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "start_run": {
+  "fields": [
+   "cart_code",
+   "client_time",
+   "run_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "tag_move": {
+  "fields": [
+   "client_time",
+   "count_location_id",
+   "reason",
+   "step_id",
+   "tag_code",
+   "to_location_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "tag_code",
+   "to_location_id"
+  ],
+  "roles": [
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "tag_return": {
+  "fields": [
+   "client_time",
+   "qty",
+   "step_id",
+   "tag_code",
+   "to_location_id"
+  ],
+  "lines": {},
+  "required": [
+   "qty",
+   "step_id",
+   "tag_code",
+   "to_location_id"
+  ],
+  "roles": [
+   "counter",
+   "packer",
+   "picker",
+   "receiver",
+   "supervisor"
+  ]
+ },
+ "take_next_run": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "travel_mode",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id"
+  ],
+  "roles": [
+   "picker",
+   "supervisor"
+  ]
+ },
+ "unassign_run": {
+  "fields": [
+   "client_time",
+   "run_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "run_id",
+   "step_id"
+  ],
+  "roles": [
+   "supervisor"
+  ]
+ },
+ "undo_opening": {
+  "fields": [
+   "client_time",
+   "item_id",
+   "location_id",
+   "migration_id",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "migration_id",
+   "step_id"
+  ],
+  "roles": [
+   "admin"
+  ]
+ },
+ "undo_tag_adoption": {
+  "fields": [
+   "client_time",
+   "code",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "unpick": {
+  "fields": [
+   "client_time",
+   "entry_method",
+   "item_id",
+   "location_id",
+   "order_id",
+   "parcel_id",
+   "qty",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "item_id",
+   "location_id",
+   "parcel_id",
+   "qty",
+   "step_id"
+  ],
+  "roles": [
+   "packer",
+   "picker",
+   "supervisor"
+  ]
+ },
+ "unrelease_wave": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "wave_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "wave_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "update_location": {
+  "fields": [
+   "clear_walk_seq",
+   "client_time",
+   "code",
+   "is_active",
+   "location_id",
+   "max_qty",
+   "max_volume_l",
+   "max_weight_kg",
+   "set_capacity",
+   "step_id",
+   "walk_seq",
+   "zone_code"
+  ],
+  "lines": {},
+  "required": [
+   "location_id",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "locations",
+   "supervisor"
+  ]
+ },
+ "upsert_borrower": {
+  "fields": [
+   "client_time",
+   "ident",
+   "is_active",
+   "name",
+   "note",
+   "step_id",
+   "user_id"
+  ],
+  "lines": {},
+  "required": [
+   "ident",
+   "step_id"
+  ],
+  "roles": [
+   "lender",
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_carrier": {
+  "fields": [
+   "adapter",
+   "client_time",
+   "code",
+   "config",
+   "is_active",
+   "label_on",
+   "name",
+   "printer_code",
+   "priority",
+   "rules",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_cart_type": {
+  "fields": [
+   "client_time",
+   "code",
+   "max_volume_l",
+   "max_weight_kg",
+   "name",
+   "slots",
+   "step_id",
+   "travel_mode"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "slots",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_hold_code": {
+  "fields": [
+   "client_time",
+   "code",
+   "name",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_issue_reason": {
+  "fields": [
+   "client_time",
+   "code",
+   "name",
+   "project_required",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_item": {
+  "fields": [
+   "barcodes",
+   "category",
+   "client_time",
+   "critical",
+   "erp_code",
+   "erp_system_id",
+   "erp_version",
+   "fragile",
+   "is_active",
+   "min_qty",
+   "name",
+   "names",
+   "other_codes",
+   "pack_qty",
+   "sku",
+   "step_id",
+   "tag_tracked",
+   "uom",
+   "volume_l",
+   "weight_kg"
+  ],
+  "lines": {},
+  "required": [
+   "erp_code",
+   "erp_system_id",
+   "name",
+   "sku",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office"
+  ]
+ },
+ "upsert_local_item": {
+  "fields": [
+   "barcodes",
+   "client_time",
+   "is_active",
+   "name",
+   "owner_id",
+   "sku",
+   "step_id",
+   "tag_tracked",
+   "uom"
+  ],
+  "lines": {},
+  "required": [
+   "name",
+   "owner_id",
+   "sku",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "office"
+  ]
+ },
+ "upsert_printer": {
+  "fields": [
+   "address",
+   "client_time",
+   "code",
+   "dpi",
+   "is_active",
+   "name",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "address",
+   "code",
+   "name",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_project": {
+  "fields": [
+   "client_time",
+   "code",
+   "external_ref",
+   "is_active",
+   "name",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "step_id"
+  ],
+  "roles": [
+   "integration",
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_return_reason": {
+  "fields": [
+   "client_time",
+   "code",
+   "name",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_short_reason": {
+  "fields": [
+   "client_time",
+   "code",
+   "is_active",
+   "name",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "step_id"
+  ],
+  "roles": [
+   "office",
+   "supervisor"
+  ]
+ },
+ "upsert_travel_mode": {
+  "fields": [
+   "client_time",
+   "code",
+   "name",
+   "speed_mps",
+   "step_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "speed_mps",
+   "step_id"
+  ],
+  "roles": [
+   "admin",
+   "supervisor"
+  ]
+ },
+ "upsert_wave_template": {
+  "fields": [
+   "carrier_code",
+   "client_time",
+   "code",
+   "days",
+   "is_active",
+   "lead_min",
+   "max_wait_min",
+   "min_orders",
+   "name",
+   "release_mode",
+   "step_id",
+   "times",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "code",
+   "name",
+   "release_mode",
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "office",
+   "supervisor"
+  ]
+ },
+ "wave_tick": {
+  "fields": [
+   "client_time",
+   "step_id",
+   "warehouse_id"
+  ],
+  "lines": {},
+  "required": [
+   "step_id",
+   "warehouse_id"
+  ],
+  "roles": [
+   "admin",
+   "integration",
+   "office",
+   "supervisor"
+  ]
+ }
+}

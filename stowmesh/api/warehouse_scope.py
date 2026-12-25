@@ -7,7 +7,7 @@ warehouses; a document of another warehouse is "does not exist", the same as a f
 import inspect
 import logging
 
-from ..core import S, in_list
+from ..core import S, in_list, normalize_code
 from .errors import ApiError
 
 log = logging.getLogger("stowmesh.api")
@@ -40,10 +40,15 @@ TARGET = {
     "stock_id": _one("stock"), "run_id": _one("pick_run"), "wave_id": _one("wave"), "shipment_id": _one("shipment"),
     "loan_id": _one("loan"), "batch_id": _one("difference_batch"), "tag_return_id": _one("tag_return"),
     "job_id": _one("print_job"), "rule_id": _one("putaway_zone_rule"), "request_id": _one("replan_request"),
+    "refused_step_id": f"SELECT COALESCE(warehouse_id, -1) FROM {S}.refused_step WHERE id = %(v)s",   # none known = not theirs
     "tag_code": f"SELECT warehouse_id FROM {S}.location WHERE code = %(v)s AND kind = 'tag'",
 }
 # order_id of receiving and returns is a receipt (inbound_order), elsewhere an order (outbound_order)
 INBOUND_MODULES = {"receipt", "returns"}
+
+
+# parameters whose meaning depends on the command: here they are codes of tags
+TAG_CODES = {("undo_tag_adoption", "code"), ("print_labels", "codes")}
 
 
 def _target(module, name):
@@ -76,13 +81,32 @@ def check_command(db, who, name, fn, kw):
                 if foreign:
                     _refuse(name, f"{key}={foreign}")
                 continue
-            sql = _target(module, key)
+            tag = key == "tag_code" or ((name, key) in TAG_CODES and kw.get("kind") in (None, "tag"))
+            sql = TARGET["tag_code"] if tag else _target(module, key)
             if sql is None:
                 continue
             for v in (value if isinstance(value, list) else [value]):
-                wh = c.scalar(sql, {"v": v.strip().upper() if key == "tag_code" and isinstance(v, str) else v})
+                wh = c.scalar(sql, {"v": normalize_code(v) if tag else v})
                 if wh is not None and wh not in mine:
                     _refuse(name, f"{key}={v}")
+
+
+def warehouse_of(db, who, fn, kw):
+    """The warehouse of what a command names (for the record of a refused step), or None when nothing tells it."""
+    with db.connect() as c:
+        module = fn.__module__.rsplit(".", 1)[-1]
+        whs = c.column(f"SELECT id FROM {S}.warehouse")
+        if kw.get("warehouse_id") in whs:
+            return kw["warehouse_id"]
+        for key, value in kw.items():
+            sql = _target(module, key)
+            if sql is None or value is None or isinstance(value, list):
+                continue
+            wh = c.scalar(sql, {"v": normalize_code(value) if key == "tag_code" else value})
+            if wh in whs:
+                return wh
+        mine = who.warehouses or whs
+        return next(iter(mine)) if len(mine) == 1 else None
 
 
 def mine(request, who):
@@ -133,6 +157,14 @@ def check_row(request, who, warehouse_id, message="The document does not exist",
     whs = mine(request, who)
     if whs is not None and warehouse_id is not None and warehouse_id not in whs:
         raise ApiError(404, "not_found", message, **kw)
+
+
+def check_tags(c, request, who, codes):
+    """Codes of tags in a read or a print: a tag of a warehouse the caller does not work in does not exist for them."""
+    if mine(request, who) is None:
+        return
+    for code in dict.fromkeys(normalize_code(x) for x in codes or ()):
+        check_row(request, who, c.scalar(TARGET["tag_code"], {"v": code}), "Tag {code} is not in the system", code=code)
 
 
 # the warehouse of the document of an ERP message (every aggregate_kind of core.emit); NULL = none known

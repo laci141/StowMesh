@@ -2,7 +2,7 @@
 nothing, stock.issued message, owner without ERP, switch, role, step retry."""
 import json
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -36,6 +36,38 @@ def put(w, loc, item, qty, best_before=None):
     w.mig += 1
     return w.do("opening", ctx=w.boss_ctx, location_id=loc, item_id=item, qty=qty, migration_id=w.mig,
                 best_before=best_before)
+
+
+def test_opening_keeps_the_age_of_goods(iss):
+    """Z106: goods moved from another system go out by the date they came there, not by the day of the move."""
+    w = iss
+    old, new = w.b[7], w.b[8]
+    with w.db.begin() as c:
+        item = _insert(c, "item", dict(owner_id=w.own, sku="VEK", name="Vek zásoby"))
+    for loc, d in ((new, "2021-12-02"), (old, "2020-09-23")):
+        w.mig += 1
+        w.do("opening", ctx=w.boss_ctx, location_id=loc, item_id=item, qty=5, migration_id=w.mig,
+             fifo_date=date.fromisoformat(d))
+    with w.db.connect() as c:
+        rows = c.all(f"SELECT s.location_id, lt.fifo_date FROM {S}.stock s JOIN {S}.lot lt ON lt.id = s.lot_id "
+                     "WHERE s.item_id = %(i)s ORDER BY lt.fifo_date", {"i": item})
+    assert [(r.location_id, str(r.fifo_date)[:10]) for r in rows] == [(old, "2020-09-23"), (new, "2021-12-02")]
+
+    # a wrong row of the conversion is taken back and written again; only of that conversion, only before go-live
+    back = dict(ctx=w.boss_ctx, location_id=new, item_id=item)
+    with pytest.raises(DomainError) as e:
+        w.do("undo_opening", **back, migration_id=w.mig)                                # that one wrote the other place
+    assert e.value.code == "not_found"
+    assert Decimal(w.do("undo_opening", **back, migration_id=w.mig - 1)["qty"]) == 5
+    w.do("opening", **back, qty=4, migration_id=w.mig - 1, fifo_date=date(2021, 12, 2))
+    assert (w.stock(new, item)[0], w.stock(old, item)[0]) == (4, 5)
+    w.set("live", "1")
+    try:
+        with pytest.raises(DomainError) as e:
+            w.do("undo_opening", **back, migration_id=w.mig - 1)
+        assert e.value.code == "live"
+    finally:
+        w.set("live", "0")
 
 
 def day(w, n):

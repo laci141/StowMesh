@@ -68,7 +68,8 @@ def upgrade_roles(db):
         have = conn.scalar(ROLE_CHECK_NOW[db.dialect]) or ""
         missing = [r for r in want if f"'{r}'" not in have]
         if missing:
-            conn.execute("ALTER TABLE stowmesh.user_role DROP CONSTRAINT user_role_role_check")
+            if have:
+                conn.execute("ALTER TABLE stowmesh.user_role DROP CONSTRAINT user_role_role_check")
             conn.execute(f"ALTER TABLE stowmesh.user_role ADD CONSTRAINT user_role_role_check {check}")
     return missing
 
@@ -100,7 +101,9 @@ def upgrade_web(db):
     (B3.4: the warehouses of a person); e-mail notifications (B3.9) — the table notice_sent and the settings
     notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
-    max_volume_l, max_weight_kg. Repeating changes nothing. Returns a list of changes."""
+    max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since; refused steps
+    (Z104) — the table refused_step; the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
+    closed -> receiving, an opening balance taken back before go-live (review v20). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
     with db.begin() as c:
@@ -118,19 +121,47 @@ def upgrade_web(db):
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "notice_sent"}):
             c.execute(_statement(text, "CREATE TABLE stowmesh.notice_sent"))
             done.append("notice_sent")
-        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "location", "c": "max_qty"}):   # B1 variant 4: capacity
-            for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
-                             ("max_weight_kg", "NUMERIC(10, 3)")):
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "refused_step"}):                              # Z104
+            c.execute(_statement(text, "CREATE TABLE stowmesh.refused_step"))
+            c.execute(_statement(text, "CREATE INDEX refused_step_time"))
+            done.append("refused_step")
+        capacity = []                                                               # B1 variant 4: capacity
+        for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
+                         ("max_weight_kg", "NUMERIC(10, 3)")):
+            if not c.scalar(HAS_COLUMN[db.dialect], {"t": "location", "c": col}):
                 c.execute(f"ALTER TABLE stowmesh.location ADD {col} {typ}")
+                capacity.append(f"location.{col}")
+            if not c.scalar(CHECK_NOW[db.dialect], {"t": "location", "k": f"location_{col}_check"}):
                 body = re.search(rf"CONSTRAINT location_{col}_check ([^\n]*?),?\r?\n", text).group(1)
                 c.execute(f"ALTER TABLE stowmesh.location ADD CONSTRAINT location_{col}_check {body}")
-            done.append("location.max_qty, location.max_volume_l, location.max_weight_kg")
+        if capacity:
+            done.append(", ".join(capacity))
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "device", "c": "queue_steps"}):               # Z102
+            c.execute("ALTER TABLE stowmesh.device ADD queue_steps INTEGER")
+            done.append("device.queue_steps")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "device", "c": "queue_since"}):
+            c.execute("ALTER TABLE stowmesh.device ADD queue_since "
+                      + {PG: "TIMESTAMP WITH TIME ZONE", MS: "DATETIMEOFFSET NULL", MY: "DATETIME(6)"}[db.dialect])
+        p = {"e": "inbound_order", "f": "closed", "t": "receiving"}
+        if not c.scalar("SELECT COUNT(*) FROM stowmesh.status_transition "
+                        "WHERE entity = %(e)s AND from_status = %(f)s AND to_status = %(t)s", p):
+            c.execute("INSERT INTO stowmesh.status_transition (entity, from_status, to_status) "
+                      "VALUES (%(e)s, %(f)s, %(t)s)", p)
+            done.append("inbound_order: closed -> receiving")
+        ck9 = c.scalar(CHECK_NOW[db.dialect], {"t": "stock_movement", "k": "stock_movement_ck9"})
+        if "to_location_id" not in (ck9 or ""):                                     # Z106: undo_opening
+            body = re.search(r"CONSTRAINT stock_movement_ck9 ([^\n]*?),?\r?\n", text).group(1)
+            if ck9:
+                c.execute("ALTER TABLE stowmesh.stock_movement DROP CONSTRAINT stock_movement_ck9")
+            c.execute(f"ALTER TABLE stowmesh.stock_movement ADD CONSTRAINT stock_movement_ck9 {body}")
+            done.append("stock_movement_ck9")
         for name in ("notify_emails", "notify_events", "notify_new_goods_hours", "loans_enabled", "batch_move",
-                     "receipt_location_shelf", "profile"):                       # B4: the profile of a warehouse
+                     "receipt_location_shelf", "profile",                        # B4: the profile of a warehouse
+                     "receipt_part_min", "notify_erp_wait_hours"):               # review v20 A14, A15
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
         if db.dialect == PG and done:
-            for table in ("sso_pass", "user_warehouse", "notice_sent"):
+            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step"):
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
@@ -151,10 +182,12 @@ CHECK_NOW = {
 
 def _widen_check(c, dialect, text, table, name, column, need):
     """A constraint "column IN (…)" is replaced by the one from the schema if it lacks the value need. Returns whether it changed."""
-    if f"'{need}'" in (c.scalar(CHECK_NOW[dialect], {"t": table, "k": name}) or ""):
+    now = c.scalar(CHECK_NOW[dialect], {"t": table, "k": name})
+    if f"'{need}'" in (now or ""):
         return False
     check = re.search(rf"CONSTRAINT {name} (CHECK \({column} IN \([^)]*\)\))", text).group(1)
-    c.execute(f"ALTER TABLE stowmesh.{table} DROP CONSTRAINT {name}")
+    if now:                                    # MariaDB: an upgrade interrupted here left the table without it (A27)
+        c.execute(f"ALTER TABLE stowmesh.{table} DROP CONSTRAINT {name}")
     c.execute(f"ALTER TABLE stowmesh.{table} ADD CONSTRAINT {name} {check}")
     return True
 
