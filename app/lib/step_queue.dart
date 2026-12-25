@@ -453,9 +453,10 @@ class StepQueue extends ChangeNotifier {
           'dropped_command': s.command,
           'dropped_time': s.at.toIso8601String(),
           'dropped_args': {
+            ..._goods(s.args),
             for (final e in s.args.entries)
-              if ((e.key.endsWith('_id') && e.value is int) || ((e.key == 'qty' || e.key == 'tag_code') && e.value != null))
-                e.key: e.value is int ? e.value : '${e.value}',
+              if (e.key == 'issue_lines' || e.key == 'receipt_lines')
+                e.key: [for (final l in e.value as List) _goods((l as Map).cast<String, Object?>())],
           },
         }),
         'drop:${s.id}',
@@ -463,6 +464,13 @@ class StepQueue extends ChangeNotifier {
     await _keep();
     notifyListeners();
   }
+
+  /// What the arguments of a step (or of one of its lines) say of the goods.
+  static Map<String, Object?> _goods(Map<String, Object?> args) => {
+        for (final e in args.entries)
+          if ((e.key.endsWith('_id') && e.value is int) || ((e.key == 'qty' || e.key == 'tag_code') && e.value != null))
+            e.key: e.value is int ? e.value : '${e.value}',
+      };
 
   /// A refused step goes again with corrected data and the same id (the server takes a refused step with new data,
   /// K26); it keeps its place in the order.

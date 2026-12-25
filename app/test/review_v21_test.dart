@@ -512,6 +512,30 @@ void main() {
       expect((again.queue.length, sent(server).length, again.notice), (0, 1, null));
     });
 
+    test('with the goods of its lines (review run 328)', () async {
+      final server = serverOf('aaa'), s = await loggedIn(server, MemoryStore());
+      final step = WorkStep('receive_free', {
+        'warehouse_id': 1,
+        'receipt_lines': [
+          {'item_id': 11, 'qty': '5', 'location_id': 102, 'best_before': '2027-01-01'},
+          {'item_id': 12, 'qty': '1.5', 'location_id': null, 'tag_code': 'TG0000000034', 'adopt': false},
+        ],
+        'note': 'x',
+      });
+      server.refuseNext = ('receive_free', 'bad_state', 'x');
+      await s.queue.add(step, 'free:1');
+      await s.flushQueue();
+      await s.queue.discard(s.queue.refused.single);
+      await s.flushQueue();
+      expect(server.dropped[step.id]!['dropped_args'], {
+        'warehouse_id': 1,
+        'receipt_lines': [
+          {'item_id': 11, 'qty': '5', 'location_id': 102},
+          {'item_id': 12, 'qty': '1.5', 'tag_code': 'TG0000000034'},
+        ],
+      });
+    });
+
     test('a server that does not know the command holds nothing back', () async {
       final (server, s, _) = await refused();
       server.refuseNext = ('drop_refused_step', 'not_found', 'x');

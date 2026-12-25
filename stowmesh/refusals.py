@@ -24,6 +24,7 @@ COMMANDS = ("settle_refused_step", "drop_refused_step")
 LATE_S = 60                     # an online refusal is seen by the worker at once; a later step came from the queue
 ARGS_MAX = 4000
 VALUE_MAX = 400                 # a photo is not kept
+LINES, LINES_MAX = ("issue_lines", "receipt_lines"), 100
 SETTLED = "settled"
 DROPPED = "dropped"
 OFFICE = "0" * 64                # fingerprint of a record written by settling: no step came with it
@@ -32,13 +33,21 @@ NOT_KEPT = {"step_settled", "step_dropped"}
 
 
 def _args(kw):
+    """The arguments that are kept, as JSON. Of the lines only what names the goods, as many as there is room for."""
     out = {}
     for k, v in kw.items():
-        if v is None or len(json.dumps(v, default=str)) > VALUE_MAX:
+        if k in LINES or v is None or len(json.dumps(v, default=str)) > VALUE_MAX:
             continue
         out[k] = v
         if len(json.dumps(out, default=str)) > ARGS_MAX:
             del out[k]
+    for k in LINES:
+        for line in kw.get(k) or ():
+            out.setdefault(k, []).append({x: line[x] for x in ("location_id", "item_id", "qty", "tag_code")
+                                          if line.get(x) is not None})
+            if len(json.dumps(out, default=str)) > ARGS_MAX:
+                out[k].pop()
+                break
     return json.dumps(out, default=str)
 
 
@@ -117,13 +126,22 @@ def _close(c, step_id, status, device_id, command, scanned):
 _PLACE_OF = {"to_location_id": "location", "location_id": "location", "stock_id": "stock", "task_id": "task"}
 
 
-def _told(c, args):
-    """(arguments, warehouse) of a step the server never got, as the scanner tells them: only numbers of rows, the
-    quantity and the tag are kept."""
-    out = {k: v for k, v in (args or {}).items()
+def _checked(args):
+    """The arguments of a dropped step as the scanner tells them: only numbers of rows, the quantity, the tag and the
+    lines with these."""
+    out = {k: v for k, v in args.items()
            if (k.endswith("_id") and type(v) is int and 0 < v < 2 ** 31)
            or (k == "qty" and re.fullmatch(r"\d{1,9}([.]\d{1,3})?", str(v)))
            or (k == "tag_code" and isinstance(v, str) and len(v) <= 40)}
+    for k in LINES:
+        if isinstance(args.get(k), list):
+            out[k] = [_checked({x: v for x, v in line.items() if x not in LINES})
+                      for line in args[k][:LINES_MAX] if isinstance(line, dict)]
+    return out
+
+
+def _warehouse_told(c, out):
+    """The warehouse of a step the server never got."""
     whs = [c.scalar(f"SELECT warehouse_id FROM {S}.{t} WHERE id = %(i)s", {"i": out[k]}) for k, t in _PLACE_OF.items() if k in out]
     if "inbound_line_id" in out:
         whs.append(c.scalar(f"SELECT o.warehouse_id FROM {S}.inbound_line l JOIN {S}.inbound_order o ON o.id = l.order_id "
@@ -131,15 +149,17 @@ def _told(c, args):
     if "tag_code" in out:
         whs.append(c.scalar(f"SELECT warehouse_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
                             {"t": normalize_code(out["tag_code"])}))
+    if "warehouse_id" in out:
+        whs.append(c.scalar(f"SELECT id FROM {S}.warehouse WHERE id = %(i)s", {"i": out["warehouse_id"]}))
     every = c.column(f"SELECT id FROM {S}.warehouse")
-    return out, next((w for w in whs if w is not None), every[0] if len(every) == 1 else None)
+    return next((w for w in whs if w is not None), every[0] if len(every) == 1 else None)
 
 
-def _check_places(c, ctx, command, args, scan, now):
+def _check_places(c, ctx, command, goods, scan, now):
     """The goods of a dropped step were off their place since the scan and may go back only now: a difference counted there
     meanwhile waits for a check, as after a refused step (review v21 A1) - also when the step was refused before the count."""
     if scan is not None and command not in counting.COMMANDS:
-        counting.late_moves(c, replace(ctx, client_time=min(scan, now), scan_time=None), counting.goods_of(c, args))
+        counting.late_moves(c, replace(ctx, client_time=min(scan, now), scan_time=None), goods)
 
 
 def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None):
@@ -159,17 +179,19 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
     if status != DROPPED or (row is not None and row.dropped_at is not None):
         return {"status": status}
     now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
+    told = _checked(dropped_args or {})
+    goods = counting.goods_of(c, told)
     if row is None:                                                  # no answer: the server knows it only from the worker
-        args, wh = _told(c, dropped_args)
         insert(c, "refused_step", dict(
             device_id=ctx.device_id, client_step_id=dropped_step, user_id=ctx.user_id, client_time=scan,
-            command=dropped_command, args=_args(args), code="no_answer", warehouse_id=wh, dropped_at=DBNOW,
+            command=dropped_command, args=_args(told), code="no_answer", warehouse_id=_warehouse_told(c, told), dropped_at=DBNOW,
             message=json.dumps(to_json(Msg("The scanner got no answer to this step"))),
             late=scan is not None and (now - scan).total_seconds() > LATE_S), returning=False)
-        _check_places(c, ctx, dropped_command, args, scan, now)
+        _check_places(c, ctx, dropped_command, goods, scan, now)
     else:
         update(c, "refused_step", row.id, {"dropped_at": DBNOW})
-        _check_places(c, ctx, row.command, json.loads(row.args), scan or _utc(row.client_time), now)
+        goods |= counting.goods_of(c, json.loads(row.args))
+        _check_places(c, ctx, row.command, goods, scan or _utc(row.client_time), now)
     return {"status": status}
 
 

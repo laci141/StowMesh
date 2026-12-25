@@ -281,6 +281,52 @@ def test_a_refused_issue_dropped_after_a_count(world):
     assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
 
 
+def test_a_refused_issue_of_many_lines_dropped_after_a_count(world):
+    """The kept arguments have a limit; the lines are kept shortened, not left out."""
+    w = world
+    a, others = _loc(w, "LR-9C"), [_loc(w, f"LR-M{i}") for i in range(30)]
+    w.received_stock("Y200", 3, to=a)
+    client, h = _client(w)
+    with w.db.begin() as c:
+        insert(c, "user_role", dict(user_id=w.worker, role="supervisor"), returning=False)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "warehouse_id": w.wh, "reason": _reason(w),
+            "issue_lines": [*({"location_id": x, "item_id": w.x, "qty": 1} for x in others),
+                            {"location_id": a, "item_id": w.y, "qty": 9}]}
+    r = client.post("/v1/commands/issue_stock", headers=h, json=body)
+    with w.db.begin() as c:
+        c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role = 'supervisor'", {"u": w.worker})
+    assert r.json()["error"] == "insufficient_stock", r.text
+    _count(w, a, w.y, 0)
+    r = client.post("/v1/commands/drop_refused_step", headers=h, json={
+        "step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "dropped_step": body["step_id"],
+        "dropped_command": "issue_stock", "dropped_time": body["client_time"], "dropped_args": {"warehouse_id": w.wh}})
+    assert (r.status_code, r.json().get("status")) == (200, "dropped"), r.text
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_receipt_of_100_lines_without_an_answer_dropped_after_a_count(world):
+    """It waits in the queue as other steps, so the server may know its lines only from the drop; the last one counts too."""
+    w = world
+    a, b = _loc(w, "LR-9D"), _loc(w, "LR-9E")
+    w.received_stock("Y200", 10, to=a)
+    scanned = _now(w)
+    _count(w, a, w.y, 15)
+    lines = [*({"location_id": b, "item_id": w.x, "qty": "1"} for _ in range(99)), {"location_id": a, "item_id": w.y, "qty": "5"}]
+    assert _drop(w, scanned, "receive_free", warehouse_id=w.wh, receipt_lines=lines) == "dropped"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_damaged_lines_of_a_dropped_step_name_nothing(world):
+    w = world
+    a = _loc(w, "LR-9F")
+    w.received_stock("Y200", 3, to=a)
+    scanned = _now(w)
+    _count(w, a, w.y, 0)
+    lines = ["x", {"location_id": "zle", "item_id": w.y}, {"location_id": True, "tag_code": {}}, {"location_id": a, "item_id": w.y}]
+    assert _drop(w, scanned, "receive_free", receipt_lines="x", issue_lines=lines) == "dropped"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
 def test_a_dropped_step_of_a_place_not_counted_since_asks_for_nothing(world):
     w = world
     a, b = _loc(w, "LR-96"), _loc(w, "LR-97")
