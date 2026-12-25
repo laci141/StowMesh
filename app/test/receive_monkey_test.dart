@@ -40,6 +40,7 @@ const _regressionSeeds = <int>[
   883029, // 16.12.2026: two loads on slow Wi-Fi, the first to end unblocked the screen; a late item answer switched
   //         the line under the next quantity (Zebra; WorkSteps.busy counts the work on the way)
   5196, // 18.12.2026 (Zebra): the simulator took the second tap of a double tap, sent after an answer, as a press while busy
+  749360, // 25.12.2026 (Zebra): a late copy of a receipt written by Retry counted as a receipt of the next scan
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.

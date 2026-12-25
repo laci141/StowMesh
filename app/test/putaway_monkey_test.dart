@@ -40,6 +40,7 @@ const _outageRegressionSeeds = <int>[
 /// Seeds of the runs with a step the server does not answer that once found a fault.
 const _silentRegressionSeeds = <int>[
   44, 51, 5029, // 25.12.2026: a move sent again from "Not through" was offered a second time; its list lost
+  748774, // 25.12.2026: a move kept in the queue before the ramp had loaded showed an empty ramp without Retry
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the

@@ -53,6 +53,11 @@ class FakeServer {
   bool? uiEvents; // the server records the app use (null = an older server without the record)
   final uiBatches = <Map<String, dynamic>>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
+  /// Late copies: a command the app stopped waiting for (16 s > 15 s) and sent again, which came only after the step was
+  /// written by the second one. The server answers it as any repeated step, nobody waits for that answer and nothing is
+  /// written — it is not in [commands], or a simulator takes it for a step of the move it came in (receive seed 749360).
+  final lateCopies = <Map<String, dynamic>>[];
+  final _lastSent = <String, http.Request>{}; // step id -> its last request sent
   final _steps = <String, Map<String, dynamic>>{};
   Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
@@ -1156,6 +1161,7 @@ class FakeServer {
   /// of the app: not in [calls], no latency, no fault of the network.
   Future<http.Response> _handle(http.Request r, {bool inner = false}) async {
     if (!inner) calls.add('${r.method} ${r.url.path}');
+    if (r.url.path.startsWith('/v1/commands/')) _lastSent['${(jsonDecode(r.body) as Map)['step_id']}'] = r;
     if (latency > Duration.zero && !inner) await Future<void>.delayed(latency);
     final fail = inner ? null : failNext;
     if (fail != null) {
@@ -1745,8 +1751,8 @@ class FakeServer {
       return _json(200, {'status': written ? 'written' : 'dropped'});
     }
     if (dropped.containsKey(step)) return _refuse('step_dropped', 'Krok bol na čítačke zahodený — nezapíše sa');
-    commands.add({'command': name, ...b});
     final done = _steps[step];
+    (done != null && !identical(_lastSent[step], r) ? lateCopies : commands).add({'command': name, ...b});
     if (done != null) {
       // like the real server: the same step id with other data is an error, not the stored answer
       final first = commands.firstWhere((c) => c['step_id'] == step);

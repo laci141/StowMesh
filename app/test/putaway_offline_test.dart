@@ -282,4 +282,44 @@ void main() {
     expect(find.text('2 ks'), findsOneWidget);                  // the server's ramp again
     expect(find.byKey(const Key('put.row.206'), skipOffstage: false), findsNothing);
   });
+
+  // precheck 25.12.2026, putaway monkey seed 748774: the ramp did not load, a tag was moved without it into the queue
+  testWidgets('putaway monkey: a move kept in the queue before the ramp has loaded reads the ramp, never an empty one',
+      (tester) async {
+    for (final readsBack in [true, false]) {
+      final (server, hub, session) = await openQueued(tester);
+      server.moveToPlaces = true;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await session.kept.drop('list:putaway');                  // no copy on the device (a step without an answer drops it)
+      server.loseNextGet = '/v1/work/putaway';
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      expect(find.byType(EmptyState), findsNothing);
+      await scan(tester, hub, 'TG0000000034');
+      await scan(tester, hub, 'a-01-02');
+      server.commandsDown = true;
+      if (!readsBack) server.unreachable.addAll(['/v1/work/putaway', '/v1/work/putaway-carts']);
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      expect(session.queue.waiting, 1);
+      expect(find.byType(EmptyState), findsNothing, reason: 'the ramp is not empty, it is not read');
+      if (!readsBack) {
+        expect(find.byKey(const Key('work.retry')), findsOneWidget);
+        server.unreachable.clear();
+        await tester.tap(find.byKey(const Key('work.retry')));
+        await tester.pumpAndSettle();
+      } else {
+        expect(message(tester), startsWith('Presunut'));
+      }
+      expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const Key('put.row.202'), skipOffstage: false), findsNothing); // the tag moved, not offered again
+      server.commandsDown = false;
+      await waitForQueue(tester);
+      expect(session.queue.waiting, 0);
+      expect(server.sent('putaway').map((s) => s['step_id']).toSet(), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
 }

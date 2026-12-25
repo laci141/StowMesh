@@ -507,8 +507,14 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         } else {
           _toSource();
         }
-        _ramp = _less(_ramp ?? const [], [step]);
+        if (_ramp != null) _ramp = _less(_ramp!, [step]);
       });
+      if (_ramp == null) {
+        // the ramp has not loaded yet (a tag or a place was scanned without it): not read is not empty — it is read now,
+        // and when that is lost the error keeps "Retry" (putaway monkey, seed 748774)
+        await _loadRamp();
+        if (!mounted || _ramp == null) return;
+      }
       return ok(text);
     }
     // AI review v19 V9: the move is written — the form goes at once, the old lists with it; a failed read after
