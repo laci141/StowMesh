@@ -190,6 +190,33 @@ SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
                 _open_check(c, ctx, r.warehouse_id, eff, item, r.id)
 
 
+def goods_of(c, kw):
+    """Places × items the arguments of a step speak of; each line of an issue or a receipt on its own."""
+    places, items = {kw.get("location_id"), kw.get("to_location_id")}, {kw.get("item_id")}
+    if kw.get("stock_id"):
+        for r in c.all(f"SELECT location_id, item_id FROM {S}.stock WHERE id = %(i)s", {"i": kw["stock_id"]}):
+            places.add(r.location_id)
+            items.add(r.item_id)
+    if kw.get("task_id"):
+        for r in c.all(f"SELECT s.location_id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+                       "WHERE a.task_id = %(i)s", {"i": kw["task_id"]}):
+            places.add(r.location_id)
+            items.add(r.item_id)
+    if kw.get("tag_code"):
+        for r in c.all(f"SELECT id, parent_id, tag_item_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
+                       {"t": normalize_code(kw["tag_code"])}):
+            places |= {r.id, r.parent_id}
+            items.add(r.tag_item_id)
+    if kw.get("inbound_line_id"):
+        items |= set(c.column(f"SELECT item_id FROM {S}.inbound_line WHERE id = %(i)s", {"i": kw["inbound_line_id"]}))
+    if kw.get("loan_id"):
+        items |= set(c.column(f"SELECT item_id FROM {S}.loan WHERE id = %(i)s", {"i": kw["loan_id"]}))
+    out = {(p, i) for p in places for i in items if p and i}
+    for line in [*(kw.get("issue_lines") or ()), *(kw.get("receipt_lines") or ())]:
+        out |= goods_of(c, line)
+    return out
+
+
 def _under_new_tags(c, ctx, moved):
     """A tag this step made: the counter could not scan it (the system did not know it) and counted its goods as loose
     ones of the place it lies on, so the counts of that place are compared too."""

@@ -10,8 +10,10 @@ scanner (Z108, review v21 A10): it stays on the page as dropped, with what was w
 import json
 import logging
 import re
+from dataclasses import replace
 from datetime import timezone
 
+from . import counting
 from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, normalize_code, require_role, update
 from .db import DatabaseError, IntegrityError
 from .i18n import Msg, to_json
@@ -133,6 +135,13 @@ def _told(c, args):
     return out, next((w for w in whs if w is not None), every[0] if len(every) == 1 else None)
 
 
+def _check_places(c, ctx, command, args, scan, now):
+    """The goods of a dropped step were off their place since the scan and may go back only now: a difference counted there
+    meanwhile waits for a check, as after a refused step (review v21 A1) - also when the step was refused before the count."""
+    if scan is not None and command not in counting.COMMANDS:
+        counting.late_moves(c, replace(ctx, client_time=min(scan, now), scan_time=None), counting.goods_of(c, args))
+
+
 def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None):
     """The worker dropped a step on the scanner that the server refused or gave no answer to (Z108): it is never written,
     and the office sees that the worker gave it up. Returns status "written" when the server has written it after all."""
@@ -147,16 +156,20 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             {"s": dropped_step, "u": ctx.user_id})):                 # somebody else's (K11)
         raise DomainError("not_found", "{what} does not exist", what=Msg("Refused step"))
     status = _close(c, dropped_step, DROPPED, ctx.device_id, dropped_command, scan)
-    if status == DROPPED and row is None:                            # no answer: the server knows it only from the worker
+    if status != DROPPED or (row is not None and row.dropped_at is not None):
+        return {"status": status}
+    now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
+    if row is None:                                                  # no answer: the server knows it only from the worker
         args, wh = _told(c, dropped_args)
-        now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
         insert(c, "refused_step", dict(
             device_id=ctx.device_id, client_step_id=dropped_step, user_id=ctx.user_id, client_time=scan,
             command=dropped_command, args=_args(args), code="no_answer", warehouse_id=wh, dropped_at=DBNOW,
             message=json.dumps(to_json(Msg("The scanner got no answer to this step"))),
             late=scan is not None and (now - scan).total_seconds() > LATE_S), returning=False)
-    elif status == DROPPED and row.dropped_at is None:
+        _check_places(c, ctx, dropped_command, args, scan, now)
+    else:
         update(c, "refused_step", row.id, {"dropped_at": DBNOW})
+        _check_places(c, ctx, row.command, json.loads(row.args), scan or _utc(row.client_time), now)
     return {"status": status}
 
 

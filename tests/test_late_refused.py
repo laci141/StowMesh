@@ -192,6 +192,118 @@ def test_a_returned_loan_put_down_before_a_count(world):
     assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
 
 
+# ------------------------------------------------------------------ a step dropped on the scanner
+
+def _drop(w, scanned, command, step=None, **args):
+    return run(w.db, _late(w, _now(w)), "drop_refused_step", dropped_step=str(step or uuid.uuid4()), dropped_command=command,
+               dropped_time=scanned, dropped_args=args)["status"]
+
+
+def test_a_step_without_an_answer_dropped_after_a_count(world):
+    """The server never got the step; the worker drops it and puts the pieces back on the place counted without them."""
+    w = world
+    a, b = _loc(w, "LR-90"), _loc(w, "LR-91")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    scanned, step = _now(w), uuid.uuid4()
+    _count(w, a, w.y, 0)
+    assert _drop(w, scanned, "putaway", step, stock_id=st, to_location_id=b, qty="3") == "dropped"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+    _count(w, a, w.y, 3)
+    assert _checks(w, a, w.y) == 0
+    assert _drop(w, scanned, "putaway", step, stock_id=st, to_location_id=b, qty="3") == "dropped"      # told twice
+    assert _checks(w, a, w.y) == 0
+
+
+def test_a_tag_move_without_an_answer_dropped_after_a_count(world):
+    w = world
+    a, b, tag = _loc(w, "LR-92"), _loc(w, "LR-93"), w.tags(1)[0]
+    w.received_stock("Y200", 8, to=a, tag_code=tag)
+    scanned = _now(w)
+    _count_tag(w, a, tag, 0)
+    assert _drop(w, scanned, "tag_move", tag_code=tag, to_location_id=b) == "dropped"
+    assert (_checks(w, a, w.y), _in_batch(w, _tag_id(w, tag))) == (1, 0)
+
+
+def test_a_pick_without_an_answer_dropped_after_a_count(world):
+    """The count cancels the reservation; the cancelled one still leads from the task to the goods."""
+    w = world
+    a = _loc(w, "LR-9B")
+    w.received_stock("X100", 3, to=a)
+    order = _order(w, [("1", "X100", 3)])
+    w.do("release", order_id=order)
+    with w.db.connect() as c:
+        task = c.scalar(f"SELECT task_id FROM {S}.allocation WHERE order_id = %(o)s", {"o": order})
+    parcel = w.do("open_parcel", order_id=order, sscc=f"3589999900001{order:05d}")["parcel_id"]
+    scanned = _now(w)
+    _count(w, a, w.x, 0)
+    assert _drop(w, scanned, "pick", task_id=task, location_id=a, qty="3", parcel_id=parcel) == "dropped"
+    assert (_checks(w, a, w.x), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_refused_step_dropped_after_a_count(world):
+    """Refused before the count, so nothing was asked for then; the pieces go back only when the worker drops the step."""
+    w = world
+    a, b = _loc(w, "LR-94"), _loc(w, "LR-95")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "stock_id": st, "to_location_id": b, "qty": 9}
+    assert client.post("/v1/commands/putaway", headers=h, json=body).status_code == 409
+    _count(w, a, w.y, 0)
+    assert _checks(w, a, w.y) == 0
+    r = client.post("/v1/commands/drop_refused_step", headers=h, json={
+        "step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "dropped_step": body["step_id"],
+        "dropped_command": "putaway", "dropped_time": body["client_time"],
+        "dropped_args": {"stock_id": st, "to_location_id": b, "qty": "9"}})
+    assert (r.status_code, r.json().get("status")) == (200, "dropped"), r.text
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_refused_issue_dropped_after_a_count(world):
+    """Its places are in the lines the server kept with the refusal; the scanner does not tell them."""
+    w = world
+    a = _loc(w, "LR-9A")
+    w.received_stock("Y200", 3, to=a)
+    client, h = _client(w)
+    with w.db.begin() as c:
+        insert(c, "user_role", dict(user_id=w.worker, role="supervisor"), returning=False)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "warehouse_id": w.wh, "reason": _reason(w),
+            "issue_lines": [{"location_id": a, "item_id": w.y, "qty": 9}]}
+    r = client.post("/v1/commands/issue_stock", headers=h, json=body)
+    with w.db.begin() as c:
+        c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role = 'supervisor'", {"u": w.worker})
+    assert r.json()["error"] == "insufficient_stock", r.text
+    _count(w, a, w.y, 0)
+    assert _checks(w, a, w.y) == 0
+    r = client.post("/v1/commands/drop_refused_step", headers=h, json={
+        "step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "dropped_step": body["step_id"],
+        "dropped_command": "issue_stock", "dropped_time": body["client_time"], "dropped_args": {"warehouse_id": w.wh}})
+    assert (r.status_code, r.json().get("status")) == (200, "dropped"), r.text
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_dropped_step_of_a_place_not_counted_since_asks_for_nothing(world):
+    w = world
+    a, b = _loc(w, "LR-96"), _loc(w, "LR-97")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    _count(w, a, w.y, 2)
+    assert _drop(w, _now(w), "putaway", stock_id=st, to_location_id=b, qty="2") == "dropped"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (0, 1)
+
+
+def test_a_written_step_dropped_after_a_count_asks_for_nothing(world):
+    """Only its answer was lost: the count came after the movement."""
+    w = world
+    a, b, mine = _loc(w, "LR-98"), _loc(w, "LR-99"), _device(w, "RF-LR4")
+    st = w.received_stock("Y200", 3, to=a)["to_stock_id"]
+    with w.db.begin() as c:
+        session = insert(c, "work_session", dict(user_id=w.worker, device_id=mine))
+    step = Ctx(user_id=w.worker, device_id=mine, session_id=session, client_step_id=uuid.uuid4(), client_time=_now(w))
+    run(w.db, step, "putaway", stock_id=st, to_location_id=b, qty=1)
+    _count(w, a, w.y, 1)
+    assert _drop(w, step.client_time, "putaway", step.client_step_id, stock_id=st, to_location_id=b, qty="1") == "written"
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (0, 1)
+
+
 # ------------------------------------------------------------------ two people on one scanner
 
 def test_the_queue_of_a_person_comes_after_the_count_of_a_colleague_on_the_same_scanner(world):

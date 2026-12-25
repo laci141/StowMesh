@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
 from ..core import S, in_list
+from ..counting import goods_of
 from ..db import Row
 from ..i18n import Msg, from_json
 from ..refusals import WAITING
@@ -113,8 +114,7 @@ SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.code, r.message, r.client_tim
 def places_of(c, me, wh):
     """Review v21 B2: {location_id: code} of the places the steps still waiting for the office speak of - their count
     differences may not be true until the step is settled."""
-    from ..domain import _goods_of
-    ids = sorted({place for r in rows(c, me, "waiting", wh) for place, _ in _goods_of(c, r["args"])})
+    ids = sorted({place for r in rows(c, me, "waiting", wh) for place, _ in goods_of(c, r["args"])})
     p = {}
     return {r.id: r.code for r in c.all(f"SELECT id, code FROM {S}.location WHERE id IN ({in_list('p', ids, p)}) ORDER BY code", p)} \
         if ids else {}

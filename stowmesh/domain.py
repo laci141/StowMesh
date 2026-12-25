@@ -24,7 +24,7 @@ from uuid import UUID
 
 from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, refusals, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
-from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, normalize_code, same_replan, signal
+from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, Overloaded, is_retryable, is_unique_violation
 from .i18n import to_json
 
@@ -265,40 +265,13 @@ def late_refused(db, ctx, command, kw):
                 if ctx.client_step_id is None or not c.scalar(
                         f"SELECT COUNT(*) FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": ctx.client_step_id}):
                     c.allowed = _allowed(db, c)
-                    counting.late_moves(c, _clamped(c, ctx), _goods_of(c, kw))
+                    counting.late_moves(c, _clamped(c, ctx), counting.goods_of(c, kw))
             return
         except Exception as e:  # noqa: BLE001 — the scanner gets its refusal in any case
             if attempt + 1 == MAX_TRIES or not (isinstance(e, (IntegrityError, DatabaseError)) and is_retryable(e)):
                 log.exception("a late refused step %s: its places were not checked", command)
                 return
             _pause(attempt)
-
-
-def _goods_of(c, kw):
-    """Places × items the arguments of a step speak of; each line of an issue or a receipt on its own."""
-    places, items = {kw.get("location_id"), kw.get("to_location_id")}, {kw.get("item_id")}
-    if kw.get("stock_id"):
-        for r in c.all(f"SELECT location_id, item_id FROM {S}.stock WHERE id = %(i)s", {"i": kw["stock_id"]}):
-            places.add(r.location_id)
-            items.add(r.item_id)
-    if kw.get("task_id"):
-        for r in c.all(f"SELECT s.location_id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
-                       "WHERE a.task_id = %(i)s", {"i": kw["task_id"]}):
-            places.add(r.location_id)
-            items.add(r.item_id)
-    if kw.get("tag_code"):
-        for r in c.all(f"SELECT id, parent_id, tag_item_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
-                       {"t": normalize_code(kw["tag_code"])}):
-            places |= {r.id, r.parent_id}
-            items.add(r.tag_item_id)
-    if kw.get("inbound_line_id"):
-        items |= set(c.column(f"SELECT item_id FROM {S}.inbound_line WHERE id = %(i)s", {"i": kw["inbound_line_id"]}))
-    if kw.get("loan_id"):
-        items |= set(c.column(f"SELECT item_id FROM {S}.loan WHERE id = %(i)s", {"i": kw["loan_id"]}))
-    out = {(p, i) for p in places for i in items if p and i}
-    for line in [*(kw.get("issue_lines") or ()), *(kw.get("receipt_lines") or ())]:
-        out |= _goods_of(c, line)
-    return out
 
 
 def _pause(attempt):
