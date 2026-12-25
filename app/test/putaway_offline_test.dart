@@ -341,6 +341,40 @@ void main() {
     session.queue.close();
   });
 
+  testWidgets('putaway monkey: goods taken from the copy of the ramp follow the server once it answers again',
+      (tester) async {
+    for (final (takes, typed) in [(7, null), (7, '2'), (10, null)]) {
+      final (server, hub, session) = await openQueued(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      server.down = true;
+      await tester.tap(find.byKey(const Key('menu.putaway')));  // the ramp from its copy on the device
+      await tester.pumpAndSettle();
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'a-01-02');
+      expect(qtyShown(tester), '10');
+      if (typed != null) await typeOnKeypad(tester, typed);
+      server
+        ..colleagueTakes(201, takes, 'NEZARADENE')
+        ..down = false;
+      await tester.pump(const Duration(seconds: 6));            // the device asks the server again by itself
+      await tester.pumpAndSettle();
+      if (takes == 10) {
+        expect(find.byKey(const Key('put.sku')), findsNothing);
+        expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
+      } else {
+        expect(qtyShown(tester), typed ?? '3');
+        await tester.tap(find.byKey(const Key('put.confirm')));
+        await tester.pumpAndSettle();
+        await waitForQueue(tester);
+        expect(server.sent('putaway').map((s) => s['qty']), [typed ?? '3']);
+        expect(session.queue.refused, isEmpty);
+      }
+      session.queue.close();
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a move set aside whose list does not read back keeps "Retry": its goods are missing there', (tester) async {
     final (server, hub, session) = await openQueued(tester);
     server.commandsDown = true;

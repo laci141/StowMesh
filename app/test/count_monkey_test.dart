@@ -48,6 +48,7 @@ const _outageRegressionSeeds = <int>[
   869797, 869799, // 23.12.2026: on the Zebra the simulator read the rows below the edge of the screen as missing
   28681, // 23.12.2026: "count again" of an older queued count hid the later "not found" the server wrote
   589736, // 23.12.2026: a refused count stayed "counted" on the screen when the reload after the refusal was lost
+  376277, // 26.12.2026: the simulator did not know a count added to one whose answer (count again) was lost
 ];
 
 const _place = 'A-01-02', _locationId = 101;
@@ -200,6 +201,7 @@ class _Counter extends Operator {
     // a count the server wrote whose answer was lost (flaky Wi-Fi) is still in the queue: the device does not know yet
     // that the server wants the entry counted again (moved meanwhile) and may show the total it entered
     final unanswered = <String>{};
+    final foretold = <String, num>{}; // the total of such an entry as the device counts on, also with later counts added
     for (final q in session.queue.steps) {
       final a = q.step.args;
       if (q.doc != 'count:${round?['count_location_id']}' || q.refused != null || q.step.command != 'count_scan' || a['qty'] == null) {
@@ -208,10 +210,12 @@ class _Counter extends Operator {
       final k = (a['tag_code'] as String?) ?? 'i${a['item_id']}';
       if (server.acceptedSteps.contains(q.step.id)) {
         unanswered.add(k);
+        foretold[k] = expected[k]?.$2 ?? 0;
         continue;
       }
       final (entered, now) = expected[k] ?? (false, 0);
       final n = num.parse('${a['qty']}');
+      if (foretold[k] case final f?) foretold[k] = a['mode'] == 'add' ? f + n : n;
       expected[k] = (true, a['mode'] == 'add' && entered ? now + n : n);
     }
     final shownRows = await allRows();
@@ -236,6 +240,7 @@ class _Counter extends Operator {
         return;
       }
       final shown = shownRows['count.done.$rowKey'];
+      if (shown != null && shown == foretold[k]) continue;
       if (late ? shown != null && shown != qty : (entered ? shown != qty : shown != null)) {
         violation = 'entry $k shows ${shown ?? '"to count"'}, the server with the queue has ${entered ? qty : '"to count"'} '
             '(server ${[for (final e in server.entries) if (_keyOf(e) == k) e]}, refused: '

@@ -137,11 +137,23 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     try {
       final r = await _lists();
       if (!mounted) return;
+      final rows = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
       setState(() {
-        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+        _onRamp = {for (final x in rows) x.stockId};
+        _ramp = _lessQueued(rows);
         _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
       });
       if (fromKept == null) learnCodes(_get, r['codes']);
+      if (_row == null) return;
+      // the server answers again and its list replaces the copy of the device while a row is taken: a colleague may have
+      // taken from it meanwhile (putaway monkey, seed 376147)
+      try {
+        await _follow();
+      } catch (_) {
+        _rowOld = _row != null; // read before the move
+        rethrow;
+      }
+      if (mounted && _row == null) fail(t('err.insufficient_stock')); // the form does not go without a word
     } catch (e) {
       fail(e);
     } finally {

@@ -102,4 +102,52 @@ void main() {
     expect(find.byKey(const Key('cart.item.queued.101.40')), findsNothing);
     expect(find.byKey(const Key('work.retry')), findsNothing);
   });
+
+  // like review run 348 on putaway: the stop was chosen while its collecting stood in "Not through"
+  testWidgets('a stop sent again from "Not through" while it is chosen is not offered for collecting a second time',
+      (tester) async {
+    final fake = FakeServer()
+      ..batchRun = true
+      ..offline = {'max_steps': 2000, 'max_hours': 8}
+      ..pickCodes = ['A-01-02', '8580000000001'];
+    fake.pickRows = [
+      {'task_id': 7, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 40, 'sku': 'BRZ-100',
+       'item_name': 'Brzdové platničky', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02',
+       'qty_to_pick': '2.000', 'slot_no': 1},
+      {'task_id': 8, 'order_id': 3, 'erp_doc_no': 'VY-001', 'item_id': 41, 'sku': 'FIL-200',
+       'item_name': 'Filter', 'uom': 'ks', 'location_id': 102, 'place_code': 'B-05-01',
+       'qty_to_pick': '1.000', 'slot_no': 1},
+    ];
+    final (server, hub) = await openRun(tester, fake);
+    server.userCommands = [...server.userCommands, 'start_run', 'collect_stop', 'sort_item'];
+    hub.startKeyboard();
+    addTearDown(hub.dispose);
+    await tester.tap(find.byKey(const Key('run.take')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('run.cart_open')));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, 'voz-01');
+    final queue = App.of(tester.element(find.byType(CartRunScreen))).session.queue;
+
+    server.commandsDown = true;
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('cart.collect')));
+    await tester.pumpAndSettle();
+    await queue.setAside(queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('cart.stop.101.40')), findsOneWidget);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    expect(find.byKey(const Key('cart.collect')), findsOneWidget);
+    await queue.again(queue.refused);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('cart.stop.101.40')), findsNothing);
+    expect(find.byKey(const Key('cart.collect')), findsNothing);
+
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.sent('collect_stop'), hasLength(1));
+    expect(find.byKey(const Key('cart.stop.102.41')), findsOneWidget);
+  });
 }

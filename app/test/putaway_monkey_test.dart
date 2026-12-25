@@ -35,6 +35,8 @@ const _regressionSeeds = <int>[];
 /// every gate.
 const _outageRegressionSeeds = <int>[
   33046, // 24.12.2026: with a colleague: a step written while the list opened from its copy was offered again
+  // 26.12.2026: with a colleague: the form of a row taken from the copy kept its quantity when the server answered again
+  376147, 376297, 376324, 376327, 376473, 376477, 376573, 376597,
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
