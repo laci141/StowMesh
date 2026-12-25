@@ -353,6 +353,39 @@ void main() {
     expect(message(tester), contains('Neprešlo'));
   });
 
+  // review run 343: "take back" drops the copy of the receipt kept on the device, so the lost load after a refusal had
+  // nothing to fall back to and the refused goods stayed on the line as received
+  testWidgets('after a take back a refused receipt whose load is lost too keeps Retry, which takes it off the line',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown(int line) => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(Key('recv.line.$line')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'recv.confirm');
+    await tap(tester, 'recv.undo');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('correct_receipt'), hasLength(1));
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000099');
+    await scan(tester, hub, 'TG0000000026');
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(shown(62), '3');
+
+    server.loseNextGet = '/v1/inbound-orders/7';
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);
+    expect(message(tester), contains('Neprešlo'));
+    await tap(tester, 'work.retry');                      // what the line shows is not read from the server: Retry
+    expect(shown(62), '0');
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+  });
+
   testWidgets('a line the server writes between the question what is written and the receipt is counted once '
       '(receive monkey with outages, seed 561989)', (tester) async {
     final (server, hub, session) = await openReceiving(tester);

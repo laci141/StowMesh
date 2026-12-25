@@ -240,14 +240,14 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   Future<void> retry() async {
     final step = pending;
     if (step != null) return _send(step);
-    if (_run == null) {
+    if (_run == null || refusalUnread) {
       await _load();
-      if (_run != null && mounted) setState(() => error = null);
+      if (_run != null && !refusalUnread && mounted) setState(() => error = null);
     }
   }
 
   @override
-  bool get canReload => _run == null && !busy;
+  bool get canReload => (_run == null || refusalUnread) && !busy;
 
   @override
   Future<void> onRejected(ApiException e) async {

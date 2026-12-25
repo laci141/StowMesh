@@ -258,7 +258,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// The lines did not load (a lost answer when the receipt opened): only "Retry" makes sense (simulator S02).
   @override
-  bool get canReload => _lines == null && !busy;
+  bool get canReload => (_lines == null || refusalUnread) && !busy;
 
   @override
   void onScan(Scan scan) {
@@ -566,7 +566,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<void> retry() async {
     final step = pending;
     if (step != null) return _send(step);
-    if (_lines == null && await _load() && mounted) setState(() => error = null);
+    if ((_lines == null || refusalUnread) && await _load() && mounted) setState(() => error = null);
   }
 
   String _prompt() => switch (_stage) {

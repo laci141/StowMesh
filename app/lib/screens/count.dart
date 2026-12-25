@@ -647,8 +647,13 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (refusalUnread && await _load() && mounted) setState(() => error = null);
   }
+
+  /// A refused count whose load was lost: what the screen took back is not read from the server.
+  @override
+  bool get canReload => refusalUnread && !busy;
 
   Future<void> _finish() async {
     // opened without network: what the place holds first — else "finish" would not ask about the items not counted

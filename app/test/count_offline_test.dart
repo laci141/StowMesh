@@ -106,6 +106,35 @@ void main() {
     expect(server.entries.firstWhere((e) => e['item_id'] == 40)['qty_counted'], '8');
   });
 
+  // review run 343: a count kept before the place was opened again has nothing to take back on the screen, and without
+  // the copy of the place a lost load after the refusal left it shown as counted
+  testWidgets('a count kept before the place was opened again, refused while the load after it is lost, keeps Retry',
+      (tester) async {
+    final (server, hub, session) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await count(tester, '5', 'count.confirm');
+    final doc = session.queue.steps.single.doc;
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    if (find.byKey(const Key('ask.yes')).evaluate().isNotEmpty) await tap(tester, 'ask.yes');
+    await scan(tester, hub, 'A-01-02');
+    expect(find.byKey(const Key('count.done.40')), findsOneWidget);
+    await session.kept.drop(doc);                        // as a step the screen does not foretell does
+
+    server
+      ..refuseNext = ('count_scan', 'bad_qty', 'Neplatné množstvo')
+      ..loseNextGet = '/v1/work/count/'
+      ..commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);                  // the load after the refusal was lost
+    await tap(tester, 'work.retry');
+    expect(find.byKey(const Key('count.done.40')), findsNothing); // the server has no count of it
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+  });
+
   // review run 260: a restart while the Wi-Fi is down (Android killed the app) — the person goes on counting from
   // what the device kept; a device left alone past the idle limit asks for the login; a session the server ended
   // in the meantime goes to the login when the network is back, and the counts wait for the same person

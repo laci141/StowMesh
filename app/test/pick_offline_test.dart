@@ -100,4 +100,32 @@ void main() {
     await waitForQueue(tester);
     expect(server.picks, 1);
   });
+
+  // review run 343: opening the parcel drops the copy of the order kept on the device, so the lost load after a refusal
+  // had nothing to fall back to — the goods not picked were gone from the list
+  testWidgets('a kept pick the server refuses while the load after it is lost keeps Retry, which offers the goods again',
+      (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');
+    server.commandsDown = true;
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+
+    server
+      ..refuseNext = ('pick', 'not_enough', 'Na mieste nie je dosť tovaru')
+      ..loseNextGet = '/v1/work/pick'
+      ..commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);                          // the load after the refusal was lost
+    expect(server.picks, 0);
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    expect(find.text('Doklad VY-001 je vychystaný'), findsNothing);
+    expect(find.text('A-01-02'), findsWidgets);                  // offered again
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+  });
 }

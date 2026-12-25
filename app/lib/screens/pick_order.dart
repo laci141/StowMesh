@@ -167,7 +167,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// The rows did not load (lost answer when the document opened): only "Retry" makes sense.
   @override
-  bool get canReload => _rows == null && !busy;
+  bool get canReload => (_rows == null || refusalUnread) && !busy;
 
   @override
   void onScan(Scan scan) {
@@ -595,7 +595,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> retry() async {
     final step = pending;
     if (step == null) {
-      if (_rows == null && await _load() && mounted) setState(() => error = null);
+      if ((_rows == null || refusalUnread) && await _load() && mounted) setState(() => error = null);
       return;
     }
     await _send(step);

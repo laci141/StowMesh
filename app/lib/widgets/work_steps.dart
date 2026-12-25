@@ -279,9 +279,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       {Future<void> Function()? again}) async {
     final session = App.of(context).session;
     _keptDoc = doc;
-    if (session.queue.maxSteps <= 0 || !session.queue.isOpen) return settled(doc, load);
+    if (session.queue.maxSteps <= 0 || !session.queue.isOpen) {
+      final r = await settled(doc, load);
+      refusalUnread = false;
+      return r;
+    }
     try {
       final r = await settled(doc, load);
+      refusalUnread = false;
       _loadedDoc = doc;
       fromKept = null;
       _keptAfter = const [];
@@ -304,6 +309,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final k = await session.kept.read(doc);
       if (k == null || !mounted) rethrow;
       final first = fromKept == null;
+      refusalUnread = false; // the refused step is not in the copy
       fromKept = k;
       session.queue.online = false; // no answer: the steps go into the queue at once, the header says so
       // the server is asked again in the background (no busy bar, the scans go on); once it answers, the screen loads
@@ -359,6 +365,10 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The screen loads its document again because the server refused a step it foretold ([watchRefusals]).
   bool _afterRefusal = false;
 
+  /// The load after a refusal was lost and there was no copy to show (a step the screen does not foretell drops it):
+  /// the screen may still show the refused step as done, so [canReload] keeps "Retry" until a load comes (review run 343).
+  bool refusalUnread = false;
+
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
   /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
@@ -375,14 +385,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     queue.addListener(_onQueue = () {
       final again = [for (final q in queue.steps) if (q.refused == null && seen.remove(q.step.id)) q];
       if (again.isNotEmpty && mounted) {
-        _afterRefusal = true;
+        _afterRefusal = refusalUnread = true;
         reload().whenComplete(() => _afterRefusal = false).then((_) {
           if (mounted && error != null && error == said && !queue.refused.any((q) => mine(q.doc))) setState(() => error = null);
         });
       }
       final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
-      _afterRefusal = true;
+      _afterRefusal = refusalUnread = true;
       reload().whenComplete(() => _afterRefusal = false).then((_) {
         if (mounted) fail(said = t('offline.refused_here', {'label': (fresh.first.label ?? fresh.first.step.command).split('\n').first}));
       });
