@@ -353,6 +353,30 @@ void main() {
     expect(message(tester), contains('Neprešlo'));
   });
 
+  testWidgets('a line the server writes between the question what is written and the receipt is counted once '
+      '(receive monkey with outages, seed 561989)', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '6');
+    server
+      ..nextCommandLate = true                            // the device stopped waiting, the request is still on its way
+      ..commandsDown = true;                              // its repeat does not come through
+    await tap(tester, 'recv.confirm');
+    expect(session.queue.waiting, 1);
+    expect(server.sent('receive'), isEmpty);
+    await tap(tester, 'recv.refresh');
+    expect(server.sent('receive'), hasLength(1));         // written meanwhile
+    expect(shown(), '6');                                 // not 6 of the server and 6 of the queue
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    await tap(tester, 'recv.refresh');
+    expect(shown(), '6');
+  });
+
   // review run 256: a step the server has written but whose answer has not come (slow, or lost) is both in the
   // server's total and in the queue — a reload must count it once
   for (final lost in [false, true]) {

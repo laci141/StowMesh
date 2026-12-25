@@ -42,6 +42,8 @@ class FakeServer {
   static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
+  bool nextCommandLate = false; // the next command gets no answer and comes to the server only after its next GET /v1/sync/steps
+  http.Request? _late;
   bool answersLost = false; // B2: flaky Wi-Fi — the commands reach the server and are written, every answer is lost
   List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
@@ -1098,6 +1100,11 @@ class FakeServer {
   }
 
   Future<http.Response> handle(http.Request r) async {
+    if (nextCommandLate && r.url.path.startsWith('/v1/commands/')) {
+      nextCommandLate = false;
+      _late = r;
+      throw http.ClientException('no answer in time');
+    }
     if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
       throw http.ClientException('network is unreachable');
     }
@@ -1128,6 +1135,10 @@ class FakeServer {
     }
     if (res.statusCode == 200 && r.url.path == '/v1/work/putaway' && !r.url.hasQuery) ramps.add(calls.length);
     if (res.statusCode == 200 && r.url.path == '/v1/work/pick') pickReads++;
+    if (_late case final late? when r.url.path == '/v1/sync/steps') {
+      _late = null;
+      await _handle(late);
+    }
     if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
       await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
     }

@@ -45,6 +45,7 @@ const _regressionSeeds = <int>[
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
 const _outageRegressionSeeds = <int>[
   749970, 750003, // 23.12.2026: a reload finding the receipt closed and the answer to "close" both popped: the list too
+  561989, // 25.12.2026: a step written between the question what is written and the receipt: 6 pieces shown as 12
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).

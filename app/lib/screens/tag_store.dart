@@ -15,7 +15,8 @@ import '../widgets/work_steps.dart';
 import 'new_goods.dart';
 
 /// One stored piece: a tag, or (item = true) a row of an item without a tag — then [tag] is "qty uom · from".
-typedef StoredTag = ({String tag, String sku, String name, String place, bool moved, bool item});
+/// [step] = the id of the step that moved it (null = it lay here already).
+typedef StoredTag = ({String tag, String sku, String name, String place, bool moved, bool item, String? step});
 
 /// Storing tagged goods on a place: scan the place once, then every tag lying there — each scan moves the whole tag
 /// (its stock and reservations go with it). The place stays until another place is scanned. Tags are recognised by
@@ -32,15 +33,39 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   Map<String, dynamic>? _pendingTag; // the tag of the step waiting for "Retry"
   String? _note; // the typed code was corrected (O/0, I/1) — said with the result
   final List<StoredTag> _done = [];
+  final List<StoredTag> _notThrough = []; // listed here before their step went to "Not through"
   // Z82: a tag that left the warehouse (issued) and was found on a shelf again — put it back on the place
   Map<String, dynamic>? _issued;
   Map<String, dynamic>? _row; // a ramp row of more pieces waiting for its count (A1)
   final _qty = TextEditingController();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    watchRefusalsOf((doc) => doc.startsWith('tag:') || doc.startsWith('stock:'), _listThrough);
+  }
+
+  @override
   void dispose() {
     _qty.dispose();
     super.dispose();
+  }
+
+  /// A move kept in the queue that ended in "Not through" is not stored here: it leaves the list, and comes back when
+  /// the person sends it again (tag store monkey with outages, seeds 561826 and 562129: the list kept its green check).
+  Future<void> _listThrough() async {
+    final steps = App.of(context).session.queue.steps;
+    final refused = {for (final q in steps) if (q.refused != null) q.step.id};
+    final waiting = {for (final q in steps) if (q.refused == null) q.step.id};
+    setState(() {
+      final back = [for (final d in _notThrough) if (waiting.contains(d.step)) d];
+      _notThrough.removeWhere(back.contains);
+      for (final d in back) {
+        if (d.item || !_done.any((x) => !x.item && x.tag == d.tag)) _done.insert(0, d); // else it was moved again since
+      }
+      _notThrough.addAll(_done.where((d) => refused.contains(d.step)));
+      _done.removeWhere((d) => refused.contains(d.step));
+    });
   }
 
   Future<Map<String, dynamic>> _get(String path, Map<String, Object?> query) =>
@@ -287,33 +312,34 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     _pendingTag = null;
     if (step.command == 'putaway') {
       setState(() => _row = null);
-      return _storedItem(loc, _codeOf(step), formatQty('${step.args['qty']}'));
+      return _storedItem(loc, _codeOf(step), formatQty('${step.args['qty']}'), step.id);
     }
     final back = step.command == 'tag_return';
     if (back) setState(() => _issued = null);
-    _stored(loc, _codeOf(step), moved: back || r['moved'] != false, returned: back ? formatQty('${r['qty']}') : null);
+    _stored(loc, _codeOf(step), moved: back || r['moved'] != false, returned: back ? formatQty('${r['qty']}') : null,
+        step: step.id);
   }
 
   String _codeOf(WorkStep step) => step.args['to_location_id'] == _place?.id ? _place!.code : '';
 
   String _withNote(String text) => _note == null ? text : '$_note · $text';
 
-  void _stored(Map<String, dynamic> loc, String place, {required bool moved, String? returned}) {
+  void _stored(Map<String, dynamic> loc, String place, {required bool moved, String? returned, String? step}) {
     final tag = '${loc['code']}';
     setState(() {
       _done.removeWhere((d) => !d.item && d.tag == tag);
       _done.insert(0, (tag: tag, sku: '${loc['tag_sku'] ?? ''}', name: '${loc['tag_item_name'] ?? ''}',
-          place: place, moved: moved, item: false));
+          place: place, moved: moved, item: false, step: step));
     });
     final args = {'tag': tag, 'sku': '${loc['tag_sku'] ?? ''}', 'place': place, 'qty': returned ?? ''};
     ok(_withNote(t(returned != null ? 'ts.returned' : (moved ? 'ts.moved' : 'ts.already'), args)));
   }
 
-  void _storedItem(Map<String, dynamic> s, String place, String qty) {
+  void _storedItem(Map<String, dynamic> s, String place, String qty, String step) {
     final args = {'sku': '${s['sku']}', 'qty': qty, 'uom': '${s['uom'] ?? ''}', 'from': '${s['location_code']}',
         'place': place};
     setState(() => _done.insert(0, (tag: '$qty ${args['uom']} · ${args['from']}'.trim(), sku: args['sku']!,
-        name: '${s['item_name'] ?? ''}', place: place, moved: true, item: true)));
+        name: '${s['item_name'] ?? ''}', place: place, moved: true, item: true, step: step)));
     ok(_withNote(t('ts.item_moved', args)));
   }
 

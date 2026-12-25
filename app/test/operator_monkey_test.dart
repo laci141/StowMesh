@@ -62,6 +62,7 @@ const _outageRegressionSeeds = <int>[
   482434, 482572, // 22.12.2026: the simulator blamed on a scan under a question the steps the queue wrote meanwhile
   211720, // 23.12.2026: Retry of a failed load left the screen looking idle; a second Retry loaded twice, no wait card
   140756, // 23.12.2026: a load the screen started by itself during the wait was counted as busy since the press
+  561894, // 25.12.2026: the careful picker did not read "Not through" when the run ended on the list, which has no badge
   85, // 24.12.2026: with a colleague: fails when the screen does not load the order again after a refused step
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
 ];
@@ -722,7 +723,7 @@ class _Run {
   /// The careful picker: answers, retries, scans what the screen asks for and confirms the proposed quantity.
   Future<bool> finish() async {
     for (var i = 0; i < 80; i++) {
-      if (colleague && await resolveRefused()) continue; // a pick of what the colleague picked: read and dropped
+      if (await resolveRefused()) continue; // a step the server refused or did not answer: read and dropped
       final p = prompt;
       if (!onOrder) {
         // done = nothing to pick AND no parcel left open: test #70 R2 left the screen with the parcel open, and the

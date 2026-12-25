@@ -99,4 +99,56 @@ void main() {
     expect(server.sent('tag_move'), hasLength(1));
     expect(server.stock.where((s) => s['place_code'] == 'B-05-01' && s['location_code'] == '1127D1LD'), hasLength(1));
   });
+
+  testWidgets('A7: a tag whose move ended in "Not through" is not listed as stored here and the screen says so in red; '
+      'sent again it is listed again, dropped it is not (tag store monkey, seeds 561826 and 562129)', (tester) async {
+    final (server, hub, session) = await _openSeries(tester);
+    final row = find.byKey(const Key('ts.tag.1127D1LD'));
+    await scan(tester, hub, 'B-05-01');
+    server.commandsDown = true;                                 // the lists answer, the moves do not
+    await scan(tester, hub, '1127D1LD');
+    expect(row, findsOneWidget);
+    for (var i = 0; i < 8 && session.queue.refused.isEmpty; i++) {
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+    }
+    expect(session.queue.refused.single.isLocal, isTrue);
+    expect(row, findsNothing);
+    expect(find.byKey(const Key('work.error')), findsOneWidget);
+    expect(message(tester), startsWith('Neprešlo: 1127D1LD'));
+
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);                                // on its way again
+    expect(find.byKey(const Key('work.error')), findsNothing);
+
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+    await session.queue.discard(session.queue.refused.single);
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);                                  // dropped: it stays on NEZARADENE
+  });
+
+  testWidgets('A7: a tag put on another place behind its move from "Not through" keeps the later place in the list',
+      (tester) async {
+    final (server, hub, session) = await _openSeries(tester);
+    server.commandsDown = true;
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '1127D1LD');
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '1127D1LD');
+    expect(find.byKey(const Key('ts.tag.1127D1LD')), findsOneWidget);
+
+    await session.queue.again(session.queue.refused);           // it goes first, the later move after it
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ts.tag.1127D1LD')), findsOneWidget);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.tagParents['1127D1LD'], 102);                 // B-05-01
+    await scan(tester, hub, 'A-01-02');
+    expect(find.byKey(const Key('ts.tag.1127D1LD')), findsNothing);
+  });
 }

@@ -223,7 +223,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// counting a step twice. Review run 254: the steps of [doc] go first (a few seconds at most). Review run 256: a
   /// step may be written though its answer has not come (slow or lost) — the document loads while the queue sends
   /// nothing, and the server says which of the waiting steps it has written: they are in its totals already. [doc]
-  /// null = every document of the queue (a list the moves of any document change).
+  /// null = every document of the queue (a list the moves of any document change). A request the device stopped waiting
+  /// for may still come to the server between the question and the document: asked once more after it, and what was
+  /// written meanwhile loads the document again (receive monkey with outages, seed 561989: 6 pieces shown as 12).
   Future<R> settled<R>(String? doc, Future<R> Function() load) async {
     final session = App.of(context).session, queue = session.queue;
     bool mine(QueuedStep q) => doc == null || q.doc == doc;
@@ -231,17 +233,28 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
     try {
       return await queue.hold(() async {
-        final ids = [for (final q in queue.steps) if (mine(q) && q.refused == null && !_written.contains(q.step.id)) q.step.id];
-        for (var k = 0; k < ids.length && mounted; k += 100) { // a longer address is refused by a proxy (v20 A26)
-          final part = ids.skip(k).take(100).toList();
-          try {
-            final r = await withSession(context, (s) => s.api!.get('/v1/sync/steps', token: s.token, query: {'step_id': part}));
-            _written.addAll([for (final x in r['written'] as List) '$x']);
-          } on ApiException catch (e) {
-            if (e.status != 404) rethrow; // a server before it: the steps it has not answered are not written
+        /// Some more of the waiting steps are written.
+        Future<bool> ask() async {
+          final before = _written.length;
+          final ids = [for (final q in queue.steps) if (mine(q) && q.refused == null && !_written.contains(q.step.id)) q.step.id];
+          for (var k = 0; k < ids.length && mounted; k += 100) { // a longer address is refused by a proxy (v20 A26)
+            final part = ids.skip(k).take(100).toList();
+            try {
+              final r = await withSession(context, (s) => s.api!.get('/v1/sync/steps', token: s.token, query: {'step_id': part}));
+              _written.addAll([for (final x in r['written'] as List) '$x']);
+            } on ApiException catch (e) {
+              if (e.status != 404) rethrow; // a server before it: the steps it has not answered are not written
+            }
           }
+          return _written.length > before;
         }
-        return load();
+
+        await ask();
+        var r = await load();
+        while (mounted && await ask()) {
+          r = await load();
+        }
+        return r;
       });
     } finally {
       unawaited(session.flushQueue());

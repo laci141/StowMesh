@@ -25,7 +25,7 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[19];
+const _regressionSeeds = <int>[19, 561826, 562129, 562154];
 
 const _tags = ['1127D1LD', '1127D1LE', 'TG0000000034'];
 const _start = {'1127D1LD': 109, '1127D1LE': 109, 'TG0000000034': 103}; // NEZARADENE, RAMPA
@@ -169,7 +169,7 @@ class _Storekeeper extends Operator {
       (2, () => scan(anyPlace())),                                     // another place in the middle
       (2, () => overlap([('scan $tag', () async => hub.add(Scan(tag, ScanSource.device)))],
               [('scan ${anyTag()}', () async => hub.add(Scan(anyTag(), ScanSource.device))),
-               ('scan ${anyPlace()}', () async => hub.add(Scan(anyPlace(), ScanSource.device)))], 'tag_move')),
+               ('scan ${anyPlace()}', () async => hub.add(Scan(anyPlace(), ScanSource.device)))], 'tag_move', ownWork: true)),
     ];
   }
 
@@ -286,7 +286,7 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._regressionSeeds}) {
     careless(seed, outages: true);
   }
 }
