@@ -1019,6 +1019,8 @@ const Map<String, String> hu = {
   'offline.queue_first': 'Előbb az eszköz régebbi lépéseinek kell átmenniük ({n}) — várd meg a hálózatot, és próbáld újra',
   'home.queue_other': 'Az eszközön egy másik ember lépései várnak — akkor mennek el, ha ő bejelentkezik',
   'home.queue_broken': 'A hálózat nélkül mentett lépéseket nem lehetett beolvasni — mondd el a vezetődnek, mit csináltál utoljára',
+  'home.queue_elsewhere': 'Az eszközön egy másik szerver lépései maradtak ({n}) — akkor mennek el, ha az eszköz ahhoz csatlakozik. Szólj a vezetődnek',
+  'home.elsewhere_drop_q': 'Eldobod a másik szerver lépéseit ({n})? Sehová sem lesznek beírva',
   'offline.logout_q': '{n} lépés nincs elküldve erről az eszközről. Csak akkor mennek el, ha újra bejelentkezel itt. Kijelentkezel?',
   'offline.kept_doc': 'Nincs hálózat: a bizonylat {time} állapota az eszközön — a beolvasások a sorba mennek',
   'offline.badge_refused': '{n} nem ment át',

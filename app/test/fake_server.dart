@@ -24,6 +24,8 @@ class FakeServer {
   bool strictFilters = false;
   Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
   List<int> apk = utf8.encode('PK new app');
+  String? installation; // Z107: the number of the server's installation (null = a server before it)
+  List<String> userRoles = ['picker'];
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
@@ -1252,8 +1254,9 @@ class FakeServer {
                 'device_id': 1,
                 'user_id': userId,
                 'session_id': 9,
-                'roles': ['picker'],
+                'roles': userRoles,
                 'commands': userCommands,
+                'installation': ?installation,
                 'user': userId == 5
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},

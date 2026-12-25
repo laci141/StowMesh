@@ -1053,6 +1053,8 @@ const Map<String, String> pl = {
   'offline.queue_first': 'Najpierw muszą przejść starsze kroki z urządzenia ({n}) — poczekaj na sieć i spróbuj ponownie',
   'home.queue_other': 'W urządzeniu czekają kroki innej osoby — zostaną wysłane, gdy się zaloguje',
   'home.queue_broken': 'Nie udało się odczytać kroków zapisanych bez sieci — powiedz kierownikowi, co ostatnio robiłeś',
+  'home.queue_elsewhere': 'W urządzeniu zostały kroki dla innego serwera ({n}) — zostaną wysłane, gdy się z nim połączy. Powiedz kierownikowi',
+  'home.elsewhere_drop_q': 'Odrzucić kroki dla innego serwera ({n})? Nigdzie nie zostaną zapisane',
   'offline.logout_q': 'Niewysłane kroki w urządzeniu: {n}. Zostaną wysłane, gdy znowu się tu zalogujesz. Wylogować?',
   'offline.kept_doc': 'Bez sieci: dokument z {time} zapisany w urządzeniu — skany idą do kolejki',
   'offline.badge_refused': '{n} nie przeszło',

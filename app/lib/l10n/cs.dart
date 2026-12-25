@@ -1036,6 +1036,8 @@ const Map<String, String> cs = {
   'offline.queue_first': 'Nejdřív musí projít starší kroky ze čtečky ({n}) — počkej na síť a zkus to znovu',
   'home.queue_other': 'Ve čtečce čekají kroky jiného člověka — odešlou se, až se přihlásí',
   'home.queue_broken': 'Uložené kroky bez sítě se nepodařilo přečíst — řekni vedoucímu, co jsi naposledy dělal',
+  'home.queue_elsewhere': 'Ve čtečce zůstaly kroky pro jiný server ({n}) — odešlou se, až se čtečka připojí k němu. Řekni to vedoucímu',
+  'home.elsewhere_drop_q': 'Zahodit kroky pro jiný server ({n})? Nikam se nezapíšou',
   'offline.logout_q': 'Ve čtečce je {n} neodeslaných kroků. Odešlou se, až se na ní znovu přihlásíš. Odhlásit?',
   'offline.kept_doc': 'Bez sítě: doklad z {time} uložený v zařízení — skeny jdou do fronty',
   'offline.badge_refused': '{n} neprošlo',

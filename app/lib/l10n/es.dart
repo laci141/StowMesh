@@ -1019,6 +1019,8 @@ const Map<String, String> es = {
   'offline.queue_first': 'Primero deben pasar los pasos anteriores del dispositivo ({n}) — espera a la red e inténtalo de nuevo',
   'home.queue_other': 'En el dispositivo esperan pasos de otra persona — se enviarán cuando inicie sesión',
   'home.queue_broken': 'No se pudieron leer los pasos guardados sin red — dile a tu responsable qué hiciste por último',
+  'home.queue_elsewhere': 'En el dispositivo quedan pasos para otro servidor ({n}) — se enviarán cuando se conecte a él. Díselo a tu responsable',
+  'home.elsewhere_drop_q': '¿Descartar los pasos para otro servidor ({n})? No se registrarán en ningún sitio',
   'offline.logout_q': '{n} pasos del dispositivo no se han enviado. Solo se enviarán cuando vuelvas a iniciar sesión aquí. ¿Cerrar sesión?',
   'offline.kept_doc': 'Sin red: el documento de las {time} guardado en el dispositivo — los escaneos van a la cola',
   'offline.badge_refused': '{n} no pasó',

@@ -6,6 +6,7 @@ import '../scan.dart';
 import '../session.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
+import '../ui_log.dart';
 import '../update.dart';
 import '../version.dart';
 import '../widgets/language_button.dart';
@@ -263,6 +264,26 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     );
   }
 
+  Future<void> _dropElsewhere(BuildContext context, Session s) async {
+    final t = App.of(context).t;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(t('home.elsewhere_drop_q', {'n': s.stepsElsewhere}), style: Theme.of(ctx).textTheme.titleLarge),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('common.cancel'))),
+          FilledButton(
+              key: const Key('home.elsewhere_drop_yes'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(t('offline.discard'))),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    uiLog.add('msg', {'level': 'queue_elsewhere_drop', 'n': s.stepsElsewhere});
+    await s.dropElsewhere();
+  }
+
   /// What happened to the step kept from before the logout (review v16 A6); stays until dismissed.
   Widget _notice(BuildContext context, Session s) {
     final t = App.of(context).t;
@@ -278,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
           Icon(ok ? Icons.check_circle : Icons.warning, size: 30, color: fg),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(t('home.$code', {'error': e == null ? '' : errorText(t, e)}),
+            child: Text(t('home.$code', {'error': e == null ? '' : errorText(t, e), 'n': s.stepsElsewhere}),
                 key: const Key('home.notice'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
@@ -295,6 +316,14 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                       if (mounted) setState(() => _retrying = false);
                     },
               child: Text(t('home.unsent_retry'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+          // steps of a trial that ended would be said at each login: a lead may drop them (review v21 A8)
+          if (code == 'queue_elsewhere' && (s.roles.contains('supervisor') || s.roles.contains('admin')))
+            TextButton(
+              key: const Key('home.notice_drop'),
+              style: TextButton.styleFrom(foregroundColor: fg),
+              onPressed: () => _dropElsewhere(context, s),
+              child: Text(t('offline.discard'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ),
           // closing it is the person's decision that the step is settled: the kept step is dropped too
           IconButton(

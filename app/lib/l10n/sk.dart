@@ -1036,6 +1036,8 @@ const Map<String, String> sk = {
   'offline.queue_first': 'Najprv musia prejsť staršie kroky z čítačky ({n}) — počkaj na sieť a skús znova',
   'home.queue_other': 'V čítačke čakajú kroky iného človeka — odošlú sa, až keď sa prihlási',
   'home.queue_broken': 'Uložené kroky bez siete sa nedali prečítať — povedz vedúcemu, čo si naposledy robil',
+  'home.queue_elsewhere': 'V čítačke ostali kroky pre iný server ({n}) — odošlú sa, až keď sa čítačka pripojí k nemu. Povedz to vedúcemu',
+  'home.elsewhere_drop_q': 'Zahodiť kroky pre iný server ({n})? Nikam sa nezapíšu',
   'offline.logout_q': 'V čítačke je {n} neodoslaných krokov. Odošlú sa, až keď sa na nej znova prihlásiš. Odhlásiť?',
   'offline.kept_doc': 'Bez siete: doklad z {time} uložený v zariadení — skeny idú do fronty',
   'offline.badge_refused': '{n} neprešlo',

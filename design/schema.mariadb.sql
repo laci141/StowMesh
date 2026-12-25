@@ -24,6 +24,17 @@ CREATE TABLE stowmesh.warehouse (
     CONSTRAINT warehouse_code_key UNIQUE (code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- Z107: the number of this installation: the queue of a scanner belongs to it, not to the address of the server
+CREATE TABLE stowmesh.installation (
+    id SMALLINT NOT NULL,
+    installation UUID NOT NULL,
+    created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    CONSTRAINT installation_pkey PRIMARY KEY (id),
+    CONSTRAINT installation_ck1 CHECK (id = 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+INSERT INTO stowmesh.installation (id, installation) VALUES (1, UUID());
+
 -- Z21, Z30, Z31, Z35: settings chosen by the customer (share of cycle counting, surplus threshold, …)
 CREATE TABLE stowmesh.setting (
     warehouse_id SMALLINT NOT NULL,
@@ -677,6 +688,9 @@ CREATE TABLE stowmesh.client_command (
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at);
 
+-- Z107: a step is found by its id also when the scanner was connected as another device
+CREATE INDEX client_command_step ON stowmesh.client_command (client_step_id);
+
 -- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
 -- queue of a scanner without network), those the office settles.
 CREATE TABLE stowmesh.refused_step (
@@ -706,6 +720,8 @@ CREATE TABLE stowmesh.refused_step (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
+
+CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL AUTO_INCREMENT,

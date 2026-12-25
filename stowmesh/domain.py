@@ -18,7 +18,7 @@ import logging
 import random
 import time
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -100,7 +100,7 @@ def step_fingerprints(command, fn, kw):
             {fingerprint(command, kw), fingerprint(command, {k: v for k, v in kw.items() if k not in added})})
 
 
-STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a device or the inbox
+STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): a step belongs to a scanner or the inbox
 
 
 def _utc(t):
@@ -122,6 +122,38 @@ def _clamped(c, ctx):
     return replace(ctx, client_time=t, scan_time=scan)
 
 
+def _elsewhere(c, ctx):
+    """The other device under which the step of this person is recorded, None = under no other. Z107: the queue of a
+    scanner outlives its connection as another device, so its steps come again under the new one. Only the person's own
+    ones: nobody gets a result of someone else (K11); a record written by settling a refused step has no session."""
+    if ctx.inbox:
+        return None
+    return c.scalar(f"SELECT k.step_scope FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
+                    "WHERE k.client_step_id = %(s)s AND k.step_scope <> 0 AND k.step_scope <> %(sc)s "
+                    "AND (w.user_id = %(u)s OR k.fingerprint = %(o)s) ORDER BY k.final DESC",
+                    {"s": ctx.client_step_id, "sc": ctx.step_scope, "u": ctx.user_id, "o": refusals.OFFICE})
+
+
+def _step_record(c, ctx):
+    """The record of the step, locked, or None. One not written yet passes to the device that sends the step now: its
+    movements are found by the device and the step."""
+    from .core import locked
+    s, sc = ctx.client_step_id, ctx.step_scope
+    rows = locked(c, "client_command", STEP_KEY, {"s": s, "sc": sc})
+    if rows:
+        return rows[0]
+    other = _elsewhere(c, ctx)
+    if other is None:
+        return None
+    rows = locked(c, "client_command", STEP_KEY, {"s": s, "sc": other})
+    if not rows:
+        raise Retry()
+    if not rows[0].final:
+        c.execute(f"UPDATE {S}.client_command SET step_scope = %(d)s, device_id = %(d)s, session_id = %(w)s "
+                  f"WHERE {STEP_KEY}", {"d": ctx.device_id, "w": ctx.session_id, "s": s, "sc": other})
+    return rows[0]
+
+
 def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
         ctx = _clamped(c, ctx)
@@ -136,18 +168,15 @@ def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
         if step is not None:
             if ctx.device_id is None:
                 raise DomainError("device_required", "A step from a scanner must carry the device")
-            from .core import locked
             key = {"s": step, "sc": ctx.step_scope}
-            rows = locked(c, "client_command", STEP_KEY, key)
-            if rows:
-                row = rows[0]
+            row = _step_record(c, ctx)
+            if row is not None:
                 if row.final and json.loads(row.result).get("status") == refusals.SETTLED:              # Z104
                     raise DomainError("step_settled", "The office already settled this step — it is not written again")
-                rejected = not row.final and json.loads(row.result).get("status") == "rejected"
-                if (row.command != command or row.fingerprint not in {fp, *older}) and not rejected:   # a refused step may
+                if (row.command != command or row.fingerprint not in {fp, *older}) and row.final:
                     raise DomainError("step_conflict", "Step {step} was already used with other data ({command})",
                                       step=step, command=row.command)
-                if rejected:                                                 # come again with corrected data
+                if not row.final:           # a step refused or waiting for a replan may come again with corrected data
                     c.execute(f"UPDATE {S}.client_command SET command = %(c)s, fingerprint = %(fp)s "
                               f"WHERE {STEP_KEY}", {"c": command, "fp": fp, **key})
                 if row.final:
@@ -164,6 +193,10 @@ def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
         counting.late_moves(c, ctx, c.moved)
         runs.flush(c, ctx)
         if step is not None:
+            if (ctx.scanned is not None
+                    and _utc(ctx.scanned) < datetime.now(timezone.utc) - timedelta(seconds=counting.LATE_S)
+                    and _elsewhere(c, ctx) is not None):
+                raise Retry()               # Z107: written under the former device while this one waited for its rows
             c.execute(f"UPDATE {S}.client_command SET result = %(r)s, final = %(f)s WHERE {STEP_KEY}",
                       {"r": json.dumps(result), "f": True, **key})
         return result
@@ -174,15 +207,14 @@ def _after_reject(db, ctx, command, fp, err):
     stores the result pending_replan with final = false, so that a repeat with the same ID runs it.
     K26: a refused step is recorded (final = false, status rejected) — its repeat with the same ID and data does not
     write the signals again and returns the same open replan requests."""
-    from .core import locked
     step = ctx.client_step_id
     with db.begin() as c:
         ctx = _clamped(c, ctx)
         c.allowed = _allowed(db, c)
         key = {"s": step, "sc": ctx.step_scope}
-        prev = locked(c, "client_command", STEP_KEY, key) if step is not None else []
-        again = (bool(prev) and prev[0].command == command and prev[0].fingerprint == fp and not prev[0].final
-                 and json.loads(prev[0].result or "{}").get("code") == err.code)     # M23: a new reason = new signals
+        prev = _step_record(c, ctx) if step is not None else None
+        again = (prev is not None and prev.command == command and prev.fingerprint == fp and not prev.final
+                 and json.loads(prev.result or "{}").get("code") == err.code)     # M23: a new reason = new signals
         if not again:
             for s in err.signals:
                 signal(c, ctx, s.wh, s.location_id, s.item_id, s.kind, note=s.note)
@@ -195,13 +227,13 @@ def _after_reject(db, ctx, command, fp, err):
                     "message_i18n": to_json(err.msg), "replan_ids": ids, **err.data}) if err.replans else None
         if step is not None:
             stored = json.dumps(result if result is not None else {"status": "rejected", "code": err.code})
-            if not prev:
+            if prev is None:
                 insert(c, "client_command", dict(step_scope=ctx.step_scope, client_step_id=step,
                                                  device_id=ctx.device_id, session_id=ctx.session_id, command=command,
                                                  fingerprint=fp, final=False, client_time=ctx.client_time,
                                                  scan_time=ctx.scan_time,
                                                  result=stored), returning=False)
-            elif not prev[0].final:
+            elif not prev.final:
                 c.execute(f"UPDATE {S}.client_command SET command = %(c)s, fingerprint = %(fp)s, result = %(r)s "
                           f"WHERE {STEP_KEY}", {"c": command, "fp": fp, "r": stored, **key})
         return result
@@ -212,8 +244,8 @@ def _recorded_reject(db, ctx, command, fp, err):
     for attempt in range(MAX_TRIES):
         try:
             return _after_reject(db, ctx, command, fp, err)
-        except (IntegrityError, DatabaseError) as e:
-            if attempt + 1 == MAX_TRIES or not is_retryable(e):
+        except (Retry, IntegrityError, DatabaseError) as e:
+            if attempt + 1 == MAX_TRIES or not (isinstance(e, Retry) or is_retryable(e)):
                 raise
             _pause(attempt)
 
@@ -228,8 +260,7 @@ def _late_refused(db, ctx, command, kw):
         try:
             with db.begin() as c:
                 if ctx.client_step_id is None or not c.scalar(
-                        f"SELECT COUNT(*) FROM {S}.refused_step WHERE device_id = %(d)s AND client_step_id = %(s)s",
-                        {"d": ctx.device_id, "s": ctx.client_step_id}):
+                        f"SELECT COUNT(*) FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": ctx.client_step_id}):
                     c.allowed = _allowed(db, c)
                     counting.late_moves(c, _clamped(c, ctx), _goods_of(c, kw))
             return

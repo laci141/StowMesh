@@ -162,7 +162,7 @@ class Session extends ChangeNotifier {
   /// (review v18 H4).
   UnsentStep? get unsent => _unsent;
   set unsent(UnsentStep? u) {
-    final who = u?.userId ?? _unsent?.userId ?? user?.id, server = api?.baseUrl;
+    final who = u?.userId ?? _unsent?.userId ?? user?.id, server = _home ?? api?.baseUrl;
     _unsent = u;
     if (server == null || who == null) return;
     unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson()}));
@@ -178,7 +178,7 @@ class Session extends ChangeNotifier {
     var j = await _get(_unsentKey(server, who));
     if (j is! Map) {
       final old = await _get('unsent_step');
-      if (old is Map && old['server'] == server && old['user_id'] == who) {
+      if (old is Map && old['server'] == api!.baseUrl && old['user_id'] == who) {
         await _put(_unsentKey(server, who), {'step': old['step']});
         await store.write('unsent_step', null);
         j = old;
@@ -197,7 +197,8 @@ class Session extends ChangeNotifier {
   String? disconnectedWhy;
 
   /// What happened after the login to the step kept from before the logout: ('unsent_ok' | 'unsent_refused' |
-  /// 'unsent_unknown' | 'unsent_other', error); the home screen says it until dismissed.
+  /// 'unsent_unknown' | 'unsent_other' | 'queue_other' | 'queue_broken' | 'queue_elsewhere', error); the home screen
+  /// says it until dismissed.
   (String, ApiException?)? notice;
 
   /// Language chosen on this device before logging in (null = the language of the device system).
@@ -249,8 +250,10 @@ class Session extends ChangeNotifier {
     if (_sessionToken != null) {
       try {
         await _loadMe();
-        _unsent = await _readUnsent(api!.baseUrl, user!.id);
+        await _findHome();
+        _unsent = await _readUnsent(_home!, user!.id);
         await _openQueue();
+        _sayElsewhere();
         touch();
         _keptAfterRestart();
         _set(Stage.loggedIn);
@@ -291,6 +294,7 @@ class Session extends ChangeNotifier {
       throw ApiException(403, 'device_token_required', 'This is not a device token');
     }
     api = client;
+    _home = null;
     if (deviceToken.trim() != _deviceToken) {
       _unsent = null;
       await _dropDrafts(); // a new registration: no drafts of the old one, the steps not sent yet stay
@@ -364,7 +368,7 @@ class Session extends ChangeNotifier {
   Future<void> _dropDrafts() => _write(() async {
         final steps = <String>[];
         for (final k in await _draftKeys()) {
-          k.startsWith('queue|') || k.startsWith('unsent|') ? steps.add(k) : await store.write(k, null);
+          _isStep(k) ? steps.add(k) : await store.write(k, null);
         }
         await store.write('draft_keys', steps.isEmpty ? null : jsonEncode(steps));
         await kept.dropAll();
@@ -406,14 +410,78 @@ class Session extends ChangeNotifier {
       await store.write('idle_minutes', '$idle');
     }
     await _loadMe();
-    _unsent = await _readUnsent(api!.baseUrl, user!.id); // only this person's own kept step (review v18 H4)
+    await _findHome();
+    _unsent = await _readUnsent(_home!, user!.id); // only this person's own kept step (review v18 H4)
     touch();
     loggedOutWhy = null;
     await _sendUnsent();
     await _openQueue();
-    if (notice == null && await _othersKept(api!.baseUrl, user!.id)) notice = ('unsent_other', null);
+    if (notice == null && await _othersKept(_home!, user!.id)) notice = ('unsent_other', null);
     if (notice == null && _othersUnsent.$1 > 0) notice = ('queue_other', null);
+    _sayElsewhere();
     _set(Stage.loggedIn);
+  }
+
+  /// Z107: what the steps on this device belong to — the number of the installation, so they find their server at a new
+  /// address and never go to another database at the same address (review v21 A8); the address of a server before it.
+  /// Set at the login, so it does not change under an open queue.
+  String? _home;
+  String? _installation;
+
+  Future<void> _findHome() async {
+    final url = api!.baseUrl, number = _installation;
+    _home = number == null ? url : 'inst:$number';
+    if (number == null) return;
+    try {
+      await _write(() => _moveRecords(url, _home!));
+    } catch (_) {
+      _home = url; // the device could not write (full): the steps stay where they are, the next login tries again
+    }
+  }
+
+  /// The steps kept before the server had its number: under its address.
+  Future<void> _moveRecords(String url, String home) async {
+    final keys = await _draftKeys();
+    final old = [for (final k in keys) if (k.startsWith('queue|$url|') || k.startsWith('unsent|$url|')) k];
+    if (old.isEmpty) return;
+    for (final k in old) {
+      final kind = k.substring(0, k.indexOf('|')), to = '$kind|$home|${k.substring(k.lastIndexOf('|') + 1)}';
+      final from = await store.read(k), there = await store.read(to);
+      if (from != null) {
+        await store.write(to, there == null ? from : (kind == 'queue' ? StepQueue.joined(from, there) ?? there : there));
+        await store.write(k, null);
+      }
+      keys
+        ..remove(k)
+        ..add(to);
+    }
+    await store.write('draft_keys', jsonEncode(keys.toList()));
+  }
+
+  /// Steps on this device for another server (another installation), of anybody: they wait for it.
+  int stepsElsewhere = 0;
+
+  static bool _isStep(String k) => k.startsWith('queue|') || k.startsWith('unsent|');
+
+  bool _isElsewhere(String k) => _isStep(k) && !k.startsWith('queue|$_home|') && !k.startsWith('unsent|$_home|');
+
+  void _sayElsewhere() {
+    if (notice == null && stepsElsewhere > 0) notice = ('queue_elsewhere', null);
+  }
+
+  /// The steps for another server are dropped (a lead confirmed it, e.g. those of a trial that ended).
+  Future<void> dropElsewhere() async {
+    await _write(() async {
+      final keys = await _draftKeys();
+      for (final k in [...keys.where(_isElsewhere)]) {
+        await store.write(k, null);
+        keys.remove(k);
+      }
+      await store.write('draft_keys', jsonEncode(keys.toList()));
+    });
+    stepsElsewhere = 0;
+    notice = null;
+    notifyListeners();
   }
 
   /// A step of another person kept on this server: it waits for them, this person is only told that the previous
@@ -423,7 +491,7 @@ class Session extends ChangeNotifier {
     await _drafts;
     if ((await _draftKeys()).any((k) => k.startsWith(others) && k != own)) return true;
     final old = await _get('unsent_step');
-    return old is Map && old['server'] == server && old['user_id'] != who;
+    return old is Map && old['server'] == api!.baseUrl && old['user_id'] != who;
   }
 
   /// Steps of another person wait in the queue of this device (review v20 A22): only their own login sends them.
@@ -431,7 +499,9 @@ class Session extends ChangeNotifier {
     final own = StepQueue.keyOf(server, who);
     var steps = 0;
     DateTime? since;
+    stepsElsewhere = 0;
     for (final k in await _draftKeys()) {
+      if (_isElsewhere(k)) stepsElsewhere += k.startsWith('queue|') ? StepQueue.unsentIn(await store.read(k)).$1 : 1;
       if (!k.startsWith('queue|$server|') || k == own) continue;
       final (n, at) = StepQueue.unsentIn(await store.read(k));
       steps += n;
@@ -564,7 +634,8 @@ class Session extends ChangeNotifier {
     } on Object {
       return false; // a broken record: log in again
     }
-    _unsent = await _readUnsent(api!.baseUrl, user!.id);
+    await _findHome();
+    _unsent = await _readUnsent(_home!, user!.id);
     queue.online = false;
     await _openQueue();
     touch();
@@ -575,6 +646,7 @@ class Session extends ChangeNotifier {
 
   void _applyMe(Map<String, dynamic> me) {
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
+    _installation = me['installation'] is String ? me['installation'] as String : null;
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
     uiLog.sessionId = me['session_id'] as int?;
@@ -609,12 +681,12 @@ class Session extends ChangeNotifier {
 
   Future<void> _openQueue() async {
     await _drafts;
-    await _readOthersQueue(api!.baseUrl, user!.id);
-    await queue.open(api!.baseUrl, user!.id);
+    await _readOthersQueue(_home!, user!.id);
+    await queue.open(_home!, user!.id);
     if (queue.broken) notice = ('queue_broken', null);
-    kept.open(api!.baseUrl, user!.id);
+    kept.open(_home!, user!.id);
     unawaited(flushQueue());
-    codes.open(api!.baseUrl);
+    codes.open(_home!);
     unawaited(syncCodes());
   }
 

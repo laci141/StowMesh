@@ -1019,6 +1019,8 @@ const Map<String, String> fr = {
   'offline.queue_first': 'Les étapes plus anciennes de l’appareil doivent passer d’abord ({n}) — attends le réseau et réessaie',
   'home.queue_other': 'Des étapes d’une autre personne attendent sur l’appareil — elles partiront quand elle se connectera',
   'home.queue_broken': 'Les étapes gardées sans réseau n’ont pas pu être lues — dis à ton responsable ce que tu as fait en dernier',
+  'home.queue_elsewhere': 'Des étapes pour un autre serveur sont restées sur l’appareil ({n}) — elles partiront quand il s’y connectera. Dis-le à ton responsable',
+  'home.elsewhere_drop_q': 'Abandonner les étapes pour un autre serveur ({n}) ? Elles ne seront enregistrées nulle part',
   'offline.logout_q': '{n} étapes de l’appareil ne sont pas envoyées. Elles partiront seulement quand tu te reconnecteras ici. Te déconnecter ?',
   'offline.kept_doc': 'Sans réseau : le document de {time} gardé sur l’appareil — les scans vont dans la file',
   'offline.badge_refused': '{n} pas passé',

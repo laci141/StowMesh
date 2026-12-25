@@ -1019,6 +1019,8 @@ const Map<String, String> pt = {
   'offline.queue_first': 'Primeiro têm de passar os passos mais antigos do dispositivo ({n}) — espera pela rede e tenta de novo',
   'home.queue_other': 'Há passos de outra pessoa à espera no dispositivo — são enviados quando ela iniciar sessão',
   'home.queue_broken': 'Não foi possível ler os passos guardados sem rede — diz ao teu responsável o que fizeste por último',
+  'home.queue_elsewhere': 'Ficaram no dispositivo passos para outro servidor ({n}) — são enviados quando se ligar a ele. Diz ao teu responsável',
+  'home.elsewhere_drop_q': 'Descartar os passos para outro servidor ({n})? Não ficarão registados em lado nenhum',
   'offline.logout_q': '{n} passos do dispositivo não foram enviados. Só são enviados quando voltares a iniciar sessão aqui. Terminar sessão?',
   'offline.kept_doc': 'Sem rede: o documento das {time} guardado no dispositivo — as leituras vão para a fila',
   'offline.badge_refused': '{n} não passou',

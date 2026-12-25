@@ -102,7 +102,7 @@ def upgrade_web(db):
     notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
     max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since; refused steps
-    (Z104) — the table refused_step; the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
+    (Z104) — the table refused_step; the number of the installation (Z107); the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
     closed -> receiving, an opening balance taken back before go-live (review v20). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -125,6 +125,11 @@ def upgrade_web(db):
             c.execute(_statement(text, "CREATE TABLE stowmesh.refused_step"))
             c.execute(_statement(text, "CREATE INDEX refused_step_time"))
             done.append("refused_step")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "installation"}):                              # Z107
+            c.execute(_statement(text, "CREATE TABLE stowmesh.installation"))
+            done.append("installation")
+        if not c.scalar("SELECT COUNT(*) FROM stowmesh.installation"):
+            c.execute(_statement(text, "INSERT INTO stowmesh.installation"))
         capacity = []                                                               # B1 variant 4: capacity
         for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
                          ("max_weight_kg", "NUMERIC(10, 3)")):
@@ -161,7 +166,7 @@ def upgrade_web(db):
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
         if db.dialect == PG and done:
-            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step"):
+            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step", "installation"):
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):

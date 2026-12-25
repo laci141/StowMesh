@@ -21,6 +21,7 @@ LATE_S = 60                     # an online refusal is seen by the worker at onc
 ARGS_MAX = 4000
 VALUE_MAX = 400                 # a photo is not kept
 SETTLED = "settled"
+OFFICE = "0" * 64                # fingerprint of a record written by settling: no step came with it
 # the office dealt with the step already
 NOT_KEPT = {"step_settled"}
 
@@ -57,8 +58,8 @@ def keep(db, ctx, command, kw, code, msg, warehouse_id):
 
 def _keep(db, ctx, command, kw, code, msg, warehouse_id):
     with db.begin() as c:
-        p = {"d": ctx.device_id, "s": ctx.client_step_id}
-        row = next(iter(locked(c, "refused_step", "device_id = %(d)s AND client_step_id = %(s)s", p)), None)
+        row = next(iter(locked(c, "refused_step", "client_step_id = %(s)s AND (device_id = %(d)s OR user_id = %(u)s)",
+                               {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
         now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
         scan = _utc(ctx.client_time)
         what = {"command": command, "args": _args(kw), "code": code,
@@ -68,7 +69,7 @@ def _keep(db, ctx, command, kw, code, msg, warehouse_id):
             insert(c, "refused_step", dict(device_id=ctx.device_id, client_step_id=ctx.client_step_id,
                                            user_id=ctx.user_id, client_time=scan, **what), returning=False)
         elif row.settled_at is None:
-            update(c, "refused_step", row.id, {**what, "refused_at": DBNOW, "tries": row.tries + 1,
+            update(c, "refused_step", row.id, {**what, "device_id": ctx.device_id, "refused_at": DBNOW, "tries": row.tries + 1,
                                                "late": bool(row.late or what["late"])})
 
 
@@ -82,15 +83,15 @@ def settle_refused_step(c, ctx, *, refused_step_id, note):
     row = lock(c, "refused_step", refused_step_id, Msg("Refused step"))
     if row.settled_at is not None:
         return {"refused_step_id": row.id, "status": SETTLED, "already": True}
-    key = "step_scope = %(d)s AND client_step_id = %(s)s"
-    p = {"d": row.device_id, "s": row.client_step_id}
-    step = next(iter(locked(c, "client_command", key, p)), None)
+    key = "step_scope <> 0 AND client_step_id = %(s)s"            # Z107: under any device the scanner was connected as
+    p = {"s": row.client_step_id}
+    step = max(locked(c, "client_command", key, p), key=lambda r: r.final, default=None)
     if step is not None and step.final:
         raise DomainError("bad_state", "The scanner sent the step again meanwhile and it is written")
     stored = json.dumps({"status": SETTLED})
     if step is None:
         insert(c, "client_command", dict(step_scope=row.device_id, client_step_id=row.client_step_id,
-                                         device_id=row.device_id, command=row.command, fingerprint="0" * 64,
+                                         device_id=row.device_id, command=row.command, fingerprint=OFFICE,
                                          final=True, client_time=row.client_time, scan_time=row.client_time,
                                          result=stored), returning=False)
     else:
@@ -101,5 +102,5 @@ def settle_refused_step(c, ctx, *, refused_step_id, note):
 
 
 # a step that was sent again and written is through: it is not in the list
-WAITING = (f"r.settled_at IS NULL AND NOT EXISTS (SELECT 1 FROM {S}.client_command k WHERE k.step_scope = r.device_id "
+WAITING = (f"r.settled_at IS NULL AND NOT EXISTS (SELECT 1 FROM {S}.client_command k WHERE k.step_scope <> 0 "
            "AND k.client_step_id = r.client_step_id AND k.final = %(final)s)")

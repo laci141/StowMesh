@@ -1019,6 +1019,8 @@ const Map<String, String> nl = {
   'offline.queue_first': 'Eerst moeten oudere stappen van dit apparaat door ({n}) — wacht op het netwerk en probeer opnieuw',
   'home.queue_other': 'Op dit apparaat wachten stappen van iemand anders — ze worden verzonden zodra die persoon zich aanmeldt',
   'home.queue_broken': 'De zonder netwerk bewaarde stappen konden niet worden gelezen — zeg je leidinggevende wat je het laatst deed',
+  'home.queue_elsewhere': 'Op dit apparaat staan nog stappen voor een andere server ({n}) — ze worden verzonden zodra het daarmee verbindt. Zeg het je leidinggevende',
+  'home.elsewhere_drop_q': 'Stappen voor een andere server weggooien ({n})? Ze worden nergens geboekt',
   'offline.logout_q': '{n} stappen op dit apparaat zijn niet verzonden. Ze gaan pas als je je hier weer aanmeldt. Afmelden?',
   'offline.kept_doc': 'Geen netwerk: het document van {time} bewaard op het apparaat — de scans gaan in de wachtrij',
   'offline.badge_refused': '{n} niet door',

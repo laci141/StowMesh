@@ -190,19 +190,21 @@ def sync_codes(request: Request, warehouse_id: int,
     return Response(body, media_type="application/json")
 
 
-@router.get("/sync/steps", summary="Which steps of this device the server has written (B2: a step whose answer is late "
+@router.get("/sync/steps", summary="Which steps of the scanner the server has written (B2: a step whose answer is late "
                                    "or lost is counted once after a reload)")
 def sync_steps(request: Request, step_id: list[UUID] = Query(..., min_length=1, max_length=200),
                who: Principal = Depends(user)):
     """Review run 256: a step of the queue of the device may be written though its answer has not come (slow or lost).
     The screen loads a document while the queue sends nothing and asks which of its waiting steps are written: those
-    are in the totals of the server already, the rest it adds. Only the steps of the asking device; a refused step
-    (final = false) is not written."""
+    are in the totals of the server already, the rest it adds. Only the steps of the asking device and those the person
+    sent before the scanner was connected as another device (Z107); a refused step (final = false) is not written."""
     ids = list(dict.fromkeys(step_id))
     p = {f"s{i}": x for i, x in enumerate(ids)}
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT client_step_id FROM {S}.client_command WHERE step_scope = %(d)s AND final = %(t)s "
-                     f"AND client_step_id IN ({', '.join(f'%({k})s' for k in p)})", {"d": who.device_id, "t": True, **p})
+        rows = c.all(f"SELECT k.client_step_id FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
+                     "WHERE k.step_scope <> 0 AND (k.step_scope = %(d)s OR w.user_id = %(u)s) AND k.final = %(t)s "
+                     f"AND k.client_step_id IN ({', '.join(f'%({k})s' for k in p)})",
+                     {"d": who.device_id, "u": who.user_id, "t": True, **p})
     written = {str(r.client_step_id).lower() for r in rows}
     return {"written": [str(x) for x in ids if str(x) in written]}
 

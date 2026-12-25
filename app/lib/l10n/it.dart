@@ -1019,6 +1019,8 @@ const Map<String, String> it = {
   'offline.queue_first': 'Prima devono passare i passi più vecchi del dispositivo ({n}) — aspetta la rete e riprova',
   'home.queue_other': 'Sul dispositivo ci sono passi di un’altra persona in attesa — partono quando accede',
   'home.queue_broken': 'I passi salvati senza rete non si sono potuti leggere — di’ al responsabile che cosa hai fatto per ultimo',
+  'home.queue_elsewhere': 'Sul dispositivo sono rimasti passi per un altro server ({n}) — partono quando si collega a quello. Dillo al responsabile',
+  'home.elsewhere_drop_q': 'Scartare i passi per un altro server ({n})? Non saranno registrati da nessuna parte',
   'offline.logout_q': '{n} passi sul dispositivo non sono inviati. Partono solo quando accedi di nuovo qui. Uscire?',
   'offline.kept_doc': 'Senza rete: il documento delle {time} salvato sul dispositivo — le scansioni vanno in coda',
   'offline.badge_refused': '{n} non passato',

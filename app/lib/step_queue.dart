@@ -109,6 +109,7 @@ class StepQueue extends ChangeNotifier {
   /// (review v20 A3); the session says so.
   bool broken = false;
 
+  /// [server] = the installation of the server, or its address (Session._home).
   static String keyOf(String server, int who) => 'queue|$server|$who';
 
   /// The queue of a logged-in person is open (the badge in the header shows only then).
@@ -168,6 +169,20 @@ class StepQueue extends ChangeNotifier {
       // a damaged record: its owner is told at the login
     }
     return q.unsent;
+  }
+
+  /// The record [older] put before the record [newer] of the same person; null = [older] cannot be read.
+  static String? joined(String older, String newer) {
+    try {
+      final after = jsonDecode(newer) as List, have = {for (final j in after) ((j as Map)['step'] as Map)['id']};
+      return jsonEncode([
+        for (final j in jsonDecode(older) as List)
+          if (!have.contains(((j as Map)['step'] as Map)['id'])) j,
+        ...after,
+      ]);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Something of [doc] still waits or was refused (e.g. a receipt is not closed before its queue is through).

@@ -27,6 +27,19 @@ CREATE TABLE stowmesh.warehouse (
 )
 GO
 
+-- Z107: the number of this installation: the queue of a scanner belongs to it, not to the address of the server
+CREATE TABLE stowmesh.installation (
+    id SMALLINT NOT NULL,
+    installation UNIQUEIDENTIFIER NOT NULL,
+    created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT installation_pkey PRIMARY KEY (id),
+    CONSTRAINT installation_ck1 CHECK (id = 1)
+)
+GO
+
+INSERT INTO stowmesh.installation (id, installation) VALUES (1, NEWID())
+GO
+
 CREATE TABLE stowmesh.setting (
     warehouse_id SMALLINT NOT NULL,
     name NVARCHAR(40) NOT NULL,
@@ -653,6 +666,10 @@ GO
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at)
 GO
 
+-- Z107: a step is found by its id also when the scanner was connected as another device
+CREATE INDEX client_command_step ON stowmesh.client_command (client_step_id)
+GO
+
 -- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
 -- queue of a scanner without network), those the office settles.
 CREATE TABLE stowmesh.refused_step (
@@ -683,6 +700,9 @@ CREATE TABLE stowmesh.refused_step (
 GO
 
 CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at)
+GO
+
+CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id)
 GO
 
 CREATE TABLE stowmesh.status_history (

@@ -1036,6 +1036,8 @@ const Map<String, String> ro = {
   'offline.queue_first': 'Întâi trebuie să treacă pașii mai vechi de pe dispozitiv ({n}) — așteaptă rețeaua și încearcă din nou',
   'home.queue_other': 'Pe dispozitiv așteaptă pașii altei persoane — se trimit când se autentifică ea',
   'home.queue_broken': 'Pașii salvați fără rețea nu au putut fi citiți — spune-i șefului ce ai făcut ultima dată',
+  'home.queue_elsewhere': 'Pe dispozitiv au rămas pași pentru alt server ({n}) — se trimit când se conectează la el. Spune-i șefului',
+  'home.elsewhere_drop_q': 'Renunți la pașii pentru alt server ({n})? Nu vor fi înregistrați nicăieri',
   'offline.logout_q': '{n} pași de pe dispozitiv nu sunt trimiși. Se trimit doar după ce te autentifici din nou aici. Te deconectezi?',
   'offline.kept_doc': 'Fără rețea: documentul de la {time} salvat pe dispozitiv — scanările merg în coadă',
   'offline.badge_refused': '{n} nu a trecut',

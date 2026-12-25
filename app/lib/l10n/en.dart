@@ -1020,6 +1020,8 @@ const Map<String, String> en = {
   'offline.queue_first': 'Older steps on this device must go through first ({n}) — wait for the network and try again',
   'home.queue_other': 'Steps of another person wait on this device — they are sent once that person logs in',
   'home.queue_broken': 'The steps kept without network could not be read — tell your lead what you did last',
+  'home.queue_elsewhere': 'Steps for another server are left on this device ({n}) — they are sent once the device connects to it. Tell your lead',
+  'home.elsewhere_drop_q': 'Drop the steps for another server ({n})? They will not be written anywhere',
   'offline.logout_q': '{n} steps on this device are not sent. They go only after you log in here again. Log out?',
   'offline.kept_doc': 'No network: the document as of {time} kept on the device — the scans go into the queue',
   'offline.badge_refused': '{n} not through',

@@ -31,6 +31,8 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
   otherwise the one `git archive` wrote into `stowmesh/COMMIT`, otherwise the git checkout it runs from (`…-dirty` when
   tracked files were changed), `null` when nothing says it. `python -m tools.app_gate --verify app.apk --server URL`
   lets an APK go only to a server that runs a clean commit of `main` containing the app's commit.
+- `installation` in `GET /v1/auth/me` is the number of the installation: the scanner keeps its queue for it, not for the
+  address of the server (Z107).
 - `PUT /v1/auth/me/lang {"lang": "de"}` sets the language of the logged-in person (ISO 639 code, 2–3 lowercase
   letters; `null` = the language of the device). The app shows it on every device the person logs in on.
 - `PUT /v1/auth/me/prefs {"sound": {"error": "chyba_1", "ok": null, "done": "hotovo_1", "attention": null,

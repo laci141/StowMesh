@@ -1019,6 +1019,8 @@ const Map<String, String> de = {
   'offline.queue_first': 'Zuerst müssen ältere Schritte dieses Geräts durch ({n}) — warte auf das Netz und versuch es erneut',
   'home.queue_other': 'Auf diesem Gerät warten Schritte einer anderen Person — sie werden nach deren Anmeldung gesendet',
   'home.queue_broken': 'Die ohne Netz gespeicherten Schritte waren nicht lesbar — sag deinem Vorgesetzten, was du zuletzt gemacht hast',
+  'home.queue_elsewhere': 'Auf diesem Gerät sind Schritte für einen anderen Server geblieben ({n}) — sie werden gesendet, sobald es sich mit ihm verbindet. Sag es deinem Vorgesetzten',
+  'home.elsewhere_drop_q': 'Schritte für einen anderen Server verwerfen ({n})? Sie werden nirgends gebucht',
   'offline.logout_q': '{n} Schritte auf diesem Gerät sind nicht gesendet. Sie gehen erst, wenn du dich hier wieder anmeldest. Abmelden?',
   'offline.kept_doc': 'Ohne Netz: der Beleg vom Stand {time}, im Gerät gespeichert — die Scans gehen in die Warteschlange',
   'offline.badge_refused': '{n} nicht durch',

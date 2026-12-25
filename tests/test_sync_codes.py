@@ -120,7 +120,7 @@ def test_a_part_out_of_range_and_another_warehouse(edge):
     assert rows and all(r["kind"] == "item" for r in rows)       # items belong to no warehouse; places to theirs
 
 
-def test_steps_written_for_this_device_only(edge):
+def test_steps_written_for_this_person(edge):
     """Review run 256: the device asks which of its queued steps are written (a late or lost answer) — a written step
     is; a refused one, one never seen and one of another device are not."""
     rd, _ = edge
@@ -145,7 +145,8 @@ def test_steps_written_for_this_device_only(edge):
     login = rd.client.post("/v1/auth/login", json={"login": "jano", "pin": "123456"},
                            headers={"Authorization": f"Bearer {other}"})
     assert login.status_code == 200, login.text
-    assert rd.get("/v1/sync/steps", token=login.json()["token"], step_id=[str(done)]).json() == {"written": []}
+    # Z107: the same person on the scanner connected as another device (another person: test_step_identity.py)
+    assert rd.get("/v1/sync/steps", token=login.json()["token"], step_id=[str(done)]).json() == {"written": [str(done)]}
     assert rd.get("/v1/sync/steps", step_id=["no-uuid"]).status_code == 422
 
 
