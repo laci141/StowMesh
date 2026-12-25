@@ -178,6 +178,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   List<RecvLine>? _lines;
   RecvStage _stage = _rampId == null ? RecvStage.place : RecvStage.item;
   RecvLine? _line;
+  final _counted = <String>{}; // waiting steps in the totals of the last load
   String? _tag;
   bool _adopt = false; // _tag is a code of the label shape confirmed as a new label (A3)
   DateTime? _fifo;
@@ -226,7 +227,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         // B2 offline: what this receipt still has in the queue of the device is received here, though the server has
         // not got it — after a reopen, "Refresh" or a restart the goods must not look not yet received (review run 254)
         final waiting = <int, num>{};
+        _counted.clear();
         for (final q in waitingOf(_doc)) {
+          _counted.add(q.step.id);
           final a = q.step.args;
           if (q.step.command == 'receive' && a['inbound_line_id'] is int) {
             waiting[a['inbound_line_id'] as int] = (waiting[a['inbound_line_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
@@ -512,7 +515,12 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       case 'receive':
         final l = _line!;
         final qty = '${step.args['qty']}';
-        final total = kept ? l.received + num.parse(qty) : num.parse('${res['qty_received']}');
+        // the total of the list, not of the line as it was scanned: a waiting step may have been refused since, and a
+        // load that came meanwhile may count this step already (receive monkey with outages, seed 179624)
+        final now = _lines?.where((x) => x.id == l.id).firstOrNull ?? l;
+        final total = kept
+            ? now.received + (_counted.contains(step.id) ? 0 : num.parse(qty))
+            : num.parse('${res['qty_received']}');
         // a line kept in the queue has no stock row yet: no undo until the server has it
         _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {

@@ -386,6 +386,27 @@ void main() {
     expect(find.byKey(const Key('work.retry')), findsNothing);
   });
 
+  // receive simulator with Wi-Fi outages, seed 179624: the item was scanned again before the server refused what waited
+  testWidgets('a receipt refused while the same item is being counted is not in the total of the next one',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    await scan(tester, hub, '8580000000001');             // the next piece of the same item is being counted
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(message(tester), contains('spolu 3 z 10'));    // not the refused 4 and 3
+    expect(shown(), '3');
+  });
+
   testWidgets('a line the server writes between the question what is written and the receipt is counted once '
       '(receive monkey with outages, seed 561989)', (tester) async {
     final (server, hub, session) = await openReceiving(tester);
