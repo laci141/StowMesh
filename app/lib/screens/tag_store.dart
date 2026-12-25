@@ -138,7 +138,8 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     // the server knows (tag store monkey with outages: a tag moved meanwhile was "already here" by the old codes)
     final waiting = waitingOf('tag:$found').where((q) => q.step.command == 'tag_move').lastOrNull;
     final at = waiting != null ? waiting.step.args['to_location_id'] : (r['offline'] == true ? null : loc['parent_id']);
-    if (at == place.id) return _stored(loc, place.code, moved: false);
+    // its move still waits: the row keeps the step, it leaves the list when the step ends in "Not through" (seed 363513)
+    if (at == place.id) return _stored(loc, place.code, moved: false, step: waiting?.step.id);
     // review v19 V4: a code corrected by the server (O/0, I/1) moves a whole tag only after the person says it is it
     if (r['corrected_from'] != null) return unawaited(_moveCorrected(loc, found, code, place));
     _pendingTag = loc;

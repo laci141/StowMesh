@@ -130,6 +130,26 @@ void main() {
     expect(row, findsNothing);                                  // dropped: it stays on NEZARADENE
   });
 
+  testWidgets('A7: a tag scanned again while its move waits ("already here") leaves the list too when the move ends in '
+      '"Not through", and comes back sent again (tag store monkey, seed 363513)', (tester) async {
+    final (server, hub, session) = await _openSeries(tester);
+    final row = find.byKey(const Key('ts.tag.1127D1LD'));
+    server.commandsDown = true;
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '1127D1LD');
+    await scan(tester, hub, '1127D1LD');                        // already here: its move still waits
+    expect((session.queue.waiting, row.evaluate().length), (1, 1));
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);                                  // it lies on NEZARADENE
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect((server.tagParents['1127D1LD'], row.evaluate().length), (102, 1)); // B-05-01
+  });
+
   testWidgets('A7: a tag put on another place behind its move from "Not through" keeps the later place in the list',
       (tester) async {
     final (server, hub, session) = await _openSeries(tester);
