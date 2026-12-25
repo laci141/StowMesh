@@ -59,7 +59,7 @@ class StepQueue extends ChangeNotifier {
       this.maxAge = const Duration(hours: 8),
       DateTime Function()? clock,
       Future<void> Function(String key, Object? json)? write})
-      : _clock = clock ?? DateTime.now,
+      : _clock = clock ?? serverNow, // the steps carry the time of the server: a wrong clock of the device does not age them
         _write = write ?? ((k, j) => store.write(k, j == null ? null : jsonEncode(j)));
 
   final Store store;
@@ -91,6 +91,7 @@ class StepQueue extends ChangeNotifier {
 
   /// The server logged the person out: the queue waits for the login of the same person.
   bool waitsForLogin = false;
+  VoidCallback? onLoggedOut;
 
   /// Called after the server took a step: a screen of its document may want its answer (e.g. counting: "count
   /// again", the goods moved before a late count, design 20 4.3).
@@ -120,13 +121,11 @@ class StepQueue extends ChangeNotifier {
   int get waiting => _steps.where((q) => q.refused == null).length;
   List<QueuedStep> get refused => [for (final q in _steps) if (q.refused != null) q];
 
-  /// How long the oldest step waiting to be sent has waited (a refused one waits for the person, not for the
-  /// network, and must not end the work offline: review v20 A19).
+  /// How long the oldest step that could be sent has waited (a refused one and those it holds back wait for the
+  /// person, not for the network, and must not end the work offline: review v20 A19, v21 A18).
   Duration get age {
-    for (final q in _steps) {
-      if (q.refused == null) return _clock().toUtc().difference(q.step.at);
-    }
-    return Duration.zero;
+    final q = _next;
+    return q == null ? Duration.zero : _clock().toUtc().difference(q.step.at);
   }
 
   bool get full => waiting >= maxSteps || age >= maxAge;
@@ -151,9 +150,15 @@ class StepQueue extends ChangeNotifier {
   /// The step being sent now: the server gets it with the call that tells it how many wait (Z102).
   QueuedStep? _sending;
 
-  /// The steps the server does not have yet, without the one on the way, and since when the oldest of them waits.
+  /// The step got no answer already: the call that carries it may fail again.
+  String? _failed;
+
+  /// The steps the server does not have yet, without the one on the way (unless it failed before), and since when the
+  /// oldest of them waits.
   (int, DateTime?) get unsent {
-    final left = [for (final q in _steps) if (q.refused == null && q != _sending) q.step.at];
+    final left = [
+      for (final q in _steps) if (q.refused == null && (q != _sending || q.step.id == _failed)) q.step.at,
+    ];
     return (left.length, left.isEmpty ? null : left.reduce((a, b) => a.isBefore(b) ? a : b));
   }
 
@@ -206,10 +211,46 @@ class StepQueue extends ChangeNotifier {
         }
       } catch (_) {
         broken = true;
+        _steps.addAll(_whole(raw));
       }
-      if (broken) await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
+      if (broken) {
+        await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
+        try {
+          await _save(); // put aside once: the next login reads the steps that could be read
+        } catch (_) {
+          // the damaged record stays and is read again
+        }
+      }
     }
     notifyListeners();
+  }
+
+  /// The steps of a record that was cut: those written whole, up to the damage.
+  static List<QueuedStep> _whole(String raw) {
+    final out = <QueuedStep>[];
+    var depth = 0, start = 0, text = false;
+    for (var i = 0; i < raw.length; i++) {
+      final c = raw[i];
+      if (text) {
+        if (c == r'\') {
+          i++;
+        } else if (c == '"') {
+          text = false;
+        }
+      } else if (c == '"') {
+        text = true;
+      } else if (c == '{') {
+        if (depth++ == 0) start = i;
+      } else if (c == '}' && --depth == 0) {
+        try {
+          final q = QueuedStep.fromJson(jsonDecode(raw.substring(start, i + 1)));
+          if (q != null) out.add(q);
+        } on FormatException {
+          return out;
+        }
+      }
+    }
+    return out;
   }
 
   /// The person logged out: the queue stays on the device for their next login.
@@ -264,7 +305,7 @@ class StepQueue extends ChangeNotifier {
       _sending = next;
       try {
         final r = await send(next.step);
-        if (_key != key) return; // another person meanwhile
+        if (_key != key) continue; // another person meanwhile: their queue goes on (review v21)
         _steps.remove(next);
         online = true;
         waitsForLogin = false;
@@ -273,12 +314,13 @@ class StepQueue extends ChangeNotifier {
           f(next, r);
         }
       } on ApiException catch (e) {
-        if (_key != key) return;
+        if (_key != key) continue;
         final broke = e.status == 500 && !e.code.startsWith('http_')
             ? _serverErrors.update(next.step.id, (n) => n + 1, ifAbsent: () => 1)
             : 0;
         if (e.isUnanswered && broke < maxServerErrors) {
           online = false;
+          _failed = next.step.id;
           _failures++;
           final pause = Duration(seconds: [1, 2, 4, 8, 15, 30][(_failures - 1).clamp(0, 5)]);
           _retry = Timer(pause, () => flush(send));
@@ -286,9 +328,10 @@ class StepQueue extends ChangeNotifier {
           return;
         }
         online = true;
-        if (e.status == 401) {
+        if (e.isLoggedOut) {
           waitsForLogin = true;
           notifyListeners();
+          onLoggedOut?.call();
           return;
         }
         next.refused = {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang};

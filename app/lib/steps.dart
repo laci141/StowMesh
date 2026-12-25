@@ -46,17 +46,19 @@ class WorkStep {
 
 /// Sends the step. When the server answers "waiting for a replan" (202), it processes the replan requests
 /// and sends the same step again.
+/// The whole step goes under the person who started it, also when a colleague logs in meanwhile (review v21).
 Future<Map<String, dynamic>> runStep(Session s, WorkStep step, {int maxReplans = 3}) async {
+  final api = s.api!, token = s.token;
   for (var round = 0;; round++) {
-    final r = await s.api!.post('/v1/commands/${step.command}', token: s.token, body: step.body);
+    final r = await api.post('/v1/commands/${step.command}', token: token, body: step.body);
     s.codes.serverLost = false; // it answers again: the next scan asks it where things lie (tag store seed 19)
     if (r['status'] != 'pending_replan') return r;
     if (round >= maxReplans) {
       throw ApiException(409, 'pending_replan', '${r['message'] ?? ''}', r, r['lang'] as String?);
     }
     for (final id in (r['replan_ids'] as List? ?? const [])) {
-      await s.api!.post('/v1/commands/process_replan',
-          token: s.token, body: WorkStep('process_replan', {'request_id': id}).body);
+      await api.post('/v1/commands/process_replan',
+          token: token, body: WorkStep('process_replan', {'request_id': id}).body);
     }
     // Expired goods are never taken: the order got another lot, the same scan would not go through again.
     if (r['code'] == 'expired') throw ApiException(409, 'expired', '${r['message'] ?? ''}', r, r['lang'] as String?);

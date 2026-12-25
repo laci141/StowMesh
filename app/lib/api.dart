@@ -53,9 +53,14 @@ class ApiException implements Exception {
   /// No answer from the server itself (network, a proxy's 502/503/504) or any other 5xx — the server or its database
   /// may have failed after writing (review v16 A9, v20 A6), that is no refusal: the step may already be written, so it
   /// is sent again with the same id, never as a new step. A success status with a body that is not a readable JSON
-  /// object is no answer either (an empty or cut 200 from a proxy after the write, review v17 V6).
+  /// object is no answer either (an empty or cut 200 from a proxy after the write, review v17 V6). Nor is any status
+  /// without the error of the API ('http_…'): a proxy or the login page of a Wi-Fi said it, not the server (review v21
+  /// A17) - only a body too large (413) is refused on the way each time.
   bool get isUnanswered =>
-      isNetwork || status >= 500 || (status >= 200 && status < 300);
+      isNetwork || status >= 500 || (status >= 200 && status < 300) || (code.startsWith('http_') && status != 413);
+
+  /// The server itself says the session is over.
+  bool get isLoggedOut => status == 401 && !isUnanswered;
 
   @override
   String toString() => 'ApiException($status $code: $message)';

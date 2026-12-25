@@ -259,7 +259,7 @@ class Session extends ChangeNotifier {
         _set(Stage.loggedIn);
         return;
       } on ApiException catch (e) {
-        if (e.status == 401) await _dropSession();
+        if (e.isLoggedOut) await _dropSession();
         // without network (review run 260): the person logged in before the restart goes on from what the device
         // kept — the queue opens and keeps the scans; the server checks the session again when it answers
         if (e.isUnanswered && await _restoreKept()) return;
@@ -414,8 +414,10 @@ class Session extends ChangeNotifier {
     _unsent = await _readUnsent(_home!, user!.id); // only this person's own kept step (review v18 H4)
     touch();
     loggedOutWhy = null;
-    await _sendUnsent();
     await _openQueue();
+    await _sendUnsent();
+    await _drafts; // its record is off the device before the login ends
+    if (queue.broken) notice = ('queue_broken', null);
     if (notice == null && await _othersKept(_home!, user!.id)) notice = ('unsent_other', null);
     if (notice == null && _othersUnsent.$1 > 0) notice = ('queue_other', null);
     _sayElsewhere();
@@ -516,12 +518,21 @@ class Session extends ChangeNotifier {
   Future<void> _sendUnsent() async {
     final u = unsent;
     if (u == null || u.userId != user?.id) return;
+    if (queue.hasNext) {
+      // one order for all steps (review v20 A2, v21 A16): the older ones waiting in the queue go first
+      await flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (_unsent != u) return; // the person logged out meanwhile
+      if (queue.hasNext) {
+        notice = ('unsent_unknown', null);
+        return;
+      }
+    }
     try {
       await runStep(this, u.step);
       unsent = null;
       notice = ('unsent_ok', null);
     } on ApiException catch (e) {
-      if (e.isUnanswered || e.status == 401) {
+      if (e.isUnanswered || e.isLoggedOut) {
         notice = ('unsent_unknown', null);
       } else {
         unsent = null;
@@ -592,7 +603,7 @@ class Session extends ChangeNotifier {
     try {
       await _loadMe();
     } on ApiException catch (e) {
-      if (e.status == 401) await sessionExpired();
+      if (e.isLoggedOut) await sessionExpired();
       return;
     }
     unawaited(syncCodes());
@@ -671,13 +682,25 @@ class Session extends ChangeNotifier {
   /// B2 offline (design 20, chapter 4): the steps of the logged-in person kept on the device without network.
   late final StepQueue queue = StepQueue(store, write: _put)
     ..onOnline = ((_) => Sounds.cue(Cue.attention))
+    ..onLoggedOut = (() {
+      if (stage == Stage.loggedIn) unawaited(sessionExpired()); // review v21 A20: else nobody knows the queue stands
+    })
     ..sentListeners.add((q, _) => unawaited(kept.written(q)));
 
   /// B2 offline (review run 263): the last loaded documents of the work screens, for a restart without network.
   final kept = KeptDocs();
 
   /// Sends the queue in the background (also after a login and when the network is back).
-  Future<void> flushQueue() => queue.flush((step) => runStep(this, step));
+  Future<void> flushQueue() => queue.flush((step) async {
+        final token = _sessionToken;
+        try {
+          return await runStep(this, step);
+        } on ApiException catch (e) {
+          // sent under a session that ended meanwhile, the person is logged in again: it goes once more
+          if (e.isLoggedOut && token != _sessionToken) throw ApiException(0, 'network', e.message);
+          rethrow;
+        }
+      });
 
   Future<void> _openQueue() async {
     await _drafts;

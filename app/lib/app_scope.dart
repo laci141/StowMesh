@@ -52,7 +52,7 @@ Future<R> withSession<R>(BuildContext context, Future<R> Function(Session s) cal
   try {
     return await call(s);
   } on ApiException catch (e) {
-    if (e.status == 401) await s.sessionExpired();
+    if (e.isLoggedOut) await s.sessionExpired();
     rethrow;
   }
 }
