@@ -184,6 +184,48 @@ void main() {
     expect({for (final s in server.sent('putaway')) s['step_id']}.length, 3);
   });
 
+  testWidgets('a move set aside is offered again; sent again it is not (review v21 A7, A9)', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await typeOnKeypad(tester, '4');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('6 ks'), findsOneWidget);
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(find.text('10 ks'), findsOneWidget);
+    expect(find.byKey(const Key('work.error')), findsOneWidget);
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(find.text('6 ks'), findsOneWidget);                  // on its way: not a second time
+    expect(find.byKey(const Key('work.error')), findsNothing);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.sent('putaway').map((s) => s['qty']), ['4']);
+    expect(find.text('6 ks'), findsOneWidget);
+  });
+
+  testWidgets('a move set aside whose list does not read back keeps "Retry": its goods are missing there', (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    await tester.tap(find.byKey(const Key('put.confirm')));     // all 10
+    await tester.pumpAndSettle();
+    expect(find.text('10 ks'), findsNothing);
+    await session.kept.dropAll();                               // no copy on the device, as after "it is full"
+    server.loseNextGet = '/v1/work/putaway';
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(find.text('10 ks'), findsNothing);
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    expect(find.text('10 ks'), findsOneWidget);
+    session.queue.close();
+  });
+
   testWidgets('putaway monkey: a kept move the server refuses reads the lists again and says so', (tester) async {
     final (server, hub, session) = await openQueued(tester);
     server.down = true;

@@ -105,8 +105,12 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey)
-    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () => guard(_readAgain));
+    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey);
+    // when that reading is lost, "Retry" reads them: the goods of the move are missing there (seed 5029)
+    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () {
+      _stale = true;
+      return guard(_readAgain);
+    });
     if (_ramp == null && !busy) _loadRamp();
   }
 

@@ -349,6 +349,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
   /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
+  /// Sent again from there, it is foretold once more: the screen loads again, the red word goes (putaway monkey with a
+  /// step without an answer, seed 97: the goods on their way were offered a second time).
   void watchRefusals(String doc, Future<void> Function() reload) => watchRefusalsOf((d) => d == doc, reload);
 
   /// [watchRefusals] for a screen whose lists many documents change (putaway: every stock row and tag moved).
@@ -356,12 +358,20 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (_watched != null) return;
     final queue = _watched = App.of(context).session.queue;
     final seen = {for (final q in queue.refused) if (mine(q.doc)) q.step.id};
+    String? said;
     queue.addListener(_onQueue = () {
+      final again = [for (final q in queue.steps) if (q.refused == null && seen.remove(q.step.id)) q];
+      if (again.isNotEmpty && mounted) {
+        _afterRefusal = true;
+        reload().whenComplete(() => _afterRefusal = false).then((_) {
+          if (mounted && error != null && error == said && !queue.refused.any((q) => mine(q.doc))) setState(() => error = null);
+        });
+      }
       final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
       _afterRefusal = true;
       reload().whenComplete(() => _afterRefusal = false).then((_) {
-        if (mounted) fail(t('offline.refused_here', {'label': (fresh.first.label ?? fresh.first.step.command).split('\n').first}));
+        if (mounted) fail(said = t('offline.refused_here', {'label': (fresh.first.label ?? fresh.first.step.command).split('\n').first}));
       });
     });
   }

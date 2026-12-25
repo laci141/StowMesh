@@ -366,6 +366,33 @@ def test_the_queue_of_a_person_comes_after_the_count_of_a_colleague_on_the_same_
     assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
 
 
+def test_the_steps_of_a_colleague_on_the_same_scanner_are_not_the_own_ones(world, monkeypatch):
+    """Own steps come in the order of their scans, so they ask for nothing; those of a colleague wait for the colleague's
+    sign-in, so the place is counted once more rather than trusted (Z107)."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    shared = _device(w, "RF-LRA")
+
+    def step(user, t):
+        return Ctx(user_id=user, device_id=shared, client_step_id=uuid.uuid4(), client_time=t)
+    for i, (counter, again) in enumerate([(w.worker, False), (w.boss, True)]):
+        a, b = _loc(w, f"LR-A{i}"), _loc(w, f"LR-B{i}")              # the count first, the move after it; both late
+        st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+        cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+        counted, moved = _now(w), _now(w)
+        run(w.db, step(counter, counted), "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=9)
+        run(w.db, step(counter, counted), "finish_location", count_id=cid, location_id=a)
+        run(w.db, step(w.worker, moved), "putaway", stock_id=st, to_location_id=b, qty=3)
+        assert _checks(w, a, w.y) == again
+        d, e = _loc(w, f"LR-D{i}"), _loc(w, f"LR-E{i}")              # the move first, the count after it; both late
+        st = w.received_stock("Y200", 10, to=d)["to_stock_id"]
+        cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[d])["count_id"]
+        moved, counted = _now(w), _now(w)
+        run(w.db, step(w.worker, moved), "putaway", stock_id=st, to_location_id=e, qty=3)
+        r = run(w.db, step(counter, counted), "count_scan", count_id=cid, location_id=d, item_id=w.y, qty=7)
+        assert r["needs_recount"] is again
+
+
 def test_a_tag_move_of_an_earlier_session_is_older_than_the_one_of_a_colleague(world):
     """client_time is moved to the start of the new session; the scan itself decides which move is the later one."""
     w = world

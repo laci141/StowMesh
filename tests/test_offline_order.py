@@ -10,7 +10,7 @@ from datetime import timezone
 import pytest
 
 from stowmesh import counting
-from stowmesh.core import NOW
+from stowmesh.core import NOW, insert
 from stowmesh.domain import Ctx, DomainError, _insert, run
 
 from tests.test_e4 import _item, _order
@@ -22,6 +22,8 @@ PARTS, STEPS = 5, 40
 
 class Floor:
     """The real warehouse next to the recorded one: five places, two loose items and three tags of a third one."""
+
+    most = 6                            # pieces carried at once
 
     def __init__(self, w, seed, picks=False):
         self.w, self.rnd, self.log = w, random.Random(seed), []
@@ -60,7 +62,7 @@ class Floor:
     def move(self, d):
         p, item = self.rnd.choice([k for k, q in self.real.items() if q > 0])
         to = self.rnd.choice([x for x in self.places if x != p])
-        q = self.rnd.randint(1, min(6, self.real[p, item]))
+        q = self.rnd.randint(1, min(self.most, self.real[p, item]))
         self.scan(d, "putaway", {(p, item), (to, item)}, stock_id=self.row[p, item], to_location_id=to, qty=q)
         self.real[p, item] -= q
         self.real[to, item] += q
@@ -106,12 +108,21 @@ class Floor:
                   mode="recount" if r and r.status == "counting" else "set")
         self.scan(d, "finish_location", {(p, item)}, count_id=cid, location_id=p)
 
-    def send(self, d, n):
+    def ctx(self, d, t):
         device, user = self.devices[d]
+        return Ctx(user_id=user, device_id=device, client_step_id=uuid.uuid4(), client_time=t)
+
+    def sent(self, d, ctx, command, touched, kw, code=None):
+        """After the answer of the server; code = refused."""
+
+    def between(self, d):
+        """After each thing done by the person d."""
+
+    def send(self, d, n):
         for _ in range(min(n, len(self.queue[d]))):
             t, command, touched, kw = self.queue[d].pop(0)
             try:
-                ctx = Ctx(user_id=user, device_id=device, client_step_id=uuid.uuid4(), client_time=t)
+                ctx = self.ctx(d, t)
                 for _ in range(4):                              # sent again after a replan, like the scanner does
                     r = run(self.w.db, ctx, command, **kw)
                     if r.get("status") != "pending_replan":
@@ -121,9 +132,11 @@ class Floor:
                 self.log.append(f"   {d} sent {command} {kw}")
                 if command == "finish_location" and r["status"] == "done":      # counted after the refused step
                     self.refused = {k: x for k, x in self.refused.items() if k not in touched or x > t}
+                self.sent(d, ctx, command, touched, kw)
             except DomainError as e:
                 self.refused |= dict.fromkeys(touched, t)
                 self.log.append(f"   {d} REFUSED {command} {kw}: {e.code}")
+                self.sent(d, ctx, command, touched, kw, e.code)
             if command == "finish_location":
                 self.counted -= touched
 
@@ -138,6 +151,7 @@ class Floor:
                 self.send(d, len(self.queue[d]))
             elif self.rnd.random() < 0.1:
                 self.send(d, self.rnd.randint(1, 3))            # a moment of the network at the end of an aisle
+            self.between(d)
         while self.queue[0] or self.queue[1]:
             self.send(self.rnd.randrange(2), self.rnd.randint(1, 5))
 
@@ -172,3 +186,108 @@ def test_the_stock_is_right_or_somebody_is_asked_to_count(world, monkeypatch, se
             f.count(0, key)
             f.send(0, len(f.queue[0]))
     assert (f.wrong(), f.listed()) == (set(), set()), story
+
+
+class Crew(Floor):
+    """Review v21: both people on one scanner, each signing in again with steps waiting (A2), or each on an own scanner
+    that is connected as another device after an answer got lost (A3); the office sends differences to the ERP meanwhile.
+    A refused step (A1) is no excuse where its place was counted after the scan: the server itself must ask for a count."""
+
+    most = 40                           # often everything: a count before the late step leaves it nothing to move
+
+    def __init__(self, w, seed, shared):
+        super().__init__(w, f"{seed}{'S' if shared else 'D'}")
+        self.shared, self.signed, self.session, self.last = shared, None, [None, None], [None, None]
+        self.finished, self.seen = {}, {"refused": 0, "replayed": 0, "confirmed": 0}
+        if shared:
+            self.devices[1] = (w.device, w.boss)
+        for d in (0, 1):
+            self.login(d)
+
+    def login(self, d):
+        device, user = self.devices[d]
+        with self.w.db.begin() as c:
+            c.execute(f"UPDATE {S}.work_session SET ended_at = {NOW[c.dialect]} WHERE device_id = %(d)s AND ended_at IS NULL",
+                      {"d": device})
+            self.session[d] = insert(c, "work_session", dict(device_id=device, user_id=user))
+        self.signed = d
+        self.log.append(f"{d} signs in on {device}")
+
+    def ctx(self, d, t):
+        if self.shared and self.signed != d:
+            self.login(d)
+        device, user = self.devices[d]
+        return Ctx(user_id=user, device_id=device, session_id=self.session[d], client_step_id=uuid.uuid4(), client_time=t)
+
+    def reconnect(self, d):
+        """The answer to the last step got lost, the scanner gets a new code and sends the step again."""
+        with self.w.db.begin() as c:
+            self.devices[d] = (_insert(c, "device", dict(code=f"RF-{uuid.uuid4().hex[:12]}", kind="scanner")), self.devices[d][1])
+        self.login(d)
+        if self.last[d]:
+            step, t, command, kw = self.last[d]
+            before = [self.w.stock(*k) for k in sorted(self.real)]
+            device, user = self.devices[d]
+            r = run(self.w.db, Ctx(user_id=user, device_id=device, session_id=self.session[d], client_step_id=step,
+                                   client_time=t), command, **kw)
+            assert r["replayed"] and [self.w.stock(*k) for k in sorted(self.real)] == before, "\n".join(self.log)
+            self.seen["replayed"] += 1
+
+    def sent(self, d, ctx, command, touched, kw, code=None):
+        who = self.devices[d]
+        if code is None:
+            self.last[d] = (ctx.client_step_id, ctx.client_time, command, kw)
+            if command == "count_scan":
+                for k in touched:
+                    self.finished.setdefault(k, []).append((self.now(), ctx.client_time, who))
+            return
+        if command in counting.COMMANDS:
+            return
+        self.seen["refused"] += 1
+        with self.w.db.connect() as c:
+            asked = {(r.location_id, r.item_id) for r in c.all(
+                f"SELECT location_id, item_id FROM {S}.stock_check WHERE status = 'open' UNION "
+                f"SELECT location_id, item_id FROM {S}.count_location WHERE status IN ('pending', 'counting')")}
+        for k in touched:
+            late = [x for x in self.finished.get(k, ()) if x[0] > ctx.client_time and (x[2] != who or x[1] > ctx.client_time)]
+            assert not late or k in asked, f"{k} was counted after the refused step\n" + "\n".join(self.log)
+
+    def between(self, d):
+        if self.online[d] and self.rnd.random() < 0.1:
+            self.login(d) if self.shared else self.reconnect(d)
+        if self.rnd.random() < 0.15:
+            self.office()
+
+    def office(self):
+        w = self.w
+        with w.db.connect() as c:
+            batch = c.scalar(f"SELECT id FROM {S}.difference_batch WHERE warehouse_id = %(w)s AND status = 'draft'", {"w": w.wh})
+            waits = c.all(f"SELECT d.id FROM {S}.difference_batch_line bl JOIN {S}.stock_difference d ON d.id = "
+                          f"bl.stock_difference_id JOIN {S}.stock_check k ON k.location_id = d.location_id AND k.item_id = d.item_id "
+                          "AND k.status = 'open' AND k.reason = 'incomplete_count' WHERE bl.batch_id = %(b)s", {"b": batch or 0})
+        assert not waits, "a difference waiting for a count is in the batch\n" + "\n".join(self.log)
+        try:
+            if batch is None:
+                w.do("create_difference_batch", w.boss_ctx, warehouse_id=w.wh)
+            elif self.rnd.random() < 0.5:
+                w.do("confirm_difference_batch", w.boss_ctx, batch_id=batch)
+                self.seen["confirmed"] += 1
+        except DomainError as e:
+            assert e.code == "nothing_to_batch", "\n".join(self.log)
+
+
+@pytest.mark.parametrize("seed, shared", [(1, True), (2, True), (3, True), (1, False), (2, False), (3, False)])
+def test_a_shared_scanner_a_new_connection_and_refused_steps(world, monkeypatch, seed, shared):
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    f = Crew(world, seed, shared)
+    for _ in range(PARTS):
+        f.work(STEPS)
+        story = "\n".join(f.log)
+        assert f.wrong() <= f.listed(), f"nobody knows of {f.wrong() - f.listed()}\n{story}"
+        assert f.tags() == f.tag_at, story
+    for _ in range(3):
+        for key in sorted(f.listed()):
+            f.count(0, key)
+            f.send(0, len(f.queue[0]))
+    assert (f.wrong(), f.listed()) == (set(), set()), story
+    print(f.seen)

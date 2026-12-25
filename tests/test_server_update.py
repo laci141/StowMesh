@@ -1,14 +1,19 @@
 """The server is updated or its database restarts while people work (review v20 A5, A6, A11, A27, B4)."""
+import inspect
+import json
 import uuid
+from pathlib import Path
 
+import pymssql
+import pymysql
 import pytest
 from fastapi.testclient import TestClient
 
-from stowmesh import ddl, schema_state
+from stowmesh import ddl, domain, schema_state
 from stowmesh.api import create_app
 from stowmesh.api.app import require_schema
-from stowmesh.core import emit
-from stowmesh.db import MS, MY, PG, Conn, Database, Unavailable
+from stowmesh.core import DomainError, emit
+from stowmesh.db import MS, MY, PG, Conn, Database, DatabaseError, Overloaded, Unavailable
 from stowmesh.domain import COMMANDS, S, _insert, fingerprint, step_fingerprints
 from tests.dbs import fresh_db
 
@@ -31,6 +36,57 @@ def test_a_default_argument_does_not_change_the_step_but_a_value_does():
     assert OLD_RECEIVE not in {now, *older}
     now, older = step_fingerprints("receive", fn, {**OLD, "qty": "3", "adopt": False})
     assert OLD_RECEIVE not in {now, *older}
+
+
+@pytest.mark.parametrize("rev", ["13a3bd8", "a131abb"])
+def test_a_step_of_every_command_of_an_older_server_is_recognized(rev):
+    """Parameters of the commands of that version (tests/old_schema/command_params.json): one added since must be in
+    ADDED_PARAMS, otherwise a step whose answer was lost during the update is refused as step_conflict."""
+    old = json.loads((Path(__file__).parent / "old_schema" / "command_params.json").read_text(encoding="utf-8"))[rev]
+    unknown = []
+    for command, names in old.items():
+        fn = COMMANDS[command]
+        kw = {p.name: 1 if p.default is inspect.Parameter.empty else p.default
+              for p in list(inspect.signature(fn).parameters.values())[2:]}
+        now, older = step_fingerprints(command, fn, kw)
+        if fingerprint(command, {k: kw[k] for k in names}) not in {now, *older}:
+            unknown.append(command)
+    assert len(old) > 100 and unknown == []
+
+
+def test_a_step_written_before_the_update_is_not_written_again(world):
+    w = world
+    step, st = uuid.uuid4(), w.received_stock("Y200", 5)["stock_id"]
+    args = {p.name: p.default for p in list(inspect.signature(COMMANDS["putaway"]).parameters.values())[2:]}    # as the API
+    args |= dict(stock_id=st, to_location_id=w.a1, qty=2)
+    w.step("putaway", step, **args)
+    old = fingerprint("putaway", {k: v for k, v in args.items() if k != "adopt"})
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.client_command SET fingerprint = %(f)s WHERE client_step_id = %(s)s", {"f": old, "s": step})
+    before = w.stock(w.a1, w.y)
+    assert w.step("putaway", step, **args)["replayed"] is True
+    with pytest.raises(DomainError) as e:
+        w.step("putaway", step, **{**args, "qty": 3})
+    assert e.value.code == "step_conflict" and w.stock(w.a1, w.y) == before
+
+
+def test_a_deadlock_that_does_not_end_is_no_refusal(world, monkeypatch):
+    """Nothing was decided: 503, the scanner keeps the step and sends it again."""
+    class PgDeadlock(Exception):
+        pgcode = "40P01"
+
+    error = {PG: PgDeadlock(), MS: pymssql.OperationalError(1205, b"deadlocked"),
+             MY: pymysql.err.OperationalError(1213, "Deadlock found")}[world.dialect]
+    tries = []
+
+    def stuck(c, ctx, **kw):
+        tries.append(1)
+        raise DatabaseError(error)
+    monkeypatch.setitem(COMMANDS, "print_tags", stuck)
+    monkeypatch.setattr(domain, "_pause", lambda attempt: None)
+    with pytest.raises(Overloaded):
+        world.do("print_tags", warehouse_id=world.wh, count=1)
+    assert len(tries) == domain.MAX_TRIES
 
 
 def test_no_database_is_503_and_the_same_step_goes_later(world):

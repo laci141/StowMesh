@@ -67,6 +67,29 @@ void main() {
     expect(server.sent('close_receipt'), isNotEmpty);
   });
 
+  testWidgets('a line set aside is off the total, sent again it is in it (review v21 A7, A9)', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    expect(shown(), '4');
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(shown(), '0');
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(shown(), '4');
+    expect(find.byKey(const Key('work.error')), findsNothing);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.sent('receive').map((s) => s['qty']), ['4']);
+  });
+
   // review run 254: the totals of the receipt come from the server; what waits in the queue of the device must be in
   // them after a reopen and a restart, or the same goods are received twice
   testWidgets('a receipt opened again (and after a restart) counts the lines still in the queue; back online they are '

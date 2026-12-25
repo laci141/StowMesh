@@ -75,6 +75,8 @@ class FakeServer {
   List<String>? pickCodes; // `codes` of the pick rows (B2)
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
+  bool? silenceNext; // the next move gets no answer, however often it is sent (true = the server writes it all the same)
+  final silentSteps = <String, bool>{}; // step ids without an answer (review v21 A7); cleared = the server was repaired
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
   Duration commandAnswerDelay = Duration.zero; // a command is written at once, its answer comes this late
@@ -1098,6 +1100,17 @@ class FakeServer {
   Future<http.Response> handle(http.Request r) async {
     if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
       throw http.ClientException('network is unreachable');
+    }
+    if (r.url.path == '/v1/commands/putaway' || r.url.path == '/v1/commands/tag_move') {
+      final id = '${(jsonDecode(r.body) as Map)['step_id']}';
+      if (silenceNext != null && !acceptedSteps.contains(id)) {
+        silentSteps[id] = silenceNext!;
+        silenceNext = null;
+      }
+      if (silentSteps.containsKey(id)) {
+        if (silentSteps[id]!) await _handle(r);
+        return _json(503, {'error': 'unavailable', 'message': 'The database does not answer'});
+      }
     }
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');

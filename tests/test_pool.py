@@ -6,7 +6,7 @@ import time
 import pymssql
 import pytest
 
-from stowmesh.db import MS, MY, PG, Conn, Database, DatabaseError, Overloaded, is_retryable
+from stowmesh.db import MS, MY, PG, Conn, Database, DatabaseError, Overloaded, Unavailable, is_retryable
 from tests.dbs import SERVERS
 
 S = "stowmesh"
@@ -77,11 +77,34 @@ def test_broken_connection_is_discarded(world, pool):
     db = pool(pool_size=2)
     first = pid(db)
     kill(world.dialect, first)
-    with pytest.raises(DatabaseError):
+    with pytest.raises(Unavailable):          # 503: the scanner keeps the step
         with db.connect() as c:
             c.scalar("SELECT 1")
     assert db._open == 0 and db._idle == []
     assert pid(db) != first
+    assert db._open == 1
+
+
+def test_a_connection_lost_before_the_commit_is_not_a_refusal(world, pool):
+    db = pool(pool_size=1)
+    with pytest.raises(Unavailable):
+        with db.begin() as c:
+            c.execute(f"INSERT INTO {S}.hold_code (code, name) VALUES ('PLOST', 'x')")
+            kill(world.dialect, ident(c))
+    with world.db.connect() as c:
+        assert hold_codes(c, "PLOST") == 0
+
+
+def test_after_one_lost_connection_the_others_are_checked(world, pool):
+    """A restart of the database drops all of them: one person sees the error, not everybody in turn."""
+    db = pool(pool_size=3)
+    with db.connect() as a, db.connect() as b, db.connect() as c:
+        ids = [ident(x) for x in (a, b, c)]
+    for p in ids:
+        kill(world.dialect, p)
+    with pytest.raises(Unavailable):
+        pid(db)
+    assert pid(db) not in ids
     assert db._open == 1
 
 
