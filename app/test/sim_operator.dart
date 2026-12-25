@@ -107,6 +107,7 @@ Future<void> scrollToQueueButton(WidgetTester tester, String key) async {
   if (f.hitTestable().evaluate().isNotEmpty) return;
   await tester.ensureVisible(f);
   await tester.pump();
+  expect(f.hitTestable(), findsOneWidget, reason: '$key cannot be reached even after scrolling');
 }
 
 /// A person at the reader: scans, keys of the keypad, taps, Back; the Wi-Fi around them. Every action is logged,
