@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -111,3 +113,12 @@ FakeServer twoRows() => FakeServer()
       'location_code': 'B-05-01', 'qty_to_pick': '1.000', 'later_at': null,
     },
   ];
+
+/// Waits for the background writes of the UI log: [file] with [n] whole lines, null = deleted. A fixed pause is too short
+/// on a busy computer; after 10 s it returns and the test's own expectation fails.
+Future<void> linesWritten(File file, int? n) async {
+  bool done() => n == null ? !file.existsSync() : file.existsSync() && '\n'.allMatches(file.readAsStringSync()).length >= n;
+  for (final limit = Stopwatch()..start(); !done() && limit.elapsed < const Duration(seconds: 10);) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}

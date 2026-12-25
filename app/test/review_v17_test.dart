@@ -14,7 +14,7 @@ import 'package:stowmesh_scanner/widgets/work_steps.dart';
 import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'loans_test.dart' show scan, tap;
-import 'review_helpers.dart' show typeOnKeypad;
+import 'review_helpers.dart' show linesWritten, typeOnKeypad;
 
 /// Review v17 (19. 12. 2026, main 3c8c248): a step whose result is unknown keeps its id until the result is clear.
 /// Every test was red on 3c8c248 and stays as a regression test.
@@ -279,10 +279,10 @@ void main() {
     expect(file.existsSync(), isFalse, reason: 'no consent yet: memory only');
     expect(log.queue, hasLength(UiLog.maxUnknown));
     log.setEnabled(true);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await linesWritten(file, UiLog.maxUnknown);
     expect(file.readAsLinesSync(), hasLength(UiLog.maxUnknown));
     log.setEnabled(false);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await linesWritten(file, null);
     expect(file.existsSync(), isFalse);
 
     final unknown = MemoryStore();          // an older app left a file written before any answer

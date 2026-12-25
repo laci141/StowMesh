@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
 
 import 'fake_server.dart';
+import 'review_helpers.dart' show linesWritten;
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -129,15 +130,16 @@ void main() {
     a.setEnabled(true);
     a.add('scan', {'code': 'A-01'}, 'PickOrderScreen');
     a.add('scan', {'code': 'B-02'}, 'PickOrderScreen');
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final file = File('${dir.path}/ui_events.jsonl');
+    await linesWritten(file, 2);
     final b = UiLog();
     await b.open(store, dir: dir);
     expect(b.enabled, true);
     expect(b.queue.map((e) => (e['d'] as Map)['code']), ['A-01', 'B-02']);
     expect(b.run, isNot(a.run));
     b.setEnabled(false);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(File('${dir.path}/ui_events.jsonl').existsSync(), false);
+    await linesWritten(file, null);
+    expect(file.existsSync(), false);
     await dir.delete(recursive: true);
   });
 
