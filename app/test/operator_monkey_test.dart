@@ -70,7 +70,7 @@ const _outageRegressionSeeds = <int>[
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
 const _silentRegressionSeeds = <int>[
-  133, 142, 971317, 971367, 971373, 971391, 971395, // 26.12.2026: a task done again after its step was set aside, then both sent
+  133, 142, 971317, 971367, 971373, 971391, 971395, 1500378, // 26.12.2026: a task done again after its step was set aside, then both sent
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -350,7 +350,7 @@ class _Run {
     if (!enabled(key)) return;
     log.add('tap $key');
     await scrollToQueueButton(tester, key);
-    await tester.tap(find.byKey(Key(key)), warnIfMissed: false);
+    await tester.tap(find.byKey(Key(key)).first, warnIfMissed: false); // "Not through" may hold more steps
     await settle();
   }
 
