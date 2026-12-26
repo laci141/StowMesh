@@ -64,6 +64,7 @@ const _outageRegressionSeeds = <int>[
   140756, // 23.12.2026: a load the screen started by itself during the wait was counted as busy since the press
   561894, // 25.12.2026: the careful picker did not read "Not through" when the run ended on the list, which has no badge
   85, // 24.12.2026: with a colleague: fails when the screen does not load the order again after a refused step
+  578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
 ];
 

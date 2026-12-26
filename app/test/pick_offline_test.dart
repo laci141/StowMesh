@@ -108,6 +108,30 @@ void main() {
     expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
   });
 
+  // operator monkey with outages, seed 578270: the request came to the server after the order was read again
+  testWidgets('a pick set aside, written late and then dropped is not offered again', (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server
+      ..nextCommandLate = true
+      ..commandsDown = true;
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(find.text('Doklad VY-001 je vychystaný'), findsNothing); // offered again: nobody knows that it is written
+    await session.api!.get('/v1/sync/steps', token: session.token, query: {'step_id': ['x']}); // the late request comes
+    expect(server.picks, 1);
+    server.commandsDown = false;
+    await session.queue.discard(session.queue.refused.single);
+    await session.flushQueue();
+    await tester.pumpAndSettle();
+    expect((session.queue.length, server.picks), (0, 1));
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+  });
+
   testWidgets('the pick screen opened again shows the picks still in the queue as done', (tester) async {
     final (server, hub, session) = await openOffline(tester);
     await scan(tester, hub, '000000000000000123');

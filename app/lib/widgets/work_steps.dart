@@ -404,9 +404,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     // here changes and the step sent now keeps its own word
     final waited = {for (final q in queue.steps) if (q.refused == null) q.step.id};
     // a step kept apart ([StepQueue.keepAside]) sent again does not say its document, so nothing here foretold it: once
-    // the server has it the screen reads what it changed, or the goods would be received or picked a second time
-    queue.sentListeners.add(_onSent = (q, _) {
-      if (!mounted || !q.doc.startsWith('step:')) return;
+    // the server has it the screen reads what it changed, or the goods would be received or picked a second time. So
+    // with a step dropped though the server wrote it late (operator monkey, seed 578270), and with any step of this
+    // screen sent again: a move onto the ramp adds a row nothing here foretells (putaway monkey, seed 578001)
+    queue.sentListeners.add(_onSent = (q, r) {
+      final droppedLate = q.step.command == StepQueue.dropCommand && r['status'] == 'written';
+      if (!mounted || !(q.doc.startsWith('step:') || droppedLate || (q.again && mine(q.doc)))) return;
       refusalUnread = true; // a lost reading keeps "Retry"
       reload();
     });

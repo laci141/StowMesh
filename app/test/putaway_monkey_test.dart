@@ -49,6 +49,7 @@ const _silentRegressionSeeds = <int>[
   748774, // 25.12.2026: a move kept in the queue before the ramp had loaded showed an empty ramp without Retry
   720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
   701140, // 26.12.2026: the simulator: a move set aside was written after the ramp had been read again
+  578001, // 26.12.2026: a move onto the ramp sent again from "Not through": its new row was not on the list
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
@@ -111,7 +112,14 @@ class _Storekeeper extends Operator {
   final taken = <int, int>{}; // stock id -> lists of the ramp delivered before he took from it
   bool stale(int id) =>
       (taken.containsKey(id) && server.ramps.length <= taken[id]!) ||
-      asideSteps.entries.any((e) => e.value == id && server.ramps.length <= (server.writtenAfter[e.key] ?? -1));
+      asideSteps.entries.any((e) => e.value == id && server.ramps.length <= (server.writtenAfter[e.key] ?? -1)) ||
+      _unanswered(server.rowsMade[id]);
+
+  /// A row made on the ramp by a move that is written but not answered: nobody told the device of it (seed 578001).
+  bool _unanswered(String? step) =>
+      step != null &&
+      server.ramps.length <= (server.writtenAfter[step] ?? -1) &&
+      session.queue.steps.any((q) => q.step.id == step || q.step.args['dropped_step'] == step);
 
   /// Moves set aside without an answer -> their stock row. A request the device stopped waiting for may come to the
   /// server after the ramp was read again: the list is then old until the next reading, like after a colleague

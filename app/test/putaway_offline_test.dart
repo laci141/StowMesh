@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'count_offline_test.dart' show waitForQueue;
@@ -252,6 +253,39 @@ void main() {
       expect(session.queue.length, 0);
       expect(server.sent('putaway').where((s) => s['stock_id'] == 201).map((s) => s['qty']), ['10']);
       expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // putaway monkey with a step without an answer, seed 578001: such a move never goes into the queue by itself
+  testWidgets('a move onto the ramp sent again from "Not through": the ramp shows its new row once it is written',
+      (tester) async {
+    for (final reopened in [false, true]) {
+      final (server, hub, session) = await openQueued(tester);
+      server
+        ..moveToPlaces = true
+        ..loseNextRequest = true;
+      await scan(tester, hub, 'TG0000000034');
+      await scan(tester, hub, 'RAMPA');
+      await tester.tap(find.byKey(const Key('put.confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(await session.setUnsentAside(), isTrue);
+      server.commandsDown = true;
+      if (reopened) await session.queue.again(session.queue.refused); // it waits already when the screen opens
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      if (!reopened) await session.queue.again(session.queue.refused);
+      await tester.pumpAndSettle();
+      expect(find.text('4 ks'), findsNothing);
+      expect(QueuedStep.fromJson(session.queue.steps.single.toJson())!.again, isTrue); // kept over a restart
+      server.commandsDown = false;
+      await session.flushQueue();
+      await waitForQueue(tester);
+      expect((session.queue.length, server.sent('putaway').length), (0, 1));
+      expect(find.text('4 ks', skipOffstage: false), findsOneWidget, reason: 'reopened: $reopened');
       await tester.pumpWidget(const SizedBox());
     }
   });

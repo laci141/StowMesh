@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false});
 
   final WorkStep step;
 
@@ -27,6 +27,10 @@ class QueuedStep {
   /// {status, code, message, lang} of the refusal; null = waits to be sent.
   Map<String, Object?>? refused;
 
+  /// Sent again from "Not through": also a step that needs the server (a move onto a ramp) may be in the queue then, and
+  /// the screens read what it changed once it is written.
+  final bool again;
+
   /// In "Not through" without a refusal of the server: it gave no answer to this step, failed on it, or the person set
   /// it aside (review v21 A7). The server has no record of it, so it still counts among the unsent ones.
   bool get isLocal => refused?['local'] == true;
@@ -34,7 +38,7 @@ class QueuedStep {
   /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
   Future<void>? _saving;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -44,7 +48,8 @@ class QueuedStep {
     return QueuedStep(step, j['doc'] as String,
         label: j['label'] is String ? j['label'] as String : null,
         shown: j['shown'] is Map ? Map<String, Object?>.from(j['shown'] as Map) : null,
-        refused: r is Map ? Map<String, Object?>.from(r) : null);
+        refused: r is Map ? Map<String, Object?>.from(r) : null,
+        again: j['again'] == true);
   }
 }
 
@@ -484,7 +489,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true);
   }
 
   /// Refused steps go again as they are, in their order and with their ids (review v21 A9): the server was repaired, or

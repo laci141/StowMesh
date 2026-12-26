@@ -83,6 +83,7 @@ class FakeServer {
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
   final writtenAfter = <String, int>{}; // step id -> lists of the ramp delivered ([ramps]) before it was written
+  final rowsMade = <int, String>{}; // stock id -> the move that made the row
   bool? silenceNext; // the next move gets no answer, however often it is sent (true = the server writes it all the same)
   final silentSteps = <String, bool>{}; // step ids without an answer (review v21 A7); cleared = the server was repaired
   String? lastRefusal; // message of the last refused command
@@ -1989,6 +1990,7 @@ class FakeServer {
           // onto the cart (Z92): goods on it are a source of the next move
           final to = _codeOf(b['to_location_id'] as int);
           stock.add(stockRow(400 + stock.length, s['item_id'] as int, to, to, '${b['qty']}'));
+          rowsMade[stock.last['stock_id'] as int] = '${b['step_id']}';
         }
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
