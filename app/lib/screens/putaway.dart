@@ -407,7 +407,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   Future<void> _moveTag() async {
     if (_rowOld && !await _rowRead()) return;
-    await _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}));
+    await _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}, item: _row!.itemId));
   }
 
   /// The lists did not read back after a change in the queue: what is left is read before it is moved, never guessed.

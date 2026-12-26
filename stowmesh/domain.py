@@ -24,7 +24,7 @@ from uuid import UUID
 
 from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, refusals, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
-from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, own_places, same_replan, signal
+from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, find_tag, insert, j, normalize_code, own_places, same_replan, signal
 from .db import DatabaseError, IntegrityError, Overloaded, is_retryable, is_unique_violation
 from .i18n import to_json
 
@@ -159,11 +159,17 @@ ITEM_OF = {"stock_id": "stock", "task_id": "task", "inbound_line_id": "inbound_l
 
 def _same_item(c, ctx, kw):
     """Review v22 A5: after a restore of an older backup the numbers of rows are given out again, so a step waiting on a
-    scanner would move other goods. It says which item it was done with; a row of another item refuses it."""
-    for k, table in ITEM_OF.items():
-        if ctx.item_id is None or kw.get(k) is None:
-            continue
-        item = c.scalar(f"SELECT item_id FROM {S}.{table} WHERE id = %(i)s", {"i": kw[k]})
+    scanner would move other goods. It says which item it was done with; a row of another item refuses it. The codes of
+    printed tags are given out again as well: checked where the tag alone names the goods (tag_move, count_scan,
+    tag_return); a command with a row or an item compares its tag itself."""
+    if ctx.item_id is None:
+        return
+    items = [c.scalar(f"SELECT item_id FROM {S}.{table} WHERE id = %(i)s", {"i": kw[k]})
+             for k, table in ITEM_OF.items() if kw.get(k) is not None]
+    if not items and kw.get("item_id") is None and kw.get("tag_code"):
+        tag = find_tag(c, normalize_code(kw["tag_code"]))
+        items = [tag and tag.tag_item_id]
+    for item in items:
         if item is not None and item != ctx.item_id:
             raise DomainError("wrong_item", "The step was done with other goods than its record says now (the database was "
                               "restored from a backup?) — check where the goods are and do it again")

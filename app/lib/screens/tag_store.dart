@@ -161,7 +161,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     // review v19 V4: a code corrected by the server (O/0, I/1) moves a whole tag only after the person says it is it
     if (r['corrected_from'] != null) return unawaited(_moveCorrected(loc, found, code, place));
     _pendingTag = loc;
-    await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
+    await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}, item: loc['tag_item_id'] as int?));
   }
 
   /// Asked after the scan step, not under its busy bar.
@@ -198,7 +198,8 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (yes == false) return guard(() => _notTag(typed)); // #2 A2: not that tag — the code as scanned
     if (yes != true) return;
     _pendingTag = loc;
-    await guard(() => _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id})));
+    await guard(() => _send(
+        WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}, item: loc['tag_item_id'] as int?)));
   }
 
   /// Neither a place nor a tag: an item code (21.12.: the place once, then only codes) goes to the place, or a
@@ -253,7 +254,8 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final s = away.first;
     if (s['location_kind'] == 'tag') {
       _pendingTag = {'code': s['location_code'], 'tag_sku': s['sku'], 'tag_item_name': s['item_name']};
-      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id}));
+      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id},
+          item: s['item_id'] as int?));
     }
     if ((s['free'] as num) == 1) return _moveRow(s, 1, place);
     _qty.clear();
@@ -311,7 +313,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (q > max) return fail(t('ts.ret_max', {'max': formatQty('${issued['qty']}'), 'uom': '${issued['uom'] ?? ''}'}));
     _pendingTag = {'code': issued['code'], 'tag_sku': issued['sku'], 'tag_item_name': issued['name']};
     await guard(() => _send(WorkStep('tag_return',
-        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)})));
+        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)}, item: issued['item_id'] as int?)));
   }
 
   /// B2: a move without network, or whose answer is lost, goes into the queue of the device with its own id (the same

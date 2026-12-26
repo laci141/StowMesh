@@ -1,5 +1,7 @@
 """Returning an issued tag (Z82): goods with a tag issued in the original system (register import_issued_tags) or
 in Stowmesh (issue_stock) were found again — the warehouse worker puts them back, the lead can cancel the return."""
+import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -142,6 +144,9 @@ def test_tag_issued_in_stowmesh_can_return(tr):
     assert (got["item_id"], got["qty"], got["issued_to"], got["source"], got["tag_id"]) == (
         w.vrut, Decimal("6.000"), "Montáž Senec", "stowmesh", t.id)
     assert got["issue_id"] is not None and got["tag_issued_id"] is None
+    with pytest.raises(DomainError) as e:            # review v22 A5: the person had other goods in hand
+        w.do("tag_return", ctx=replace(w.ctx, client_step_id=uuid.uuid4(), item_id=w.uhol), tag_code=code, to_location_id=w.a1, qty=6)
+    assert e.value.code == "wrong_item" and w.stock(t.id, w.vrut) == (0, 0)
     w.do("tag_return", tag_code=code, to_location_id=w.a1, qty=6)
     assert w.stock(t.id, w.vrut) == (6, 0) and tag(w, code).parent_id == w.a1
     assert cand(w, code) is None

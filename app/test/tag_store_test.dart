@@ -51,6 +51,7 @@ void main() {
     expect(steps[0], containsPair('tag_code', '1127D1LD'));
     expect(steps[0], containsPair('to_location_id', 102));
     expect(steps[1], containsPair('tag_code', '1127D1LE'));
+    expect([for (final s in steps) s['step_item_id']], [40, 41]);        // review v22 A5: a restore gives tag codes out again
     expect(steps.map((s) => s['step_id']).toSet(), hasLength(2));
     expect(message(tester), '1127D1LE (FIL-200) uložená na B-05-01');
     expect(find.text('Uložené na B-05-01: 2'), findsOneWidget);
@@ -98,6 +99,7 @@ void main() {
     expect(step, containsPair('tag_code', '1C22C8AK'));
     expect(step, containsPair('to_location_id', 102));
     expect(step, containsPair('qty', '8'));
+    expect(step['step_item_id'], 42);
     expect(message(tester), '1C22C8AK (UHOLNIK-90) naskladnená späť na B-05-01: 8');
     expect(find.byKey(const Key('ts.issued')), findsNothing);
     expect(find.text('Uložené na B-05-01: 1'), findsOneWidget);
@@ -146,6 +148,7 @@ void main() {
     await tester.tap(find.byKey(const Key('ask.yes')));
     await tester.pumpAndSettle();
     expect(server.sent('tag_move').single, containsPair('tag_code', 'TG0000000034'));
+    expect(server.sent('tag_move').single['step_item_id'], 41);
   });
 
   testWidgets('review v19 V4: a corrected place becomes the target only after a yes', (tester) async {
@@ -293,6 +296,7 @@ void main() {
 
     await scan(tester, hub, '8580000000099');                            // the filters lie in a tag on the ramp
     expect(server.sent('tag_move').single, containsPair('tag_code', 'TG0000000034'));
+    expect(server.sent('tag_move').single['step_item_id'], 41);
     expect(message(tester), 'TG0000000034 (FIL-200) uložená na A-01-02');
     expect(find.text('Uložené na A-01-02: 2'), findsOneWidget);
 

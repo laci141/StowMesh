@@ -94,7 +94,8 @@ Every writing operation is `POST /v1/commands/<name>` with a JSON body:
   returns the original result with `"replayed": true`; the same `step_id` with other data is 409 `step_conflict`.
   Step ids are scoped to the device — the same id from another device is a different step.
 - `step_item_id` (optional) is the item the person had in hand. When a row the step names (`stock_id`, `task_id`,
-  `inbound_line_id`, `loan_id`) belongs to another item - the database was restored from an older backup and gave the
+  `inbound_line_id`, `loan_id`), or the tag when nothing else names the goods (`tag_code` of `tag_move`, `count_scan`,
+  `tag_return`), belongs to another item - the database was restored from an older backup and gave the
   number out again - the step is refused with 409 `wrong_item`. A server that knows the field says `"step_item": true` in
   `GET /v1/auth/me`; an older one refuses it as unknown.
 - The header `X-Stowmesh-Installation` (optional, on every call) is the number of the installation the client holds data of

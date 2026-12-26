@@ -61,6 +61,35 @@ def test_a_receipt_line_of_another_item(world):
     assert r.status_code == 200 and w.stock(w.dock, w.y)[0] == before, r.text
 
 
+def test_a_tag_printed_again_is_neither_moved_nor_counted_as_other_goods(world):
+    """The codes of printed tags come from a sequence, so a restored backup gives them out again too; a move and a count of a
+    tag name the goods by nothing else. The tag has not moved since it was made: no later move tells the step is old."""
+    w = world
+    b, (tag, other) = _loc(w, "I22-T"), w.tags(2)
+    for t in (tag, other):
+        w.received_stock("Y200", 5, tag_code=t)
+
+    def lies(code):
+        with w.db.connect() as c:
+            return c.scalar(f"SELECT parent_id FROM {S}.location WHERE code = %(c)s", {"c": code})
+    client, h = _client(w)
+    _, r = _send(client, h, "tag_move", tag_code=tag.lower(), to_location_id=b, step_item_id=w.x)
+    assert (r.status_code, r.json().get("error")) == (409, "wrong_item") and lies(tag) == w.dock, r.text
+    _, r = _send(client, h, "tag_move", tag_code=tag, to_location_id=b, step_item_id=w.y)
+    assert r.status_code == 200 and r.json()["moved"] is True and lies(tag) == b, r.text
+    _, r = _send(client, h, "tag_move", tag_code=other, to_location_id=b)                # an app that does not say it
+    assert r.status_code == 200 and lies(other) == b, r.text
+
+    count = {"count_id": w.do("create_count", warehouse_id=w.wh, location_ids=[b])["count_id"], "location_id": b, "tag_code": tag}
+    _, r = _send(client, h, "count_scan", **count, qty=1, step_item_id=w.x)
+    assert (r.status_code, r.json().get("error")) == (409, "wrong_item"), r.text
+    with w.db.connect() as c:
+        assert not c.scalar(f"SELECT COUNT(*) FROM {S}.count_entry e JOIN {S}.count_location l ON l.id = e.count_location_id "
+                            "WHERE l.count_id = %(c)s AND e.entries > 0", {"c": count["count_id"]})
+    _, r = _send(client, h, "count_scan", **count, qty=5, step_item_id=w.y)
+    assert r.status_code == 200 and float(r.json()["qty_counted"]) == 5, r.text
+
+
 # ------------------------------------------------------------------ A14
 
 def _message(w, no, hours):

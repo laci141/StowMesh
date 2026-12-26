@@ -288,6 +288,7 @@ void main() {
     final step = server.sent('tag_move').single;
     expect(step, containsPair('tag_code', 'TG0000000034'));
     expect(step, containsPair('to_location_id', 101));
+    expect(step['step_item_id'], 41);                                      // review v22 A5
     expect(server.sent('putaway'), isEmpty);
     expect(message(tester), 'Nálepka TG0000000034 presunutá na A-01-02');
     expect(find.byKey(const Key('put.row.202')), findsNothing);             // left the ramp

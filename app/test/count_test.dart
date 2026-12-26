@@ -79,6 +79,7 @@ void main() {
     await tap(tester, 'count.confirm');
     final zero = server.sent('count_scan').last;
     expect((zero['tag_code'], zero['qty'], zero.containsKey('item_id')), ('TG0000000026', '0', false));
+    expect(zero['step_item_id'], isNotNull);                                // review v22 A5: the code may be of other goods
 
     await tap(tester, 'count.finish');                                      // nothing left: no question
     expect(server.sent('finish_location').single, containsPair('location_id', 101));
