@@ -245,6 +245,7 @@ const Map<String, String> nl = {
   'ret.cancel': 'Retour annuleren (niets ontvangen)',
   'ret.cancel_q': 'Retour {no} annuleren? Er is niets op ontvangen.',
   'ret.cancelled': 'Retour {no} is geannuleerd',
+  'ret.order_gone': 'Retour {no} is al afgesloten — er kan niets meer op ontvangen worden',
   'menu.shelf': 'Schapcontrole',
   'shelf.title': 'Schapcontrole',
   'menu.info': 'Info',

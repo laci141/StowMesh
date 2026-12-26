@@ -245,6 +245,7 @@ const Map<String, String> ro = {
   'ret.cancel': 'Anulează returul (nimic recepționat)',
   'ret.cancel_q': 'Anulezi returul {no}? Nu s-a recepționat nimic pe el.',
   'ret.cancelled': 'Returul {no} este anulat',
+  'ret.order_gone': 'Returul {no} este deja închis — nu mai poți recepționa marfă pe el',
   'menu.shelf': 'Verificare raft',
   'shelf.title': 'Verificare raft',
   'menu.info': 'Info',

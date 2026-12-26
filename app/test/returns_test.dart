@@ -7,6 +7,7 @@ import 'package:stowmesh_scanner/screens/returns.dart';
 
 import 'fake_server.dart';
 import 'review_helpers.dart' show typeOnKeypad;
+import 'zebra_screen.dart' show useZebraScreen;
 
 Future<(FakeServer, ScanHub)> openReturns(WidgetTester tester) async {
   forgetReturnPlaces();
@@ -175,6 +176,68 @@ void main() {
       expect(find.byKey(const Key('work.retry')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  // returns simulator, 26.12.2026: the goods looked as if nothing was received and were received a second time
+  testWidgets('received or taken back goods are told and counted though the reading after them is lost', (tester) async {
+    final (server, hub) = await openReturns(tester);
+    await tap(tester, 'ret.order.5');
+    await scan(tester, hub, '8580000000001');
+    await details(tester, '2', 'sellable', 'WRONG_PART');
+    server.loseNextGet = '/v1/inbound-orders/5';
+    await scan(tester, hub, 'RAMPA');
+    expect(message(tester), startsWith('Prijaté 2 ks BRZ-100'));
+    expect(find.text('2 / 2 ks'), findsOneWidget);
+    await scan(tester, hub, '8580000000099');                              // a line the return did not have
+    server.loseNextGet = '/v1/inbound-orders/5';
+    await details(tester, '1', 'sellable', 'WRONG_PART');
+    expect(message(tester), startsWith('Prijaté 1 ks FIL-200'));
+    expect(server.loseNextGet, isNull);
+    await tap(tester, 'ret.close');                                        // the difference names it all the same
+    expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, contains('FIL-200'));
+    await tap(tester, 'ask.no');
+    await tap(tester, 'ret.undo');
+    server.loseNextGet = '/v1/inbound-orders/5';
+    await tap(tester, 'ask.yes');
+    expect(message(tester), 'Posledný sken je vrátený');
+    expect(num.parse('${server.returnLines[5]!.last['qty_received']}'), 0);
+    expect(find.text('1'), findsNothing);
+  });
+
+  testWidgets('the form of the next item is in sight on the small reader', (tester) async {
+    useZebraScreen(tester, fontScale: 1.15);
+    final (_, hub) = await openReturns(tester);
+    await tap(tester, 'ret.order.5');
+    for (final code in ['8580000000001', '8580000000099']) {
+      await scan(tester, hub, code);
+      expect(find.byKey(const Key('ret.sku')).hitTestable(), findsOneWidget, reason: code);
+      await details(tester, '1', 'sellable', 'WRONG_PART');              // the reason is under the fold
+      if (code == '8580000000001') await scan(tester, hub, 'RAMPA');
+    }
+  });
+
+  testWidgets('a return closed meanwhile goes back to the list, which says so', (tester) async {
+    final (server, hub) = await openReturns(tester);
+    await tap(tester, 'ret.order.5');
+    await scan(tester, hub, '8580000000001');
+    await details(tester, '2', 'sellable', 'WRONG_PART');
+    server.closedReturns.add({...server.returnOrders.removeAt(0), 'status': 'closed'}); // a colleague
+    await scan(tester, hub, 'RAMPA');
+    expect(find.byType(ReturnOrderScreen), findsNothing);
+    expect(message(tester), 'Vratka DV-5 je už uzavretá — ďalší tovar na ňu neprijmeš');
+    expect(find.text('DV-5'), findsNothing);
+  });
+
+  testWidgets('the list of returns that did not come has "Retry"', (tester) async {
+    final (server, _) = await openReturns(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    server.loseNextGet = '/v1/inbound-orders';
+    await tap(tester, 'menu.returns');
+    expect(find.text('DV-5'), findsNothing);
+    await tap(tester, 'work.retry');
+    expect(find.text('DV-5'), findsOneWidget);
+    expect(find.byKey(const Key('work.error')), findsNothing);
   });
 
   testWidgets('announced return: the scanned item fills the line from the ERP', (tester) async {

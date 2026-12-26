@@ -245,6 +245,7 @@ const Map<String, String> pt = {
   'ret.cancel': 'Anular a devolução (nada recebido)',
   'ret.cancel_q': 'Anular a devolução {no}? Nada foi recebido.',
   'ret.cancelled': 'A devolução {no} está anulada',
+  'ret.order_gone': 'A devolução {no} já está fechada — não se pode receber mais mercadoria nela',
   'menu.shelf': 'Verificação de prateleira',
   'shelf.title': 'Verificação de prateleira',
   'menu.info': 'Info',

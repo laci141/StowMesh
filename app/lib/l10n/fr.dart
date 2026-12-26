@@ -245,6 +245,7 @@ const Map<String, String> fr = {
   'ret.cancel': 'Annuler le retour (rien reçu)',
   'ret.cancel_q': 'Annuler le retour {no} ? Rien n’a été reçu.',
   'ret.cancelled': 'Le retour {no} est annulé',
+  'ret.order_gone': 'Le retour {no} est déjà clôturé — plus aucune marchandise ne peut y être reçue',
   'menu.shelf': 'Contrôle d’étagère',
   'shelf.title': 'Contrôle d’étagère',
   'menu.info': 'Info',

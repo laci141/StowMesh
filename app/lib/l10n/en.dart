@@ -246,6 +246,7 @@ const Map<String, String> en = {
   'ret.cancel': 'Cancel the return (nothing received)',
   'ret.cancel_q': 'Cancel return {no}? Nothing has been received on it.',
   'ret.cancelled': 'Return {no} is cancelled',
+  'ret.order_gone': 'Return {no} is closed already — no more goods can be received into it',
   'menu.shelf': 'Shelf check',
   'shelf.title': 'Shelf check',
   'menu.info': 'Info',

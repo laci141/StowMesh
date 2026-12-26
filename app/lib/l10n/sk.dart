@@ -245,6 +245,7 @@ const Map<String, String> sk = {
   'ret.cancel': 'Zrušiť vratku (nič neprijaté)',
   'ret.cancel_q': 'Zrušiť vratku {no}? Nič sa na ňu neprijalo.',
   'ret.cancelled': 'Vratka {no} je zrušená',
+  'ret.order_gone': 'Vratka {no} je už uzavretá — ďalší tovar na ňu neprijmeš',
   'menu.shelf': 'Kontrola police',
   'shelf.title': 'Kontrola police',
   'menu.info': 'Info',

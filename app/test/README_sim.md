@@ -10,9 +10,10 @@ wrote.
 | `count_monkey_test.dart` | counting A-01-02 | enters each thing as it is, finishes the place | the entries are the place as it is; each round finished once |
 | `receive_monkey_test.dart` | receiving PR-7 | receives what came, closes with the difference | the lines have what came; each take back took back the last receipt; closed once |
 | `receive_free_monkey_test.dart` | receipt without a document (no ERP) | removes the careless lines, receives 4 brake pads into one tag and 2 filters by piece on B-05-01 | one receipt per action, a written receipt is told and its lines are gone; the last receipt is the careful one, its new tags shown for printing |
+| `returns_monkey_test.dart` | customer returns (DV-5 and own ones) | receives 2 sellable brake pads and a damaged filter the ERP did not announce, closes with the difference | DV-5 has what came; each take back took back the last receipt; closed once; the lines shown are those of the server plus what waits in the queue |
 | `tag_store_monkey_test.dart` | storing tags on a place (taken-over KOD codes, Dielna) | retries, scans B-05-01 and all three tags | every tag the screen lists on its place lies there on the server; at the end all three on B-05-01 |
 
-After every move of counting and receiving: no exception, a refusal of the server says so in red, one action writes
+After every move of counting, receiving and returns: no exception, a refusal of the server says so in red, one action writes
 one step at most, a scan in a modal window is not lost without a sign, and a step the server wrote is told to the
 person (the green message with the new total) or waits for Retry — never written silently.
 
@@ -44,7 +45,7 @@ into the regression seeds of its simulator.
 `sim_operator.dart` holds what counting and receiving share: the environment, the actions of a person, the network
 moves (a lost answer, a lost reload, a step lost on the way, a 500 page, slow Wi-Fi), impatient and overlapping
 presses, the weighted choice and the table of states. The fake server (`fake_server.dart`) refuses in counting and
-receiving what the real one refuses (`stowmesh/counting.py`, `stowmesh/receipt.py`).
+receiving what the real one refuses (`stowmesh/counting.py`, `stowmesh/receipt.py`, `stowmesh/returns.py`).
 
 ## Systematic flows (every action in every state)
 
@@ -113,3 +114,5 @@ both.
 | S05 | receive simulator | The same in receiving: every receipt into a receipt closed meanwhile was refused with "Príjemka PR-7 je closed". | A receipt that is no longer open (on opening, or after such a refusal) goes back to the list, which says so in orange. |
 | S06 | free receipt simulator (Zebra, 15.12.2026) | After typing the supplier, the keypad count of the next scanned item went into the supplier field; a keyboard scanner would have typed the code there too. The issue screen had the same trap with "for whom". | A scan takes the focus from a typed field; the supplier, delivery note and "for whom" fields let a scanner through to the screen (`receive_free_test.dart`). |
 | S07 | picking simulator, rule "nothing into a closed task" (seed 7117, 19.12.2026) | The answer to the question after a pick got lost, then the reload after Retry too: the screen offered the picked task again, the picker took the item a second time and the server refused "Úloha je už uzavretá". | The pick is applied on the screen as soon as the server wrote it, whatever becomes of the answer to its question. |
+| S08 | returns simulator (13 of the first 60 runs, 26.12.2026) | S03 in customer returns: goods received (or taken back) while the reading after them was lost showed only the red network error and the old count, and were received a second time. A return closed meanwhile stayed open and refused everything (S05). | The line takes the new total from the answer and the screen says "Prijaté …"; a return that is no longer open goes back to the list, which says so in orange (`returns_test.dart`). |
+| S09 | returns simulator (Zebra, seed 5011) | The list of the return stayed scrolled down after the reason was tapped, so the next scanned item opened with its form out of sight. A list of returns that did not load had no Retry; a count of four digits ran over the edge at the place. | The form is scrolled into sight after a scan and when the count or the condition is missing; the list has Retry; the count shrinks to fit. |

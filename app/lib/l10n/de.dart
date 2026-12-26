@@ -245,6 +245,7 @@ const Map<String, String> de = {
   'ret.cancel': 'Retoure stornieren (nichts erhalten)',
   'ret.cancel_q': 'Retoure {no} stornieren? Darauf wurde nichts erhalten.',
   'ret.cancelled': 'Retoure {no} ist storniert',
+  'ret.order_gone': 'Retoure {no} ist bereits abgeschlossen — darauf kann nichts mehr eingebucht werden',
   'menu.shelf': 'Regalprüfung',
   'shelf.title': 'Regalprüfung',
   'menu.info': 'Info',

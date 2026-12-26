@@ -245,6 +245,7 @@ const Map<String, String> hu = {
   'ret.cancel': 'Visszárú törlése (semmi nem jött)',
   'ret.cancel_q': 'Törlöd a(z) {no} visszárút? Semmit nem vettek át rajta.',
   'ret.cancelled': 'A(z) {no} visszárú törölve',
+  'ret.order_gone': 'A(z) {no} visszárú már lezárva — több árut nem lehet rá bevételezni',
   'menu.shelf': 'Polcellenőrzés',
   'shelf.title': 'Polcellenőrzés',
   'menu.info': 'Info',

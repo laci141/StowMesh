@@ -513,6 +513,56 @@ class FakeServer {
     {'code': 'TRANSPORT', 'name': 'Poškodené pri preprave'},
   ];
 
+  /// Returns closed or cancelled on this server (they still answer GET, like the real one).
+  final closedReturns = <Map<String, Object?>>[];
+  final _returnOf = <int, int>{}; // stock id -> the return it came on
+
+  /// Like returns.py receive_return: a closed return takes nothing, damaged goods go only to quarantine.
+  http.Response? _returnRefusal(Map<String, dynamic> b) {
+    if (!returnOrders.any((o) => o['order_id'] == b['order_id'])) {
+      final o = closedReturns.where((o) => o['order_id'] == b['order_id']).firstOrNull;
+      return _refuse('bad_state', 'Vratka ${o?['erp_doc_no']} je ${o?['status']}');
+    }
+    if (num.parse('${b['qty']}') <= 0) return _refuse('bad_qty', 'Počet musí byť väčší ako 0');
+    if (num.parse('${b['qty']}') > qtyMax) return _refuse('bad_qty', 'Riadok zásoby by mal viac ako $qtyMax');
+    if (b['condition'] == 'damaged' && b['location_id'] != 106) {
+      return _refuse('quarantine_required', 'Poškodený tovar patrí do karantény');
+    }
+    return null;
+  }
+
+  void _addReturned(int orderId, Map<String, Object?> line, num q) {
+    line['qty_received'] = '${num.parse('${line['qty_received']}') + q}';
+    returnOrders.firstWhere((o) => o['order_id'] == orderId)['qty_received'] =
+        '${returnLines[orderId]!.fold<num>(0, (s, l) => s + num.parse('${l['qty_received']}'))}';
+  }
+
+  /// Like receipt.py close_receipt for a return: one from the ERP where nothing came is closed by the office, the sum
+  /// per item is compared (a piece in another condition is a line of its own), one started here has nothing to compare.
+  http.Response _closeReturn(Map<String, dynamic> b) {
+    final order = returnOrders.firstWhere((o) => o['order_id'] == b['order_id']);
+    if (order['status'] != 'receiving') {
+      return order['origin'] == 'wms'
+          ? _refuse('bad_state', 'Vratka ${order['erp_doc_no']} je ${order['status']}')
+          : _json(403, {'error': 'forbidden', 'message': 'Uzavrieť vratku, na ktorú nič neprišlo, môže kancelária'});
+    }
+    final lines = returnLines[b['order_id']]!;
+    num sum(Object? item, String key) =>
+        lines.where((l) => l['item_id'] == item).fold<num>(0, (s, l) => s + num.parse('${l[key]}'));
+    final diff = [
+      if (order['origin'] != 'wms')
+        for (final l in lines)
+          if (sum(l['item_id'], 'qty_expected') != sum(l['item_id'], 'qty_received'))
+            {'line_no': l['line_no'], 'expected': l['qty_expected'], 'received': l['qty_received']},
+    ];
+    if (diff.isNotEmpty && b['confirm_discrepancies'] != true) {
+      return _json(409, {'error': 'discrepancies', 'message': 'Vratka má rozdiely', 'data': {'lines': diff}});
+    }
+    returnOrders.remove(order);
+    closedReturns.add({...order, 'status': 'closed'});
+    return _json(200, {'order_id': b['order_id'], 'status': 'closed', 'discrepancies': diff.length});
+  }
+
   Map<String, Object?> _receiveReturn(Map<String, dynamic> b) {
     final lines = returnLines[b['order_id']]!;
     var l = lines
@@ -540,9 +590,10 @@ class FakeServer {
     }
     l['return_reason'] = b['reason'];
     l['return_condition'] = b['condition'];
-    l['qty_received'] = '${num.parse('${l['qty_received']}') + num.parse('${b['qty']}')}';
+    _addReturned(b['order_id'] as int, l, num.parse('${b['qty']}'));
     final stockId = 900 + receipts.length;
     receipts[stockId] = (l['line_id'] as int, num.parse('${b['qty']}'));
+    _returnOf[stockId] = b['order_id'] as int;
     returnOrders.firstWhere((o) => o['order_id'] == b['order_id'])['status'] = 'receiving';
     return {
       'stock_id': stockId,
@@ -1050,7 +1101,18 @@ class FakeServer {
   http.Response? _undoRefusal(Map<String, dynamic> b) {
     final r = receipts[b['stock_id']];
     if (r == null) return _refuse('not_found', 'Zásoba ${b['stock_id']} neexistuje');
-    if (!inboundLines.any((l) => l['line_id'] == r.$1)) return null; // a customer return: as before
+    if (_returnOf[b['stock_id']] case final id?) {
+      if (!returnOrders.any((o) => o['order_id'] == id)) {
+        return _refuse('bad_state', 'Vratka $id je closed — oprava už iba inventúrou');
+      }
+      final line = returnLines[id]!.firstWhere((l) => l['line_id'] == r.$1);
+      if (num.parse('${b['qty']}') > num.parse('${line['qty_received']}')) {
+        return _refuse('bad_qty', 'Riadok má prijatých ${line['qty_received']}');
+      }
+      return undoneReceipts.contains(b['stock_id'])
+          ? _refuse('insufficient_stock', 'Zásoba ${b['stock_id']} nemá voľných ${b['qty']}')
+          : null;
+    }
     if (!inboundOrders.any((o) => o['order_id'] == 7 && o['status'] == 'receiving')) {
       return _refuse('bad_state', 'Príjemka PR-7 je closed — oprava už iba inventúrou');
     }
@@ -1092,6 +1154,7 @@ class FakeServer {
   final refusalCodes = <String>[];
   final refusedSteps = <String, String>{}; // step id -> the code of its last refusal
   final _sealedParcels = <Object?, String>{};
+  final _sealedReturns = <Object?, String>{};
   final _sealedReceipts = <Object?, (List<Map<String, Object?>>, String)>{};
 
   void _checkWorld(String request) {
@@ -1114,6 +1177,14 @@ class FakeServer {
       if (identical(lines, inboundLines) && received() != was) {
         worldViolations.add('$request changed closed receipt ${o['erp_doc_no']}: "$was" → "${received()}"');
         _sealedReceipts[o['order_id']] = (inboundLines, received());
+      }
+    }
+    for (final o in closedReturns) {
+      final now = jsonEncode(returnLines[o['order_id']]);
+      final was = _sealedReturns.putIfAbsent(o['order_id'], () => now);
+      if (was != now) {
+        worldViolations.add('$request changed closed return ${o['erp_doc_no']}: "$was" → "$now"');
+        _sealedReturns[o['order_id']] = now;
       }
     }
   }
@@ -1233,7 +1304,7 @@ class FakeServer {
     }
     if (path.startsWith('/v1/inbound-orders/')) {
       final id = int.parse(path.substring('/v1/inbound-orders/'.length));
-      final ret = returnOrders.where((o) => o['order_id'] == id).firstOrNull;
+      final ret = [...returnOrders, ...closedReturns].where((o) => o['order_id'] == id).firstOrNull;
       if (ret != null) return _json(200, {...ret, 'lines': returnLines[id], 'parts': []});
       final order = [...inboundOrders, ...closedInbound].firstWhere((o) => o['order_id'] == id);
       return _json(200, {
@@ -2047,10 +2118,16 @@ class FakeServer {
         if (no != null) return no;
         undoneReceipts.add(b['stock_id'] as int);
         final (lineId, q) = receipts[b['stock_id']]!;
-        _addReceived(lineId, -q);
-        result = {'qty_received': _line(lineId)['qty_received']};
+        if (_returnOf[b['stock_id']] case final id?) {
+          final line = returnLines[id]!.firstWhere((l) => l['line_id'] == lineId);
+          _addReturned(id, line, -q);
+          result = {'qty_received': line['qty_received']};
+        } else {
+          _addReceived(lineId, -q);
+          result = {'qty_received': _line(lineId)['qty_received']};
+        }
       case 'create_return':
-        final id = 70 + returnOrders.length - 1;
+        final id = 70 + returnLines.length - 1; // a closed return keeps its number
         returnOrders.add({
           'order_id': id,
           'erp_doc_no': 'VR$id',
@@ -2065,9 +2142,8 @@ class FakeServer {
         returnLines[id] = [];
         result = {'order_id': id, 'erp_doc_no': 'VR$id', 'orig_doc_no': b['orig_doc_no']};
       case 'receive_return':
-        if (b['condition'] == 'damaged' && b['location_id'] != 106) {
-          return _json(409, {'error': 'quarantine_required', 'message': 'Poškodený tovar patrí do karantény'});
-        }
+        final no = _returnRefusal(b);
+        if (no != null) return no;
         result = _receiveReturn(b);
       case 'issue_stock' when (b['issue_lines'] as List).any((l) => l['location_id'] == 101 && l['item_id'] == 40):
         return _json(409, {
@@ -2134,11 +2210,20 @@ class FakeServer {
       case 'lose_loan':
         result = {..._returnLoan(b), 'issue_id': 32, 'issue_no': 'VY32'};
       case 'cancel_return':
-        returnOrders.removeWhere((o) => o['order_id'] == b['order_id']);
+        final order = returnOrders.where((o) => o['order_id'] == b['order_id']).firstOrNull;
+        if (order == null || order['origin'] != 'wms' || order['status'] != 'expected') {
+          return _refuse('bad_state', 'Na vratku sa už prijímalo — treba ju uzavrieť');
+        }
+        returnOrders.remove(order);
+        closedReturns.add({...order, 'status': 'cancelled'});
         result = {'order_id': b['order_id'], 'status': 'cancelled'};
-      case 'close_receipt' when returnOrders.any((o) => o['order_id'] == b['order_id']):
-        returnOrders.removeWhere((o) => o['order_id'] == b['order_id']);
-        result = {'order_id': b['order_id'], 'status': 'closed', 'discrepancies': 0};
+      case 'close_receipt' when returnLines.containsKey(b['order_id']):
+        if (closedReturns.any((o) => o['order_id'] == b['order_id'])) {
+          return _refuse('bad_state', 'Vratka ${b['order_id']} je closed');
+        }
+        final resp = _closeReturn(b);
+        if (resp.statusCode != 200) return resp;
+        result = jsonDecode(resp.body) as Map<String, dynamic>;
       case 'close_receipt':
         final resp = _closeReceipt(b);
         if (resp.statusCode != 200) return resp;
