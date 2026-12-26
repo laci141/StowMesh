@@ -112,7 +112,7 @@ void main() {
     store.failWrites = 1;
     expect(await probe.run(next), isNull);
     expect(await afterRestart(server, store), [step.id]);
-    expect((sent(server).length, probe.error, probe.pending?.id), (0, T('sk')('home.unsent_not_kept'), next.id));
+    expect((sent(server).length, probe.error, probe.pending?.id), (0, T('sk')('offline.older_first', {'label': '2 ks · BRZ-100'}), next.id));
     expect(await probe.run(next), isNotNull); // "Retry"
     expect((sent(server).single, s.unsent, s.queue.refused.single.step.id), (next.id, null, step.id));
   });
@@ -158,6 +158,104 @@ void main() {
     await tester.pumpAndSettle();
     expect((probe.pending, sent(server).single), (null, next.id));
     expect(await afterRestart(server, store), [step.id]);
+  });
+
+  testWidgets('a screen left with the new step not sent: it waits behind the older one (run 357)', (tester) async {
+    final (server, store, s, step) = await left();
+    final hub = ScanHub(), key = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: key))));
+    await tester.pumpAndSettle();
+    final next = carry();
+    store.failWrites = 1;
+    expect(await key.currentState!.run(next), isNull);
+    expect((key.currentState!.pending?.id, s.unsent?.step.id), (next.id, step.id));
+    nav.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home.notice_retry'))); // the older one
+    await tester.pumpAndSettle();
+    expect(sent(server), [step.id]);
+    expect((s.unsent?.step.id, s.notice?.$1), (next.id, 'unsent_left'));
+    expect(await afterRestart(server, store), [next.id]);
+    await tester.tap(find.byKey(const Key('home.notice_retry')));
+    await tester.pumpAndSettle();
+    expect(sent(server), [step.id, next.id]);
+    expect((s.unsent, s.notice?.$1), (null, 'unsent_ok'));
+  });
+
+  testWidgets('left behind and logged out: its own person finds it at the next login, nobody else (run 357)', (tester) async {
+    final (server, store, s, step) = await left();
+    final hub = ScanHub(), key = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    unawaited(tester.state<NavigatorState>(find.byType(Navigator).first)
+        .push(MaterialPageRoute<void>(builder: (_) => _Probe(key: key))));
+    await tester.pumpAndSettle();
+    final next = carry();
+    store.failWrites = 1;
+    expect(await key.currentState!.run(next), isNull);
+    await s.logout(why: 'idle'); // the work screen goes with the login
+    await tester.pumpAndSettle();
+    expect(key.currentState, isNull);
+    await s.login('fero', '1234');
+    await tester.pumpAndSettle();
+    expect((s.unsent, s.unsentGoods, sent(server).length), (null, 0, 0));
+    await s.logout();
+    await s.login('jano', '1234');
+    await tester.pumpAndSettle();
+    expect(sent(server), [step.id]);
+    expect((s.unsent?.step.id, s.notice?.$1), (next.id, 'unsent_left'));
+  });
+
+  testWidgets('a third step goes only once both before it are kept (run 357)', (tester) async {
+    final (server, store, s, step) = await left();
+    final hub = ScanHub(), one = GlobalKey<_ProbeState>(), two = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: one))));
+    await tester.pumpAndSettle();
+    final next = carry(), third = carry(103);
+    store.failWrites = 1;
+    expect(await one.currentState!.run(next), isNull);
+    nav.pop();
+    await tester.pumpAndSettle();
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: two))));
+    await tester.pumpAndSettle();
+    expect(await two.currentState!.run(third), isNotNull);
+    expect(sent(server), [third.id]);
+    expect([for (final q in s.queue.refused) q.step.id], [step.id, next.id]);
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  testWidgets('closing the notice of the older one: the one left behind it has its own (run 357)', (tester) async {
+    final (server, store, s, step) = await left();
+    final hub = ScanHub(), key = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: key))));
+    await tester.pumpAndSettle();
+    final next = carry();
+    store.failWrites = 1;
+    expect(await key.currentState!.run(next), isNull);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(s.unsentGoods, 2);
+    await tester.tap(find.byKey(const Key('home.notice_close')));
+    await tester.pumpAndSettle();
+    expect((s.queue.refused.single.step.id, s.unsent?.step.id, s.notice?.$1), (step.id, next.id, 'unsent_left'));
+    await tester.tap(find.byKey(const Key('home.notice_close')));
+    await tester.pumpAndSettle();
+    expect([for (final q in s.queue.refused) q.step.id], [step.id, next.id]);
+    expect((s.unsent, s.notice), (null, null));
+    expect(await afterRestart(server, store), [step.id, next.id]);
   });
 
   testWidgets('a late answer of a screen already left does not take the record of the step sent after it', (tester) async {

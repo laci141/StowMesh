@@ -1019,6 +1019,7 @@ const Map<String, String> de = {
   'home.unsent_not_kept': 'Das Gerät kann den letzten Schritt ohne Antwort nicht speichern, es ist wohl voll — sende ihn vom Startbildschirm erneut',
   'offline.doc_waits': 'Ohne Netz gespeicherte Schritte dieses Belegs sind noch nicht durch ({n}) — warte auf das Netz',
   'offline.queue_first': 'Zuerst müssen ältere Schritte dieses Geräts durch ({n}) — warte auf das Netz und versuch es erneut',
+  'offline.older_first': 'Nicht gesendet. Zuerst muss ein älterer Schritt ohne Antwort durch: {label}. Versuch es erneut oder sende den älteren Schritt vom Startbildschirm',
   'home.queue_other': 'Auf diesem Gerät warten Schritte einer anderen Person — sie werden nach deren Anmeldung gesendet',
   'home.queue_broken': 'Die ohne Netz gespeicherten Schritte waren nicht lesbar — sag deinem Vorgesetzten, was du zuletzt gemacht hast',
   'home.queue_elsewhere': 'Auf diesem Gerät sind Schritte für einen anderen Server geblieben ({n}) — sie werden gesendet, sobald es sich mit ihm verbindet. Sag es deinem Vorgesetzten',

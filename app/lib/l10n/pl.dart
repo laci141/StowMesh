@@ -1053,6 +1053,7 @@ const Map<String, String> pl = {
   'home.unsent_not_kept': 'Urządzenie nie może zapisać ostatniego kroku bez odpowiedzi, pewnie jest pełne — wyślij go ponownie z ekranu głównego',
   'offline.doc_waits': 'Kroki tego dokumentu zapisane bez sieci jeszcze nie przeszły ({n}) — poczekaj na sieć',
   'offline.queue_first': 'Najpierw muszą przejść starsze kroki z urządzenia ({n}) — poczekaj na sieć i spróbuj ponownie',
+  'offline.older_first': 'Nie wysłano. Najpierw musi przejść starszy krok bez odpowiedzi: {label}. Spróbuj ponownie albo wyślij starszy krok z ekranu głównego',
   'home.queue_other': 'W urządzeniu czekają kroki innej osoby — zostaną wysłane, gdy się zaloguje',
   'home.queue_broken': 'Nie udało się odczytać kroków zapisanych bez sieci — powiedz kierownikowi, co ostatnio robiłeś',
   'home.queue_elsewhere': 'W urządzeniu zostały kroki dla innego serwera ({n}) — zostaną wysłane, gdy się z nim połączy. Powiedz kierownikowi',

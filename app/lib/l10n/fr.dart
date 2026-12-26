@@ -1019,6 +1019,7 @@ const Map<String, String> fr = {
   'home.unsent_not_kept': 'L\'appareil ne peut pas garder la dernière étape sans réponse, il est sans doute plein — renvoie-la depuis l\'écran d\'accueil',
   'offline.doc_waits': 'Les étapes de ce document gardées sans réseau ne sont pas encore passées ({n}) — attends le réseau',
   'offline.queue_first': 'Les étapes plus anciennes de l’appareil doivent passer d’abord ({n}) — attends le réseau et réessaie',
+  'offline.older_first': 'Non envoyé. Une étape plus ancienne sans réponse doit passer d’abord : {label}. Réessaie, ou envoie l’ancienne étape depuis l’écran d’accueil',
   'home.queue_other': 'Des étapes d’une autre personne attendent sur l’appareil — elles partiront quand elle se connectera',
   'home.queue_broken': 'Les étapes gardées sans réseau n’ont pas pu être lues — dis à ton responsable ce que tu as fait en dernier',
   'home.queue_elsewhere': 'Des étapes pour un autre serveur sont restées sur l’appareil ({n}) — elles partiront quand il s’y connectera. Dis-le à ton responsable',

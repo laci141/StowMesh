@@ -334,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
             icon: const Icon(Icons.close),
             onPressed: () async {
               if (code.startsWith('unsent') && !await s.setUnsentAside()) return;
-              s.notice = null;
+              if (!code.startsWith('unsent') || s.unsent == null) s.notice = null; // else the next one, left behind it
               if (mounted) setState(() {});
             },
           ),
@@ -409,7 +409,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     final t = App.of(context).t;
     if (s.queue.waiting > 0) await s.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
     if (!context.mounted) return;
-    final left = s.queue.length + (s.unsent?.step.hasGoods == true ? 1 : 0);
+    final left = s.queue.length + s.unsentGoods;
     if (left > 0) {
       final yes = await showDialog<bool>(
         context: context,

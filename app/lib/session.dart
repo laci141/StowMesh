@@ -423,6 +423,7 @@ class Session extends ChangeNotifier {
     loggedOutWhy = null;
     await _openQueue();
     await _sendUnsent();
+    _nextUnsent();
     await _drafts; // its record is off the device before the login ends
     if (queue.broken) notice = ('queue_broken', null);
     if (notice == null && await _othersKept(_home!, user!.id)) notice = ('unsent_other', null);
@@ -536,8 +537,7 @@ class Session extends ChangeNotifier {
     }
     try {
       await runStep(this, u.step);
-      settled(u.step);
-      notice = ('unsent_ok', null);
+      if (!settled(u.step)) notice = ('unsent_ok', null);
     } on ApiException catch (e) {
       if (e.isUnanswered || e.isLoggedOut) {
         notice = ('unsent_unknown', null);
@@ -550,9 +550,38 @@ class Session extends ChangeNotifier {
   }
 
   /// The record of [step] is not needed any more; that of another step, older or sent meanwhile, stays (review run 356).
-  void settled(WorkStep step) {
-    if (_unsent?.step.id == step.id) unsent = null;
+  /// true = a step left behind it is the kept one now.
+  bool settled(WorkStep step) {
+    if (_unsent?.step.id != step.id) return false;
+    unsent = null;
+    return _nextUnsent();
   }
+
+  /// Steps never sent because the device could not set the older one aside, their screens left (review run 357), with
+  /// the server and person they belong to. Only in memory: the device cannot write.
+  final _behind = <(String, UnsentStep)>[];
+
+  void leftBehind(UnsentStep u) {
+    final server = _home ?? api?.baseUrl, who = u.userId;
+    if (server == null || who == null) return;
+    if (stage != Stage.loggedIn && loggedOutWhy == null && !u.step.hasGoods) return; // as [logout]
+    _behind.add((_unsentKey(server, who), u));
+    if (stage == Stage.loggedIn && _nextUnsent()) scheduleMicrotask(notifyListeners); // called from dispose
+  }
+
+  /// The next step left behind takes the free place of the kept one; the home screen offers to send it.
+  bool _nextUnsent() {
+    final server = _home ?? api?.baseUrl, who = user?.id;
+    if (_unsent != null || server == null || who == null) return false;
+    final i = _behind.indexWhere((b) => b.$1 == _unsentKey(server, who));
+    if (i < 0) return false;
+    unsent = _behind.removeAt(i).$2;
+    notice = ('unsent_left', null);
+    return true;
+  }
+
+  /// Steps with goods kept outside the queue (said before a logout).
+  int get unsentGoods => [?_unsent, for (final b in _behind) if (b.$2.userId == user?.id) b.$2].where((u) => u.step.hasGoods).length;
 
   /// "Send again" on the home screen: the kept step with its own id.
   Future<void> retryUnsent() async {
@@ -581,6 +610,7 @@ class Session extends ChangeNotifier {
     final u = _unsent;
     if (u == null) return true;
     if (await queue.keepAside(u.step, label: u.label)) {
+      if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) notice = null; // of this step
       settled(u.step);
       return true;
     }
@@ -595,6 +625,7 @@ class Session extends ChangeNotifier {
     final t = _sessionToken, client = api;
     loggedOutWhy = why;
     if (why == null && _unsent?.step.hasGoods != true) unsent = null;
+    if (why == null) _behind.removeWhere((b) => b.$2.userId == user?.id && !b.$2.step.hasGoods);
     notice = null;
     await _dropSession();
     _set(Stage.loggedOut);

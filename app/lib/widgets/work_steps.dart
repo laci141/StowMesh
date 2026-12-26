@@ -68,13 +68,20 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   }
 
   Session? _session; // of the last step
+  UnsentStep? _behind; // [pending] not sent: an older step without an answer could not be set aside (review run 357)
 
   /// Leaving with a step without an answer keeps it (AI review v19 S6): it may have been written, so the home screen
   /// offers to check it and send it again with its own id.
   @override
   void dispose() {
     final s = _session;
-    if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.keptOnLeave();
+    if (s != null && pending != null) {
+      if (_behind?.step.id == pending!.id) {
+        s.leftBehind(_behind!);
+      } else if (s.stage == Stage.loggedIn && s.unsent?.step == pending) {
+        s.keptOnLeave();
+      }
+    }
     if (_onQueue != null) _watched?.removeListener(_onQueue!);
     _watched?.sentListeners.remove(_onSent);
     _keptRetry?.cancel();
@@ -161,19 +168,17 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
     pending = step;
     final session = _session = App.of(context).session;
-    final who = session.user?.id, left = session.unsent;
-    if (left != null && left.step.id != step.id) { // left on another screen: this step takes its place only once it is kept
+    final mine = UnsentStep(step, session.user?.id, label);
+    for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
+      _behind = mine; // left on another screen: this step takes its place only once it is kept
       if (!await session.setUnsentAside()) {
-        fail(t('home.unsent_not_kept'));
+        fail(t('offline.older_first', {'label': (left.label ?? left.step.command).split('\n').first}));
         return null; // "Retry" tries it again
       }
-      if (!mounted) {
-        session.unsent = UnsentStep(step, who, label);
-        if (session.stage == Stage.loggedIn) session.keptOnLeave();
-        return null;
-      }
+      if (!mounted) return null; // the session has it since the screen was left
     }
-    session.unsent = UnsentStep(step, who, label);
+    _behind = null;
+    session.unsent = mine;
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});

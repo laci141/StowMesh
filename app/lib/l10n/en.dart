@@ -1020,6 +1020,7 @@ const Map<String, String> en = {
   'home.unsent_not_kept': 'The device cannot keep the last step without an answer, it is probably full — send that step again from the home screen',
   'offline.doc_waits': 'Steps of this document kept without network have not gone through yet ({n}) — wait for the network',
   'offline.queue_first': 'Older steps on this device must go through first ({n}) — wait for the network and try again',
+  'offline.older_first': 'Not sent. An older step without an answer must go first: {label}. Try again, or send the older step from the home screen',
   'home.queue_other': 'Steps of another person wait on this device — they are sent once that person logs in',
   'home.queue_broken': 'The steps kept without network could not be read — tell your lead what you did last',
   'home.queue_elsewhere': 'Steps for another server are left on this device ({n}) — they are sent once the device connects to it. Tell your lead',
