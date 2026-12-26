@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
 from ..core import S, in_list, normalize_code
-from ..counting import row_id
+from ..counting import kept_args, row_id
 from ..db import Row
 from ..i18n import Msg, from_json
 from ..refusals import LINES, WAITING
@@ -128,9 +128,9 @@ def places_of(c, me, wh):
     differences may not be true until the step is settled. Every such step, not only those the page shows (v22 A30)."""
     p, named = {"final": True}, {k: set() for k in _PLACES}
     cond = wh_where(me, "r.warehouse_id", wh, p)
-    for args in c.column(f"SELECT r.args FROM {S}.refused_step r WHERE r.late = %(final)s AND {WAITING}"
-                         + (f" AND {cond}" if cond else ""), p):
-        args = json.loads(args)
+    for row in c.all(f"SELECT r.args, r.step_lines FROM {S}.refused_step r WHERE r.late = %(final)s AND {WAITING}"
+                     + (f" AND {cond}" if cond else ""), p):
+        args = kept_args(row)
         for part in [args, *(x for k in LINES for x in args.get(k) or () if isinstance(x, dict))]:
             for k in ("location_id", "to_location_id", "stock_id", "task_id"):
                 named["location_id" if k == "to_location_id" else k].add(row_id(part.get(k)))

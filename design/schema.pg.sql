@@ -658,6 +658,7 @@ CREATE TABLE stowmesh.refused_step (
     warehouse_id SMALLINT,
     command VARCHAR(40) NOT NULL,
     args VARCHAR(4000) NOT NULL,
+    step_lines TEXT,
     code VARCHAR(40) NOT NULL,
     message VARCHAR(4000) NOT NULL,
     client_time TIMESTAMP WITH TIME ZONE,

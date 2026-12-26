@@ -34,7 +34,7 @@ NOT_KEPT = {"step_settled", "step_dropped"}
 
 
 def _args(kw):
-    """The arguments that are kept, as JSON. Of the lines only what names the goods, as many as there is room for."""
+    """The arguments that are kept, as JSON, without the lines (_lines)."""
     out = {}
     for k, v in kw.items():
         if k in LINES or v is None or len(json.dumps(v, default=str)) > VALUE_MAX:
@@ -42,14 +42,17 @@ def _args(kw):
         out[k] = v
         if len(json.dumps(out, default=str)) > ARGS_MAX:
             del out[k]
-    for k in LINES:
-        for line in kw.get(k) or ():
-            out.setdefault(k, []).append({x: line[x] for x in ("location_id", "item_id", "qty", "tag_code")
-                                          if line.get(x) is not None})
-            if len(json.dumps(out, default=str)) > ARGS_MAX:
-                out[k].pop()
-                break
     return json.dumps(out, default=str)
+
+
+def _lines(kw):
+    """Every line of an issue or a receipt with what names its goods, as JSON; None = a step without lines. Their places
+    are compared with the counts later, so none may be left out."""
+    out = {k: [{x: line[x] for x in ("location_id", "item_id", "qty", "tag_code")
+                if line.get(x) is not None and len(json.dumps(line[x], default=str)) <= VALUE_MAX}
+               for line in kw[k][:LINES_MAX] if isinstance(line, dict)]
+           for k in LINES if isinstance(kw.get(k), (list, tuple))}
+    return json.dumps(out, default=str) if out else None
 
 
 def _utc(t):
@@ -77,7 +80,7 @@ def _keep(db, ctx, command, kw, code, msg, warehouse_id):
                                {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
         now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
         scan = _utc(ctx.client_time)
-        what = {"command": command, "args": _args(kw), "code": code,
+        what = {"command": command, "args": _args(kw), "step_lines": _lines(kw), "code": code,
                 "message": json.dumps(to_json(msg))[:ARGS_MAX], "warehouse_id": warehouse_id,
                 "late": scan is not None and (now - scan).total_seconds() > LATE_S}
         if row is None:
@@ -99,7 +102,7 @@ def settle_refused_step(c, ctx, *, refused_step_id, note):
     if row.settled_at is not None:
         return {"refused_step_id": row.id, "status": SETTLED, "already": True}
     status = _end(c, replace(ctx, device_id=row.device_id, client_step_id=row.client_step_id, user_id=row.user_id or ctx.user_id),
-                  SETTLED, row.client_step_id, row.command, _utc(row.client_time), counting.goods_of(c, json.loads(row.args)),
+                  SETTLED, row.client_step_id, row.command, _utc(row.client_time), counting.goods_of(c, counting.kept_args(row)),
                   who=ctx.user_id)
     if status == WRITTEN:
         raise DomainError("bad_state", "The scanner sent the step again meanwhile and it is written")
@@ -185,7 +188,7 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
     told = _checked(dropped_args or {})
     goods, again = counting.goods_of(c, told), row is not None and row.dropped_at is not None
     if row is not None:
-        goods |= counting.goods_of(c, json.loads(row.args))
+        goods |= counting.goods_of(c, counting.kept_args(row))
     status = _end(c, ctx, DROPPED, dropped_step, dropped_command if row is None else row.command,
                   scan or (None if row is None else _utc(row.client_time)), goods, who=ctx.user_id, asked=again)
     if status == WRITTEN or again:
@@ -194,7 +197,7 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
     if row is None:                                                  # no answer: the server knows it only from the worker
         insert(c, "refused_step", dict(
             device_id=ctx.device_id, client_step_id=dropped_step, user_id=ctx.user_id, client_time=scan,
-            command=dropped_command, args=_args(told), code="no_answer", dropped_at=when, late=True,
+            command=dropped_command, args=_args(told), step_lines=_lines(told), code="no_answer", dropped_at=when, late=True,
             warehouse_id=_warehouse_told(c, ctx.user_id, dropped_command, told),
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
     else:                                       # also one the office settled before: the goods may go back only now (A1)

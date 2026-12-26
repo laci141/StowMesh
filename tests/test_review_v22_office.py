@@ -97,7 +97,8 @@ def test_a_missing_index_stops_the_start_and_the_upgrade_adds_it(dialect):
             c.execute(f"CREATE INDEX count_location_parent ON {S}.count_location (parent_id){where}")
             for name, table in (("count_location_tags", "count_location"), ("refused_step_step", "refused_step")):
                 c.execute(f"DROP INDEX {S}.{name}" if dialect == PG else f"DROP INDEX {name} ON {S}.{table}")
-        assert {"count_location_tags", "refused_step_step"} <= set(schema_state.missing(db))
+            c.execute(f"ALTER TABLE {S}.refused_step DROP COLUMN step_lines")
+        assert {"count_location_tags", "refused_step_step", "refused_step.step_lines"} <= set(schema_state.missing(db))
         assert schema_state.upgrade_all(db)
         with db.connect() as c:
             assert "count_location_parent" not in c.column(schema_state.INDEXES[dialect])

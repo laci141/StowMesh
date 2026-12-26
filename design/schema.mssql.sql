@@ -687,6 +687,7 @@ CREATE TABLE stowmesh.refused_step (
     warehouse_id SMALLINT NULL,
     command NVARCHAR(40) NOT NULL,
     args NVARCHAR(4000) NOT NULL,
+    step_lines NVARCHAR(max) NULL,
     code NVARCHAR(40) NOT NULL,
     message NVARCHAR(4000) NOT NULL,
     client_time DATETIMEOFFSET NULL,

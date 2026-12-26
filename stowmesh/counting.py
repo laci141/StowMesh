@@ -125,10 +125,10 @@ def _moved_since_scan(c, ctx, location_id, item_id):
     # review v22 A2: a step of someone else scanned before the count and refused, dropped or settled after it - its goods
     # were off the place although nothing was booked, or they are back only now. An own one only when it was dropped after
     # the count (found by the generator): the person counted the goods where the step had put them and took them back then
-    for r in c.all(f"SELECT user_id, client_time, args FROM {S}.refused_step WHERE (refused_at > %(t)s OR dropped_at > %(t)s "
-                   "OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
+    for r in c.all(f"SELECT user_id, client_time, args, step_lines FROM {S}.refused_step WHERE (refused_at > %(t)s "
+                   "OR dropped_at > %(t)s OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
                    "AND (device_id <> %(d)s OR user_id <> %(u)s OR dropped_at > %(t)s)", p):
-        if (location_id, item_id) in own_places(c, r.user_id, goods_of(c, json.loads(r.args)), r.client_time):
+        if (location_id, item_id) in own_places(c, r.user_id, goods_of(c, kept_args(r)), r.client_time):
             return True
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement m LEFT JOIN {S}.client_command k "
                          "ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id "
@@ -226,6 +226,11 @@ def row_id(v):
     if isinstance(v, str) and v.isascii() and v.isdigit() and len(v) < 19:
         v = int(v)
     return v if type(v) is int and 0 < v < 2 ** 63 else None
+
+
+def kept_args(row):
+    """The arguments of a refused_step with its lines (a row of an older version has them, shortened, among args)."""
+    return {**json.loads(row.args), **json.loads(row.step_lines or "{}")}
 
 
 def goods_of(c, kw):

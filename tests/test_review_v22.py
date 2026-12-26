@@ -16,7 +16,7 @@ from stowmesh.i18n import Msg
 
 from tests.test_dropped_step import _drop, _tr
 from tests.test_late_moves import _checks, _in_batch, _late, _now
-from tests.test_late_refused import _count
+from tests.test_late_refused import _count, _reason
 from tests.test_putaway import _client
 from tests.test_refused_steps import _ago, _row, closed  # noqa: F401
 from tests.test_review_v4e import _loc
@@ -142,6 +142,79 @@ def test_a_late_count_and_an_own_step_dropped_meanwhile(world, monkeypatch, drop
                dropped_time=move.client_time, dropped_args={"stock_id": st, "to_location_id": b, "qty": "3"})["status"] == "dropped"
     r = run(w.db, _late(w, counted), "count_scan", count_id=cid, location_id=b, item_id=w.y, qty=5 if dropped_first else 8)
     assert r["needs_recount"] is not dropped_first
+
+
+# ------------------------------------------------------------------ a step of 100 lines: every place counts, also the last one
+
+def _long_issue(w, name, last):
+    """An issue of 100 lines the server refuses; the place A is on its last line, or on the first one."""
+    w.set("count_check", "0")
+    a, b = _loc(w, f"E22-{name}A"), _loc(w, f"E22-{name}B")
+    w.received_stock("Y200", 3, to=a)
+    other, mine = [{"location_id": b, "item_id": w.x, "qty": "1.125"}] * 99, [{"location_id": a, "item_id": w.y, "qty": "9"}]
+    client, h = _client(w)
+    body = {"step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "warehouse_id": w.wh, "reason": _reason(w),
+            "issue_lines": other + mine if last else mine + other}
+
+    def send():
+        with w.db.begin() as c:
+            insert(c, "user_role", dict(user_id=w.worker, role="supervisor"), returning=False)
+        r = client.post("/v1/commands/issue_stock", headers=h, json=body)
+        with w.db.begin() as c:
+            c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role = 'supervisor'", {"u": w.worker})
+        assert r.json()["error"] == "insufficient_stock", r.text
+    return a, client, h, body, send
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_a_long_step_settled_after_a_count(world, last):
+    from stowmesh.web.refused import places_of
+    w = world
+    a, _, _, body, send = _long_issue(w, f"M{int(last)}", last)
+    send()
+    with w.db.begin() as c:                                          # as one that came from the queue: the office is warned
+        c.execute(f"UPDATE {S}.refused_step SET late = %(y)s WHERE client_step_id = %(s)s", {"y": True, "s": uuid.UUID(body["step_id"])})
+    _count(w, a, w.y, 0)
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (0, 1)
+    with w.db.connect() as c:
+        warned = a in places_of(c, {"warehouses": None}, w.wh)
+    _settle(w, body)
+    assert (warned, _checks(w, a, w.y), _in_batch(w, a)) == (True, 1, 0)
+
+
+def test_a_step_refused_before_the_upgrade_has_its_lines_among_the_arguments(world):
+    w = world
+    a, _, _, body, send = _long_issue(w, "Q", False)
+    send()
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.refused_step SET args = %(a)s, step_lines = NULL WHERE client_step_id = %(s)s",
+                  {"a": json.dumps({"warehouse_id": w.wh, "issue_lines": body["issue_lines"][:2]}), "s": uuid.UUID(body["step_id"])})
+    _count(w, a, w.y, 0)
+    _settle(w, body)
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+@pytest.mark.parametrize("end", ["refused", "dropped"])
+@pytest.mark.parametrize("last", [False, True])
+def test_a_late_count_after_a_long_step_of_a_colleague(world, monkeypatch, last, end):
+    """dropped = the server never got the step, it knows its lines only from the drop."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, client, h, body, send = _long_issue(w, f"N{end[0].upper()}{int(last)}", last)
+    with w.db.begin() as c:
+        dev = insert(c, "device", dict(code=f"RF-N22{end[0]}{int(last)}", kind="scanner"))
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+    counted = _now(w)
+    if end == "refused":
+        send()
+    else:
+        r = client.post("/v1/commands/drop_refused_step", headers=h, json={
+            "step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "dropped_step": body["step_id"],
+            "dropped_command": "issue_stock", "dropped_time": body["client_time"],
+            "dropped_args": {"warehouse_id": w.wh, "issue_lines": body["issue_lines"]}})
+        assert (r.status_code, r.json().get("status")) == (200, "dropped"), r.text
+    late = Ctx(user_id=w.boss, device_id=dev, client_step_id=uuid.uuid4(), client_time=counted)
+    assert run(w.db, late, "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=0)["needs_recount"]
 
 
 # ------------------------------------------------------------------ A17: refused for a race

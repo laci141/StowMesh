@@ -135,6 +135,10 @@ def upgrade_web(db):
                 "UPDATE stowmesh.refused_step SET late = %(y)s WHERE dropped_at IS NOT NULL AND late = %(n)s",
                 {"y": True, "n": False}):                                                           # review v22 A8
             done.append("refused_step.late")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "refused_step", "c": "step_lines"}):          # Z115
+            col = re.search(r"\n    step_lines ([^\n]*?),?\r?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.refused_step ADD step_lines {col}")
+            done.append("refused_step.step_lines")
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "installation"}):                              # Z107
             c.execute(_statement(text, "CREATE TABLE stowmesh.installation"))
             done.append("installation")
