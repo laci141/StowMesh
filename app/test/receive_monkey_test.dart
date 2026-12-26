@@ -52,7 +52,7 @@ const _outageRegressionSeeds = <int>[
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
 const _silentRegressionSeeds = <int>[
-  194, 5020, 5337, 5414, // 26.12.2026: the simulator took a receipt written without an answer for the last one the person knows of
+  194, 5020, 5337, 5414, 971838, // 26.12.2026: the simulator took a receipt written without an answer for the last one the person knows of
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
@@ -410,7 +410,8 @@ class _Receiver extends Operator {
   /// the person or waits for Retry.
   void checkMove(int before) {
     // the queue may write several kept steps in one move (the Wi-Fi is back): they are not this move's
-    final got = written('receive', before).difference(queued), undone = written('correct_receipt', before);
+    // (a take back too: left without an answer and sent again from "Not through")
+    final got = written('receive', before).difference(queued), undone = written('correct_receipt', before).difference(queued);
     if (got.length > 1 || undone.length > 1) {
       violation = 'one move wrote ${got.length} receipts and ${undone.length} take backs';
       return;
