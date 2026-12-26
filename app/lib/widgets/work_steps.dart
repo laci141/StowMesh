@@ -186,7 +186,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     try {
       final r = await withSession(context, (s) => runStep(s, step));
       pending = null;
-      session.unsent = null;
+      session.settled(step);
       error = null; // e.g. the network error before "Retry"
       _keptWritten(session, step, doc, label, shown);
       return r;
@@ -194,7 +194,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
         // it keeps its own id in the queue, which sends it again when the network is back
         pending = null;
-        session.unsent = null;
+        session.settled(step);
         error = null;
         session.queue.online = false;
         unawaited(session.flushQueue());
@@ -202,7 +202,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       }
       if (!e.isUnanswered) {
         pending = null;
-        if (e.status != 401) session.unsent = null; // refused; 401 = logged out, the step waits for the login
+        if (e.status != 401) session.settled(step); // refused; 401 = logged out, the step waits for the login
       } else if (_keptDoc != null) {
         // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
         unawaited(session.kept.drop(_keptDoc!));
@@ -222,7 +222,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if ((!queue.online || queue.hasNext || queue.hasDoc(doc)) && await queue.add(step, doc, label: label, shown: shown)) {
       if (pending == step) {
         pending = null; // "Retry" of a step that went into the queue meanwhile
-        session.unsent = null;
+        session.settled(step);
       }
       error = null;
       unawaited(session.flushQueue());

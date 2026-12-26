@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
@@ -11,7 +12,7 @@ import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
 import 'review_v20_test.dart' show FlakyStore;
-import 'review_v21_test.dart' show carry, loggedIn, sent, serverOf;
+import 'review_v21_test.dart' show carry, hooked, loggedIn, ok, sent, serverOf;
 
 /// Review run 355 (A19): the device cannot write the queue (it is full). The step with goods left without an answer
 /// keeps its own record until the queue has it, and the person is told.
@@ -136,5 +137,58 @@ void main() {
     // sent, or waiting with its notice: never gone
     expect([...sent(server), if (s.notice != null) ?s.unsent?.step.id], [next.id]);
     expect(s.queue.refused.single.step.id, step.id);
+  });
+
+  testWidgets('"Retry" that puts the new step into the queue leaves the record of the older one (run 356)', (tester) async {
+    final (server, store, s, step) = await left();
+    final hub = ScanHub(), key = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    unawaited(tester.state<NavigatorState>(find.byType(Navigator).first)
+        .push(MaterialPageRoute<void>(builder: (_) => _Probe(key: key))));
+    await tester.pumpAndSettle();
+    final probe = key.currentState!, next = carry();
+    s.queue.online = false;
+    store.failWrites = 2; // the queue takes neither the new step nor the older one
+    expect(await probe.runQueued(next, 'tag:TG0000000034'), isNull);
+    expect((probe.pending?.id, s.unsent?.step.id, sent(server).length), (next.id, step.id, 0));
+    s.queue.online = false;
+    expect(await probe.runQueued(next, 'tag:TG0000000034'), WorkSteps.queued); // "Retry", the device writes again
+    await tester.pumpAndSettle();
+    expect((probe.pending, sent(server).single), (null, next.id));
+    expect(await afterRestart(server, store), [step.id]);
+  });
+
+  testWidgets('a late answer of a screen already left does not take the record of the step sent after it', (tester) async {
+    final server = serverOf('aaa')..userCommands = ['issue_stock', 'tag_move'], store = FlakyStore();
+    final answer = Completer<void>(), first = issue(), next = carry();
+    final s = await hooked(server, store, (r) async {
+      if (r.url.path.endsWith('/issue_stock')) {
+        await answer.future;
+        return ok();
+      }
+      if (r.url.path.endsWith('/tag_move')) throw http.ClientException('no network');
+      return null;
+    });
+    final hub = ScanHub(), one = GlobalKey<_ProbeState>(), two = GlobalKey<_ProbeState>();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: one))));
+    await tester.pumpAndSettle();
+    final running = one.currentState!.run(first);
+    nav.pop();
+    await tester.pumpAndSettle();
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => _Probe(key: two))));
+    await tester.pumpAndSettle();
+    expect(await two.currentState!.run(next), isNull);
+    expect((two.currentState!.pending?.id, s.unsent?.step.id), (next.id, next.id));
+    answer.complete();
+    await running;
+    await tester.pumpAndSettle();
+    expect(s.unsent?.step.id, next.id);
+    expect(await afterRestart(server, store), contains(next.id));
   });
 }

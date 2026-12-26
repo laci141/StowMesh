@@ -536,22 +536,22 @@ class Session extends ChangeNotifier {
     }
     try {
       await runStep(this, u.step);
-      _settled(u);
+      settled(u.step);
       notice = ('unsent_ok', null);
     } on ApiException catch (e) {
       if (e.isUnanswered || e.isLoggedOut) {
         notice = ('unsent_unknown', null);
       } else {
         // its record goes only once the queue has it: its lines are nowhere else (review run 355)
-        if (await queue.keepRefused(u.step, e, label: u.label)) _settled(u);
+        if (await queue.keepRefused(u.step, e, label: u.label)) settled(u.step);
         notice = ('unsent_refused', e);
       }
     }
   }
 
-  /// The record of [u] is not needed any more; that of a newer step sent meanwhile stays.
-  void _settled(UnsentStep u) {
-    if (_unsent == u) unsent = null;
+  /// The record of [step] is not needed any more; that of another step, older or sent meanwhile, stays (review run 356).
+  void settled(WorkStep step) {
+    if (_unsent?.step.id == step.id) unsent = null;
   }
 
   /// "Send again" on the home screen: the kept step with its own id.
@@ -581,7 +581,7 @@ class Session extends ChangeNotifier {
     final u = _unsent;
     if (u == null) return true;
     if (await queue.keepAside(u.step, label: u.label)) {
-      _settled(u);
+      settled(u.step);
       return true;
     }
     notice = ('unsent_not_kept', null);
