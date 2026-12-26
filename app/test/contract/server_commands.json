@@ -2441,6 +2441,7 @@
    "step_id"
   ],
   "roles": [
+   "office",
    "packer",
    "picker",
    "supervisor"

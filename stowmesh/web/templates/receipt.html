@@ -38,6 +38,7 @@
 <form method="post" class="card flex flex-wrap items-end gap-3">
     {{ ui.step_fields(csrf, step) }}
     <input type="hidden" name="action" value="close">
+    {% if untouched %}<p class="w-full text-sm text-text-mute">{{ _("Nothing came of this receipt. Closed, it goes back to the ERP with nothing received; what comes later needs a new document.") }}</p>{% endif %}
     {% if diff %}
     <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm" value="1"> {{ _("I confirm the differences (lines: {n}) — they go to the ERP with the closed receipt.", n=diff|length) }}</label>
     {% endif %}

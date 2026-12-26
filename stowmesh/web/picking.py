@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
 from .. import parts, putaway
-from ..alerts import erp_waiting
+from ..alerts import erp_not_taken, erp_waiting
 from ..api.work import _customers
 from ..core import S, in_list, setting
 from ..db import Row
@@ -152,7 +152,7 @@ SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS i
     refused = refused_rows(c, me, "waiting", f.get("warehouse"), PROBLEMS_MAX)
     whs = [f["warehouse"]] if f.get("warehouse") else f.get("mine")
     return {"refused": refused, "erp_stopped": erp_waiting(c, now, ERP_WAIT_HOURS, whs),
-            "erp_put_off": erp_waiting(c, now, ERP_WAIT_HOURS, whs, put_off=True), "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
+            "erp_put_off": erp_waiting(c, now, ERP_WAIT_HOURS, whs, put_off=True), "erp_not_taken": erp_not_taken(c, now, ERP_WAIT_HOURS), "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
             "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX], "new_goods": new_goods}
 
 

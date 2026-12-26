@@ -19,7 +19,7 @@ A receipt part (receipt.progress) is decided by a command of the part: resend_re
 import json
 import uuid
 
-from .core import NOW, S, DomainError, in_list
+from .core import NOW, S, DomainError, Msg, in_list, lock, set_status, update
 from .db import MS, MY, PG
 
 SCHEMA_VERSION = 1          # version of the envelope and content of messages (raised with an incompatible change)
@@ -137,7 +137,7 @@ def _row(c, erp_system_id, message_id):
     """A locked message; erp_system_id=None = any system (office)."""
     lock_hint = " WITH (UPDLOCK, ROWLOCK)" if c.dialect == MS else ""
     mine = "" if erp_system_id is None else " AND erp_system_id = %(e)s"
-    r = c.one(f"SELECT id, message_type, status, attempts, lease_token FROM {S}.outbox_message{lock_hint} WHERE id = %(id)s"
+    r = c.one(f"SELECT id, message_type, status, attempts, lease_token, idempotency_key FROM {S}.outbox_message{lock_hint} WHERE id = %(id)s"
               f"{mine}{'' if c.dialect == MS else ' FOR UPDATE'}", {"id": int(message_id), "e": erp_system_id})
     if r is None:
         raise DomainError("not_found", "Message {id} does not exist for this ERP system", id=message_id)
@@ -216,17 +216,48 @@ def resolve(db, message_id, note, *, user_id):
     return {"id": r.id, "status": "resolved"}
 
 
-def settle(db, erp_system_id, message_id, note, *, user_id):
+def settle(db, erp_system_id, message_id, note, *, user_id, key=None, ctx=None):
     """An ERP that has its own repeating of rejected messages (its own queue of unprocessed messages) let
     us know that it settled the message itself meanwhile: the adapter closes its rejected message as resolved. Only rejected
-    (a dead one is decided by the office) and not a receipt part (that is decided by a command of the part)."""
+    (a dead one is decided by the office). key = its idempotency_key: after a restore of the database the number may belong
+    to another message, which must stay open (v21). A rejected receipt part is closed only with it (ctx = who, into the
+    state history): the part then waits for its confirmation (receipt_part/ack), as if the message had been processed."""
     if not note or not str(note).strip():
         raise DomainError("reason_required", "Closing a message needs a note of how the ERP settled it")
     with db.begin() as c:
+        part = _part_of(c, erp_system_id, message_id) if key is not None and ctx is not None else None
         r = _row(c, erp_system_id, message_id)
-        if r.status != "rejected" or r.message_type == "receipt.progress":
+        if key is not None and (r.idempotency_key or str(r.id)) != str(key):
+            raise DomainError("not_found", "Message {id} is another one now — the database was restored from a backup", id=r.id)
+        if r.status != "rejected" or (r.message_type == "receipt.progress" and part is None):
             raise DomainError("bad_state", "The adapter closes only a rejected message, not a receipt part "
                               "(message {id} is {type} {status})", id=r.id, type=r.message_type, status=r.status)
         c.execute(f"UPDATE {S}.outbox_message SET status = 'resolved', resolved_by = %(u)s, resolved_note = %(n)s "
                   "WHERE id = %(id)s", {"id": r.id, "u": user_id, "n": str(note).strip()[:500]})
+        if part is not None and part.status == "rejected":
+            from .domain import _allowed
+            c.allowed = _allowed(db, c)
+            set_status(c, ctx, "receipt_part", part.id, "rejected", "queued", str(note).strip()[:500],
+                       extra={"cancel_reason": None})
     return {"id": r.id, "status": "resolved"}
+
+
+def _part_of(c, erp_system_id, message_id):
+    """The receipt part of a message receipt.progress, locked before it (lock order: receipt, part, message); else None."""
+    m = c.one(f"SELECT aggregate_id, payload FROM {S}.outbox_message WHERE id = %(id)s AND erp_system_id = %(e)s "
+              "AND message_type = 'receipt.progress'", {"id": int(message_id), "e": erp_system_id})
+    if m is None:
+        return None
+    lock(c, "inbound_order", m.aggregate_id, Msg("Receipt"))
+    return lock(c, "receipt_part", _load(m.payload)["part_id"], Msg("Receipt part"))
+
+
+def report_waiting(db, erp_system_id, count, since=None, note=None):
+    """Documents the adapter cannot take over from the ERP (a wrong setting, an answer it does not understand): the ERP has
+    them as sent and Stowmesh does not know of them, so the office learns it only from here (alerts.erp_not_taken). Each
+    report replaces the one before; count 0 = nothing waits."""
+    with db.begin() as c:
+        update(c, "erp_system", erp_system_id, {
+            "waiting_docs": int(count) or None, "waiting_since": since if count else None,
+            "waiting_note": (str(note).strip()[:500] or None) if count and note else None})
+    return {"waiting": int(count)}

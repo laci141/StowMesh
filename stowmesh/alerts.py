@@ -105,6 +105,14 @@ SELECT e.id AS erp_id, e.code AS erp_code, COUNT(*) AS n, MIN({since}) AS since
  GROUP BY e.id, e.code ORDER BY e.id""", p)
 
 
+def erp_not_taken(c, now, hours):
+    """The ERP systems with documents their adapter cannot take over (outbox.report_waiting), the oldest longer than the
+    hours: [{erp_id, erp_code, n, since, note}]. They have no warehouse yet, so every warehouse is told."""
+    return c.all(f"SELECT id AS erp_id, code AS erp_code, waiting_docs AS n, waiting_since AS since, waiting_note AS note "
+                 f"FROM {S}.erp_system WHERE waiting_docs > 0 AND waiting_since < %(t)s ORDER BY id",
+                 {"t": now - timedelta(hours=hours)})
+
+
 def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2):
     """The events of the warehouse to tell about now: [(kind, key, line of text)], without the known ones; at most
     limit of a kind (None = all) - the older known ones must not push a new one out."""
@@ -119,6 +127,11 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
                 key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
                 if key not in known:
                     out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {_aware(r.since):%d.%m. %H:%M}"))
+        for r in erp_not_taken(c, now, erp_hours):
+            key = f"erp_not_taken:{r.erp_id}:{now:%Y-%m-%d}"
+            if key not in known:
+                out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {_aware(r.since):%d.%m. %H:%M} "
+                                        f"{r.note or ''}".rstrip()))
         for r in fresh(c.all(f"""
 SELECT m.id, m.message_type, m.status, m.last_error, e.code AS erp_code, o.erp_doc_no
   FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id

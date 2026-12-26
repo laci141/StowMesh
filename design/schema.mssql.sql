@@ -257,8 +257,15 @@ CREATE TABLE stowmesh.erp_system (
     adapter NVARCHAR(40) NOT NULL,
     owner_id SMALLINT NOT NULL,
     doc_source NVARCHAR(10) DEFAULT 'erp' NOT NULL,
+    -- who cancels an order of this system: the ERP by a message, or the warehouse (the office), and the ERP is told
+    cancel_source NVARCHAR(10) DEFAULT 'erp' NOT NULL,
+    -- documents the adapter cannot take over from the ERP, as it last said (POST /v1/inbox/waiting)
+    waiting_docs INTEGER NULL,
+    waiting_since DATETIMEOFFSET NULL,
+    waiting_note NVARCHAR(500) NULL,
     CONSTRAINT erp_system_pkey PRIMARY KEY (id),
     CONSTRAINT erp_system_doc_source_check CHECK (doc_source IN ('erp', 'wms')),
+    CONSTRAINT erp_system_cancel_source_check CHECK (cancel_source IN ('erp', 'wms')),
     CONSTRAINT erp_system_id_owner_id_key UNIQUE (id, owner_id),
     CONSTRAINT erp_system_code_key UNIQUE (code),
     CONSTRAINT erp_system_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES stowmesh.owner (id)

@@ -108,7 +108,7 @@ ROLES = {
     "pick_short": ("picker", "supervisor"),
     "pick_later": ("picker", "supervisor"),
     "process_replan": ("picker", "counter", "supervisor"),
-    "unpick": ("picker", "packer", "supervisor"),
+    "unpick": ("picker", "packer", "office", "supervisor"),   # v21: the office books the goods of a cancelled order back
     "close_parcel": ("picker", "packer", "supervisor"),
     "reopen_parcel": ("picker", "packer", "supervisor"),       # V-B6: a parcel closed by mistake
     "cancel_parcel": ("packer", "supervisor"),

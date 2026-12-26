@@ -30,6 +30,7 @@ import logging
 import os
 import secrets
 
+from ..core import S
 from ..db import Database
 from . import auth
 
@@ -68,6 +69,10 @@ def main():
     sv.add_argument("device_code")
     sv.add_argument("login")
     sv.add_argument("--erp", help="code of the ERP system (erp_system.code) — required for an ERP adapter")
+    es = sub.add_parser("erp", help="settings of an ERP system")
+    es.add_argument("code", help="erp_system.code")
+    es.add_argument("--cancel", required=True, choices=("erp", "wms"), help="who cancels its orders: the ERP by a message "
+                    "(erp), or the office in Stowmesh and the ERP is told (wms)")
     u = sub.add_parser("user", help="creates or changes a user (the first administrator of a new installation too)")
     u.add_argument("login")
     u.add_argument("--name", required=True)
@@ -163,6 +168,11 @@ def main():
             from ..schema_state import upgrade_all
             done = upgrade_all(db)
             print(f"added: {', '.join(done)}" if done else "the database is up to date")
+        elif a.cmd == "erp":
+            with db.begin() as c:
+                if not c.execute(f"UPDATE {S}.erp_system SET cancel_source = %(v)s WHERE code = %(c)s", {"v": a.cancel, "c": a.code}):
+                    raise SystemExit(f"ERP system {a.code} does not exist")
+            print(f"{a.code}: orders are cancelled by the {'ERP' if a.cancel == 'erp' else 'warehouse'}")
         elif a.cmd == "new-installation":
             print(f"installation: {auth.new_installation(db)} (everybody signs in again)")
         elif a.cmd == "upgrade-roles":

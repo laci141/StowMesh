@@ -63,7 +63,7 @@ version that arrives later ends as `superseded`.
 |---|---|---|
 | `order.ack` | inbound / outbound order | after a document (or a new version) was processed — results per line, including `error` lines |
 | `receipt.progress` | inbound order | a partial receipt: everything received since the previous part (corrections as negative lines); a line with goods damaged on arrival also has `damaged` — how many of `qty` were damaged (Z67) |
-| `receipt.closed` | inbound order | the receipt was closed — differences against the expected quantities, `damaged` on a line where something arrived damaged; for returns also kind, origin, reason and condition per line |
+| `receipt.closed` | inbound order | the receipt was closed — differences against the expected quantities, `damaged` on a line where something arrived damaged; for returns also kind, origin, reason and condition per line. A receipt where nothing came is closed too (by the office), with zeros: the ERP has its document back |
 | `pick.confirmed` | outbound order | the order is picked — picked and not delivered quantities per line |
 | `shipment.confirmed` | outbound order | the order is packed and handed over — parcels with SSCC, weight and contents per ERP line |
 | `order.cancel.result` | outbound order | a cancellation was done, or cannot be done (already shipped) |
@@ -117,8 +117,9 @@ A `rejected` or `dead` message **holds back the following messages of its docume
 
 Some ERPs keep a refused message themselves and retry it from their own queue of unprocessed messages. The adapter
 of such an ERP does not ask the office to requeue: when the ERP has dealt with the message, the adapter closes its
-own refused message with `POST /v1/outbox/{id}/settle {"note": "…"}` (`rejected` only, not a partial receipt) and
-the document moves on.
+own refused message with `POST /v1/outbox/{id}/settle {"note": "…", "idempotency_key": "…"}` (`rejected` only) and the
+document moves on. Send the key: after a restore of the database the number may belong to another message, which is then
+refused (404) and stays open. A partial receipt is closed only with the key; its part then waits for `receipt_part/ack`.
 
 A partial receipt is decided by its own commands instead: `resend_receipt_part` (the same message goes back to the
 queue with a new send number and key) or `ack_receipt_part` by the office (booked by hand in the ERP).
@@ -146,6 +147,14 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 5. A receipt closed by mistake can be opened again only while its `receipt.closed` was never handed out: that message
    becomes `resolved` and is not sent, the next closing writes a new one. An adapter needs nothing for it.
 
+### 4.1 Documents the adapter cannot take over
+
+A document that stays in the ERP because the adapter cannot send it (a wrong warehouse in its map, an answer it does not
+understand) is known to nobody in the warehouse. The adapter says so with
+`POST /v1/inbox/waiting {"count": 2, "since": "2026-12-26T08:00:00Z", "note": "OBJ-1: warehouse W9 does not exist"}` after
+each pass (`count: 0` = nothing waits). When the oldest waits longer than `notify_erp_wait_hours`, the office sees it on the
+board and in the e-mail.
+
 ## 5. New versions and cancellation of outbound orders
 
 - `change_outbound_order` receives the whole new document. Lines are paired by `erp_line_id`: a missing line is
@@ -156,6 +165,9 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 - `cancel_order` releases allocations at once. With no goods in parcels the order is cancelled immediately; with
   goods it waits in `cancel_pending` until they are taken back (`unpick`). A confirmed or shipped order is not
   cancelled — the ERP gets `order.cancel.result` with the reason.
+- Who cancels an order is a setting of the ERP system: the ERP by a message (`outbound_order/cancel`, the default), or the
+  office on the web (`python -m stowmesh.api erp ERP1 --cancel wms`) for an ERP that sends no cancellations and waits for
+  `order.cancel.result`. The office then cancels also a picked order and books its goods back from the parcels.
 - **A cancellation is final.** A later version of a cancelled order is `rejected` (inbox error `version_rejected`,
   the ERP also gets `order.version.rejected` with the reason); to deliver the
   goods after all, the ERP sends a new document id. A cancellation of an order Stowmesh has never seen (tombstone,

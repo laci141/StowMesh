@@ -128,7 +128,8 @@ SELECT m.id, m.message_type, m.seq, m.status, m.attempts, m.last_error, m.create
     parts = [Row(r, message=by_part.get(r.id)) for r in parts]
     return render(request, "receipt.html", status, me=me, o=head, lines=lines, diff=diff, parts=parts,
                   messages=messages, tz=zone_of(whs, head.warehouse_id), errors=errors or [],
-                  step=str(uuid.uuid4()), open_=head.status in ("receiving", "received"),
+                  step=str(uuid.uuid4()), untouched=head.status == "expected" and head.origin != "wms",
+                  open_=head.status in ("receiving", "received") or (head.status == "expected" and head.origin != "wms"),
                   can_reopen=can(me, "reopen_receipt") and _can_reopen(head, messages),
                   can_close=can(me, "close_receipt"), can_part=can(me, "close_receipt_part"),
                   can_resend=can(me, "resend_receipt_part"), can_ack=can(me, "ack_receipt_part"),

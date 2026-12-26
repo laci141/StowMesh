@@ -7,9 +7,10 @@ close it as resolved manually in the ERP (resolve).
 The logic is in the domain (stowmesh/inbox.py, stowmesh/outbox.py); here is only the access check and the shape of requests.
 """
 import json
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .. import inbox, outbox
 from ..core import S
@@ -74,6 +75,24 @@ def inbox_post(body: InboxMessage, request: Request, who: Principal = Depends(ad
     return inbox.accept(request.app.state.db, who.ctx(None), erp_system_id=who.erp_system_id,
                         doc_kind=body.doc_kind, action=body.action, erp_doc_id=body.erp_doc_id,
                         erp_version=body.erp_version, payload=body.payload)
+
+
+class Waiting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    count: int = Field(ge=0, le=1_000_000, description="Documents the adapter cannot take over; 0 = nothing waits")
+    since: datetime | None = Field(None, description="When the oldest of them was sent by the ERP")
+    note: str | None = Field(None, max_length=500, description="Which one and why, for the office")
+
+    @model_validator(mode="after")
+    def _when(self):
+        if self.count and (self.since is None or self.since.tzinfo is None):
+            raise ValueError("since is needed, with a time zone")
+        return self
+
+
+@router.post("/inbox/waiting", summary="Adapter: documents of the ERP it cannot take over (each report replaces the last one)")
+def inbox_waiting(body: Waiting, request: Request, who: Principal = Depends(adapter)):
+    return outbox.report_waiting(request.app.state.db, who.erp_system_id, body.count, body.since, body.note)
 
 
 INBOX_COLS = """m.id AS message_id, m.erp_system_id, m.doc_kind, m.action, m.erp_doc_id, m.erp_version, m.status,
@@ -198,10 +217,16 @@ def outbox_resolve(message_id: int, body: Resolve, request: Request, who: Princi
     return outbox.resolve(request.app.state.db, message_id, body.note, user_id=who.user_id)
 
 
+class Settle(Resolve):
+    idempotency_key: str | None = Field(None, max_length=100, description="The key of the message from fetch: after a restore "
+                                        "of the database its number may belong to another message; needed for a receipt part")
+
+
 @router.post("/outbox/{message_id}/settle",
              summary="Adapter: the ERP settled a rejected message itself meanwhile (own repeating in the ERP) — closes it")
-def outbox_settle(message_id: int, body: Resolve, request: Request, who: Principal = Depends(adapter)):
-    return outbox.settle(request.app.state.db, who.erp_system_id, message_id, body.note, user_id=who.user_id)
+def outbox_settle(message_id: int, body: Settle, request: Request, who: Principal = Depends(adapter)):
+    return outbox.settle(request.app.state.db, who.erp_system_id, message_id, body.note, user_id=who.user_id,
+                         key=body.idempotency_key, ctx=who.ctx(None))
 
 
 @router.get("/outbox", summary="Messages for the ERP (state, type) — an overview, does not hand them out")
