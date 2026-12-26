@@ -90,6 +90,47 @@ void main() {
     expect(server.sent('receive').map((s) => s['qty']), ['4']);
   });
 
+  // review run 361: the receipt was read again after the late write, its copy holds the step already
+  for (final offline in [false, true]) {
+    testWidgets('a line set aside, written late and sent again${offline ? ' without network' : ''} is once in the copy of '
+        'the receipt', (tester) async {
+      final (server, hub, session) = await openReceiving(tester);
+      String shown() => tester.widget<CountOf>(
+          find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+      await tap(tester, 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '4');
+      server
+        ..nextCommandLate = true
+        ..lateHeld = true
+        ..commandsDown = true;
+      await tap(tester, 'recv.confirm');
+      await session.queue.setAside(session.queue.steps.single);
+      await tester.pumpAndSettle();
+      await server.lateArrives();
+      expect(server.sent('receive'), hasLength(1));
+      await tap(tester, 'recv.refresh');
+      expect(shown(), '4');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (offline) server.down = true;
+      server.commandsDown = false;
+      await session.queue.again(session.queue.refused);
+      await session.flushQueue();
+      await tester.pumpAndSettle();
+      expect(session.queue.length, offline ? 1 : 0);
+      server.down = true;
+      await tap(tester, 'recv.order.7');
+      expect(message(tester), contains('v zariadení'));
+      expect(shown(), '4');                               // not 8: the 4 of the copy and the same 4 sent again
+      server.down = false;
+      await waitForQueue(tester);
+      expect(session.queue.length, 0);
+      expect(num.parse('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}'), 4);
+    });
+  }
+
   // 26.12.2026, as putaway monkey seed 777884: a server without the queue of the device
   testWidgets('a line left without an answer and sent again from "Not through" is in the total', (tester) async {
     forgetReceivingPlace();

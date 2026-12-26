@@ -43,7 +43,16 @@ class FakeServer {
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
   bool nextCommandLate = false; // the next command gets no answer and comes to the server only after its next GET /v1/sync/steps
+  bool lateHeld = false; // the late command comes only with [lateArrives]
   http.Request? _late;
+
+  /// The command the device stopped waiting for comes to the server now.
+  Future<void> lateArrives() async {
+    final late = _late!;
+    _late = null;
+    await _handle(late);
+  }
+
   bool answersLost = false; // B2: flaky Wi-Fi — the commands reach the server and are written, every answer is lost
   List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
@@ -1142,7 +1151,7 @@ class FakeServer {
     }
     if (res.statusCode == 200 && r.url.path == '/v1/work/putaway' && !r.url.hasQuery) ramps.add(calls.length);
     if (res.statusCode == 200 && r.url.path == '/v1/work/pick') pickReads++;
-    if (_late case final late? when r.url.path == '/v1/sync/steps') {
+    if (_late case final late? when r.url.path == '/v1/sync/steps' && !lateHeld) {
       _late = null;
       await _handle(late);
     }

@@ -117,13 +117,14 @@ void main() {
     await scan(tester, hub, '8580000000001');
     server
       ..nextCommandLate = true
+      ..lateHeld = true
       ..commandsDown = true;
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
     await session.queue.setAside(session.queue.steps.single);
     await tester.pumpAndSettle();
     expect(find.text('Doklad VY-001 je vychystaný'), findsNothing); // offered again: nobody knows that it is written
-    await session.api!.get('/v1/sync/steps', token: session.token, query: {'step_id': ['x']}); // the late request comes
+    await server.lateArrives();
     expect(server.picks, 1);
     server.commandsDown = false;
     await session.queue.discard(session.queue.refused.single);
@@ -166,6 +167,7 @@ void main() {
         await scan(tester, hub, '8580000000001');
         server
           ..nextCommandLate = true
+          ..lateHeld = true
           ..commandsDown = true;
         await tester.tap(find.byKey(const Key('pick.confirm')));
         await tester.pumpAndSettle();
@@ -187,7 +189,7 @@ void main() {
           await tester.tap(find.byKey(const Key('menu.pick')));
           await tester.pumpAndSettle();
         }
-        await session.api!.get('/v1/sync/steps', token: session.token, query: {'step_id': ['x']}); // the late request comes
+        await server.lateArrives();
         server.commandsDown = false;
         await session.flushQueue();
         await waitForQueue(tester);
@@ -224,6 +226,55 @@ void main() {
         await notOffered(tester, server, session);
       });
     }
+  });
+
+  // review run 361: the order was read again after the late write, its copy holds the pick already
+  testWidgets('a part picked, set aside, written late and sent again is once in the copy of the order: the rest is still '
+      'offered', (tester) async {
+    final (server, hub, session) = await openOffline(tester, FakeServer()
+      ..askAfterPick = null
+      ..itemPlaces = {40: {101}}
+      ..pickCodes = ['A-01-02', '8580000000001']);
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    await tester.enterText(find.byKey(const Key('pick.qty')), '1');
+    await tester.pumpAndSettle();
+    server
+      ..nextCommandLate = true
+      ..lateHeld = true
+      ..commandsDown = true;
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(session.queue.steps.single.step.args['qty'], '1');
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    await server.lateArrives();
+    expect(server.pickedQty[7], 1);
+    Future<void> leave() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (find.byKey(const Key('ask.no')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('ask.no')));         // its parcel stays open
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await leave();
+    await tester.tap(find.text('A-01-02'));                        // read again: 1 of 2 left
+    await tester.pumpAndSettle();
+    await leave();
+    server.commandsDown = false;
+    await session.queue.again(session.queue.refused);
+    await session.flushQueue();
+    await tester.pumpAndSettle();
+    expect((session.queue.length, server.pickedQty[7]), (0, 1));
+    server.down = true;
+    await tester.tap(find.text('A-01-02'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('work.retry')), findsNothing);     // opened from the copy
+    expect(find.text('Doklad VY-001 je vychystaný'), findsNothing);
+    expect(find.text('0 / 1'), findsWidgets);                      // the second piece is still to pick
   });
 
   testWidgets('the pick screen opened again shows the picks still in the queue as done', (tester) async {
