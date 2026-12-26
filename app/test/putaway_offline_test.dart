@@ -290,6 +290,31 @@ void main() {
     }
   });
 
+  // review run 359: nothing reads the list again when no screen is open
+  testWidgets('a move onto the ramp sent again with the screen closed drops the copy of the list without its new row',
+      (tester) async {
+    final (server, hub, session) = await openQueued(tester);
+    server
+      ..moveToPlaces = true
+      ..loseNextRequest = true;
+    await scan(tester, hub, 'TG0000000034');
+    await scan(tester, hub, 'RAMPA');
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await session.setUnsentAside(), isTrue);
+    await tester.tap(find.byKey(const Key('menu.putaway')));       // read again: not moved yet
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await session.kept.read('list:putaway'), isNotNull);
+    await session.queue.again(session.queue.refused);
+    await session.flushQueue();
+    expect((session.queue.length, server.sent('putaway').length), (0, 1));
+    expect(await session.kept.read('list:putaway'), isNull);
+  });
+
   // review run 348: the row was taken while an earlier move of it was in "Not through" (or waiting); the form follows it
   String qtyShown(WidgetTester tester) =>
       tester.widget<TextField>(find.descendant(

@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of});
 
   final WorkStep step;
 
@@ -31,6 +31,10 @@ class QueuedStep {
   /// the screens read what it changed once it is written.
   final bool again;
 
+  /// The document of the step a [StepQueue.dropCommand] drops (its own [doc] keeps nothing back): its copy on the device
+  /// is out of date when the server wrote the step after all (review run 359).
+  final String? of;
+
   /// In "Not through" without a refusal of the server: it gave no answer to this step, failed on it, or the person set
   /// it aside (review v21 A7). The server has no record of it, so it still counts among the unsent ones.
   bool get isLocal => refused?['local'] == true;
@@ -38,7 +42,7 @@ class QueuedStep {
   /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
   Future<void>? _saving;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -49,7 +53,8 @@ class QueuedStep {
         label: j['label'] is String ? j['label'] as String : null,
         shown: j['shown'] is Map ? Map<String, Object?>.from(j['shown'] as Map) : null,
         refused: r is Map ? Map<String, Object?>.from(r) : null,
-        again: j['again'] == true);
+        again: j['again'] == true,
+        of: j['of'] is String ? j['of'] as String : null);
   }
 }
 
@@ -465,7 +470,8 @@ class StepQueue extends ChangeNotifier {
           },
         }),
         'drop:${s.id}',
-        label: q.label);
+        label: q.label,
+        of: q.of ?? q.doc);
     await _keep();
     notifyListeners();
   }

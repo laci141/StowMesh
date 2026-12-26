@@ -45,6 +45,29 @@ void main() {
     expect(await b.read('receipt:7'), isNull);
   });
 
+  test('a step written late takes the copies it makes out of date, those of another person stay (review run 359)', () async {
+    final other = KeptDocs()..open('http://s', 12), k = KeptDocs()..open('http://s', 1);
+    Future<void> keepAll() async {
+      for (final d in ['pick:3', 'receipt:7', 'list:putaway']) {
+        await k.keep(d, {'d': d});
+      }
+    }
+
+    Future<List<String>> left() async =>
+        [for (final d in ['pick:3', 'receipt:7', 'list:putaway']) if (await k.read(d) != null) d];
+
+    await other.keep('pick:3', {'d': 'other'});
+    await keepAll();
+    await k.stale('pick:3');
+    expect(await left(), ['receipt:7', 'list:putaway']);
+    await k.stale('tag:TG0000000034');                    // the ramp holds the tags moved
+    expect(await left(), ['receipt:7']);
+    await keepAll();
+    await k.stale('step:1');                              // its document is not known
+    expect(await left(), isEmpty);
+    expect((await other.read('pick:3'))!.body, {'d': 'other'});
+  });
+
   test('only the last documents stay, and a new registration drops them all', () async {
     final k = KeptDocs(limit: 3)..open('http://s', 1);
     for (var i = 0; i < 5; i++) {

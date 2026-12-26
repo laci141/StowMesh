@@ -537,6 +537,7 @@ class Session extends ChangeNotifier {
     }
     try {
       await runStep(this, u.step);
+      unawaited(kept.stale(null)); // a copy made since its screen was left does not have it
       if (!settled(u.step)) notice = ('unsent_ok', null);
     } on ApiException catch (e) {
       if (e.isUnanswered || e.isLoggedOut) {
@@ -749,8 +750,14 @@ class Session extends ChangeNotifier {
     ..sentListeners.add(_sent);
 
   void _sent(QueuedStep q, Map<String, dynamic> r) {
-    if (q.step.command != StepQueue.dropCommand) return unawaited(kept.written(q));
+    if (q.step.command != StepQueue.dropCommand) {
+      // sent again from "Not through": a step kept apart does not say its document, and of a move the ramp may get a
+      // row the copy does not foretell (review run 359)
+      final foretold = !q.doc.startsWith('step:') && !(q.again && KeptDocs.takes('list:putaway', q.doc));
+      return unawaited(foretold ? kept.written(q) : kept.stale(q.doc));
+    }
     if (r['status'] != 'written') return;
+    unawaited(kept.stale(q.of)); // the copy was made while nobody knew that the step is written
     notice = ('drop_written', null); // the person was told to take the goods back, the server has them moved
     notifyListeners();
   }

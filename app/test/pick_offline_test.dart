@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/step_queue.dart';
 
 import 'count_offline_test.dart' show waitForQueue;
 import 'fake_server.dart';
@@ -130,6 +131,99 @@ void main() {
     await tester.pumpAndSettle();
     expect((session.queue.length, server.picks), (0, 1));
     expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+  });
+
+  // review run 359: the screen is closed when the server says it, so nothing reads the order again
+  group('a copy of the order kept before a step was written late does not offer its goods again without network:', () {
+    Future<void> leave(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (find.byKey(const Key('ask.no')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('ask.no')));         // its parcel stays open
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(const Key('pick.confirm')), findsNothing);
+    }
+
+    Future<void> notOffered(WidgetTester tester, FakeServer server, Session session) async {
+      expect((session.queue.length, server.picks), (0, 1));
+      server.down = true;
+      await tester.tap(find.text('A-01-02'));                      // the list was read before the step was written
+      await tester.pumpAndSettle();
+      expect(find.text('0 / 1'), findsNothing);                    // nothing picked, by the old copy
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      server.down = false;
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+    }
+
+    for (final restarted in [false, true]) {
+      testWidgets('dropped in "Not through"${restarted ? ', the app started again before the server knows' : ''}', (tester) async {
+        var (server, hub, session) = await openOffline(tester);
+        await scan(tester, hub, '000000000000000123');
+        await scan(tester, hub, 'A-01-02');
+        await scan(tester, hub, '8580000000001');
+        server
+          ..nextCommandLate = true
+          ..commandsDown = true;
+        await tester.tap(find.byKey(const Key('pick.confirm')));
+        await tester.pumpAndSettle();
+        await session.queue.setAside(session.queue.steps.single);
+        await tester.pumpAndSettle();
+        expect(await session.kept.read('pick:3'), isNotNull);
+        await leave(tester);
+        await session.queue.discard(session.queue.refused.single);
+        expect(QueuedStep.fromJson(session.queue.steps.single.toJson())!.of, 'pick:3');
+        if (restarted) {
+          await tester.pumpWidget(const SizedBox());
+          session.queue.close();
+          session = newSession(server, session.store as MemoryStore);
+          hub = ScanHub();
+          addTearDown(hub.dispose);
+          await session.start();
+          await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('menu.pick')));
+          await tester.pumpAndSettle();
+        }
+        await session.api!.get('/v1/sync/steps', token: session.token, query: {'step_id': ['x']}); // the late request comes
+        server.commandsDown = false;
+        await session.flushQueue();
+        await waitForQueue(tester);
+        expect(session.notice?.$1, 'drop_written');
+        await notOffered(tester, server, session);
+      });
+    }
+
+    for (final aside in [true, false]) {
+      testWidgets(aside ? 'sent again from "Not through"' : 'sent again from the home screen', (tester) async {
+        final (server, hub, session) = await openOffline(tester);
+        await scan(tester, hub, '000000000000000123');
+        await scan(tester, hub, 'TG0000000026');                   // a tag never goes into the queue by itself
+        server.loseNextRequest = true;
+        await tester.tap(find.byKey(const Key('pick.confirm')));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());                 // left with the step unanswered
+        await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('menu.pick')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('A-01-02'));                    // read again: not written yet
+        await tester.pumpAndSettle();
+        expect(await session.kept.read('pick:3'), isNotNull);
+        await leave(tester);
+        if (aside) {
+          expect(await session.setUnsentAside(), isTrue);
+          await session.queue.again(session.queue.refused);
+          await session.flushQueue();
+        } else {
+          await session.retryUnsent();
+        }
+        await tester.pumpAndSettle();
+        await notOffered(tester, server, session);
+      });
+    }
   });
 
   testWidgets('the pick screen opened again shows the picks still in the queue as done', (tester) async {
