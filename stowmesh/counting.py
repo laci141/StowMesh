@@ -123,10 +123,11 @@ def _moved_since_scan(c, ctx, location_id, item_id):
                 "AND created_at > %(t)s AND created_by <> %(u)s", p):
         return True
     # review v22 A2: a step of someone else scanned before the count and refused, dropped or settled after it - its goods
-    # were off the place although nothing was booked, or they are back only now
+    # were off the place although nothing was booked, or they are back only now. An own one only when it was dropped after
+    # the count (found by the generator): the person counted the goods where the step had put them and took them back then
     for r in c.all(f"SELECT user_id, client_time, args FROM {S}.refused_step WHERE (refused_at > %(t)s OR dropped_at > %(t)s "
                    "OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
-                   "AND (device_id <> %(d)s OR user_id <> %(u)s)", p):
+                   "AND (device_id <> %(d)s OR user_id <> %(u)s OR dropped_at > %(t)s)", p):
         if (location_id, item_id) in own_places(c, r.user_id, goods_of(c, json.loads(r.args)), r.client_time):
             return True
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement m LEFT JOIN {S}.client_command k "

@@ -16,7 +16,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
-import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton;
+import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -67,6 +67,9 @@ const _outageRegressionSeeds = <int>[
   578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
 ];
+
+/// Seeds of the runs with a step the server does not answer that once found a fault.
+const _silentRegressionSeeds = <int>[];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
 const _doneText = 'Doklad VY-001 je vychystaný';
@@ -119,7 +122,7 @@ final _moves = <String, int>{};
 var _movesTotal = 0;
 
 class _Run {
-  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false})
+  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false, this.silent = false})
     : rnd = Random(seed) {
     if (outages) session!.queue.addListener(_noteQueued);
   }
@@ -127,6 +130,10 @@ class _Run {
   /// B2 offline: the Wi-Fi goes away and comes back during the careless run (the queue of the device is on).
   final bool outages;
   final Session? session;
+
+  /// The server gives no answer to one pick while it answers the others (review v22 C4).
+  final bool silent;
+  static final used = <String, int>{}; // what the person did with the steps in "Not through", over all runs
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
@@ -276,12 +283,13 @@ class _Run {
   /// Not while a step waits for Retry, the screen works or a question is open.
   void checkPicks() {
     if (!outages || !onOrder || busy || has('work.retry') || has('ask.yes') || !has('pick.qty_to_pick')) return;
+    if (writtenUnknown(server, session!)) return;
     final task = const {'BRZ-100': 7, 'FIL-200': 8}[sku];
     if (task == null || stale(task)) return;
     final row = server.pickRows.where((x) => x['task_id'] == task).firstOrNull;
     num left = row == null ? 0 : num.parse('${row['qty_to_pick']}');
     for (final q in session!.queue.steps) {
-      if (q.doc != 'pick:3' || q.refused != null || q.step.args['task_id'] != task ||
+      if (!q.isOf('pick:3') || q.refused != null || q.step.args['task_id'] != task ||
           server.acceptedSteps.contains(q.step.id)) {
         continue;
       }
@@ -299,9 +307,13 @@ class _Run {
     }
   }
 
+  Future<bool> _notThrough({bool careful = false}) =>
+      useNotThrough(tester, session!, rnd, used, has, tap, settle, careful: careful);
+
   /// "Not through" holds back the order: the person reads it and drops the steps; the steps it held back go then.
   Future<bool> resolveRefused() async {
     if (!outages || session!.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    if (silent) return _notThrough(careful: true);
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
@@ -681,6 +693,13 @@ class _Run {
       (2, impatient),
       (2, overlap),
       ...outageMoves(),
+      if (silent) ...[
+        ...silentMoves(server, session!, rnd, log, () async {
+          await tester.pump(const Duration(seconds: 45));
+          await settle();
+        }),
+        if (session!.queue.refused.isNotEmpty || session!.queue.stuck != null) (6, () => _notThrough()),
+      ],
       if (colleague) (session!.queue.waiting > 0 ? 8 : 2, colleaguePicks),
     ];
   }
@@ -784,11 +803,14 @@ class _Run {
     // ignore: avoid_print
     // #241: nothing is sent into a closed task or parcel — every retry repeats its step, and nobody else closes the
     // order here, so such a refusal means the screen offered again what was already written (seed 7117)
-    // (with a colleague: only a task he picked may be closed under the step)
+    // (with a colleague: only a task he picked may be closed under the step; a pick without an answer, set aside: the
+    // person picks the task again and sends that one after it)
     final taskOf = {for (final c in server.commands) c['step_id']: c['task_id']};
     final closedRefusals = [
       for (final MapEntry(key: step, value: code) in server.refusedSteps.entries)
-        if (code == 'bad_parcel' || code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step])) '$code ${taskOf[step]}',
+        if (code == 'bad_parcel' ||
+            code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step]) && !server.everSilent.contains(step))
+          '$code ${taskOf[step]}',
     ];
     expect(closedRefusals, isEmpty, reason: 'a step sent into a closed task or parcel\n$report');
     final accepted = <String, Map<String, dynamic>>{
@@ -1061,6 +1083,13 @@ void main() {
       ' | other: ${[for (final e in _moves.entries)
         if (!_buckets.contains(e.key)) '${e.key} ${e.value}'].join(', ')}',
     );
+    // ignore: avoid_print
+    if (env['MONKEY_STATS'] == '1') print('picks without an answer: ${_Run.used}');
+    if (count >= 200) {
+      for (final k in ['queue.set_aside', 'queue.again', 'queue.discard']) {
+        expect(_Run.used[k] ?? 0, greaterThanOrEqualTo(5), reason: 'the simulator hardly used $k: ${_Run.used}');
+      }
+    }
     if (count < 100) return; // a few seeds say little about the shares
     for (final b in _buckets) {
       expect(
@@ -1074,8 +1103,8 @@ void main() {
   _flowMatrix(zebra);
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false, bool colleague = false}) {
-    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}, seed $seed'
+  void careless(int seed, {bool outages = false, bool colleague = false, bool silent = false}) {
+    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}${silent ? ' and a step without an answer' : ''}, seed $seed'
         '${zebra ? ' (Zebra)' : ''}',
         (tester) async {
       if (zebra) useZebraScreen(tester, fontScale: 1.15);
@@ -1092,7 +1121,8 @@ void main() {
       }
       hub.startKeyboard();
       addTearDown(hub.dispose);
-      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague);
+      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague, silent: silent);
+      server.silentCommands = {'pick', 'pick_short', 'pick_later'};
       await run.startAt(run.rnd.nextInt(4));
 
       for (var i = 0; i < (outages ? 40 : steps); i++) {
@@ -1114,6 +1144,8 @@ void main() {
         }
       }
       server
+        ..silenceNext = null
+        ..silentSteps.clear()
         ..loseNextAnswer = false
         ..loseNextGet = null
         ..failNext = null
@@ -1156,5 +1188,8 @@ void main() {
   for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
     careless(seed, outages: true, colleague: true);
+  }
+  for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._silentRegressionSeeds}) {
+    careless(seed, outages: true, silent: true);
   }
 }

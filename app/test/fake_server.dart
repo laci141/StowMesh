@@ -94,7 +94,9 @@ class FakeServer {
   final acceptedSteps = <String>{}; // step ids the server wrote
   final writtenAfter = <String, int>{}; // step id -> lists of the ramp delivered ([ramps]) before it was written
   final rowsMade = <int, String>{}; // stock id -> the move that made the row
-  bool? silenceNext; // the next move gets no answer, however often it is sent (true = the server writes it all the same)
+  Set<String> silentCommands = {'putaway', 'tag_move'}; // the steps [silenceNext] is about
+  bool? silenceNext; // the next of them gets no answer, however often it is sent (true = the server writes it all the same)
+  final everSilent = <String>{}; // … also after the server was repaired
   final silentSteps = <String, bool>{}; // step ids without an answer (review v21 A7); cleared = the server was repaired
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
@@ -1125,10 +1127,11 @@ class FakeServer {
     if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
       throw http.ClientException('network is unreachable');
     }
-    if (r.url.path == '/v1/commands/putaway' || r.url.path == '/v1/commands/tag_move') {
+    if (silentCommands.any((c) => r.url.path == '/v1/commands/$c')) {
       final id = '${(jsonDecode(r.body) as Map)['step_id']}';
       if (silenceNext != null && !acceptedSteps.contains(id)) {
         silentSteps[id] = silenceNext!;
+        everSilent.add(id);
         silenceNext = null;
       }
       if (silentSteps.containsKey(id)) {

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/file_store.dart';
@@ -127,4 +129,43 @@ void main() {
     expect(kept.where((k) => k.startsWith('broken_queue|')), hasLength(1));
     again.queue.close();
   });
+
+  test('the device goes off in the middle of a write: the record is the old one, whole', () async {
+    const key = 'queue|inst:aaa|5', before = '["before"]';
+    await FileStore(MemoryStore()).write(key, before);
+    await IOOverrides.runZoned(() async {
+      await expectLater(FileStore(MemoryStore()).write(key, '["after, a longer one"]'), throwsA(isA<FileSystemException>()));
+    }, createFile: (path) => _Cut(path));
+    expect(await FileStore(MemoryStore()).read(key), before);
+    await FileStore(MemoryStore()).write(key, '["after"]'); // what was left of it does not stand in the way
+    expect(await FileStore(MemoryStore()).read(key), '["after"]');
+  });
+}
+
+/// A file whose write ends in the middle.
+class _Cut implements File {
+  _Cut(this.path);
+
+  @override
+  final String path;
+  File get _real => Zone.root.run(() => File(path));
+
+  @override
+  Directory get parent => _real.parent;
+  @override
+  bool existsSync() => _real.existsSync();
+  @override
+  Future<Uint8List> readAsBytes() => _real.readAsBytes();
+  @override
+  Future<File> rename(String newPath) => _real.rename(newPath);
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) => _real.delete(recursive: recursive);
+  @override
+  Future<File> writeAsString(String contents, {FileMode mode = FileMode.write, Encoding encoding = utf8, bool flush = false}) async {
+    _real.writeAsStringSync(contents.substring(0, contents.length ~/ 2));
+    throw FileSystemException('off', path);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

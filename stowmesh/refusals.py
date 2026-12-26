@@ -190,14 +190,15 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
                   scan or (None if row is None else _utc(row.client_time)), goods, who=ctx.user_id, asked=again)
     if status == WRITTEN or again:
         return {"status": status}
+    when = ctx.scanned or DBNOW                   # when the worker dropped it, not when the scanner got the network back
     if row is None:                                                  # no answer: the server knows it only from the worker
         insert(c, "refused_step", dict(
             device_id=ctx.device_id, client_step_id=dropped_step, user_id=ctx.user_id, client_time=scan,
-            command=dropped_command, args=_args(told), code="no_answer", dropped_at=DBNOW, late=True,
+            command=dropped_command, args=_args(told), code="no_answer", dropped_at=when, late=True,
             warehouse_id=_warehouse_told(c, ctx.user_id, dropped_command, told),
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
     else:                                       # also one the office settled before: the goods may go back only now (A1)
-        update(c, "refused_step", row.id, {"dropped_at": DBNOW, "late": True})
+        update(c, "refused_step", row.id, {"dropped_at": when, "late": True})
     return {"status": status}
 
 

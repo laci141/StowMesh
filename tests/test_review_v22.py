@@ -124,6 +124,26 @@ def test_a_late_count_after_a_step_of_a_colleague_that_was_not_written(world, mo
     assert not later["needs_recount"]                                # scanned after it: the counter saw how it ended
 
 
+@pytest.mark.parametrize("dropped_first", [False, True])
+def test_a_late_count_and_an_own_step_dropped_meanwhile(world, monkeypatch, dropped_first):
+    """The worker counts B with the 3 pieces of a refused move of theirs, then drops the move and takes them back. The scanner
+    tells the drop first (in the place of the move), the count comes after it. Dropped before the count, it is right."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, b, st = _places(w, f"O{int(dropped_first)}")
+    w.received_stock("Y200", 5, to=b)
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[b])["count_id"]
+    move, times = _late(w, _now(w)), [_now(w), _now(w)]
+    with pytest.raises(DomainError):
+        run(w.db, move, "putaway", stock_id=st, to_location_id=b, qty=99)
+    refusals.keep(w.db, move, "putaway", {"stock_id": st, "to_location_id": b, "qty": 3}, "x", Msg("x"), w.wh)
+    dropped, counted = times if dropped_first else times[::-1]
+    assert run(w.db, _late(w, dropped), "drop_refused_step", dropped_step=str(move.client_step_id), dropped_command="putaway",
+               dropped_time=move.client_time, dropped_args={"stock_id": st, "to_location_id": b, "qty": "3"})["status"] == "dropped"
+    r = run(w.db, _late(w, counted), "count_scan", count_id=cid, location_id=b, item_id=w.y, qty=5 if dropped_first else 8)
+    assert r["needs_recount"] is not dropped_first
+
+
 # ------------------------------------------------------------------ A17: refused for a race
 
 @pytest.mark.parametrize("why", ["concurrent_change", "duplicate"])

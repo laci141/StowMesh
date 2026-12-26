@@ -50,6 +50,11 @@ const _outageRegressionSeeds = <int>[
   179624, // 25.12.2026 (Zebra): a refused step stayed in the total of the next receipt of the item scanned before
 ];
 
+/// Seeds of the runs with a step the server does not answer that once found a fault.
+const _silentRegressionSeeds = <int>[
+  194, 5020, 5337, 5414, // 26.12.2026: the simulator took a receipt written without an answer for the last one the person knows of
+];
+
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
 const _came = {61: 10, 62: 4};
 const _codeOf = {61: '8580000000001', 62: '8580000000099'};
@@ -88,7 +93,7 @@ Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool outages 
 }
 
 class _Receiver extends Operator {
-  _Receiver(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false}) {
+  _Receiver(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false, this.silent = false}) {
     if (outages) session.queue.addListener(_noteQueued);
   }
 
@@ -96,6 +101,10 @@ class _Receiver extends Operator {
 
   /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
   final bool outages;
+
+  /// The server gives no answer to one receipt while it answers the others (review v22 C4).
+  final bool silent;
+  static final used = <String, int>{}; // what the person did with the steps in "Not through", over all runs
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen (the
   /// screen said "received" when it kept them).
@@ -174,7 +183,7 @@ class _Receiver extends Operator {
   /// the server has not written) — never a step twice, never one lost (review runs 254, 256). Not while a step waits
   /// for Retry (its result is not on the screen yet) or the screen works.
   void checkLines() {
-    if (!outages || !onOrder || busy || has('work.retry') || datePicker) return;
+    if (!outages || !onOrder || busy || has('work.retry') || datePicker || writtenUnknown(server, session)) return;
     for (final l in _came.keys) {
       final f = find.descendant(of: find.byKey(Key('recv.line.$l')), matching: find.byType(CountOf));
       final card = find.byKey(const Key('recv.so_far')); // the card of the item being counted (review run 346)
@@ -182,7 +191,7 @@ class _Receiver extends Operator {
           tester.widget<Text>(find.byKey(const Key('recv.sku'))).data == _skuOf[l];
       final waiting = [
         for (final q in session.queue.steps)
-          if (q.doc == 'receipt:7' && q.refused == null && q.step.command == 'receive' &&
+          if (q.isOf('receipt:7') && q.refused == null && q.step.command == 'receive' &&
               q.step.args['inbound_line_id'] == l && !server.acceptedSteps.contains(q.step.id))
             num.parse('${q.step.args['qty']}'),
       ].fold<num>(0, (s, q) => s + q);
@@ -243,6 +252,13 @@ class _Receiver extends Operator {
       ...networkMoves('/v1/inbound-orders/'),
       (1, back),
       ...outageMoves(),
+      if (silent) ...[
+        ...silentMoves(server, session, rnd, log, () async {
+          await tester.pump(const Duration(seconds: 45));
+          await settle();
+        }),
+        if (session.queue.refused.isNotEmpty || session.queue.stuck != null) (6, () => _notThrough()),
+      ],
     ];
     final retry = [if (enabled('work.retry')) (5, () => tap('work.retry'))];
     switch (stage) {
@@ -335,6 +351,7 @@ class _Receiver extends Operator {
   /// steps of the receipt it held back go then.
   Future<bool> resolveRefused() async {
     if (!outages || session.queue.refused.isEmpty || datePicker || has('ask.yes') || !has('queue.badge')) return false;
+    if (silent) return _notThrough(careful: true);
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
       await tap('queue.discard');
@@ -343,6 +360,9 @@ class _Receiver extends Operator {
     await back();
     return true;
   }
+
+  Future<bool> _notThrough({bool careful = false}) =>
+      useNotThrough(tester, session, rnd, used, has, tap, settle, careful: careful);
 
   /// The careful receiver: answers (take back: no; close with the difference: yes), retries, closes a date picker,
   /// receives on the ramp what came and is not received yet, then closes the receipt.
@@ -414,14 +434,24 @@ class _Receiver extends Operator {
   /// The lines have what came; every take back took back the receipt right before it; closed once.
   void checkWritten() {
     final seen = <String>{};
-    final stack = <(int, String)>[]; // receipts written, in order: (stock id, qty)
+    final stack = <(int, String, String)>[]; // receipts written, in order: (stock id, qty, step)
     for (final c in server.commands) {
       final step = c['step_id'] as String;
       if (!server.acceptedSteps.contains(step) || !seen.add(step)) continue;
-      if (c['command'] == 'receive') stack.add((server.stepResults[step]!['stock_id'] as int, '${c['qty']}'));
+      if (c['command'] == 'receive') stack.add((server.stepResults[step]!['stock_id'] as int, '${c['qty']}', step));
       if (c['command'] == 'correct_receipt') {
         expect(stack, isNotEmpty, reason: 'a take back with no receipt before it\n$report');
-        final (stock, qty) = stack.removeLast();
+        if (queued.contains(step)) {
+          // left without an answer and sent again from "Not through", after newer receipts: it is of its own one
+          expect(stack.map((x) => x.$1), contains(c['stock_id']), reason: 'a take back of nothing\n$report');
+          stack.removeWhere((x) => x.$1 == c['stock_id']);
+          continue;
+        }
+        // one written without an answer is not the last one the person knows of
+        while (stack.length > 1 && stack.last.$1 != c['stock_id'] && server.everSilent.contains(stack.last.$3)) {
+          stack.removeLast();
+        }
+        final (stock, qty, _) = stack.removeLast();
         expect((c['stock_id'], c['qty']), (stock, qty),
             reason: 'the take back did not take back the last receipt (stock $stock, $qty)\n$report');
       }
@@ -449,6 +479,13 @@ void main() {
   tearDownAll(() {
     _states.report(env);
     _outageStates.report(env);
+    // ignore: avoid_print
+    if (env.stats) print('receipts without an answer: ${_Receiver.used}');
+    if (env.count >= 200) {
+      for (final k in ['queue.set_aside', 'queue.again', 'queue.discard']) {
+        expect(_Receiver.used[k] ?? 0, greaterThanOrEqualTo(5), reason: 'the simulator hardly used $k: ${_Receiver.used}');
+      }
+    }
   });
 
   const flowStates = ['place', 'item', 'qty', 'undo question', 'close question'];
@@ -513,16 +550,17 @@ void main() {
   );
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false}) {
-    testWidgets('careless receiver${outages ? ' with Wi-Fi outages' : ''}, seed $seed${env.zebra ? ' (Zebra)' : ''}',
+  void careless(int seed, {bool outages = false, bool silent = false}) {
+    testWidgets('careless receiver${outages ? ' with Wi-Fi outages' : ''}${silent ? ' and a step without an answer' : ''}, seed $seed${env.zebra ? ' (Zebra)' : ''}',
         (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
       final (server, hub, session) = await _open(tester, outages: outages);
-      final run = _Receiver(tester, server, hub, seed, session, outages: outages);
+      final run = _Receiver(tester, server, hub, seed, session, outages: outages, silent: silent);
+      server.silentCommands = {'receive', 'correct_receipt'};
       run.table.runs++;
       await run.startAt(const [0, 1, 2, 3, 3, 4, 4, 5][run.rnd.nextInt(8)]); // a question twice as often
 
-      for (var i = 0; i < steps; i++) {
+      for (var i = 0; i < (silent ? 40 : steps); i++) {
         final refusedBefore = server.refused, before = server.commands.length, queuedBefore = run.queued.length;
         await run.mistake();
         final e = tester.takeException() ?? run.exception;
@@ -539,6 +577,9 @@ void main() {
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
       }
+      server
+        ..silenceNext = null
+        ..silentSteps.clear();
       run
         ..calmNetwork()
         ..log.add('--- careful receiver');
@@ -587,5 +628,8 @@ void main() {
   }
   for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
+  }
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._silentRegressionSeeds}) {
+    careless(seed, outages: true, silent: true);
   }
 }
