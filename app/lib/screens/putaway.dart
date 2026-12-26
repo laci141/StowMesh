@@ -447,6 +447,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         _update(held);
         await _followSince(before);
       }
+    } else {
+      // a colleague took all of it meanwhile: the form went on offering it (putaway monkey, seed 701525)
+      await _follow();
+      if (mounted && _row == null) return fail(t('err.insufficient_stock'));
     }
     if (mounted) warn(t('put.marked_full', {'place': place}));
   }

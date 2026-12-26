@@ -82,6 +82,7 @@ class FakeServer {
   List<String>? pickCodes; // `codes` of the pick rows (B2)
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
+  final writtenAfter = <String, int>{}; // step id -> lists of the ramp delivered ([ramps]) before it was written
   bool? silenceNext; // the next move gets no answer, however often it is sent (true = the server writes it all the same)
   final silentSteps = <String, bool>{}; // step ids without an answer (review v21 A7); cleared = the server was repaired
   String? lastRefusal; // message of the last refused command
@@ -2254,6 +2255,7 @@ class FakeServer {
     }
     _steps[step] = result;
     acceptedSteps.add(step);
+    writtenAfter[step] = ramps.length;
     for (final x in [b, ...?(b['receipt_lines'] as List?)?.cast<Map<String, dynamic>>()]) {
       if (x['adopt'] == true) adopted.add('${x['tag_code']}'.toUpperCase());
     }

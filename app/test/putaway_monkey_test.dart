@@ -37,6 +37,7 @@ const _outageRegressionSeeds = <int>[
   33046, // 24.12.2026: with a colleague: a step written while the list opened from its copy was offered again
   // 26.12.2026: with a colleague: the form of a row taken from the copy kept its quantity when the server answered again
   376147, 376297, 376324, 376327, 376473, 376477, 376573, 376597,
+  701525, // 26.12.2026: with a colleague: "it is full" kept the form of goods he had taken whole
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
@@ -44,6 +45,7 @@ const _silentRegressionSeeds = <int>[
   44, 51, 5029, // 25.12.2026: a move sent again from "Not through" was offered a second time; its list lost
   748774, // 25.12.2026: a move kept in the queue before the ramp had loaded showed an empty ramp without Retry
   720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
+  701140, // 26.12.2026: the simulator: a move set aside was written after the ramp had been read again
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
@@ -104,7 +106,14 @@ class _Storekeeper extends Operator {
   /// old until it is read again, and a move of goods he took is refused and told, never lost or written twice.
   final bool colleague;
   final taken = <int, int>{}; // stock id -> lists of the ramp delivered before he took from it
-  bool stale(int id) => taken.containsKey(id) && server.ramps.length <= taken[id]!;
+  bool stale(int id) =>
+      (taken.containsKey(id) && server.ramps.length <= taken[id]!) ||
+      asideSteps.entries.any((e) => e.value == id && server.ramps.length <= (server.writtenAfter[e.key] ?? -1));
+
+  /// Moves set aside without an answer -> their stock row. A request the device stopped waiting for may come to the
+  /// server after the ramp was read again: the list is then old until the next reading, like after a colleague
+  /// (seed 701140); a second move of the goods is refused there and nothing is lost.
+  final asideSteps = <String, int>{};
 
   /// He takes only what really lies there: what the server has less what this person carried away without the network.
   Future<void> colleagueTakes() async {
@@ -122,7 +131,13 @@ class _Storekeeper extends Operator {
   final queued = <String>{};
   void _noteQueued() {
     queued.addAll([for (final q in session.queue.steps) q.step.id]);
-    aside.addAll([for (final q in session.queue.refused) if (q.isLocal) q.step.args['stock_id']]);
+    for (final q in session.queue.refused.where((q) => q.isLocal)) {
+      final a = q.step.args;
+      aside.add(a['stock_id']);
+      final id = a['stock_id'] ??
+          server.stock.where((s) => s['location_kind'] == 'tag' && s['location_code'] == a['tag_code']).firstOrNull?['stock_id'];
+      if (id is int) asideSteps[q.step.id] = id;
+    }
   }
 
   /// Stock rows with a move that waited in "Not through" without an answer: the goods were offered again though the

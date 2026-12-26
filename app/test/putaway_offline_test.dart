@@ -66,9 +66,9 @@ void main() {
   });
 
   /// The put away screen with the queue of the device on and the codes of the moves kept on the device.
-  Future<(FakeServer, ScanHub, Session)> openQueued(WidgetTester tester) async {
+  Future<(FakeServer, ScanHub, Session)> openQueued(WidgetTester tester, {bool full = false}) async {
     final server = FakeServer()
-      ..userCommands = ['putaway', 'tag_move']
+      ..userCommands = ['putaway', 'tag_move', if (full) 'mark_full']
       ..offline = {'max_steps': 2000, 'max_hours': 8}
       ..putawayCodes = ['8580000000001', 'A-01-02', 'RAMPA', 'TG0000000034'];
     final session = newSession(server);
@@ -369,6 +369,35 @@ void main() {
         await waitForQueue(tester);
         expect(server.sent('putaway').map((s) => s['qty']), [typed ?? '3']);
         expect(session.queue.refused, isEmpty);
+      }
+      session.queue.close();
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('putaway monkey: "it is full" of goods a colleague took meanwhile shows what is left, or the form goes',
+      (tester) async {
+    for (final (takes, lost) in [(7, false), (10, false), (10, true)]) {
+      final (server, hub, session) = await openQueued(tester, full: true);
+      await scan(tester, hub, '8580000000001');
+      server.colleagueTakes(201, takes, 'NEZARADENE');
+      if (lost) server.down = true;                             // the answer comes only after "Retry" (seed 701525)
+      await tester.tap(find.byKey(const Key('put.full')));
+      await tester.pumpAndSettle();
+      if (lost) {
+        server.down = false;
+        await tester.tap(find.byKey(const Key('work.retry')));
+        await tester.pumpAndSettle();
+      }
+      expect(server.sent('mark_full'), hasLength(1));
+      if (takes == 10) {
+        expect(find.byKey(const Key('put.sku')), findsNothing);
+        expect(find.byKey(const Key('put.row.201')), findsNothing);
+        expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
+      } else {
+        expect(message(tester), 'A-01-02 je plné — ďalší návrh');
+        await scan(tester, hub, 'B-05-01');
+        expect(qtyShown(tester), '3');
       }
       session.queue.close();
       await tester.pumpWidget(const SizedBox());
