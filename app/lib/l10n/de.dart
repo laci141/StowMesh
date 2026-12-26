@@ -1016,6 +1016,7 @@ const Map<String, String> de = {
   'ts.place_corrected_detail': 'Die Codes unterscheiden sich nur in O/0 oder I/1. Platzetikett prüfen — jedes weitere Etikett wird dorthin verschoben.',
   'ts.place_corrected_yes': 'Ja, auf {code} einlagern',
   'home.unsent_left': 'Der letzte Schritt hatte keine Antwort, als du den Bildschirm verlassen hast — prüfen oder erneut senden',
+  'home.unsent_not_kept': 'Das Gerät kann den letzten Schritt ohne Antwort nicht speichern, es ist wohl voll — sende ihn vom Startbildschirm erneut',
   'offline.doc_waits': 'Ohne Netz gespeicherte Schritte dieses Belegs sind noch nicht durch ({n}) — warte auf das Netz',
   'offline.queue_first': 'Zuerst müssen ältere Schritte dieses Geräts durch ({n}) — warte auf das Netz und versuch es erneut',
   'home.queue_other': 'Auf diesem Gerät warten Schritte einer anderen Person — sie werden nach deren Anmeldung gesendet',

@@ -1016,6 +1016,7 @@ const Map<String, String> hu = {
   'ts.place_corrected_detail': 'A kódok csak O/0 vagy I/1 betűben térnek el. Ellenőrizze a hely címkéjét — minden következő címke ide kerül.',
   'ts.place_corrected_yes': 'Igen, {code} helyre',
   'home.unsent_left': 'Az utolsó lépésre nem jött válasz, amikor kiléptél a képernyőről — ellenőrizd, vagy küldd újra',
+  'home.unsent_not_kept': 'Az eszköz nem tudja elmenteni az utolsó, válasz nélküli lépést, valószínűleg megtelt — küldd el újra a kezdőképernyőről',
   'offline.doc_waits': 'A bizonylat hálózat nélkül mentett lépései még nem mentek át ({n}) — várd meg a hálózatot',
   'offline.queue_first': 'Előbb az eszköz régebbi lépéseinek kell átmenniük ({n}) — várd meg a hálózatot, és próbáld újra',
   'home.queue_other': 'Az eszközön egy másik ember lépései várnak — akkor mennek el, ha ő bejelentkezik',

@@ -160,8 +160,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
     pending = step;
     final session = _session = App.of(context).session;
-    if (session.unsent?.step.id != step.id) unawaited(session.setUnsentAside()); // left on another screen
-    session.unsent = UnsentStep(step, session.user?.id, label);
+    final who = session.user?.id, left = session.unsent;
+    if (left != null && left.step.id != step.id) { // left on another screen: this step takes its place only once it is kept
+      if (!await session.setUnsentAside()) {
+        fail(t('home.unsent_not_kept'));
+        return null; // "Retry" tries it again
+      }
+      if (!mounted) {
+        session.unsent = UnsentStep(step, who, label);
+        if (session.stage == Stage.loggedIn) session.keptOnLeave();
+        return null;
+      }
+    }
+    session.unsent = UnsentStep(step, who, label);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});

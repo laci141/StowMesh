@@ -1033,6 +1033,7 @@ const Map<String, String> cs = {
   'ts.place_corrected_detail': 'Kódy se liší jen v O/0 nebo I/1. Zkontroluj štítek místa — každá další nálepka se přesune sem.',
   'ts.place_corrected_yes': 'Ano, ukládat na {code}',
   'home.unsent_left': 'Poslední krok neměl odpověď, když jsi odešel z obrazovky — zkontroluj ho, nebo ho pošli znovu',
+  'home.unsent_not_kept': 'Čtečka neumí uložit poslední krok bez odpovědi, asi je plná — pošli ho znovu z úvodní obrazovky',
   'offline.doc_waits': 'Kroky tohoto dokladu uložené bez sítě ještě neprošly ({n}) — počkej na síť',
   'offline.queue_first': 'Nejdřív musí projít starší kroky ze čtečky ({n}) — počkej na síť a zkus to znovu',
   'home.queue_other': 'Ve čtečce čekají kroky jiného člověka — odešlou se, až se přihlásí',

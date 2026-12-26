@@ -500,18 +500,28 @@ class StepQueue extends ChangeNotifier {
   /// A step kept apart (sent again from the home screen or after a login) that the server refused: the screen with its
   /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods, also a whole
   /// tag moved (review run 350): that one in its own document, so a later move of the tag does not overtake it.
-  Future<void> keepRefused(WorkStep step, ApiException e, {String? label}) =>
+  /// false = the device could not write it (review run 355): the caller keeps the record of the step.
+  Future<bool> keepRefused(WorkStep step, ApiException e, {String? label}) =>
       _keepApart(step, label, {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang});
 
   /// A step kept apart the person goes on without: as [setAside] (review run 353).
-  Future<void> keepAside(WorkStep step, {String? label}) => _keepApart(step, label, {'code': 'set_aside', 'local': true});
+  Future<bool> keepAside(WorkStep step, {String? label}) => _keepApart(step, label, {'code': 'set_aside', 'local': true});
 
-  Future<void> _keepApart(WorkStep step, String? label, Map<String, Object?> refused) async {
-    if (_key == null || !step.hasGoods || _steps.any((q) => q.step.id == step.id)) return;
-    _steps.add(QueuedStep(step, step.command == 'tag_move' ? 'tag:${step.args['tag_code']}' : 'step:${step.id}',
-        label: label, refused: refused));
-    await _keep();
-    notifyListeners();
+  Future<bool> _keepApart(WorkStep step, String? label, Map<String, Object?> refused) async {
+    if (!step.hasGoods || _steps.any((q) => q.step.id == step.id)) return true;
+    if (_key == null) return false;
+    final q = QueuedStep(step, step.command == 'tag_move' ? 'tag:${step.args['tag_code']}' : 'step:${step.id}',
+        label: label, refused: refused);
+    _steps.add(q);
+    try {
+      await _save();
+      return true;
+    } catch (_) {
+      _steps.remove(q);
+      return false;
+    } finally {
+      notifyListeners();
+    }
   }
 
   /// The person sets aside a step the server does not answer: it waits in "Not through", the other documents go on.

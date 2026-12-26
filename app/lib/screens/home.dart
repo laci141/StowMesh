@@ -306,7 +306,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
           // the kept step with its own id (review v17 V5); a new step would write it twice if the first one passed
-          if ((code == 'unsent_unknown' || code == 'unsent_left') && s.unsent != null)
+          if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(code) && s.unsent != null)
             TextButton(
               key: const Key('home.notice_retry'),
               style: TextButton.styleFrom(foregroundColor: fg),
@@ -332,10 +332,11 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
             key: const Key('home.notice_close'),
             color: fg,
             icon: const Icon(Icons.close),
-            onPressed: () => setState(() {
+            onPressed: () async {
+              if (code.startsWith('unsent') && !await s.setUnsentAside()) return;
               s.notice = null;
-              if (code.startsWith('unsent')) unawaited(s.setUnsentAside());
-            }),
+              if (mounted) setState(() {});
+            },
           ),
         ]),
       ),

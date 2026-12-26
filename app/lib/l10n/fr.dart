@@ -1016,6 +1016,7 @@ const Map<String, String> fr = {
   'ts.place_corrected_detail': 'Les codes ne diffèrent que par O/0 ou I/1. Vérifiez l\'étiquette de l\'emplacement — chaque étiquette suivante y sera déplacée.',
   'ts.place_corrected_yes': 'Oui, ranger sur {code}',
   'home.unsent_left': 'La dernière étape n\'avait pas de réponse quand tu as quitté l\'écran — vérifie-la ou renvoie-la',
+  'home.unsent_not_kept': 'L\'appareil ne peut pas garder la dernière étape sans réponse, il est sans doute plein — renvoie-la depuis l\'écran d\'accueil',
   'offline.doc_waits': 'Les étapes de ce document gardées sans réseau ne sont pas encore passées ({n}) — attends le réseau',
   'offline.queue_first': 'Les étapes plus anciennes de l’appareil doivent passer d’abord ({n}) — attends le réseau et réessaie',
   'home.queue_other': 'Des étapes d’une autre personne attendent sur l’appareil — elles partiront quand elle se connectera',

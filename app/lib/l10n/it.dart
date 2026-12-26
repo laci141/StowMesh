@@ -1016,6 +1016,7 @@ const Map<String, String> it = {
   'ts.place_corrected_detail': 'I codici differiscono solo per O/0 o I/1. Controlla l\'etichetta del posto: ogni etichetta successiva verrà spostata lì.',
   'ts.place_corrected_yes': 'Sì, riporre su {code}',
   'home.unsent_left': 'L\'ultimo passo non aveva risposta quando hai lasciato la schermata — controllalo o invialo di nuovo',
+  'home.unsent_not_kept': 'Il dispositivo non riesce a salvare l\'ultimo passo senza risposta, forse è pieno — invialo di nuovo dalla schermata iniziale',
   'offline.doc_waits': 'I passi di questo documento salvati senza rete non sono ancora passati ({n}) — aspetta la rete',
   'offline.queue_first': 'Prima devono passare i passi più vecchi del dispositivo ({n}) — aspetta la rete e riprova',
   'home.queue_other': 'Sul dispositivo ci sono passi di un’altra persona in attesa — partono quando accede',

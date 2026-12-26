@@ -1016,6 +1016,7 @@ const Map<String, String> nl = {
   'ts.place_corrected_detail': 'De codes verschillen alleen in O/0 of I/1. Controleer het plaatsetiket — elk volgend label wordt daarheen verplaatst.',
   'ts.place_corrected_yes': 'Ja, opslaan op {code}',
   'home.unsent_left': 'De laatste stap had geen antwoord toen je het scherm verliet — controleer hem of verstuur hem opnieuw',
+  'home.unsent_not_kept': 'Het apparaat kan de laatste stap zonder antwoord niet bewaren, het is waarschijnlijk vol — verstuur hem opnieuw vanaf het startscherm',
   'offline.doc_waits': 'Stappen van dit document die zonder netwerk zijn bewaard, zijn nog niet door ({n}) — wacht op het netwerk',
   'offline.queue_first': 'Eerst moeten oudere stappen van dit apparaat door ({n}) — wacht op het netwerk en probeer opnieuw',
   'home.queue_other': 'Op dit apparaat wachten stappen van iemand anders — ze worden verzonden zodra die persoon zich aanmeldt',

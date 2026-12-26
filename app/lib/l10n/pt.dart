@@ -1016,6 +1016,7 @@ const Map<String, String> pt = {
   'ts.place_corrected_detail': 'Os códigos diferem só em O/0 ou I/1. Verifique a etiqueta do local — cada etiqueta seguinte vai para lá.',
   'ts.place_corrected_yes': 'Sim, arrumar em {code}',
   'home.unsent_left': 'O último passo não tinha resposta quando saíste do ecrã — verifica-o ou envia-o de novo',
+  'home.unsent_not_kept': 'O dispositivo não consegue guardar o último passo sem resposta, deve estar cheio — envia-o de novo a partir do ecrã inicial',
   'offline.doc_waits': 'Os passos deste documento guardados sem rede ainda não passaram ({n}) — espera pela rede',
   'offline.queue_first': 'Primeiro têm de passar os passos mais antigos do dispositivo ({n}) — espera pela rede e tenta de novo',
   'home.queue_other': 'Há passos de outra pessoa à espera no dispositivo — são enviados quando ela iniciar sessão',

@@ -1033,6 +1033,7 @@ const Map<String, String> ro = {
   'ts.place_corrected_detail': 'Codurile diferă doar prin O/0 sau I/1. Verifică eticheta locului — fiecare etichetă următoare va fi mutată acolo.',
   'ts.place_corrected_yes': 'Da, depozitează pe {code}',
   'home.unsent_left': 'Ultimul pas nu avea răspuns când ai ieșit din ecran — verifică-l sau trimite-l din nou',
+  'home.unsent_not_kept': 'Dispozitivul nu poate salva ultimul pas fără răspuns, probabil e plin — trimite-l din nou de pe ecranul principal',
   'offline.doc_waits': 'Pașii acestui document salvați fără rețea nu au trecut încă ({n}) — așteaptă rețeaua',
   'offline.queue_first': 'Întâi trebuie să treacă pașii mai vechi de pe dispozitiv ({n}) — așteaptă rețeaua și încearcă din nou',
   'home.queue_other': 'Pe dispozitiv așteaptă pașii altei persoane — se trimit când se autentifică ea',

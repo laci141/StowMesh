@@ -1017,6 +1017,7 @@ const Map<String, String> en = {
   'ts.place_corrected_detail': 'The codes differ only in O/0 or I/1. Check the place label — every tag scanned next moves there.',
   'ts.place_corrected_yes': 'Yes, store on {code}',
   'home.unsent_left': 'The last step had no answer when you left the screen — check it, or send it again',
+  'home.unsent_not_kept': 'The device cannot keep the last step without an answer, it is probably full — send that step again from the home screen',
   'offline.doc_waits': 'Steps of this document kept without network have not gone through yet ({n}) — wait for the network',
   'offline.queue_first': 'Older steps on this device must go through first ({n}) — wait for the network and try again',
   'home.queue_other': 'Steps of another person wait on this device — they are sent once that person logs in',

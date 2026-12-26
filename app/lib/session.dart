@@ -200,7 +200,7 @@ class Session extends ChangeNotifier {
   String? disconnectedWhy;
 
   /// What happened after the login to the step kept from before the logout: ('unsent_ok' | 'unsent_refused' |
-  /// 'unsent_unknown' | 'unsent_other' | 'queue_other' | 'queue_broken' | 'queue_elsewhere', error); the home screen
+  /// 'unsent_unknown' | 'unsent_left' | 'unsent_not_kept' | 'unsent_other' | 'queue_other' | 'queue_broken' | 'queue_elsewhere', error); the home screen
   /// says it until dismissed.
   (String, ApiException?)? notice;
 
@@ -536,17 +536,22 @@ class Session extends ChangeNotifier {
     }
     try {
       await runStep(this, u.step);
-      unsent = null;
+      _settled(u);
       notice = ('unsent_ok', null);
     } on ApiException catch (e) {
       if (e.isUnanswered || e.isLoggedOut) {
         notice = ('unsent_unknown', null);
       } else {
-        await queue.keepRefused(u.step, e, label: u.label); // before its record goes: its lines are nowhere else
-        unsent = null;
+        // its record goes only once the queue has it: its lines are nowhere else (review run 355)
+        if (await queue.keepRefused(u.step, e, label: u.label)) _settled(u);
         notice = ('unsent_refused', e);
       }
     }
+  }
+
+  /// The record of [u] is not needed any more; that of a newer step sent meanwhile stays.
+  void _settled(UnsentStep u) {
+    if (_unsent == u) unsent = null;
   }
 
   /// "Send again" on the home screen: the kept step with its own id.
@@ -570,14 +575,18 @@ class Session extends ChangeNotifier {
   }
 
   /// The person goes on without the answer to the kept step (closes its notice, sends another step): with goods it
-  /// waits in "Not through", where it goes again or is dropped and the server told (review run 353). The records are
-  /// written one after another, that of the queue first.
-  Future<void> setUnsentAside() async {
+  /// waits in "Not through", where it goes again or is dropped and the server told (review run 353). false = the device
+  /// could not write it there (full): it stays as it is and the home screen says so (review run 355).
+  Future<bool> setUnsentAside() async {
     final u = _unsent;
-    if (u == null) return;
-    final kept = queue.keepAside(u.step, label: u.label);
-    unsent = null;
-    await kept;
+    if (u == null) return true;
+    if (await queue.keepAside(u.step, label: u.label)) {
+      _settled(u);
+      return true;
+    }
+    notice = ('unsent_not_kept', null);
+    notifyListeners();
+    return false;
   }
 
   /// Logout by the person ([why] null), or after the idle limit ('idle'). A step without an answer waits for their next
