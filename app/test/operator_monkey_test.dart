@@ -69,7 +69,9 @@ const _outageRegressionSeeds = <int>[
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
-const _silentRegressionSeeds = <int>[];
+const _silentRegressionSeeds = <int>[
+  133, 142, 971317, 971367, 971373, 971391, 971395, // 26.12.2026: a task done again after its step was set aside, then both sent
+];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
 const _doneText = 'Doklad VY-001 je vychystaný';
@@ -138,9 +140,11 @@ class _Run {
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
   final notThrough = <String>{}; // steps the device listed as "Not through"
+  final aside = <String>{}; // … without an answer: the task is offered again, and the step may be sent again later
   void _noteQueued() {
     queued.addAll([for (final q in session!.queue.steps) q.step.id]);
     for (final q in session!.queue.refused) {
+      if (q.isLocal) aside.add(q.step.id);
       // the refusal tells the device that its list is old: from now on the screen has to know what he picked
       if (notThrough.add(q.step.id)) taken.update(q.step.args['task_id'] as int? ?? 0, (_) => -1, ifAbsent: () => -1);
     }
@@ -803,13 +807,17 @@ class _Run {
     // ignore: avoid_print
     // #241: nothing is sent into a closed task or parcel — every retry repeats its step, and nobody else closes the
     // order here, so such a refusal means the screen offered again what was already written (seed 7117)
-    // (with a colleague: only a task he picked may be closed under the step; a pick without an answer, set aside: the
-    // person picks the task again and sends that one after it)
+    // (with a colleague: only a task he picked may be closed under the step; a step without an answer set aside: the
+    // person does the task again and sends that one too - one of the two is written, the other refused)
     final taskOf = {for (final c in server.commands) c['step_id']: c['task_id']};
+    final twice = {
+      for (final c in server.commands)
+        if (aside.contains(c['step_id'])) c['task_id'],
+    };
     final closedRefusals = [
       for (final MapEntry(key: step, value: code) in server.refusedSteps.entries)
         if (code == 'bad_parcel' ||
-            code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step]) && !server.everSilent.contains(step))
+            code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step]) && !twice.contains(taskOf[step]))
           '$code ${taskOf[step]}',
     ];
     expect(closedRefusals, isEmpty, reason: 'a step sent into a closed task or parcel\n$report');
