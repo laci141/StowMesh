@@ -306,7 +306,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       'tag_move' => await runQueued(step, 'tag:${a['tag_code']}', label: '${a['tag_code']} → $to'),
       'putaway' => await runQueued(step, 'stock:${a['stock_id']}',
           label: '${formatQty('${a['qty']}')} ${_pendingTag?['uom'] ?? ''} · ${_pendingTag?['sku'] ?? ''} → $to'),
-      _ => await run(step),
+      _ => await run(step, label: '${formatQty('${a['qty']}')} ${_issued?['uom'] ?? ''} · ${a['tag_code']} → $to'),
     };
     final loc = _pendingTag;
     if (r == null || loc == null || !mounted) return;

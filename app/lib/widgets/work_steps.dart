@@ -421,7 +421,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   /// A step that never goes offline (e.g. finishing a document) after steps of its document kept in the queue: they
   /// go first; while they wait for the network (or the server refused one) the step is not sent.
-  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc) async {
+  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc, {String? label}) async {
     final session = App.of(context).session;
     if (session.queue.hasDoc(doc)) await session.flushQueue();
     if (!mounted) return null;
@@ -429,7 +429,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       fail(t('offline.doc_waits', {'n': session.queue.steps.where((q) => q.doc == doc).length}));
       return null;
     }
-    return run(step);
+    return run(step, label: label);
   }
 
   /// Called after the server refused a step (e.g. reload when the task is already closed).

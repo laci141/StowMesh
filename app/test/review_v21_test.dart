@@ -475,6 +475,60 @@ void main() {
       expect((body['step_id'], (body['issue_lines'] as List).length, again.queue.length), (step.id, 2, 0));
     });
 
+    test('a tag moved stays in Not through and goes again with its id, or the server is told of its drop (review run 350)', () async {
+      for (final drop in [false, true]) {
+        final server = serverOf('aaa'), store = MemoryStore(), step = carry(), s = await loggedIn(server, store);
+        s.unsent = UnsentStep(step, 5);
+        server.refuseNext = ('tag_move', 'bad_location', 'x');
+        await s.retryUnsent();
+        expect((s.notice?.$1, s.unsent), ('unsent_refused', null));
+        expect([for (final q in s.queue.refused) q.step.id], [step.id]);
+        await s.queue.add(carry(103), 'tag:TG0000000034'); // moved on meanwhile: it does not overtake the refused one
+        await s.flushQueue();
+        expect(sent(server), isEmpty);
+        final again = newSession(server, store); // after a restart too
+        await again.start();
+        final q = again.queue.refused.single;
+        drop ? await again.queue.discard(q) : await again.queue.again([q]);
+        await again.flushQueue();
+        expect(again.queue.length, 0);
+        expect([for (final c in server.commands) c['to_location_id']], drop ? [103] : [102, 103]);
+        expect(sent(server).contains(step.id), !drop);
+        expect(server.dropped.keys, drop ? [step.id] : isEmpty);
+      }
+    });
+
+    testWidgets('the tag and the place are named in Not through, also of a move that needs the server (onto the ramp)', (tester) async {
+      final server = serverOf('aaa')..userCommands = ['putaway', 'tag_move'], store = MemoryStore();
+      final hub = ScanHub();
+      addTearDown(hub.dispose);
+      await tester.pumpWidget(StowmeshApp(session: await loggedIn(server, store), scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      hub.startKeyboard();
+      await scan(tester, hub, 'TG0000000034');
+      await scan(tester, hub, 'RAMPA');
+      server.loseNextRequest = true;
+      await tap(tester, 'put.whole_tag');
+      final again = newSession(server, store); // the app was killed
+      await again.start();
+      final step = again.unsent!.step;
+      server.refuseNext = ('tag_move', 'bad_location', 'x');
+      await again.retryUnsent();
+      await tester.pumpWidget(StowmeshApp(key: UniqueKey(), session: again, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue.badge')));
+      await tester.pumpAndSettle();
+      expect(find.text('TG0000000034 → RAMPA'), findsOneWidget);
+      expect(find.text(T('sk')('offline.act_move')), findsOneWidget);
+      expect(find.byKey(const Key('queue.discard')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('queue.again')));
+      await tester.pumpAndSettle();
+      expect((sent(server).single, again.queue.length), (step.id, 0));
+    });
+
     test('a step without goods only says so', () async {
       final server = serverOf('aaa')..userCommands = ['close_receipt'], s = await loggedIn(server, MemoryStore());
       s.unsent = UnsentStep(WorkStep('close_receipt', {'order_id': 7}), 5);

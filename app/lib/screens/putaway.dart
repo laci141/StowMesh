@@ -465,7 +465,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final here = _targetKind == 'receiving' || (_targetCode != null && _targetCode == _row?.placeCode);
     await guard(() async => r = _foretold(step) && !here
         ? await runQueued(step, doc, label: _label(step))
-        : await runAfterQueue(step, doc));
+        : await runAfterQueue(step, doc, label: _label(step)));
     // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
     if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
     if (r != null && mounted) await _after(step, row, queued: r!['queued'] == true);

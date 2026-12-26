@@ -503,11 +503,14 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     // design 20, 4.1: a line received is foretold (its new total); adopting a new tag code, an undo (it needs the
     // stock row the server answered) and closing need the server — they go after the queue of the receipt
     final foretold = step.command == 'receive' && step.args['adopt'] != true;
+    final label = '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}';
     await guard(() async => r = switch (step.command) {
-          _ when foretold => await runQueued(step, _doc,
-              label: '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}'),
-          'receive' || 'correct_receipt' || 'close_receipt' => await runAfterQueue(step, _doc),
-          _ => await run(step),
+          _ when foretold => await runQueued(step, _doc, label: label),
+          'receive' => await runAfterQueue(step, _doc, label: label),
+          'correct_receipt' => await runAfterQueue(step, _doc,
+              label: '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}'),
+          'close_receipt' => await runAfterQueue(step, _doc),
+          _ => await run(step, label: label),
         });
     if (r == null || !mounted) return;
     final res = r!;

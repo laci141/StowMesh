@@ -345,7 +345,14 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step));
+    await guard(() async => r = await run(step,
+        label: switch (step.command) {
+          'receive_return' =>
+            '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? ''} · ${widget.docNo}',
+          'correct_receipt' =>
+            '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}',
+          _ => null,
+        }));
     if (r == null || !mounted) return;
     final res = r!;
     switch (step.command) {

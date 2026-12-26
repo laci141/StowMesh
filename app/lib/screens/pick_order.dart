@@ -550,7 +550,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _ when _foretold(step) => await runQueued(step, _doc, label: _label(step)),
           // a new parcel closes the open one (close_open): the picks still waiting for it go first (gate seed 775444)
           'pick' || 'pick_short' || 'close_parcel' || 'open_parcel' || 'reopen_parcel' =>
-            await runAfterQueue(step, _doc),
+            await runAfterQueue(step, _doc, label: _rowOf(step) == null ? null : _label(step)),
           _ => await run(step),
         });
     if (r != null && mounted) await _after(step, r!);

@@ -511,7 +511,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         ? '${t('count.not_found_done', {'sku': _what})} · ${row.locationCode}'
         : '${formatQty('${step.args['qty']}')} ${x?.uom ?? ''} · $_what · ${row.locationCode}';
     await guard(() async =>
-        r = _foretold(step) ? await runQueued(step, _doc, label: label, shown: _shown) : await runAfterQueue(step, _doc));
+        r = _foretold(step) ? await runQueued(step, _doc, label: label, shown: _shown) : await runAfterQueue(step, _doc, label: label));
     if (r == null || !mounted) return;
     final res = r!;
     if (step.command == 'finish_location') return _finished(res);

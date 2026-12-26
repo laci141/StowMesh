@@ -498,11 +498,12 @@ class StepQueue extends ChangeNotifier {
   }
 
   /// A step kept apart (sent again from the home screen or after a login) that the server refused: the screen with its
-  /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods.
+  /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods, also a whole
+  /// tag moved (review run 350): that one in its own document, so a later move of the tag does not overtake it.
   Future<void> keepRefused(WorkStep step, ApiException e, {String? label}) async {
-    final goods = step.args.keys.any((k) => k == 'qty' || k.endsWith('_lines'));
+    final goods = step.args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
     if (_key == null || !goods || _steps.any((q) => q.step.id == step.id)) return;
-    _steps.add(QueuedStep(step, 'step:${step.id}',
+    _steps.add(QueuedStep(step, step.command == 'tag_move' ? 'tag:${step.args['tag_code']}' : 'step:${step.id}',
         label: label, refused: {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang}));
     await _keep();
     notifyListeners();
