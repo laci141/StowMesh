@@ -55,7 +55,7 @@
             {% if p.order_part_id %}<div class="text-xs text-text-mute">{{ _("part:") }} {{ _("area {area}", area=p.part_area) if p.part_area else _("main area") }} — {{ p.part_picker or '?' }}</div>{% endif %}
             {% for sku, uom, q, item_id in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>
             {% if can_unpick and p.status in ('open', 'closed') %}
-            <form method="post" class="my-1 flex gap-2">
+            <form method="post" class="mt-1 mb-1 flex gap-2">
                 {{ ui.step_fields(csrf, step) }}
                 <input type="hidden" name="action" value="unpick"><input type="hidden" name="parcel_id" value="{{ p.id }}"><input type="hidden" name="item_id" value="{{ item_id }}">
                 <input name="qty" class="input w-20" required value="{{ q|num }}" aria-label="{{ _("Quantity") }}">
