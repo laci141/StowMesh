@@ -160,6 +160,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
     pending = step;
     final session = _session = App.of(context).session;
+    if (session.unsent?.step.id != step.id) unawaited(session.setUnsentAside()); // left on another screen
     session.unsent = UnsentStep(step, session.user?.id, label);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step

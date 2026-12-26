@@ -91,6 +91,19 @@ void main() {
       expect(s.queue.length, 0);
     });
 
+    testWidgets('does not replace the one left without an answer on another screen: that waits in Not through (review run 353)',
+        (tester) async {
+      final (server, s, probe) = await screen(tester);
+      final left = move(1), next = carry(103);
+      s.unsent = UnsentStep(left, 5, 'the first one');
+      server.loseNextRequest = true;
+      expect(await probe.run(next), isNull);
+      final q = s.queue.refused.single;
+      expect((q.step.id, q.label, s.unsent?.step.id), (left.id, 'the first one', next.id));
+      expect(await probe.run(next), isNotNull); // "Retry" of its own step
+      expect((sent(server).single, s.queue.length, s.unsent), (next.id, 1, null));
+    });
+
     testWidgets('waits behind a refused one of its document; one of another document goes', (tester) async {
       final (server, s, probe) = await screen(tester);
       await s.queue.add(move(1), 'receipt:1');
@@ -119,5 +132,6 @@ void main() {
       await tester.pumpAndSettle();
       expect((s.notice, s.unsent?.step.id), (null, left));
     }
+    expect(s.queue.refused.single.step.id, step.id); // its own notice closed: it waits in "Not through"
   });
 }

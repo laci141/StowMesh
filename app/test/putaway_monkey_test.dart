@@ -29,7 +29,9 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[
+  750001, // 26.12.2026: a move without an answer left on the screen vanished with the next move (review run 353)
+];
 
 /// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
 /// every gate.
@@ -90,7 +92,7 @@ num _num(Object? q) => num.tryParse('$q'.replaceAll(',', '.')) ?? 0;
 class _Storekeeper extends Operator {
   _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session,
       {this.outages = false, this.colleague = false, this.silent = false}) {
-    if (outages) session.queue.addListener(_noteQueued);
+    session.queue.addListener(_noteQueued);
   }
 
   final Session session;
@@ -239,7 +241,8 @@ class _Storekeeper extends Operator {
 
   /// "Not through" holds back a move: the person reads it and drops the steps.
   Future<bool> resolveRefused({bool careful = false}) async {
-    if (silent && has('queue.badge') && !has('ask.yes') && (session.queue.refused.isNotEmpty || session.queue.stuck != null)) {
+    // without the queue of the device: a step left without an answer on a screen before (review run 353)
+    if ((silent || !outages) && has('queue.badge') && !has('ask.yes') && (session.queue.refused.isNotEmpty || session.queue.stuck != null)) {
       final offered = <String>[];
       await tap('queue.badge');
       for (final k in ['queue.set_aside', 'queue.again', 'queue.again_all', 'queue.discard']) {
@@ -266,7 +269,7 @@ class _Storekeeper extends Operator {
       await settle();
       return true;
     }
-    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
@@ -300,7 +303,7 @@ class _Storekeeper extends Operator {
     final retry = [
       if (enabled('work.retry')) (5, () => tap('work.retry')),
       if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
-      if (outages && (session.queue.refused.isNotEmpty || (silent && session.queue.stuck != null))) (silent ? 4 : 2, resolveRefused),
+      if (session.queue.refused.isNotEmpty || (silent && session.queue.stuck != null)) (silent ? 4 : 2, resolveRefused),
       if (silent && server.silentSteps.isNotEmpty && session.queue.waiting > 0) (8, () async {
         log.add('time passes (45 s)'); // the server is asked about the step after half a minute, given up after two more
         await tester.pump(const Duration(seconds: 45));

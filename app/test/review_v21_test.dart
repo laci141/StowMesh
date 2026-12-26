@@ -538,6 +538,67 @@ void main() {
     });
   });
 
+  group('a step with goods left without an answer never vanishes (review run 353)', () {
+    WorkStep issue() => WorkStep('issue_stock', {
+          'warehouse_id': 1,
+          'reason': 'DAMAGED',
+          'issue_lines': [{'item_id': 11, 'qty': '2', 'location_id': 102}],
+        });
+
+    /// The person left the screen of [step] before its answer came.
+    Future<(FakeServer, Session, WorkStep)> left(WidgetTester tester, [MemoryStore? store]) async {
+      final server = serverOf('aaa')..userCommands = ['issue_stock'], step = issue();
+      final s = await loggedIn(server, store ?? MemoryStore());
+      s.unsent = UnsentStep(step, 5, '2 ks · BRZ-100');
+      s.notice = ('unsent_left', null);
+      final hub = ScanHub();
+      addTearDown(hub.dispose);
+      await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+      await tester.pumpAndSettle();
+      return (server, s, step);
+    }
+
+    testWidgets('closing its notice puts it into Not through; its drop is told to the server', (tester) async {
+      final store = MemoryStore();
+      final (server, s, step) = await left(tester, store);
+      await tester.tap(find.byKey(const Key('home.notice_close')));
+      await tester.pumpAndSettle();
+      expect((s.notice, s.unsent, s.queue.refused.single.step.id), (null, null, step.id));
+      expect((s.queue.refused.single.isLocal, s.queue.unsent.$1), (true, 1)); // the office still counts it
+      final kept = StepQueue(store); // after a restart too
+      await kept.open('inst:aaa', 5);
+      expect(kept.refused.single.step.id, step.id);
+      await tester.tap(find.byKey(const Key('queue.badge')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 ks · BRZ-100'), findsOneWidget);
+      expect(find.byKey(const Key('queue.again')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await s.queue.discard(s.queue.refused.single);
+      await s.flushQueue();
+      expect(server.dropped[step.id]!['dropped_args'], {
+        'warehouse_id': 1,
+        'issue_lines': [{'item_id': 11, 'qty': '2', 'location_id': 102}],
+      });
+      expect((s.queue.length, sent(server).length), (0, 0));
+    });
+
+    testWidgets('a logout by the person asks and keeps it for their next login', (tester) async {
+      final (server, s, step) = await left(tester);
+      await tester.tap(find.byKey(const Key('home.menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home.logout')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('home.logout_q'))).data, T('sk')('offline.logout_q', {'n': 1}));
+      await tester.tap(find.byKey(const Key('home.logout_yes')));
+      await tester.pumpAndSettle();
+      expect(s.stage, Stage.loggedOut);
+      await s.login('jano', '1234');
+      await tester.pumpAndSettle();
+      expect((sent(server).single, s.notice?.$1, s.unsent), (step.id, 'unsent_ok', null));
+    });
+
+  });
+
   group('A10 the server is told of a dropped step', () {
     Future<(FakeServer, Session, WorkStep)> refused() async {
       final server = serverOf('aaa'), s = await loggedIn(server, MemoryStore()), step = carry();

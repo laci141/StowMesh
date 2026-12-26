@@ -569,11 +569,23 @@ class Session extends ChangeNotifier {
     scheduleMicrotask(notifyListeners); // called from dispose: the tree is locked now
   }
 
-  /// Logout by the person ([why] null), or after the idle limit ('idle': an unsent step is kept).
+  /// The person goes on without the answer to the kept step (closes its notice, sends another step): with goods it
+  /// waits in "Not through", where it goes again or is dropped and the server told (review run 353). The records are
+  /// written one after another, that of the queue first.
+  Future<void> setUnsentAside() async {
+    final u = _unsent;
+    if (u == null) return;
+    final kept = queue.keepAside(u.step, label: u.label);
+    unsent = null;
+    await kept;
+  }
+
+  /// Logout by the person ([why] null), or after the idle limit ('idle'). A step without an answer waits for their next
+  /// login; one without goods only after the idle limit.
   Future<void> logout({String? why}) async {
     final t = _sessionToken, client = api;
     loggedOutWhy = why;
-    if (why == null) unsent = null;
+    if (why == null && _unsent?.step.hasGoods != true) unsent = null;
     notice = null;
     await _dropSession();
     _set(Stage.loggedOut);

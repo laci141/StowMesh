@@ -31,6 +31,9 @@ class WorkStep {
   /// The same step (id, time of the scan) with corrected data — a refused step sent again (K26).
   WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at);
 
+  /// It says what happened to goods (also a whole tag moved), not only to a document.
+  bool get hasGoods => args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
+
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 
   /// Kept on the device for a step whose result is not known (review v17 V5): the same id after a restart.

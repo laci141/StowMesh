@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -325,14 +327,14 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
               onPressed: () => _dropElsewhere(context, s),
               child: Text(t('offline.discard'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ),
-          // closing it is the person's decision that the step is settled: the kept step is dropped too
+          // the kept step waits in "Not through" then: only a drop there settles it (review run 353)
           IconButton(
             key: const Key('home.notice_close'),
             color: fg,
             icon: const Icon(Icons.close),
             onPressed: () => setState(() {
               s.notice = null;
-              if (code.startsWith('unsent')) s.unsent = null;
+              if (code.startsWith('unsent')) unawaited(s.setUnsentAside());
             }),
           ),
         ]),
@@ -406,11 +408,12 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     final t = App.of(context).t;
     if (s.queue.waiting > 0) await s.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
     if (!context.mounted) return;
-    if (s.queue.length > 0) {
+    final left = s.queue.length + (s.unsent?.step.hasGoods == true ? 1 : 0);
+    if (left > 0) {
       final yes = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          content: Text(t('offline.logout_q', {'n': s.queue.length}),
+          content: Text(t('offline.logout_q', {'n': left}),
               key: const Key('home.logout_q'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           actions: [
             TextButton(
