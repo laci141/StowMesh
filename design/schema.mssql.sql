@@ -706,6 +706,12 @@ GO
 CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id)
 GO
 
+CREATE INDEX refused_step_waiting ON stowmesh.refused_step (settled_at, late)
+GO
+
+CREATE INDEX refused_step_dropped ON stowmesh.refused_step (dropped_at)
+GO
+
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL IDENTITY(1,1),
     entity NVARCHAR(40) NOT NULL,
@@ -908,6 +914,8 @@ CREATE TABLE stowmesh.outbox_message (
     attempts INTEGER NOT NULL DEFAULT '0' CONSTRAINT outbox_message_attempts_check CHECK (attempts >= 0),
     lease_token NVARCHAR(32) NULL,
     handed_at DATETIMEOFFSET NULL,
+    -- the adapter put it off for the first time: the ERP does not process it since
+    put_off_at DATETIMEOFFSET NULL,
     next_attempt_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     last_error NVARCHAR(2000) NULL,
     resolved_by INTEGER NULL,
@@ -1701,7 +1709,8 @@ GO
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id)
 GO
 
-CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL
+-- with the status: SQL Server otherwise may read, and lock, every place being counted (review v22 A16)
+CREATE INDEX count_location_tags ON stowmesh.count_location (parent_id, status) WHERE parent_id IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.count_entry (

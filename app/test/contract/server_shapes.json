@@ -20,6 +20,7 @@
    ],
    "server_commit": "string",
    "session_id": "number",
+   "step_item": "bool",
    "tag_patterns": [],
    "ui_events": "bool",
    "user": {

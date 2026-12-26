@@ -2,9 +2,10 @@
 
 Every domain command (domain.COMMANDS) has its own endpoint and its own request model, derived from the signature
 of the function and the types in PARAMS — the API description (OpenAPI) thus shows the exact fields of every command. Request body:
-    {"step_id": "<UUID>", "client_time": "…", <command arguments>}
+    {"step_id": "<UUID>", "client_time": "…", "step_item_id": …, <command arguments>}
 step_id is always required (B2, Z8): a repeat with the same data returns the original result with "replayed": true,
-the same step_id with other data is the error step_conflict. An unknown field = an error (nothing is silently ignored).
+the same step_id with other data is the error step_conflict. step_item_id (optional) = the item the person had in hand:
+when a row the step names belongs to another item (a restored backup), it is refused as wrong_item. An unknown field = an error (nothing is silently ignored).
 
 The role → command map is here; the domain itself also checks roles
 in counting (Z1, Z5). The result "waiting for a replan" (Z38) returns 202 — the client after processing the
@@ -23,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from .. import refusals
 from ..core import S, DomainError
+from ..counting import row_id
 from ..db import Overloaded, Unavailable
 from ..domain import COMMANDS, late_refused, run
 from ..i18n import Msg, from_json, localize
@@ -58,7 +60,7 @@ ROLES = {
     "close_receipt": ("receiver", "supervisor", "office"),
     "reopen_receipt": ("office", "supervisor"),               # closed by mistake, the ERP has not taken it yet
     "settle_refused_step": ("office", "supervisor"),          # Z104: a step a scanner could not write
-    "drop_refused_step": FLOOR + ("office", "admin"),         # Z108: … its worker dropped it
+    "drop_refused_step": FLOOR + ("lender", "office", "admin"),   # Z108: … its worker dropped it
     "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
@@ -363,7 +365,7 @@ REQUIRED = {"pick_short": {"location_id"}}
 
 
 def request_model(name, fn):
-    fields = {"step_id": (UUID, ...), "client_time": (datetime | None, None)}
+    fields = {"step_id": (UUID, ...), "client_time": (datetime | None, None), "step_item_id": (INT | None, None)}
     for p in list(inspect.signature(fn).parameters.values())[2:]:
         if p.name in LOCAL_ONLY:
             continue
@@ -388,10 +390,11 @@ def _refused(db, who, ctx, name, fn, kw, code, msg, odd=None, ran=False):
     except Exception:  # noqa: BLE001 — the scanner gets its refusal in any case
         log.exception("the warehouse of a refused step: %s", name)
         wh = None
-    refusals.keep(db, ctx, name, {**kw, **({"invalid": odd} if odd else {})}, code, msg, wh)
+    refusals.keep(db, ctx, name, {**ctx.named(kw), **({"invalid": odd} if odd else {})}, code, msg, wh)
 
 
 PREFIX = "/v1/commands"
+ENVELOPE = {"step_id", "client_time", "step_item_id"}
 _UUID, _TIME = TypeAdapter(UUID), TypeAdapter(datetime)
 
 
@@ -413,16 +416,17 @@ def keep_invalid(request, e):
     if step_id is None:
         return
     bad = {err["loc"][1] for err in e.errors() if len(err["loc"]) > 1}
-    good = {k: v for k, v in body.items() if k not in bad and k not in ("step_id", "client_time")}
-    odd = {str(k)[:40]: str(v)[:80] for k, v in body.items() if k in bad and k not in ("step_id", "client_time")}
-    _refused(request.app.state.db, who, who.ctx(step_id, _parsed(_TIME, body.get("client_time"))), name,
+    good = {k: v for k, v in body.items() if k not in bad and k not in ENVELOPE}
+    odd = {str(k)[:40]: str(v)[:80] for k, v in body.items() if k in bad and k not in ENVELOPE}
+    ctx = who.ctx(step_id, _parsed(_TIME, body.get("client_time")), row_id(body.get("step_item_id")))
+    _refused(request.app.state.db, who, ctx, name,
              COMMANDS[name], good, "invalid_request", Msg(BAD_REQUEST), odd)
 
 
 def _endpoint(name, model, roles, fn):
     def handler(body: model, request: Request, who: Principal = Depends(user)):
-        db, ctx = request.app.state.db, who.ctx(body.step_id, body.client_time)
-        kw = body.model_dump(exclude={"step_id", "client_time"})
+        db, ctx = request.app.state.db, who.ctx(body.step_id, body.client_time, body.step_item_id)
+        kw = body.model_dump(exclude=ENVELOPE)
         try:
             if not who.roles & roles:            # also a role taken away while the scanner was offline
                 log.warning("refused: %s user=%s roles=%s", name, who.user_id, sorted(who.roles))

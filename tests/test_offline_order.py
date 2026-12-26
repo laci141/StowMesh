@@ -2,6 +2,7 @@
 What they do happens at once, their steps reach the server late and in any mixture of the two queues. At the end the
 stock is what really lies there, or the place and item are on a list somebody works off: an open check, an open round or
 a refused step. After that work the stock is right everywhere."""
+import os
 import random
 import time
 import uuid
@@ -298,6 +299,96 @@ class Crew(Floor):
                 self.seen["confirmed"] += 1
         except DomainError as e:
             assert e.code == "nothing_to_batch", "\n".join(self.log)
+
+
+class Office(Crew):
+    """Review v22: a refused step ends in one of two more ways. Its worker drops it and puts the goods back or leaves them, or
+    the office settles it and books the move by hand (or has the places counted). Only a step still waiting for the
+    office is on a list; one that ended is not."""
+
+    def __init__(self, w, seed, shared):
+        super().__init__(w, f"{seed}O", shared)
+        self.open, self.bad_counts = {}, {}                     # time of the scan -> [touched, kw, the goods are at the target]
+        self.ended = {"dropped": 0, "settled": 0}
+
+    def sent(self, d, ctx, command, touched, kw, code=None):
+        if code in ("step_settled", "step_dropped") or command == "drop_refused_step":
+            assert command != "drop_refused_step" or code is None, code
+            return
+        super().sent(d, ctx, command, touched, kw, code)
+        t = ctx.client_time
+        if command in counting.COMMANDS:
+            for k in touched:
+                if code:
+                    self.bad_counts[k] = t
+                elif command == "finish_location":
+                    self.bad_counts.pop(k, None)
+        elif code is None:
+            self.open.pop(t, None)
+        elif command == "putaway":
+            self.open.setdefault(t, [touched, self.right.get(t, kw), True])
+
+    def listed(self):
+        self.refused = dict(self.bad_counts)
+        for t, (touched, *_) in self.open.items():
+            self.refused |= {k: max(t, self.refused.get(k, t)) for k in touched}
+        return super().listed()
+
+    def between(self, d):
+        super().between(d)
+        if self.redo[d] and self.hand.random() < 0.15:
+            t, command, touched, kw = self.redo[d].pop(self.hand.randrange(len(self.redo[d])))
+            if command == "putaway" and t in self.open:
+                (p, item), to = next(k for k, v in self.row.items() if v == kw["stock_id"]), kw["to_location_id"]
+                if self.hand.random() < 0.6 and self.real[to, item] >= kw["qty"]:
+                    self.real[to, item] -= kw["qty"]
+                    self.real[p, item] += kw["qty"]
+                    self.open[t][2] = False
+                self.scan(d, "drop_refused_step", touched, dropped_step=self.ids[t], dropped_command="putaway",
+                          dropped_time=t, dropped_args={**kw, "qty": str(kw["qty"])})
+                self.ended["dropped"] += 1
+                if self.online[d]:
+                    self.send(d, len(self.queue[d]))
+        if self.open and self.hand.random() < 0.15:
+            self.settle(self.hand.choice(sorted(self.open)))
+
+    def settle(self, t):
+        w, (touched, kw, moved) = self.w, self.open[t]
+        with w.db.connect() as c:
+            row = c.one(f"SELECT id, settled_at FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": self.ids[t]})
+        if row is None or row.settled_at is not None:
+            return
+        try:
+            w.do("settle_refused_step", w.boss_ctx, refused_step_id=row.id, note="by hand")
+        except DomainError as e:
+            assert e.code == "bad_state", e
+            return
+        self.log.append(f"office settles {kw} moved={moved}")
+        self.ended["settled"] += 1
+        self.redo = [[x for x in r if x[0] != t] for r in self.redo]
+        del self.open[t]
+        if not moved:
+            return
+        try:
+            run(w.db, Ctx(user_id=w.boss), "putaway", **kw)
+        except DomainError:                                     # nothing to book it from
+            for p, item in sorted(touched):
+                try:
+                    w.do("create_count", warehouse_id=w.wh, location_ids=[p], scope="item", item_id=item)
+                except DomainError:
+                    pass
+
+
+# OFFLINE_SEEDS=n: more beginnings before a release
+@pytest.mark.parametrize("seed, shared", [(s, x) for s in range(1, int(os.environ.get("OFFLINE_SEEDS", 3)) + 1) for x in (True, False)])
+def test_dropped_and_settled_steps(world, monkeypatch, seed, shared):
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    f = Office(world, seed, shared)
+    for _ in range(PARTS):
+        f.work(STEPS)
+        lost, story = f.wrong() - f.listed(), "\n".join(f.log[-150:])
+        assert not lost, f"nobody knows of {lost} {f.ended}\n{story}"
+    assert f.ended["dropped"] and f.ended["settled"]
 
 
 @pytest.mark.parametrize("seed, shared", [(1, True), (2, True), (3, True), (1, False), (2, False), (3, False)])

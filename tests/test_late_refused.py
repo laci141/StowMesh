@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from stowmesh import counting, outbound
+from stowmesh.admin import _set_warehouses
 from stowmesh.core import insert
 from stowmesh.domain import Ctx, DomainError, run
 
@@ -172,7 +173,7 @@ def test_a_step_refused_before_its_command(world, why):
             c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s", {"u": w.worker})
         elif why == "warehouse":
             other = insert(c, "warehouse", dict(code="LR2", name="Other"))
-            insert(c, "user_warehouse", dict(user_id=w.worker, warehouse_id=other), returning=False)
+            _set_warehouses(c, w.worker, [other])                # as save_user: when it changed is kept
         else:
             body["speed"] = 1
     r = client.post("/v1/commands/putaway", headers=h, json=body)

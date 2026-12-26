@@ -16,11 +16,28 @@ _LOC_CODE = re.compile(r"[A-Z0-9-]{1,20}")         # location_ck1 / tag_import_c
 _TAG_FORM = re.compile(r"TG[0-9]{10}")             # own tags — a foreign code must not have this shape
 
 
-def _target_tag(c, ctx, code, item_id, parent_id, wh, adopt=False):
+def _free_undone(c, ctx, tag):
+    """Review v22 A23: a row of the opening balance had the wrong item and was taken back, but its label stayed bound to
+    that item. A tag with nothing in it and no movement but the opening balance gives its code up; its history stays under
+    another code. Returns whether it did."""
+    tag = lock(c, "location", tag.id, Msg("Tag"))
+    if c.scalar(f"SELECT CASE WHEN EXISTS (SELECT 1 FROM {S}.stock WHERE location_id = %(t)s AND qty > 0) "
+                f"OR EXISTS (SELECT 1 FROM {S}.stock_movement WHERE (from_location_id = %(t)s OR to_location_id = %(t)s) "
+                "AND kind <> 'opening') THEN 1 ELSE 0 END", {"t": tag.id}):
+        return False
+    code = f"UNDONE-{tag.id}"
+    insert(c, "tag_import", dict(code=code, source="undo_opening", imported_by=ctx.user_id), returning=False)
+    update(c, "location", tag.id, {"code": code, "is_active": False})
+    return True
+
+
+def _target_tag(c, ctx, code, item_id, parent_id, wh, adopt=False, opening=False):
     """An existing or new tag (the first scan creates it under the parent); adopt = a foreign code confirmed as a new
     label (A3)."""
     code = parse_tag(c, code, ctx, wh, adopt=adopt)
     tag = find_tag(c, code)
+    if tag is not None and opening and tag.tag_item_id != item_id and _free_undone(c, ctx, tag):
+        tag = None
     if tag is None:
         parent = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": parent_id}, Msg("Location"))
         if parent.kind == "tag":
@@ -309,7 +326,7 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
         raise DomainError("live", "Operation is switched on — the opening balance can no longer be written")
     target = loc
     if tag_code:
-        target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id, adopt=True)  # the old system's labels
+        target = _target_tag(c, ctx, tag_code, item_id, loc.id, loc.warehouse_id, adopt=True, opening=True)  # the old system's labels
     lot_id = insert(c, "lot", dict(item_id=item_id, best_before=best_before, **({"fifo_date": fifo_date} if fifo_date else {})))
     sid = add_stock(c, ctx, loc.warehouse_id, item_id, lot_id, q, location_id=target.id)
     move(c, ctx, "opening", loc.warehouse_id, item_id, lot_id, q, to_location_id=target.id, stock_to_id=sid,

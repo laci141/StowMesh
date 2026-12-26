@@ -143,6 +143,7 @@ class Ctx:
     client_time: datetime | None = None
     inbox: bool = False          # Z57: a step of an ERP message — its own step space, not the device's
     scan_time: datetime | None = None   # the time the device gave when client_time was moved to the start of the session
+    item_id: int | None = None   # the item the person had in hand (review v22 A5)
 
     @property
     def scanned(self):
@@ -152,6 +153,10 @@ class Ctx:
     @property
     def step_scope(self):
         return 0 if self.inbox else self.device_id
+
+    def named(self, kw):
+        """The arguments of a refused step with the item it was done with, whatever its numbers of rows mean now."""
+        return kw if self.item_id is None or kw.get("item_id") is not None else {**kw, "item_id": self.item_id}
 
 
 class _DbNow:
@@ -468,6 +473,27 @@ def works_in(c, user_id, warehouse_id):
     whs = c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": user_id})
     if whs and warehouse_id not in whs:
         raise DomainError("forbidden", "The person does not work in this warehouse")
+
+
+def own_places(c, user_id, goods, since=None):
+    """Of places x items [(location_id, item_id)] those in the warehouses the person works in (B3.4; no row = every one),
+    or worked in at the time since: the goods were really carried there by a person moved elsewhere while offline. A
+    change older than a week is not looked at - the time comes from the device."""
+    whs = set(c.column(f"SELECT warehouse_id FROM {S}.user_warehouse WHERE user_id = %(u)s", {"u": user_id}))
+    if not whs or not goods:
+        return goods
+    p = {}
+    at = {r.id: r.warehouse_id for r in c.all(
+        f"SELECT id, warehouse_id FROM {S}.location WHERE id IN ({in_list('l', sorted({x for x, _ in goods}), p)})", p)}
+    if since is not None and set(at.values()) - whs:
+        since = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
+        for x in c.column(f"SELECT payload FROM {S}.event_log WHERE event_type = 'user_warehouses' AND user_id = %(u)s "
+                          "AND occurred_at >= %(t)s", {"u": user_id, "t": max(since, datetime.now(timezone.utc) - timedelta(days=7))}):
+            before = (x if isinstance(x, dict) else json.loads(x))["from"]
+            if not before:
+                return goods
+            whs |= set(before)
+    return {(x, i) for x, i in goods if at.get(x) in whs}
 
 
 def require_role(c, ctx, *roles):

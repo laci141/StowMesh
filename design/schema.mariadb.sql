@@ -724,6 +724,10 @@ CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
 
 CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id);
 
+CREATE INDEX refused_step_waiting ON stowmesh.refused_step (settled_at, late);
+
+CREATE INDEX refused_step_dropped ON stowmesh.refused_step (dropped_at);
+
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL AUTO_INCREMENT,
     entity VARCHAR(40) NOT NULL,
@@ -933,6 +937,8 @@ CREATE TABLE stowmesh.outbox_message (
     attempts INTEGER DEFAULT '0' NOT NULL,
     lease_token VARCHAR(32),
     handed_at DATETIME(6),
+    -- the adapter put it off for the first time: the ERP does not process it since
+    put_off_at DATETIME(6),
     next_attempt_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     last_error VARCHAR(2000),
     resolved_by INTEGER,
@@ -1748,7 +1754,8 @@ CREATE INDEX count_location_place ON stowmesh.count_location (location_id, statu
 
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
-CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id);
+-- with the status: SQL Server otherwise may read, and lock, every place being counted (review v22 A16)
+CREATE INDEX count_location_tags ON stowmesh.count_location (parent_id, status);
 
 -- Z18, Z20, Z33: current total of the item in the round; snapshot (quantity and content version) of the last entry
 CREATE TABLE stowmesh.count_entry (

@@ -24,7 +24,7 @@ from uuid import UUID
 
 from . import (admin, carriers, carts, counting, differences, dispatch, free_receipt, holds, issues, items, loans, new_goods, orders, outbound, parcel_checks, printing, putaway, receipt, refusals, returns, runs,
                shipments, signals, space, stockops, tagreturn, waves)
-from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
+from .core import NOW, S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, own_places, same_replan, signal
 from .db import DatabaseError, IntegrityError, Overloaded, is_retryable, is_unique_violation
 from .i18n import to_json
 
@@ -154,6 +154,25 @@ def _step_record(c, ctx):
     return rows[0]
 
 
+ITEM_OF = {"stock_id": "stock", "task_id": "task", "inbound_line_id": "inbound_line", "loan_id": "loan"}
+
+
+def _same_item(c, ctx, kw):
+    """Review v22 A5: after a restore of an older backup the numbers of rows are given out again, so a step waiting on a
+    scanner would move other goods. It says which item it was done with; a row of another item refuses it."""
+    for k, table in ITEM_OF.items():
+        if ctx.item_id is None or kw.get(k) is None:
+            continue
+        item = c.scalar(f"SELECT item_id FROM {S}.{table} WHERE id = %(i)s", {"i": kw[k]})
+        if item is not None and item != ctx.item_id:
+            raise DomainError("wrong_item", "The step was done with other goods than its record says now (the database was "
+                              "restored from a backup?) — check where the goods are and do it again")
+
+
+def _from_queue(ctx):
+    return ctx.scanned is not None and _utc(ctx.scanned) < datetime.now(timezone.utc) - timedelta(seconds=counting.LATE_S)
+
+
 def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
         ctx = _clamped(c, ctx)
@@ -190,15 +209,16 @@ def _attempt(db, ctx, command, fn, fp, older, kw, follow, in_step=None):
                                                  fingerprint=fp, final=True, client_time=ctx.client_time,
                                                  scan_time=ctx.scan_time,
                                                  result="{}"), returning=False)
+        _same_item(c, ctx, kw)
+        if step is not None and command not in counting.COMMANDS and _from_queue(ctx):
+            counting.hold_rounds(c, counting.goods_of(c, kw))
         result = j(fn(c, ctx, **kw))
         if in_step is not None:
             result = j(in_step(c, result))
         counting.late_moves(c, ctx, c.moved)
         runs.flush(c, ctx)
         if step is not None:
-            if (ctx.scanned is not None
-                    and _utc(ctx.scanned) < datetime.now(timezone.utc) - timedelta(seconds=counting.LATE_S)
-                    and _elsewhere(c, ctx) is not None):
+            if _from_queue(ctx) and _elsewhere(c, ctx) is not None:
                 raise Retry()               # Z107: written under the former device while this one waited for its rows
             c.execute(f"UPDATE {S}.client_command SET result = %(r)s, final = %(f)s WHERE {STEP_KEY}",
                       {"r": json.dumps(result), "f": True, **key})
@@ -257,14 +277,16 @@ def late_refused(db, ctx, command, kw):
     """A refused step does not mean the goods were not carried: when its places were counted after the scan, their
     differences wait for a check as after a step that went through (counting.late_moves). Once for each place: a step
     sent again and refused again does not ask for another count of a place counted since. One refused before the count
-    has not asked yet."""
+    has not asked yet. Only places in the warehouses of the person at the scan: a step refused for naming a foreign one
+    (403) must change nothing there (review v22 A15)."""
     if ctx.device_id is None or ctx.scanned is None or command in counting.COMMANDS:
         return
     for attempt in range(MAX_TRIES):
         try:
             with db.begin() as c:
                 c.allowed = _allowed(db, c)
-                counting.late_moves(c, _clamped(c, ctx), counting.goods_of(c, kw), refused=True)
+                counting.late_moves(c, _clamped(c, ctx), own_places(c, ctx.user_id, counting.goods_of(c, ctx.named(kw)), ctx.scanned),
+                                    refused=True)
             return
         except Exception as e:  # noqa: BLE001 — the scanner gets its refusal in any case
             if attempt + 1 == MAX_TRIES or not (isinstance(e, (IntegrityError, DatabaseError)) and is_retryable(e)):
@@ -418,6 +440,7 @@ def run(db, ctx, command, *, in_step=None, **kw):
         except Retry:
             if attempt + 1 < MAX_TRIES:
                 continue
+            late_refused(db, ctx, command, kw)
             raise DomainError("concurrent_change", "The data kept changing during the step") from None
         except (IntegrityError, DatabaseError) as e:
             unique = is_unique_violation(e)
@@ -426,6 +449,7 @@ def run(db, ctx, command, *, in_step=None, **kw):
                 _pause(attempt)
                 continue
             if unique:                                         # even after the repeat = duplicate data, not a race (K2)
+                late_refused(db, ctx, command, kw)
                 raise DomainError("duplicate", "A record with the same key already exists") from e
             if is_retryable(e):            # A31: still a deadlock - nothing was decided, the scanner sends the step again
                 raise Overloaded(f"{command}: {e}") from e

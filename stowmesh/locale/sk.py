@@ -2533,4 +2533,8 @@ MESSAGES = {
         'čaká tu odmietnutý krok',
     'Steps of the scanners the server refused wait at these places: {places}. The goods may lie elsewhere — settle them on the page Not through first.':
         'Na týchto miestach čakajú kroky čítačiek, ktoré server odmietol: {places}. Tovar môže ležať inde — najprv ich vybav na stránke Neprešlo.',
+    'The step was done with other goods than its record says now (the database was restored from a backup?) — check where the goods are and do it again':
+        'Krok bol urobený s iným tovarom, než hovorí jeho záznam teraz (databáza bola obnovená zo zálohy?) — over, kde tovar je, a urob krok znova',
+    'The server works with another database now — sign in again':
+        'Server teraz pracuje s inou databázou — prihlás sa znova',
 }

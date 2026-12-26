@@ -120,11 +120,13 @@ def ack(db, erp_system_id, leases):
 def defer(db, erp_system_id, leases, delay):
     """The ERP has not processed the messages yet: they stay with the adapter (sent, the same lease) and are handed out again
     after delay seconds. The pick-up is taken back from the attempts - waiting is not a failure and never makes a message dead.
+    put_off_at = since when the ERP does not process it (alerts.erp_waiting).
     Only messages whose lease the adapter holds; the others are in lease_lost."""
     want = _leases(leases)
     with db.begin() as c:
         done = [i for i in sorted(want) if c.execute(
             f"UPDATE {S}.outbox_message SET next_attempt_at = {LATER[c.dialect]}, "
+            f"put_off_at = COALESCE(put_off_at, {NOW[c.dialect]}), "
             "attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END "
             "WHERE id = %(i)s AND erp_system_id = %(e)s AND status = 'sent' AND lease_token = %(t)s",
             {"i": i, "e": erp_system_id, "t": want[i], "sec": int(delay)}) == 1]
@@ -196,7 +198,7 @@ def requeue(db, erp_system_id, message_id):
     with db.begin() as c:
         r = _row(c, erp_system_id, message_id)
         _undecided(r, requeue=True)
-        c.execute(f"UPDATE {S}.outbox_message SET status = 'pending', attempts = 0, lease_token = NULL, "
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'pending', attempts = 0, lease_token = NULL, put_off_at = NULL, "
                   f"next_attempt_at = {NOW[c.dialect]} WHERE id = %(id)s", {"id": r.id})
     return {"id": r.id, "status": "pending"}
 

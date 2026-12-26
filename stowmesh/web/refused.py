@@ -9,11 +9,11 @@ from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 
 from ..api.reads import LIMIT, TOP
-from ..core import S, in_list
-from ..counting import goods_of
+from ..core import S, in_list, normalize_code
+from ..counting import row_id
 from ..db import Row
 from ..i18n import Msg, from_json
-from ..refusals import WAITING
+from ..refusals import LINES, WAITING
 from . import csrf_ok, current_user, render, router, to_login
 from .orders import EXPIRED, back, can, do, posted
 from .reports import _int, own, warehouses, wh_where, zone_of
@@ -29,7 +29,6 @@ COMMAND = {"receive": Msg("Receiving"), "receive_return": Msg("Return"), "receiv
            "correct_receipt": Msg("Correction of a receipt"), "lend": Msg("Loan"), "return_loan": Msg("Return of a loan")}
 # what the arguments of a step name: argument -> (columns, tables, key)
 NAMES = {
-    "item_id": ("i.id, i.sku, i.name AS item_name", "item i", "i.id"),
     "inbound_line_id": ("l.id, o.warehouse_id, i.sku, i.name AS item_name, l.erp_item_code, o.id AS receipt_id, o.erp_doc_no AS doc",
                         "inbound_line l JOIN {S}.inbound_order o ON o.id = l.order_id LEFT JOIN {S}.item i ON i.id = l.item_id",
                         "l.id"),
@@ -40,6 +39,7 @@ NAMES = {
                 "LEFT JOIN {S}.outbound_order o ON o.id = l.order_id", "t.id"),
     "location_id": ("x.id, x.warehouse_id, x.code AS place", "location x", "x.id"),
     "to_location_id": ("x.id, x.warehouse_id, x.code AS place", "location x", "x.id"),
+    "item_id": ("i.id, i.sku, i.name AS item_name", "item i", "i.id"),        # last: what the person had in hand (v22 A5)
 }
 
 
@@ -111,13 +111,38 @@ SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.code, r.message, r.client_tim
     return _later(c, _named(c, me, [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message))) for r in out]))
 
 
+# what the arguments of a step name -> the places of its goods
+_PLACES = {
+    "location_id": "SELECT x.id, x.code FROM {S}.location x WHERE x.id",
+    "stock_id": "SELECT x.id, x.code FROM {S}.stock s JOIN {S}.location x ON x.id = s.location_id WHERE s.id",
+    "task_id": "SELECT x.id, x.code FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+               "JOIN {S}.location x ON x.id = s.location_id WHERE a.task_id",
+    "tag_code": "SELECT x.id, x.code FROM {S}.location t JOIN {S}.location x ON x.id = t.id OR x.id = t.parent_id "
+                "WHERE t.kind = 'tag' AND t.code",
+}
+CHUNK = 1000                    # SQL Server: at most 2 100 parameters in a statement
+
+
 def places_of(c, me, wh):
     """Review v21 B2: {location_id: code} of the places the steps still waiting for the office speak of - their count
-    differences may not be true until the step is settled."""
-    ids = sorted({place for r in rows(c, me, "waiting", wh) for place, _ in goods_of(c, r["args"])})
-    p = {}
-    return {r.id: r.code for r in c.all(f"SELECT id, code FROM {S}.location WHERE id IN ({in_list('p', ids, p)}) ORDER BY code", p)} \
-        if ids else {}
+    differences may not be true until the step is settled. Every such step, not only those the page shows (v22 A30)."""
+    p, named = {"final": True}, {k: set() for k in _PLACES}
+    cond = wh_where(me, "r.warehouse_id", wh, p)
+    for args in c.column(f"SELECT r.args FROM {S}.refused_step r WHERE r.late = %(final)s AND {WAITING}"
+                         + (f" AND {cond}" if cond else ""), p):
+        args = json.loads(args)
+        for part in [args, *(x for k in LINES for x in args.get(k) or () if isinstance(x, dict))]:
+            for k in ("location_id", "to_location_id", "stock_id", "task_id"):
+                named["location_id" if k == "to_location_id" else k].add(row_id(part.get(k)))
+            if isinstance(part.get("tag_code"), str):
+                named["tag_code"].add(normalize_code(part["tag_code"]))
+    out = {}
+    for k, sql in _PLACES.items():
+        ids = sorted(named[k] - {None})
+        for i in range(0, len(ids), CHUNK):
+            p = {}
+            out.update((r.id, r.code) for r in c.all(f"{sql.format(S=S)} IN ({in_list('v', ids[i:i + CHUNK], p)})", p))
+    return dict(sorted(out.items(), key=lambda x: x[1]))
 
 
 def _page(request, me, status=200, errors=None):

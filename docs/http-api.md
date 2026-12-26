@@ -93,6 +93,12 @@ Every writing operation is `POST /v1/commands/<name>` with a JSON body:
 - **`step_id` is required** (a UUID made by the client for this step). Repeating the request with the same data
   returns the original result with `"replayed": true`; the same `step_id` with other data is 409 `step_conflict`.
   Step ids are scoped to the device — the same id from another device is a different step.
+- `step_item_id` (optional) is the item the person had in hand. When a row the step names (`stock_id`, `task_id`,
+  `inbound_line_id`, `loan_id`) belongs to another item - the database was restored from an older backup and gave the
+  number out again - the step is refused with 409 `wrong_item`. A server that knows the field says `"step_item": true` in
+  `GET /v1/auth/me`; an older one refuses it as unknown.
+- The header `X-Stowmesh-Installation` (optional, on every call) is the number of the installation the client holds data of
+  (`installation` in `GET /v1/auth/me`). A server with another database answers 401 `other_installation` and writes nothing.
 - An unknown field is an error; nothing is silently ignored.
 - **202 `pending_replan`:** the step hit an allocation of another order (picking from a place reserved for someone
   else). The scanner calls `process_replan` and repeats the step with the **same** `step_id`; only a final result
