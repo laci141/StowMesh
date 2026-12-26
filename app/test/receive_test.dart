@@ -80,6 +80,8 @@ void main() {
     await tap(tester, 'ask.yes');
     final undo = server.sent('correct_receipt').single;
     expect((undo['stock_id'], undo['qty'], undo['reason']), (900, '6', 'scan_error'));
+    expect(rcv['step_item_id'], isNotNull);
+    expect(undo['step_item_id'], rcv['step_item_id']);                      // review v22 A5: the row may be of other goods
     expect(message(tester), 'Posledný sken je vrátený');
     expect(find.byKey(const Key('recv.undo')), findsNothing);
 

@@ -216,7 +216,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   String? _reason;
   String? _condition; // chosen anew for every scanned item, like the reason
   DateTime? _bestBefore; // expiry date from the package of the returned goods
-  ({int stockId, Object? lineId, String qty, String sku, String uom})? _last;
+  ({int stockId, Object? lineId, int? itemId, String qty, String sku, String uom})? _last;
   bool _closing = false; // "close" or "cancel" is on the way: its answer takes the screen back to the list
   List<dynamic>? _differences;
   final _qty = TextEditingController();
@@ -377,7 +377,8 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     final last = _last!;
     final yes = await askYesNo(t('recv.undo_q', {'qty': last.qty, 'uom': last.uom, 'sku': last.sku}));
     if (yes != true || !mounted) return;
-    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'}));
+    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'},
+        item: last.itemId));
   }
 
   /// Back to the list with [result] — once: a reload that finds the return closed and the answer to "close" can both come.
@@ -458,7 +459,10 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
       case 'receive_return':
         final item = _item!;
         final qty = '${step.args['qty']}';
-        _last = (stockId: res['stock_id'] as int, lineId: res['line_id'], qty: qty, sku: '${item['sku']}', uom: '${item['uom']}');
+        _last = (
+          stockId: res['stock_id'] as int, lineId: res['line_id'], itemId: item['item_id'] as int?,
+          qty: qty, sku: '${item['sku']}', uom: '${item['uom']}',
+        );
         final text = t('ret.received', {
           'qty': qty, 'uom': item['uom'], 'sku': item['sku'],
           'cond': t('ret.cond.$_condition'), 'reason': _reasonName(_reason),

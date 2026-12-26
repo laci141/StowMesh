@@ -51,6 +51,14 @@ def test_a_receipt_line_of_another_item(world):
     assert (r.status_code, r.json()["error"]) == (409, "wrong_item") and w.stock(w.dock, w.y)[0] == before
     _, r = _send(client, h, "receive", inbound_line_id=line, qty=1, location_id=w.dock, step_item_id=w.y)
     assert r.status_code == 200 and w.stock(w.dock, w.y)[0] == before + 1, r.text
+    # "take back" names only the stock row of the last receipt
+    row = r.json()["stock_id"]
+    _, r = _send(client, h, "correct_receipt", stock_id=row, qty=1, reason="scan_error", step_item_id=w.x)
+    assert (r.status_code, r.json()["error"]) == (409, "wrong_item") and w.stock(w.dock, w.y)[0] == before + 1, r.text
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT qty_received FROM {S}.inbound_line WHERE id = %(i)s", {"i": line}) == 1
+    _, r = _send(client, h, "correct_receipt", stock_id=row, qty=1, reason="scan_error", step_item_id=w.y)
+    assert r.status_code == 200 and w.stock(w.dock, w.y)[0] == before, r.text
 
 
 # ------------------------------------------------------------------ A14

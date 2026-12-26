@@ -201,6 +201,9 @@ void main() {
     await tap(tester, 'ask.yes');
     expect(message(tester), 'Posledný sken je vrátený');
     expect(num.parse('${server.returnLines[5]!.last['qty_received']}'), 0);
+    final taken = server.sent('receive_return').last;
+    expect(taken['item_id'], isNotNull);
+    expect(server.sent('correct_receipt').single['step_item_id'], taken['item_id']);   // review v22 A5
     expect(find.text('1'), findsNothing);
   });
 

@@ -185,7 +185,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   DateTime? _bestBefore; // expiry date from the package, per item (the line)
   bool _damaged = false; // this scan arrived damaged: into quarantine, on hold (Z67)
   bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
-  ({int stockId, int lineId, String qty, String sku, String uom})? _last; // last scan, can be taken back
+  ({int stockId, int lineId, int? itemId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
   bool _closing = false; // "close" is on the way: its answer takes the screen back to the list
   List<String> _ramps = const []; // receiving places and quarantines of the warehouse, named in the prompts
@@ -453,7 +453,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final last = _last!;
     final yes = await askYesNo(t('recv.undo_q', {'qty': last.qty, 'uom': last.uom, 'sku': last.sku}));
     if (yes != true || !mounted) return;
-    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'}));
+    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'},
+        item: last.itemId));
   }
 
   /// Back to the list with [result] — once: a reload that finds the receipt closed and the answer to "close" can both
@@ -529,7 +530,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
             ? now.received + (_counted.contains(step.id) || isRead(step) ? 0 : num.parse(qty))
             : num.parse('${res['qty_received']}');
         // a line kept in the queue has no stock row yet: no undo until the server has it
-        _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
+        _last = kept
+            ? null
+            : (stockId: res['stock_id'] as int, lineId: l.id, itemId: l.itemId, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
           'qty': qty, 'uom': l.uom, 'sku': l.sku,
           'total': qtyText(total), 'expected': qtyText(l.expected),
