@@ -76,6 +76,38 @@ void main() {
     expect(server.picks, 1);
   });
 
+  // 26.12.2026, as putaway monkey seed 777884: a pick from a tag never goes into the queue by itself
+  testWidgets('a pick left without an answer and sent again from "Not through" is not offered again', (tester) async {
+    final (server, hub, session) = await openOffline(tester);
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'TG0000000026');
+    server.loseNextRequest = true;
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    session.queue.close();
+    final again = newSession(server, session.store as MemoryStore), hub2 = ScanHub(); // the app is started again
+    addTearDown(hub2.dispose);
+    await tester.pumpWidget(const SizedBox());
+    await again.start();
+    expect(await again.setUnsentAside(), isTrue);                // its notice closed
+    await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('menu.pick')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A-01-02'));
+    await tester.pumpAndSettle();
+    expect(find.text('Doklad VY-001 je vychystaný'), findsNothing);
+    await tester.tap(find.byKey(const Key('queue.badge')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('queue.again')));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect((again.queue.length, server.picks), (0, 1));
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+  });
+
   testWidgets('the pick screen opened again shows the picks still in the queue as done', (tester) async {
     final (server, hub, session) = await openOffline(tester);
     await scan(tester, hub, '000000000000000123');

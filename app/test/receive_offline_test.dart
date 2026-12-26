@@ -90,6 +90,45 @@ void main() {
     expect(server.sent('receive').map((s) => s['qty']), ['4']);
   });
 
+  // 26.12.2026, as putaway monkey seed 777884: a server without the queue of the device
+  testWidgets('a line left without an answer and sent again from "Not through" is in the total', (tester) async {
+    forgetReceivingPlace();
+    final server = FakeServer()..userCommands = ['receive', 'correct_receipt', 'close_receipt'];
+    final session = newSession(server), hub = ScanHub()..startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    server.loseNextRequest = true;
+    await tap(tester, 'recv.confirm');
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    while (find.byKey(const Key('menu.receive')).evaluate().isEmpty) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(await session.setUnsentAside(), isTrue);     // its notice closed
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    expect(shown(), '0');
+    await tap(tester, 'queue.badge');
+    await tap(tester, 'queue.again');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(session.queue.length, 0);
+    expect(server.sent('receive').map((s) => s['qty']), ['4']);
+    expect(shown(), '4');                               // not to be received a second time
+  });
+
   // review run 254: the totals of the receipt come from the server; what waits in the queue of the device must be in
   // them after a reopen and a restart, or the same goods are received twice
   testWidgets('a receipt opened again (and after a restart) counts the lines still in the queue; back online they are '

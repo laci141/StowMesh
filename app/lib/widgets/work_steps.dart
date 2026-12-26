@@ -76,6 +76,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     final s = _session;
     if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.keptOnLeave();
     if (_onQueue != null) _watched?.removeListener(_onQueue!);
+    _watched?.sentListeners.remove(_onSent);
     _keptRetry?.cancel();
     busyInputs.dispose();
     super.dispose();
@@ -373,6 +374,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   StepQueue? _watched;
   VoidCallback? _onQueue;
+  void Function(QueuedStep q, Map<String, dynamic> result)? _onSent;
 
   /// The screen loads its document again because the server refused a step it foretold ([watchRefusals]).
   bool _afterRefusal = false;
@@ -393,8 +395,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (_watched != null) return;
     final queue = _watched = App.of(context).session.queue;
     final seen = {for (final q in queue.refused) if (mine(q.doc)) q.step.id};
+    // only a step that waited was foretold: one left on another screen goes to "Not through" at once ([run]), nothing
+    // here changes and the step sent now keeps its own word
+    final waited = {for (final q in queue.steps) if (q.refused == null) q.step.id};
+    // a step kept apart ([StepQueue.keepAside]) sent again does not say its document, so nothing here foretold it: once
+    // the server has it the screen reads what it changed, or the goods would be received or picked a second time
+    queue.sentListeners.add(_onSent = (q, _) {
+      if (!mounted || !q.doc.startsWith('step:')) return;
+      refusalUnread = true; // a lost reading keeps "Retry"
+      reload();
+    });
     String? said;
     queue.addListener(_onQueue = () {
+      waited.addAll([for (final q in queue.steps) if (q.refused == null) q.step.id]);
       final again = [for (final q in queue.steps) if (q.refused == null && seen.remove(q.step.id)) q];
       if (again.isNotEmpty && mounted) {
         _afterRefusal = refusalUnread = true;
@@ -402,7 +415,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
           if (mounted && error != null && error == said && !queue.refused.any((q) => mine(q.doc))) setState(() => error = null);
         });
       }
-      final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id)) q];
+      final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id) && waited.contains(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
       _afterRefusal = refusalUnread = true;
       reload().whenComplete(() => _afterRefusal = false).then((_) {

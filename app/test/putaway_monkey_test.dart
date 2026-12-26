@@ -31,6 +31,7 @@ import 'zebra_screen.dart';
 /// Seeds that once found a fault; they run in every gate.
 const _regressionSeeds = <int>[
   750001, // 26.12.2026: a move without an answer left on the screen vanished with the next move (review run 353)
+  777884, // 26.12.2026: the same move sent again from "Not through" was offered a second time
 ];
 
 /// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in

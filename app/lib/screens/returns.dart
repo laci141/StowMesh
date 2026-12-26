@@ -214,6 +214,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    watchRefusals('return:${widget.orderId}', _load); // goods sent again from "Not through" are in its totals
     if (_lines == null && !busy) _load();
   }
 
@@ -235,6 +236,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
       setState(() {
         _lines = (o['lines'] as List).cast<Map<String, dynamic>>();
         _head = o;
+        refusalUnread = false;
         if (reasons != null) _reasons = (reasons['rows'] as List).cast<Map<String, dynamic>>();
       });
     } catch (e) {
@@ -387,15 +389,15 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   /// The return did not load (a lost answer when it opened): without its reasons nothing can be received, so
   /// "Retry" loads it again (systematic flow, 19.12.2026).
   @override
-  bool get canReload => _lines == null && !busy;
+  bool get canReload => (_lines == null || refusalUnread) && !busy;
 
   @override
   Future<void> retry() async {
     final step = pending;
     if (step != null) return _send(step);
-    if (_lines == null) {
+    if (canReload) {
       await _load();
-      if (mounted && _lines != null) setState(() => error = null);
+      if (mounted && !canReload) setState(() => error = null);
     }
   }
 

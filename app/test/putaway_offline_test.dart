@@ -207,6 +207,55 @@ void main() {
     expect(find.text('6 ks'), findsOneWidget);
   });
 
+  // precheck 26.12.2026, putaway monkey seed 777884: a server without the queue of the device
+  testWidgets('a move left without an answer and sent again from "Not through" is not offered again', (tester) async {
+    for (final byNextMove in [false, true]) {
+      final server = FakeServer()
+        ..userCommands = ['putaway', 'tag_move']
+        ..moveToPlaces = true;
+      final session = newSession(server), hub = ScanHub()..startKeyboard();
+      addTearDown(hub.dispose);
+      await session.start();
+      await session.connect('http://10.0.0.5:8080', deviceToken);
+      await session.login('jano', '1234');
+      await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'A-01-02');
+      server.loseNextRequest = true;
+      await tester.tap(find.byKey(const Key('put.confirm')));   // all 10, lost on the way
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (!byNextMove) expect(await session.setUnsentAside(), isTrue); // its notice closed
+      await tester.tap(find.byKey(const Key('menu.putaway')));
+      await tester.pumpAndSettle();
+      if (byNextMove) {
+        await scan(tester, hub, 'TG0000000034');
+        await scan(tester, hub, 'A-01-02');
+        await tester.tap(find.byKey(const Key('put.confirm')));
+        await tester.pumpAndSettle();
+        expect(message(tester), startsWith('Presunut'));        // the tag went through: no red word of the older move
+      }
+      expect(session.queue.refused, hasLength(1));
+      expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('queue.badge')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue.again')));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(session.queue.length, 0);
+      expect(server.sent('putaway').where((s) => s['stock_id'] == 201).map((s) => s['qty']), ['10']);
+      expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // review run 348: the row was taken while an earlier move of it was in "Not through" (or waiting); the form follows it
   String qtyShown(WidgetTester tester) =>
       tester.widget<TextField>(find.descendant(

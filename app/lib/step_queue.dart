@@ -499,7 +499,7 @@ class StepQueue extends ChangeNotifier {
 
   /// A step kept apart (sent again from the home screen or after a login) that the server refused: the screen with its
   /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods, also a whole
-  /// tag moved (review run 350): that one in its own document, so a later move of the tag does not overtake it.
+  /// tag moved (review run 350): a move of stock in the document the queue gives it, so a later one does not overtake it.
   /// false = the device could not write it (review run 355): the caller keeps the record of the step.
   Future<bool> keepRefused(WorkStep step, ApiException e, {String? label}) =>
       _keepApart(step, label, {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang});
@@ -510,8 +510,12 @@ class StepQueue extends ChangeNotifier {
   Future<bool> _keepApart(WorkStep step, String? label, Map<String, Object?> refused) async {
     if (!step.hasGoods || _steps.any((q) => q.step.id == step.id)) return true;
     if (_key == null) return false;
-    final q = QueuedStep(step, step.command == 'tag_move' ? 'tag:${step.args['tag_code']}' : 'step:${step.id}',
-        label: label, refused: refused);
+    final doc = switch (step.command) {
+      'tag_move' => 'tag:${step.args['tag_code']}',
+      'putaway' => 'stock:${step.args['stock_id']}', // sent again, its goods go from the lists of stock (seed 777884)
+      _ => 'step:${step.id}',
+    };
+    final q = QueuedStep(step, doc, label: label, refused: refused);
     _steps.add(q);
     try {
       await _save();
