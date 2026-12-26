@@ -17,19 +17,23 @@ String newStepId() {
 /// One command of the warehouse worker. Its id stays the same when the step is sent again (lost answer,
 /// Wi-Fi gone, waiting for a replan), so the server writes it at most once.
 class WorkStep {
-  WorkStep(this.command, this.args)
+  WorkStep(this.command, this.args, {this.item})
       : id = newStepId(),
         at = serverNow(); // B2: on the server's clock (design 20, 4.3)
 
-  WorkStep._(this.command, this.args, this.id, this.at);
+  WorkStep._(this.command, this.args, this.id, this.at, this.item);
 
   final String command;
   final Map<String, Object?> args;
   final String id;
   final DateTime at; // when the person did it, not when it reached the server
 
+  /// The item the person had in hand, for a step that names only a row of the server (stock, task, line): after a
+  /// restored backup the row may be of other goods, and the server refuses the step (review v22 A5).
+  final int? item;
+
   /// The same step (id, time of the scan) with corrected data — a refused step sent again (K26).
-  WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at);
+  WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at, item);
 
   /// It says what happened to goods (also a whole tag moved), not only to a document.
   bool get hasGoods => args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
@@ -37,13 +41,14 @@ class WorkStep {
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 
   /// Kept on the device for a step whose result is not known (review v17 V5): the same id after a restart.
-  Map<String, Object?> toJson() => {'command': command, 'args': args, 'id': id, 'at': at.toIso8601String()};
+  Map<String, Object?> toJson() => {'command': command, 'args': args, 'id': id, 'at': at.toIso8601String(), 'item': ?item};
 
   static WorkStep? fromJson(Object? j) {
     if (j is! Map || j['command'] is! String || j['id'] is! String || j['args'] is! Map) return null;
     final at = DateTime.tryParse('${j['at']}');
     if (at == null) return null;
-    return WorkStep._(j['command'] as String, Map<String, Object?>.from(j['args'] as Map), j['id'] as String, at);
+    return WorkStep._(j['command'] as String, Map<String, Object?>.from(j['args'] as Map), j['id'] as String, at,
+        j['item'] is int ? j['item'] as int : null);
   }
 }
 
@@ -53,7 +58,8 @@ class WorkStep {
 Future<Map<String, dynamic>> runStep(Session s, WorkStep step, {int maxReplans = 3}) async {
   final api = s.api!, token = s.token;
   for (var round = 0;; round++) {
-    final r = await api.post('/v1/commands/${step.command}', token: token, body: step.body);
+    final r = await api.post('/v1/commands/${step.command}',
+        token: token, body: {...step.body, if (s.stepItem) 'step_item_id': ?step.item});
     s.codes.serverLost = false; // it answers again: the next scan asks it where things lie (tag store seed 19)
     if (r['status'] != 'pending_replan') return r;
     if (round >= maxReplans) {

@@ -557,7 +557,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   /// B2 offline: the steps of this order in the queue of the device.
-  String get _doc => 'pick:${widget.orderId}';
+  /// Each part of a split order on its own: another list, another copy on the device (review v22 A27).
+  String get _doc => 'pick:${widget.orderId}${(widget.pickArea ?? '').isEmpty ? '' : ':${widget.pickArea}'}';
 
   /// Design 20, 4.1: a pick at the very place of the task, no more than the task takes there, "later" and "not
   /// found" are foretold (the row shrinks or goes); a pick from another place or a tag needs the server (what lies
@@ -616,7 +617,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           'location_id': row.locationId,
           'reason': 'not_found',
           if (why.isNotEmpty) 'short_reason': why,
-        }),
+        }, item: row.itemId == 0 ? null : row.itemId),
       );
       return;
     }
@@ -654,7 +655,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       'parcel_id': _parcelId,
       if (_tagCode != null) 'tag_code': _tagCode else 'location_id': _locationId,
       'entry_method': _manual ? 'manual' : 'scan',
-    });
+    }, item: row.itemId == 0 ? null : row.itemId);
     await _send(step);
   }
 
@@ -748,7 +749,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         'location_id': row.locationId,
         'reason': 'not_found',
         if (why.isNotEmpty) 'short_reason': why,
-      }),
+      }, item: row.itemId == 0 ? null : row.itemId),
     );
   }
 
@@ -838,7 +839,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       return;
     }
     _putOff.add(row.taskId);
-    await _sendQuiet(WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId}));
+    await _sendQuiet(WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId},
+        item: row.itemId == 0 ? null : row.itemId));
   }
 
   /// "Later" and "Not found" say nothing themselves: a red refusal shown before them (e.g. of a pick tapped just
@@ -884,7 +886,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (!mounted) return;
     // the pick is written whatever became of the answer to its question: never offer it again (#241, seed 7117 —
     // the answer lost, then the reload lost, and the same task was picked a second time)
-    if (row != null) setState(() => _applyLocally(step, row));
+    // read again while it was on the way: the list may hold it already, and another row is the current one
+    final mine = isRead(step) ? null : step.args['task_id'] == null ? row : _rowOf(step);
+    if (row != null) setState(() => mine == null ? _resetPlace() : _applyLocally(step, mine));
     if (pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     ok(text, _stage == PickStage.done ? Cue.done : Cue.ok); // the last place: the "done" sound (V-Z3)
     if (r['queued'] == true) return; // kept in the queue: the list changed here, the server has not got it yet

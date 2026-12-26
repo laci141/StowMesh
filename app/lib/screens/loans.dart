@@ -527,7 +527,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
       'qty': qtyText(q), 'uom': l['uom'] ?? '', 'sku': l['sku'], 'reason': name,
     }));
     if (yes != true || !mounted) return;
-    await _send(WorkStep('lose_loan', {'loan_id': l['loan_id'], 'qty': qtyText(q), 'reason': reason}));
+    await _send(WorkStep('lose_loan', {'loan_id': l['loan_id'], 'qty': qtyText(q), 'reason': reason}, item: l['item_id'] as int?));
   }
 
   Future<void> _scanPlace(String code) async {
@@ -549,7 +549,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
       'qty': qtyText(parseQty(_qty.text)!),
       'location_id': loc['location_id'],
       'condition': _condition,
-    }), code);
+    }, item: widget.loan['item_id'] as int?), code);
   }
 
   Future<void> _send(WorkStep step, [String? place]) async {

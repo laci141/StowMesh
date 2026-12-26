@@ -169,7 +169,8 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(server.sent('receive_return'), hasLength(1));
-      if (lost) await tap(tester, 'work.retry');                // the reading after it got no answer
+      expect(server.loseNextGet, isNull);                       // a reading that got no answer is followed by the next one
+      expect(find.byKey(const Key('work.error')), findsNothing);
       expect(find.text('2 / 2 ks'), findsOneWidget);            // not to be received a second time
       expect(find.byKey(const Key('work.retry')), findsNothing);
       await tester.pumpWidget(const SizedBox());

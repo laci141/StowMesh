@@ -25,6 +25,7 @@ class FakeServer {
   Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
   List<int> apk = utf8.encode('PK new app');
   String? installation; // Z107: the number of the server's installation (null = a server before it)
+  bool stepItem = true; // v22 A5: a step may say its item (false = a server before it: an unknown field)
   List<String> userRoles = ['picker'];
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
@@ -1192,6 +1193,10 @@ class FakeServer {
     final isDevice = token == deviceToken && !deviceRevoked;
     final isSession = session != null && token == session;
     if (!isDevice && !isSession) return _json(401, {'error': 'invalid_token', 'message': 'Neplatný token'});
+    final told = r.headers['X-Stowmesh-Installation'];
+    if (told != null && installation != null && told != installation) { // v22 A9
+      return _json(401, {'error': 'other_installation', 'message': 'Server teraz pracuje s inou databázou — prihlás sa znova'});
+    }
     final path = r.url.path;
     if (path == '/v1/app/latest') return _json(200, appOffer ?? {'version': null});
     if (path == '/v1/app/apk') {
@@ -1298,6 +1303,7 @@ class FakeServer {
                 'roles': userRoles,
                 'commands': userCommands,
                 'installation': ?installation,
+                if (stepItem) 'step_item': true,
                 'user': userId == 5
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
@@ -1663,6 +1669,7 @@ class FakeServer {
         ];
     final bad = [
       ...wrong(model, b, ''),
+      if (!stepItem && b.containsKey('step_item_id')) 'step_item_id: Extra inputs are not permitted',
       for (final MapEntry(key: f, value: m) in (model['lines'] as Map<String, dynamic>).entries)
         if (b[f] is List)
           for (final x in b[f] as List)
@@ -1767,7 +1774,7 @@ class FakeServer {
     if (done != null) {
       // like the real server: the same step id with other data is an error, not the stored answer
       final first = commands.firstWhere((c) => c['step_id'] == step);
-      String body(Map<String, dynamic> c) => jsonEncode({...c}..remove('client_time'));
+      String body(Map<String, dynamic> c) => jsonEncode({...c}..remove('client_time')..remove('step_item_id'));
       if (body(first) != body({'command': name, ...b})) {
         refused++;
         return _json(409, {'error': 'step_conflict', 'message': 'Krok $step už bol použitý s inými údajmi'});

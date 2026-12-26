@@ -6,6 +6,7 @@ import '../api.dart';
 import '../app_scope.dart';
 import '../code_kind.dart';
 import '../scan.dart';
+import '../step_queue.dart';
 import '../steps.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
@@ -43,10 +44,31 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void didChangeDependencies() {
     super.didChangeDependencies();
     watchRefusalsOf((doc) => doc.startsWith('tag:') || doc.startsWith('stock:'), _listThrough);
+    if (_queue == null) (_queue = App.of(context).session.queue).sentListeners.add(_written);
+  }
+
+  StepQueue? _queue;
+
+  /// The server has a step that ended in "Not through" here after all - its answer was on the way when it was set aside,
+  /// or it was dropped and written before that: the goods are stored, nothing waits any more (review v22 A26).
+  void _written(QueuedStep q, Map<String, dynamic> r) {
+    final id = q.step.command != StepQueue.dropCommand
+        ? q.step.id
+        : (r['status'] == 'written' ? q.step.args['dropped_step'] : null);
+    if (id != null && mounted && _notThrough.any((d) => d.step == id)) setState(() => _back((d) => d.step == id));
+  }
+
+  void _back(bool Function(StoredTag d) which) {
+    final back = [for (final d in _notThrough) if (which(d)) d];
+    _notThrough.removeWhere(back.contains);
+    for (final d in back) {
+      if (d.item || !_done.any((x) => !x.item && x.tag == d.tag)) _done.insert(0, d); // else it was moved again since
+    }
   }
 
   @override
   void dispose() {
+    _queue?.sentListeners.remove(_written);
     _qty.dispose();
     super.dispose();
   }
@@ -58,11 +80,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final refused = {for (final q in steps) if (q.refused != null) q.step.id};
     final waiting = {for (final q in steps) if (q.refused == null) q.step.id};
     setState(() {
-      final back = [for (final d in _notThrough) if (waiting.contains(d.step)) d];
-      _notThrough.removeWhere(back.contains);
-      for (final d in back) {
-        if (d.item || !_done.any((x) => !x.item && x.tag == d.tag)) _done.insert(0, d); // else it was moved again since
-      }
+      _back((d) => waiting.contains(d.step));
       _notThrough.addAll(_done.where((d) => refused.contains(d.step)));
       _done.removeWhere((d) => refused.contains(d.step));
     });
@@ -263,7 +281,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         'qty': qtyText(q),
         'to_location_id': place.id,
         'entry_method': 'scan',
-      }),
+      }, item: s['item_id'] as int?),
     );
   }
 

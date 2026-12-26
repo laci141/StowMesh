@@ -445,7 +445,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         if (_tag != null && _adopt) 'adopt': true,
         if (_fifo != null) 'fifo_date': isoDate(_fifo!),
         if (_bestBefore != null) 'best_before': isoDate(_bestBefore!),
-      }),
+      }, item: l.itemId),
     );
   }
 
@@ -526,7 +526,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         // load that came meanwhile may count this step already (receive monkey with outages, seed 179624)
         final now = _now(l);
         final total = kept
-            ? now.received + (_counted.contains(step.id) ? 0 : num.parse(qty))
+            ? now.received + (_counted.contains(step.id) || isRead(step) ? 0 : num.parse(qty))
             : num.parse('${res['qty_received']}');
         // a line kept in the queue has no stock row yet: no undo until the server has it
         _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);

@@ -214,7 +214,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    watchRefusals('return:${widget.orderId}', _load); // goods sent again from "Not through" are in its totals
+    watchRefusals(_doc, _load); // goods sent again from "Not through" are in its totals
     if (_lines == null && !busy) _load();
   }
 
@@ -227,24 +227,57 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
+  /// The steps of this return in the queue of the device: kept apart after a lost answer, they wait in "Not through".
+  String get _doc => 'return:${widget.orderId}';
+
+  /// The lines with the goods sent again and waiting for the network: received here, not offered a second time (review
+  /// v22 A6).
+  List<Map<String, dynamic>> _withWaiting(List<Map<String, dynamic>> lines) {
+    final out = [...lines];
+    for (final q in waitingOf(_doc)) {
+      final a = q.step.args;
+      if (q.step.command != 'receive_return') continue;
+      var i = out.indexWhere((l) =>
+          l['item_id'] == a['item_id'] && l['return_condition'] == a['condition'] && l['return_reason'] == a['reason']);
+      if (i < 0) i = out.indexWhere((l) => l['item_id'] == a['item_id'] && l['return_reason'] == null);
+      final line = i < 0
+          ? {'line_id': 'queued.${q.step.id}', 'item_id': a['item_id'], 'qty_received': '0', 'qty_expected': '0',
+              'sku': (q.label ?? '').split(' · ').elementAtOrNull(1) ?? '${a['item_id']}'}
+          : out[i];
+      final now = {
+        ...line,
+        'return_condition': a['condition'],
+        'return_reason': a['reason'],
+        'qty_received': qtyText((num.tryParse('${line['qty_received']}') ?? 0) + (num.tryParse('${a['qty']}') ?? 0)),
+      };
+      i < 0 ? out.add(now) : out[i] = now;
+    }
+    return out;
+  }
+
   Future<void> _load() async {
     startBusy();
     try {
-      final o = await _get('/v1/inbound-orders/${widget.orderId}');
+      final o = await settled(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'));
       final reasons = _reasons.isEmpty ? await _get('/v1/return-reasons') : null;
       if (!mounted) return;
       setState(() {
-        _lines = (o['lines'] as List).cast<Map<String, dynamic>>();
+        _lines = _withWaiting((o['lines'] as List).cast<Map<String, dynamic>>());
         _head = o;
         refusalUnread = false;
+        if (error == _lost) error = null; // said by a reading before this one
+        _lost = null;
         if (reasons != null) _reasons = (reasons['rows'] as List).cast<Map<String, dynamic>>();
       });
     } catch (e) {
       fail(e);
+      if (mounted) _lost = error;
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  String? _lost; // the error of the last reading that did not come
 
   String _reasonName(String? code) =>
       '${_reasons.where((r) => r['code'] == code).firstOrNull?['name'] ?? code ?? ''}';
@@ -347,7 +380,8 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step,
+    // closing and cancelling wait until the goods in "Not through" are settled (review v22 A6)
+    await guard(() async => r = await runAfterQueue(step, _doc,
         label: switch (step.command) {
           'receive_return' =>
             '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? ''} · ${widget.docNo}',

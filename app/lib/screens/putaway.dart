@@ -401,7 +401,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         'tag_code': ?_newTag,
         if (_newTag != null && _adopt) 'adopt': true,
         'entry_method': _manual ? 'manual' : 'scan',
-      }),
+      }, item: row.itemId),
     );
   }
 
@@ -549,13 +549,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       setState(() {
         if (_placeId != null) {
           _clearRow();
-          _placeRows = _less(_placeRows, [step]);
+          _placeRows = _less(_placeRows, [if (!isRead(step)) step]);
           _stage = PutStage.item;
           if (_placeRows.isEmpty) _toSource();
         } else {
           _toSource();
         }
-        if (_ramp != null) _ramp = _less(_ramp!, [step]);
+        if (_ramp != null) _ramp = _less(_ramp!, [if (!isRead(step)) step]);
       });
       if (_ramp == null) {
         // the ramp has not loaded yet (a tag or a place was scanned without it): not read is not empty — it is read now,

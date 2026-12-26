@@ -334,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
             icon: const Icon(Icons.close),
             onPressed: () async {
               if (code.startsWith('unsent') && !await s.setUnsentAside()) return;
-              if (!code.startsWith('unsent') || s.unsent == null) s.notice = null; // else the next one, left behind it
+              if (!code.startsWith('unsent') || s.unsent == null) s.closeNotice(); // else the next one, left behind it
               if (mounted) setState(() {});
             },
           ),

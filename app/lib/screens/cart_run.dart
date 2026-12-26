@@ -56,16 +56,38 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
       setState(() {
         _run = _withQueued(r);
         final g = _group;
-        if (g == null) return;
+        if (g == null) {
+          // only the place was scanned: nothing is left to collect there, the next stop is scanned
+          if (!_collect.any((x) => x['location_id'] == _placeId)) _placeId = _placeCode = null;
+          return;
+        }
         // the stop chosen as the run has it now; collected meanwhile (sent again from "Not through") it is not offered
         _group = _collect.where((x) => x['location_id'] == g['location_id'] && x['item_id'] == g['item_id']).firstOrNull;
         if (_group == null) _placeId = _placeCode = null;
       });
+      await _sortAgain();
     } catch (e) {
       fail(e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  /// The item chosen for sorting as the run has it now: sorted meanwhile (sent again from "Not through") it is not
+  /// offered again (review v22 A25).
+  Future<void> _sortAgain() async {
+    final item = _sortItem;
+    if (item == null) return;
+    var targets = const <Map<String, dynamic>>[];
+    if (_onCart.any((x) => x['item_id'] == item)) {
+      final r = await _get('/v1/runs/${widget.runId}/sort', {'item_id': item});
+      targets = [for (final x in r['targets'] as List) x as Map<String, dynamic>];
+    }
+    if (!mounted || _sortItem != item) return;
+    setState(() {
+      _targets = targets;
+      if (targets.isEmpty) _sortItem = null;
+    });
   }
 
   List<Map<String, dynamic>> get _collect =>
@@ -209,7 +231,7 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
     await guard(() async => r = step.command == 'collect_stop'
         ? await runQueued(step, _doc, label: '${formatQty('${step.args['qty']}')} ${g?['uom'] ?? ''} · ${g?['sku'] ?? ''} · '
             '${_placeCode ?? g?['place_code'] ?? ''} → ${_run?['cart_code'] ?? ''}')
-        : await runAfterQueue(step, _doc));
+        : await runAfterQueue(step, _doc, label: step.command == 'sort_item' ? _sortLabel(step) : null));
     if (r == null || !mounted) return;
     if (r!['queued'] == true) {
       setState(() {
@@ -221,6 +243,11 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
       return ok(t('cart.collected', {'qty': formatQty('${step.args['qty']}'), 'uom': g?['uom'] ?? ''}));
     }
     await _after(step, r!);
+  }
+
+  String _sortLabel(WorkStep step) {
+    final x = _onCart.where((x) => x['item_id'] == step.args['item_id']).firstOrNull;
+    return '${formatQty('${step.args['qty']}')} ${x?['uom'] ?? ''} · ${x?['sku'] ?? ''} · ${_run?['cart_code'] ?? ''}';
   }
 
   /// The run with the stops collected in the queue (not refused) moved from the list to collect onto the cart: the
