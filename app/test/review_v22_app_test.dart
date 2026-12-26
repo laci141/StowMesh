@@ -190,6 +190,21 @@ void main() {
     });
   }
 
+  test('C2 a Wi-Fi gate answering 401 when the app comes back does not log the person out, the server does', () async {
+    var body = '<html>login</html>', closed = false;
+    final server = serverOf('aaa');
+    final s = sessionOf(server, MemoryStore(), (r) async => closed && r.url.path == '/v1/auth/me' ? http.Response(body, 401) : null);
+    await s.connect('https://example.invalid', deviceToken);
+    await s.login('jano', '1234');
+    closed = true;
+    await s.refresh();
+    expect(s.stage, Stage.loggedIn);
+    body = '{"error": "invalid_token", "message": "x"}';
+    await s.refresh();
+    expect(s.stage, Stage.loggedOut);
+    s.queue.close();
+  });
+
   test('A27 a pick kept by an older version of the app belongs to each part of the order', () {
     final q = QueuedStep(WorkStep('pick', {'task_id': 7, 'qty': '1'}), 'pick:3');
     expect([for (final d in ['pick:3', 'pick:3:B', 'pick:33', 'receipt:3']) q.isOf(d)], [true, true, false, false]);
