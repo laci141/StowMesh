@@ -18,7 +18,7 @@ when it comes, the row is paired with its line (resolve_new_goods with inbound_l
 import json
 
 from . import gs1
-from .core import (DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, foreign_tag_shape, goods_target,
+from .core import (note_moved, DBNOW, LOCAL_DOCS, S, DomainError, Msg, barcode_candidates, find_tag, foreign_tag_shape, goods_target,
                    in_list, insert, location, lost_receipt_location, lock, normalize_code, one, parse_tag, quantity, raw_scan, receipt_location_id,
                    update)
 from .free_receipt import receive_free
@@ -187,6 +187,7 @@ def receive_unexpected(c, ctx, *, item_id, qty, location_id, tag_code=None, inbo
     gid = insert(c, "new_goods", dict(warehouse_id=loc.warehouse_id, status="waiting", item_id=it.id, tag_code=tag, qty=q,
                                       location_id=loc.id, receipt_id=came_with, note=_note(note),
                                       created_by=ctx.user_id))
+    note_moved(c, it.id, loc.id)       # expected on the place from now on (Z90): a count written since the scan saw it already
     _log(c, ctx, {"new_goods_id": gid, "action": "unexpected", "item_id": it.id, "tag_code": tag, "qty": str(q),
                   "location_id": loc.id, "came_with": came_with})
     return {"new_goods_id": gid, "status": "waiting", "item_id": it.id, "qty": q, "location_id": loc.id,

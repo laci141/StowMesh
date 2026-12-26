@@ -99,6 +99,17 @@ class StateTable {
   }
 }
 
+/// A button of "Not through" under the edge of its list (a long refusal on the Zebra): the person scrolls to it. A tap
+/// without that lands on OK under the list and closes the panel (free receipt seed 986009).
+Future<void> scrollToQueueButton(WidgetTester tester, String key) async {
+  if (!key.startsWith('queue.') || key == 'queue.badge') return;
+  final f = find.byKey(Key(key)).first;
+  if (f.hitTestable().evaluate().isNotEmpty) return;
+  await tester.ensureVisible(f);
+  await tester.pump();
+  expect(f.hitTestable(), findsOneWidget, reason: '$key cannot be reached even after scrolling');
+}
+
 /// A person at the reader: scans, keys of the keypad, taps, Back; the Wi-Fi around them. Every action is logged,
 /// so a failure prints the seed and what happened.
 class Operator {
@@ -151,6 +162,12 @@ class Operator {
   bool get busy {
     final f = find.byType(WorkScaffold);
     return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.last).busy;
+  }
+
+  /// A question (or another panel) is on top of the work screen: scans and keys go to it.
+  bool get covered {
+    final f = find.byType(WorkScaffold);
+    return f.evaluate().isNotEmpty && !(ModalRoute.of(tester.element(f.last))?.isCurrent ?? true);
   }
 
   /// The work screen on top shows the copy of its document kept on the device (the server did not answer, review run
@@ -213,6 +230,7 @@ class Operator {
   Future<void> tap(String key) async {
     if (!enabled(key)) return;
     log.add('tap $key');
+    await scrollToQueueButton(tester, key);
     await tester.tap(find.byKey(Key(key)).first, warnIfMissed: false);
     await settle();
   }
@@ -398,7 +416,8 @@ class Operator {
     }
     if (busyFor >= 600 && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(3); i > 0; i--) {
-      final wasBusy = busy, sent = server.calls.length;
+      // a question on top takes the press and says so itself; the screen under it may be loading (seed 938037)
+      final wasBusy = busy && !covered, sent = server.calls.length;
       await press(rnd.nextInt(4));
       await tester.pump();
       await tester.pump();
@@ -417,12 +436,15 @@ class Operator {
 
   /// The fast operator: does the next thing before the answer to the first one came. The Wi-Fi is fast, slow, or
   /// slower than the app waits (16 s > 15 s: the answer is lost, the step written later). One step of [command] at
-  /// most.
+  /// most. [ownWork]: the second action is work of its own (another tag of a series), so it may be written too when the
+  /// first one was written (or kept in the queue of the device, seed 645056) and the screen was free again before it
+  /// (tag store seed 562154).
   Future<void> overlap(
     List<(String, Future<void> Function())> first,
     List<(String, Future<void> Function())> second,
-    String command,
-  ) async {
+    String command, {
+    bool ownWork = false,
+  }) async {
     compound = true;
     final before = server.commands.length, kept = {...keptSteps};
     final latency = server.latency;
@@ -434,10 +456,13 @@ class Operator {
     await doA();
     await tester.pump();
     await tester.pump(Duration(milliseconds: gap));
+    final through = ownWork && !busy && !has('work.retry')
+        ? {...written(command, before, kept), ...keptSteps.difference(kept)}
+        : const <String>{};
     await doB();
     await settle();
     server.latency = latency;
-    final steps = written(command, before, kept);
+    final steps = written(command, before, {...kept, ...through});
     if (steps.length > 1) violation = 'overlapping actions wrote ${steps.length} steps of $command';
   }
 

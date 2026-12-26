@@ -24,6 +24,17 @@ CREATE TABLE stowmesh.warehouse (
     CONSTRAINT warehouse_code_key UNIQUE (code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+-- Z107: the number of this installation: the queue of a scanner belongs to it, not to the address of the server
+CREATE TABLE stowmesh.installation (
+    id SMALLINT NOT NULL,
+    installation UUID NOT NULL,
+    created_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+    CONSTRAINT installation_pkey PRIMARY KEY (id),
+    CONSTRAINT installation_ck1 CHECK (id = 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+INSERT INTO stowmesh.installation (id, installation) VALUES (1, UUID());
+
 -- Z21, Z30, Z31, Z35: settings chosen by the customer (share of cycle counting, surplus threshold, …)
 CREATE TABLE stowmesh.setting (
     warehouse_id SMALLINT NOT NULL,
@@ -666,6 +677,7 @@ CREATE TABLE stowmesh.client_command (
     fingerprint CHAR(64) NOT NULL,
     final BOOLEAN DEFAULT true NOT NULL,
     client_time DATETIME(6),
+    scan_time DATETIME(6),
     received_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     result LONGTEXT NOT NULL,
     CONSTRAINT client_command_pkey PRIMARY KEY (step_scope, client_step_id),
@@ -675,6 +687,9 @@ CREATE TABLE stowmesh.client_command (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at);
+
+-- Z107: a step is found by its id also when the scanner was connected as another device
+CREATE INDEX client_command_step ON stowmesh.client_command (client_step_id);
 
 -- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
 -- queue of a scanner without network), those the office settles.
@@ -692,6 +707,7 @@ CREATE TABLE stowmesh.refused_step (
     refused_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
     tries INTEGER DEFAULT 1 NOT NULL,
     late BOOLEAN DEFAULT false NOT NULL,
+    dropped_at DATETIME(6),
     settled_at DATETIME(6),
     settled_by INTEGER,
     note VARCHAR(500),
@@ -705,6 +721,8 @@ CREATE TABLE stowmesh.refused_step (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
+
+CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -1726,6 +1744,8 @@ CREATE UNIQUE INDEX count_location_active ON stowmesh.count_location (counting_l
 
 CREATE INDEX count_location_coverage ON stowmesh.count_location (location_id, done_at DESC);
 
+CREATE INDEX count_location_place ON stowmesh.count_location (location_id, status);
+
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
 CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id);
@@ -1764,6 +1784,8 @@ CREATE TABLE stowmesh.count_entry (
     CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE INDEX count_entry_recount ON stowmesh.count_entry (recount_location_id);
 
 -- Z18: every entry (immutable)
 CREATE TABLE stowmesh.count_entry_log (

@@ -22,6 +22,17 @@ CREATE TABLE stowmesh.warehouse (
     CONSTRAINT warehouse_code_key UNIQUE (code)
 );
 
+-- Z107: the number of this installation: the queue of a scanner belongs to it, not to the address of the server
+CREATE TABLE stowmesh.installation (
+    id SMALLINT NOT NULL,
+    installation UUID NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    CONSTRAINT installation_pkey PRIMARY KEY (id),
+    CONSTRAINT installation_ck1 CHECK (id = 1)
+);
+
+INSERT INTO stowmesh.installation (id, installation) VALUES (1, gen_random_uuid());
+
 -- Z21, Z30, Z31, Z35: settings chosen by the customer (share of cycle counting, surplus threshold, …)
 CREATE TABLE stowmesh.setting (
     warehouse_id SMALLINT NOT NULL,
@@ -616,6 +627,7 @@ CREATE TABLE stowmesh.client_command (
     fingerprint CHAR(64) NOT NULL,
     final BOOLEAN DEFAULT true NOT NULL,
     client_time TIMESTAMP WITH TIME ZONE,
+    scan_time TIMESTAMP WITH TIME ZONE,
     received_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     result JSONB NOT NULL,
     CONSTRAINT client_command_pkey PRIMARY KEY (step_scope, client_step_id),
@@ -625,6 +637,9 @@ CREATE TABLE stowmesh.client_command (
 );
 
 CREATE INDEX client_command_age ON stowmesh.client_command (received_at);
+
+-- Z107: a step is found by its id also when the scanner was connected as another device
+CREATE INDEX client_command_step ON stowmesh.client_command (client_step_id);
 
 -- Z104: steps of the scanners the server refused (stowmesh/refusals.py); late = sent long after the scan (from the
 -- queue of a scanner without network), those the office settles.
@@ -642,6 +657,7 @@ CREATE TABLE stowmesh.refused_step (
     refused_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     tries INTEGER DEFAULT 1 NOT NULL,
     late BOOLEAN DEFAULT false NOT NULL,
+    dropped_at TIMESTAMP WITH TIME ZONE,
     settled_at TIMESTAMP WITH TIME ZONE,
     settled_by INTEGER,
     note VARCHAR(500),
@@ -655,6 +671,8 @@ CREATE TABLE stowmesh.refused_step (
 );
 
 CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
+
+CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
@@ -1581,6 +1599,8 @@ CREATE UNIQUE INDEX count_location_active ON stowmesh.count_location (location_i
 
 CREATE INDEX count_location_coverage ON stowmesh.count_location (location_id, done_at DESC) WHERE status = 'done';
 
+CREATE INDEX count_location_place ON stowmesh.count_location (location_id, status);
+
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
 CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL;
@@ -1616,6 +1636,8 @@ CREATE TABLE stowmesh.count_entry (
     CONSTRAINT count_entry_check_by_fkey FOREIGN KEY(check_by) REFERENCES stowmesh.app_user (id),
     CONSTRAINT count_entry_recount_location_id_fkey FOREIGN KEY(recount_location_id) REFERENCES stowmesh.count_location (id)
 );
+
+CREATE INDEX count_entry_recount ON stowmesh.count_entry (recount_location_id) WHERE recount_location_id IS NOT NULL;
 
 -- Z18: every entry (immutable)
 CREATE TABLE stowmesh.count_entry_log (

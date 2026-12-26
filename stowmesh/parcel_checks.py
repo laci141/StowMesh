@@ -10,7 +10,7 @@ import json
 from decimal import Decimal
 
 from .db import Row
-from .core import DBNOW, S, DomainError, Msg, has_role, in_list, insert, j, lock, one, quantity, setting, update
+from .core import DBNOW, S, DomainError, Msg, has_role, in_list, insert, j, lock, one, quantity, setting, update, works_in
 
 COMMANDS = ("assign_parcel_check", "finish_parcel_check", "resolve_parcel_check")
 
@@ -69,6 +69,7 @@ def assign_parcel_check(c, ctx, *, parcel_id, mode="items", user_id=None, note=N
         u = one(c, f"SELECT id, is_active FROM {S}.app_user WHERE id = %(u)s", {"u": user_id}, Msg("User {id}", id=user_id))
         if not u.is_active:
             raise DomainError("invalid_value", "The user is not active")
+        works_in(c, user_id, p.warehouse_id)
     lock(c, "parcel", p.id, Msg("Parcel"))                    # two concurrent assignments of the same parcel one after another
     if c.scalar(f"SELECT COUNT(*) FROM {S}.parcel_check WHERE parcel_id = %(p)s AND status = 'assigned'",
                 {"p": p.id}):

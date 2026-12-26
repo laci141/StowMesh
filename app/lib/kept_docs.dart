@@ -151,16 +151,42 @@ class KeptDocs {
         await _delete('$n.after');
       });
 
-  /// A new registration of the device: nothing of the old one stays.
-  Future<void> dropAll() => _serial(() async {
-        final d = await _dir();
-        if (d == null) return memory.clear();
-        try {
-          if (d.existsSync()) await d.delete(recursive: true);
-        } on FileSystemException {
-          // a file held open: dropped with the next registration
+  /// The server wrote a step of [doc] the copies do not foretell: the copy of [doc] and of the lists it is in goes. A
+  /// step kept apart ('step:…') or null does not say its document: every copy of the person goes (review run 359).
+  Future<void> stale(String? doc) => _serial(() async {
+        final p = _prefix;
+        if (p == null) return;
+        final names = <String>[];
+        if (doc != null && !doc.startsWith('step:')) {
+          names.addAll([_name(doc)!, for (final l in _lists) if (takes(l, doc)) _name(l)!]);
+        } else {
+          try {
+            names.addAll([
+              for (final n in jsonDecode(await _read('index') ?? '[]') as List)
+                if (utf8.decode(base64Url.decode(base64Url.normalize('$n'))).startsWith('$p|')) '$n',
+            ]);
+          } on FormatException {
+            return _dropFiles(); // a damaged list of the copies: none of them can be told apart
+          }
+        }
+        for (final n in names) {
+          await _delete('$n.json');
+          await _delete('$n.after');
         }
       });
+
+  /// A new registration of the device: nothing of the old one stays.
+  Future<void> dropAll() => _serial(_dropFiles);
+
+  Future<void> _dropFiles() async {
+    final d = await _dir();
+    if (d == null) return memory.clear();
+    try {
+      if (d.existsSync()) await d.delete(recursive: true);
+    } on FileSystemException {
+      // a file held open: dropped with the next registration
+    }
+  }
 
   // ---- the files (or the memory of the process)
 

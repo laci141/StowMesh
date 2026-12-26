@@ -217,6 +217,50 @@ def test_a_step_the_server_fails_on(closed, monkeypatch):
             assert send(step).status_code == 503 and _row(w, step) is None
 
 
+def test_a_late_step_sent_again_at_once_stays_listed(closed):
+    """Corrected on the scanner with a new time and refused again: the goods still lie somewhere since the first scan."""
+    w = closed
+    step = str(uuid.uuid4())
+    for at in (_ago(hours=1), _ago(seconds=1)):
+        r = w.api.cmd("receive", w.anna, step_id=step, client_time=at, inbound_line_id=w.line_a, qty=1, location_id=999999)
+        assert r.status_code in (404, 409)                           # the tests before may have closed the receipt
+    row, tr = _listed(w, step)
+    assert (bool(row.late), row.tries) == (True, 2) and tr
+
+
+def test_a_refusal_of_a_service_account_is_not_work_of_a_person(closed):
+    """An adapter reads its refusals itself; the page Not through lists goods somebody carried."""
+    from stowmesh.api.auth import issue_token
+    w = closed
+    step, args = str(uuid.uuid4()), dict(client_time=_ago(hours=1), inbound_line_id=w.line_a, qty=1, location_id=999999)
+    r = w.api.cmd("receive", issue_token(w.db, "RF-01", "anna"), step_id=step, **args)
+    assert r.status_code in (404, 409) and _row(w, step) is None
+    assert w.api.cmd("receive", w.anna, step_id=step, **args).status_code in (404, 409) and _row(w, step)
+
+
+def test_a_pick_waiting_for_a_replan_is_seen_by_the_office(world):
+    """202 is not written either; when the order is not planned again, nobody but the picker knows of the step."""
+    from tests.test_fefo import _allocs, _item, _order, _receive, _today
+    from tests.test_putaway import _client
+    w, today = world, _today(world)
+    code, _ = _item(w)
+    first, _ = _receive(w, code, [(4, today + timedelta(days=3), w.a1), (4, today + timedelta(days=20), w.a2)])
+    oid = _order(w, code, 2)
+    w.do("allocate", order_id=oid)
+    a, = _allocs(w, oid)
+    w.do("release", order_id=oid)
+    parcel = w.do("open_parcel", order_id=oid, sscc=f"{920000000000000000 + oid:018d}")["parcel_id"]
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.lot SET best_before = %(d)s WHERE id = %(l)s", {"d": today - timedelta(days=1), "l": first})
+    client, head = _client(w)
+    step = str(uuid.uuid4())
+    r = client.post("/v1/commands/pick", headers=head, json={
+        "step_id": step, "client_time": _ago(hours=1), "task_id": w.task(a.id), "parcel_id": parcel, "location_id": w.a1, "qty": 2})
+    assert (r.status_code, r.json()["status"]) == (202, "pending_replan"), r.text
+    row = _row(w, step)
+    assert (row.command, row.code, row.user_id, bool(row.late)) == ("pick", "expired", w.worker, True)
+
+
 def test_a_photo_is_not_kept(closed):
     from stowmesh.refusals import _args
     import json

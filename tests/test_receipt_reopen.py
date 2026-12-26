@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from stowmesh.core import S, DomainError
-from stowmesh.outbox import ack, fetch
+from stowmesh.outbox import ack, fetch, requeue
 
 
 def _receipt(w, qty=10):
@@ -70,6 +70,25 @@ def test_a_message_just_handed_out_stops_the_reopening(world):
     with pytest.raises(DomainError) as e:
         w.do("reopen_receipt", ctx=w.boss_ctx, order_id=oid, reason="omyl")
     assert e.value.code == "bad_state"
+
+
+def test_a_message_given_out_and_waiting_again_stops_the_reopening(world):
+    """The adapter got the message and never confirmed it; the office returned it to the queue: the ERP may have booked it."""
+    w = world
+    oid, line = _receipt(w, 1)
+    w.do("receive", inbound_line_id=line, qty=1, location_id=w.a1)
+    w.do("close_receipt", order_id=oid)
+    while _messages(w, oid)[-1][1] == "pending":
+        ack(w.db, w.erp, [m for m in fetch(w.db, w.erp, limit=500)["messages"] if m["message_type"] != "receipt.closed"])
+    with w.db.begin() as c:
+        mid = c.scalar(f"SELECT MAX(id) FROM {S}.outbox_message WHERE aggregate_kind = 'inbound_order' AND aggregate_id = %(o)s",
+                       {"o": oid})
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'dead' WHERE id = %(i)s", {"i": mid})     # MAX_ATTEMPTS later
+    requeue(w.db, w.erp, mid)
+    assert _messages(w, oid)[-1] == ("receipt.closed", "pending")
+    with pytest.raises(DomainError) as e:
+        w.do("reopen_receipt", ctx=w.boss_ctx, order_id=oid, reason="omyl")
+    assert e.value.code == "bad_state" and "ERP already took" in str(e.value)
 
 
 def _stock(w, line):

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,6 +8,7 @@ import '../scan.dart';
 import '../session.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
+import '../ui_log.dart';
 import '../update.dart';
 import '../version.dart';
 import '../widgets/language_button.dart';
@@ -263,6 +266,26 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     );
   }
 
+  Future<void> _dropElsewhere(BuildContext context, Session s) async {
+    final t = App.of(context).t;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(t('home.elsewhere_drop_q', {'n': s.stepsElsewhere}), style: Theme.of(ctx).textTheme.titleLarge),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('common.cancel'))),
+          FilledButton(
+              key: const Key('home.elsewhere_drop_yes'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(t('offline.discard'))),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    uiLog.add('msg', {'level': 'queue_elsewhere_drop', 'n': s.stepsElsewhere});
+    await s.dropElsewhere();
+  }
+
   /// What happened to the step kept from before the logout (review v16 A6); stays until dismissed.
   Widget _notice(BuildContext context, Session s) {
     final t = App.of(context).t;
@@ -278,12 +301,12 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
           Icon(ok ? Icons.check_circle : Icons.warning, size: 30, color: fg),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(t('home.$code', {'error': e == null ? '' : errorText(t, e)}),
+            child: Text(t('home.$code', {'error': e == null ? '' : errorMessage(t, e), 'n': s.stepsElsewhere}),
                 key: const Key('home.notice'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
           ),
           // the kept step with its own id (review v17 V5); a new step would write it twice if the first one passed
-          if ((code == 'unsent_unknown' || code == 'unsent_left') && s.unsent != null)
+          if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(code) && s.unsent != null)
             TextButton(
               key: const Key('home.notice_retry'),
               style: TextButton.styleFrom(foregroundColor: fg),
@@ -296,15 +319,24 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
                     },
               child: Text(t('home.unsent_retry'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ),
-          // closing it is the person's decision that the step is settled: the kept step is dropped too
+          // steps of a trial that ended would be said at each login: a lead may drop them (review v21 A8)
+          if (code == 'queue_elsewhere' && (s.roles.contains('supervisor') || s.roles.contains('admin')))
+            TextButton(
+              key: const Key('home.notice_drop'),
+              style: TextButton.styleFrom(foregroundColor: fg),
+              onPressed: () => _dropElsewhere(context, s),
+              child: Text(t('offline.discard'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+          // the kept step waits in "Not through" then: only a drop there settles it (review run 353)
           IconButton(
             key: const Key('home.notice_close'),
             color: fg,
             icon: const Icon(Icons.close),
-            onPressed: () => setState(() {
-              s.notice = null;
-              if (code.startsWith('unsent')) s.unsent = null;
-            }),
+            onPressed: () async {
+              if (code.startsWith('unsent') && !await s.setUnsentAside()) return;
+              if (!code.startsWith('unsent') || s.unsent == null) s.notice = null; // else the next one, left behind it
+              if (mounted) setState(() {});
+            },
           ),
         ]),
       ),
@@ -377,11 +409,12 @@ class _HomeScreenState extends State<HomeScreen> with ScanListener {
     final t = App.of(context).t;
     if (s.queue.waiting > 0) await s.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
     if (!context.mounted) return;
-    if (s.queue.length > 0) {
+    final left = s.queue.length + s.unsentGoods;
+    if (left > 0) {
       final yes = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          content: Text(t('offline.logout_q', {'n': s.queue.length}),
+          content: Text(t('offline.logout_q', {'n': left}),
               key: const Key('home.logout_q'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           actions: [
             TextButton(

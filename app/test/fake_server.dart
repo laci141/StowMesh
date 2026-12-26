@@ -24,6 +24,8 @@ class FakeServer {
   bool strictFilters = false;
   Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
   List<int> apk = utf8.encode('PK new app');
+  String? installation; // Z107: the number of the server's installation (null = a server before it)
+  List<String> userRoles = ['picker'];
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   Map<String, dynamic> prefs = {}; // the person's own settings (PUT /v1/auth/me/prefs)
@@ -40,6 +42,17 @@ class FakeServer {
   static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
   bool down = false; // B2: no network at all — every request fails before it reaches the server
   bool commandsDown = false; // B2: only the commands get no answer (the queue waits), the lists load
+  bool nextCommandLate = false; // the next command gets no answer and comes to the server only after its next GET /v1/sync/steps
+  bool lateHeld = false; // the late command comes only with [lateArrives]
+  http.Request? _late;
+
+  /// The command the device stopped waiting for comes to the server now.
+  Future<void> lateArrives() async {
+    final late = _late!;
+    _late = null;
+    await _handle(late);
+  }
+
   bool answersLost = false; // B2: flaky Wi-Fi — the commands reach the server and are written, every answer is lost
   List<String>? putawayCodes; // B2: the codes of the put away lists (GET /v1/work/putaway → codes)
   List<String>? countCodes; // B2: the codes of a place to count (GET /v1/work/count/{id} → codes)
@@ -49,6 +62,11 @@ class FakeServer {
   bool? uiEvents; // the server records the app use (null = an older server without the record)
   final uiBatches = <Map<String, dynamic>>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
+  /// Late copies: a command the app stopped waiting for (16 s > 15 s) and sent again, which came only after the step was
+  /// written by the second one. The server answers it as any repeated step, nobody waits for that answer and nothing is
+  /// written — it is not in [commands], or a simulator takes it for a step of the move it came in (receive seed 749360).
+  final lateCopies = <Map<String, dynamic>>[];
+  final _lastSent = <String, http.Request>{}; // step id -> its last request sent
   final _steps = <String, Map<String, dynamic>>{};
   Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
@@ -73,6 +91,10 @@ class FakeServer {
   List<String>? pickCodes; // `codes` of the pick rows (B2)
   List<String>? inboundCodes; // `codes` of a receipt (B2): the scanner asks them ahead with /v1/scan/batch
   final acceptedSteps = <String>{}; // step ids the server wrote
+  final writtenAfter = <String, int>{}; // step id -> lists of the ramp delivered ([ramps]) before it was written
+  final rowsMade = <int, String>{}; // stock id -> the move that made the row
+  bool? silenceNext; // the next move gets no answer, however often it is sent (true = the server writes it all the same)
+  final silentSteps = <String, bool>{}; // step ids without an answer (review v21 A7); cleared = the server was repaired
   String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
   Duration commandAnswerDelay = Duration.zero; // a command is written at once, its answer comes this late
@@ -1094,8 +1116,24 @@ class FakeServer {
   }
 
   Future<http.Response> handle(http.Request r) async {
+    if (nextCommandLate && r.url.path.startsWith('/v1/commands/')) {
+      nextCommandLate = false;
+      _late = r;
+      throw http.ClientException('no answer in time');
+    }
     if (down || (commandsDown && r.url.path.startsWith('/v1/commands/'))) {
       throw http.ClientException('network is unreachable');
+    }
+    if (r.url.path == '/v1/commands/putaway' || r.url.path == '/v1/commands/tag_move') {
+      final id = '${(jsonDecode(r.body) as Map)['step_id']}';
+      if (silenceNext != null && !acceptedSteps.contains(id)) {
+        silentSteps[id] = silenceNext!;
+        silenceNext = null;
+      }
+      if (silentSteps.containsKey(id)) {
+        if (silentSteps[id]!) await _handle(r);
+        return _json(503, {'error': 'unavailable', 'message': 'The database does not answer'});
+      }
     }
     final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
     if (r.method == 'GET' && unreachable.contains(r.url.path)) throw http.ClientException('network is unreachable');
@@ -1113,6 +1151,10 @@ class FakeServer {
     }
     if (res.statusCode == 200 && r.url.path == '/v1/work/putaway' && !r.url.hasQuery) ramps.add(calls.length);
     if (res.statusCode == 200 && r.url.path == '/v1/work/pick') pickReads++;
+    if (_late case final late? when r.url.path == '/v1/sync/steps' && !lateHeld) {
+      _late = null;
+      await _handle(late);
+    }
     if (commandAnswerDelay > Duration.zero && r.url.path.startsWith('/v1/commands/')) {
       await Future<void>.delayed(commandAnswerDelay); // written at once, the answer comes late (review run 256)
     }
@@ -1130,6 +1172,7 @@ class FakeServer {
   /// of the app: not in [calls], no latency, no fault of the network.
   Future<http.Response> _handle(http.Request r, {bool inner = false}) async {
     if (!inner) calls.add('${r.method} ${r.url.path}');
+    if (r.url.path.startsWith('/v1/commands/')) _lastSent['${(jsonDecode(r.body) as Map)['step_id']}'] = r;
     if (latency > Duration.zero && !inner) await Future<void>.delayed(latency);
     final fail = inner ? null : failNext;
     if (fail != null) {
@@ -1252,8 +1295,9 @@ class FakeServer {
                 'device_id': 1,
                 'user_id': userId,
                 'session_id': 9,
-                'roles': ['picker'],
+                'roles': userRoles,
                 'commands': userCommands,
+                'installation': ?installation,
                 'user': userId == 5
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
@@ -1441,7 +1485,11 @@ class FakeServer {
         syncStepsAsked++;
         final ids = r.url.queryParametersAll['step_id'] ?? const [];
         if (ids.isEmpty || ids.length > 200) return _json(422, {'error': 'invalid_request', 'message': 'step_id'});
-        return _json(200, {'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s]});
+        return _json(200, {
+          'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s],
+          if (r.url.queryParameters['results'] == 'true')
+            'results': {for (final s in ids.toSet()) if (_steps.containsKey(s)) s: {..._steps[s]!}},
+        });
       case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
         final codes = syncCodes;
         if (codes == null) return _json(404, {'error': 'not_found', 'message': ''});
@@ -1634,6 +1682,7 @@ class FakeServer {
     return userCommands.any((k) => k == name || (roles(k).isNotEmpty && roles(k).every(roles(name).contains)));
   }
 
+  final dropped = <String, Map<String, dynamic>>{}; // step id -> what the scanner told of the step it dropped
   final badRequests = <String>[]; // what _badRequest refused: a fault of the app, never of the person
 
   /// Z93 A3: a code of the label shape nobody has used yet becomes a tag only with adopt = true.
@@ -1707,8 +1756,14 @@ class FakeServer {
           'fields': [{'field': f, 'message': 'List should have at most 100 items'}]});
       }
     }
-    commands.add({'command': name, ...b});
+    if (name == 'drop_refused_step') { // Z108: told by the queue, no work of the person
+      final id = b['dropped_step'] as String, written = _steps.containsKey(id);
+      if (!written) dropped[id] = b;
+      return _json(200, {'status': written ? 'written' : 'dropped'});
+    }
+    if (dropped.containsKey(step)) return _refuse('step_dropped', 'Krok bol na čítačke zahodený — nezapíše sa');
     final done = _steps[step];
+    (done != null && !identical(_lastSent[step], r) ? lateCopies : commands).add({'command': name, ...b});
     if (done != null) {
       // like the real server: the same step id with other data is an error, not the stored answer
       final first = commands.firstWhere((c) => c['step_id'] == step);
@@ -1944,6 +1999,7 @@ class FakeServer {
           // onto the cart (Z92): goods on it are a source of the next move
           final to = _codeOf(b['to_location_id'] as int);
           stock.add(stockRow(400 + stock.length, s['item_id'] as int, to, to, '${b['qty']}'));
+          rowsMade[stock.last['stock_id'] as int] = '${b['step_id']}';
         }
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
@@ -2210,6 +2266,7 @@ class FakeServer {
     }
     _steps[step] = result;
     acceptedSteps.add(step);
+    writtenAfter[step] = ramps.length;
     for (final x in [b, ...?(b['receipt_lines'] as List?)?.cast<Map<String, dynamic>>()]) {
       if (x['adopt'] == true) adopted.add('${x['tag_code']}'.toUpperCase());
     }
@@ -2272,7 +2329,7 @@ class FakeServer {
   Iterable<Map<String, dynamic>> sent(String command) => commands.where((c) => c['command'] == command);
 }
 
-Session newSession(FakeServer server, [MemoryStore? store]) {
+Session newSession(FakeServer server, [Store? store]) {
   codesDir = () async => throw UnsupportedError('the codes of the warehouse in memory only'); // no files in widget tests
   keptDocsDir = () async => throw UnsupportedError('the documents kept in the memory of the process');
   if (store == null) KeptDocs.memory.clear(); // a new device; the same store = the same device after a restart

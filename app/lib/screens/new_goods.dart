@@ -233,10 +233,10 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     // B2 offline (design 20, 4.1): a known item at a scanned place is foretold — it goes into the queue of the device
     // (its own document); a new label and new goods with photos need the server
     final foretold = step.command == 'receive_unexpected' && step.args['adopt'] != true;
+    final label = '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? _barcode ?? ''} · ${_place?.code ?? ''}';
     await guard(() async => r = foretold
-        ? await runQueued(step, 'unexpected:${step.id}',
-            label: '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? ''} · ${_place?.code ?? ''}')
-        : await run(step));
+        ? await runQueued(step, 'unexpected:${step.id}', label: label)
+        : await run(step, label: label));
     if (r == null || !mounted) return;
     final res = r!;
     final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};

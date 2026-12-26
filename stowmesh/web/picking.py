@@ -150,8 +150,9 @@ SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS i
  WHERE n.status = 'waiting' AND n.created_at < %(since)s{gwh}
  ORDER BY n.id {LIMIT[c.dialect]}""", g)
     refused = refused_rows(c, me, "waiting", f.get("warehouse"), PROBLEMS_MAX)
-    erp_stopped = erp_waiting(c, now, ERP_WAIT_HOURS, [f["warehouse"]] if f.get("warehouse") else f.get("mine"))
-    return {"refused": refused, "erp_stopped": erp_stopped, "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
+    whs = [f["warehouse"]] if f.get("warehouse") else f.get("mine")
+    return {"refused": refused, "erp_stopped": erp_waiting(c, now, ERP_WAIT_HOURS, whs),
+            "erp_put_off": erp_waiting(c, now, ERP_WAIT_HOURS, whs, put_off=True), "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
             "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX], "new_goods": new_goods}
 
 

@@ -53,7 +53,14 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
       final r = await loadDoc(_doc, () => _get('/v1/runs/${widget.runId}'), again: _load);
       if (!mounted) return;
       learnCodes(_get, r['codes']); // B2: the codes of the run read without a call
-      if (mounted) setState(() => _run = _withQueued(r));
+      setState(() {
+        _run = _withQueued(r);
+        final g = _group;
+        if (g == null) return;
+        // the stop chosen as the run has it now; collected meanwhile (sent again from "Not through") it is not offered
+        _group = _collect.where((x) => x['location_id'] == g['location_id'] && x['item_id'] == g['item_id']).firstOrNull;
+        if (_group == null) _placeId = _placeCode = null;
+      });
     } catch (e) {
       fail(e);
     } finally {
@@ -240,14 +247,14 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
   Future<void> retry() async {
     final step = pending;
     if (step != null) return _send(step);
-    if (_run == null) {
+    if (_run == null || refusalUnread) {
       await _load();
-      if (_run != null && mounted) setState(() => error = null);
+      if (_run != null && !refusalUnread && mounted) setState(() => error = null);
     }
   }
 
   @override
-  bool get canReload => _run == null && !busy;
+  bool get canReload => (_run == null || refusalUnread) && !busy;
 
   @override
   Future<void> onRejected(ApiException e) async {

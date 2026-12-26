@@ -18,7 +18,7 @@
 </form>
 
 {% set pr = problems %}
-{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length + pr.new_goods|length + pr.refused|length + pr.erp_stopped|length %}
+{% set n_problems = pr.short|length + pr.not_found|length + pr.stale|length + pr.to_erp|length + pr.from_erp|length + pr.line_errors|length + pr.waiting|length + pr.new_goods|length + pr.refused|length + pr.erp_stopped|length + pr.erp_put_off|length %}
 <section id="problems" class="mb-6 rounded-lg border {{ 'border-rose-300 bg-rose-50' if n_problems else 'border-border bg-white' }} p-4">
     <h2 class="text-lg font-semibold {{ 'text-rose-700' if n_problems else 'text-text' }} flex items-center gap-2">{{ icon('alert-triangle', 'w-5 h-5') }}{{ _("Problems") }}{% if n_problems %} ({{ n_problems }}){% endif %}</h2>
     {% if not n_problems %}<p class="mt-1 text-sm text-text-mute">{{ _("No problems.") }}</p>{% endif %}
@@ -27,6 +27,13 @@
     <h3 class="mt-3 text-sm font-semibold text-rose-700"><a href="/web/erp-queue?view=waiting" class="hover:underline">{{ _("The ERP adapter does not take messages") }}</a></h3>
     <ul class="mt-1 space-y-1 text-sm">
         {% for e in pr.erp_stopped %}<li id="erp-stopped-{{ e.erp_id }}">{{ e.erp_code }} — {{ _("{n} messages wait, the oldest since {t}", n=e.n, t=e.since|when(tz)) }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pr.erp_put_off %}
+    <h3 class="mt-3 text-sm font-semibold text-rose-700"><a href="/web/erp-queue?view=waiting" class="hover:underline">{{ _("The ERP has the messages but does not process them for more than a day") }}</a></h3>
+    <ul class="mt-1 space-y-1 text-sm">
+        {% for e in pr.erp_put_off %}<li id="erp-put-off-{{ e.erp_id }}">{{ e.erp_code }} — {{ _("{n} messages wait, the oldest since {t}", n=e.n, t=e.since|when(tz)) }}</li>{% endfor %}
     </ul>
     {% endif %}
 

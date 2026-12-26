@@ -15,6 +15,7 @@ import re
 import secrets
 import time
 import urllib.parse
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -103,6 +104,23 @@ def issue_token(db, device_code, user_login=None, erp_code=None):
                 raise ValueError(f"ERP system {erp_code} does not exist")
         insert(c, "api_token", dict(token_hash=token_hash(token), device_id=dev, user_id=user, erp_system_id=erp))
     return token
+
+
+def installation(db):
+    """The number of this installation (Z107): the scanner keeps its queue for it, so the steps find the server also at a
+    new address and never go to another database at the same address."""
+    with db.connect() as c:
+        found = c.scalar(f"SELECT installation FROM {S}.installation")
+    return str(found).lower() if found is not None else None
+
+
+def new_installation(db):
+    """A copy of a database gets its own number: the steps scanned for the original do not go to it, nor the other way."""
+    number = uuid.uuid4()
+    with db.begin() as c:
+        if not c.execute(f"UPDATE {S}.installation SET installation = %(n)s, created_at = {NOW[c.dialect]}", {"n": number}):
+            insert(c, "installation", dict(id=1, installation=number), returning=False)
+    return str(number)
 
 
 def connect_link(server, token):
@@ -524,7 +542,8 @@ def me(request: Request, who: Principal = Depends(principal)):
            "erp_system_id": who.erp_system_id,
            "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
-           "server_commit": getattr(request.app.state, "commit", None)}         # review v19 #2 A15
+           "server_commit": getattr(request.app.state, "commit", None),         # review v19 #2 A15
+           "installation": installation(request.app.state.db)}                  # Z107
     if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
         with request.app.state.db.connect() as c:
             out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")

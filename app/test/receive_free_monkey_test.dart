@@ -8,6 +8,7 @@ import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive_free.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/step_queue.dart';
 
 import 'fake_server.dart';
 import 'sim_operator.dart';
@@ -32,6 +33,12 @@ const _regressionSeeds = <int>[
   9007, // 15.12.2026: S06 after typing the supplier, the keypad count of the next item went into the supplier field
   622499, // 15.12.2026: 112 610 114 pieces of a tagged item: the fake server made a tag for each (out of memory);
           // the real server refuses more than MAX_PIECES = 1000, the fake one now too
+];
+
+/// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
+const _outageRegressionSeeds = <int>[
+  48, // 25.12.2026: a refused receipt dropped in "Not through": the word of it to the server was counted as a receipt
+  986009, // 25.12.2026, Zebra: "Drop" half under the edge of the list, the tap closed the panel instead (simulator)
 ];
 
 const _brakes = '8580000000001', _filters = '8580000000099';
@@ -82,7 +89,10 @@ class _Receiver extends Operator {
 
   /// Receipts that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
-  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  void _noteQueued() => queued.addAll([
+        for (final q in session.queue.steps)
+          if (q.step.command != StepQueue.dropCommand) q.step.id, // the word that a receipt was dropped is no receipt
+      ]);
   @override
   Set<String> get keptSteps => queued;
 
@@ -419,9 +429,10 @@ void main() {
         expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
             reason: 'the queue did not empty when the network came back\n${run.report}');
         _keptTotal += run.queued.length;
-        // every receipt the queue kept is written (a step sent again is one step), or was refused and dropped
+        // every receipt the queue kept is written (a step sent again is one step), or was refused and dropped and the
+        // server knows it (Z108)
         for (final step in run.queued) {
-          expect(server.acceptedSteps.contains(step) || run.dropped.contains(step), isTrue,
+          expect(server.acceptedSteps.contains(step) || (run.dropped.contains(step) && server.dropped.containsKey(step)), isTrue,
               reason: 'a kept receipt $step was never written\n${run.report}');
         }
       }
@@ -439,7 +450,7 @@ void main() {
   for (final seed in env.seeds) {
     careless(seed);
   }
-  for (final seed in env.seeds.take(max(1, env.count ~/ 2))) {
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
   }
 }

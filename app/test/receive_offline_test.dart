@@ -67,6 +67,109 @@ void main() {
     expect(server.sent('close_receipt'), isNotEmpty);
   });
 
+  testWidgets('a line set aside is off the total, sent again it is in it (review v21 A7, A9)', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    expect(shown(), '4');
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(shown(), '0');
+    await session.queue.again(session.queue.refused);
+    await tester.pumpAndSettle();
+    expect(shown(), '4');
+    expect(find.byKey(const Key('work.error')), findsNothing);
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(server.sent('receive').map((s) => s['qty']), ['4']);
+  });
+
+  // review run 361: the receipt was read again after the late write, its copy holds the step already
+  for (final offline in [false, true]) {
+    testWidgets('a line set aside, written late and sent again${offline ? ' without network' : ''} is once in the copy of '
+        'the receipt', (tester) async {
+      final (server, hub, session) = await openReceiving(tester);
+      String shown() => tester.widget<CountOf>(
+          find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+      await tap(tester, 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '4');
+      server
+        ..nextCommandLate = true
+        ..lateHeld = true
+        ..commandsDown = true;
+      await tap(tester, 'recv.confirm');
+      await session.queue.setAside(session.queue.steps.single);
+      await tester.pumpAndSettle();
+      await server.lateArrives();
+      expect(server.sent('receive'), hasLength(1));
+      await tap(tester, 'recv.refresh');
+      expect(shown(), '4');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (offline) server.down = true;
+      server.commandsDown = false;
+      await session.queue.again(session.queue.refused);
+      await session.flushQueue();
+      await tester.pumpAndSettle();
+      expect(session.queue.length, offline ? 1 : 0);
+      server.down = true;
+      await tap(tester, 'recv.order.7');
+      expect(message(tester), contains('v zariadení'));
+      expect(shown(), '4');                               // not 8: the 4 of the copy and the same 4 sent again
+      server.down = false;
+      await waitForQueue(tester);
+      expect(session.queue.length, 0);
+      expect(num.parse('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}'), 4);
+    });
+  }
+
+  // 26.12.2026, as putaway monkey seed 777884: a server without the queue of the device
+  testWidgets('a line left without an answer and sent again from "Not through" is in the total', (tester) async {
+    forgetReceivingPlace();
+    final server = FakeServer()..userCommands = ['receive', 'correct_receipt', 'close_receipt'];
+    final session = newSession(server), hub = ScanHub()..startKeyboard();
+    addTearDown(hub.dispose);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+    await tester.pumpAndSettle();
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    server.loseNextRequest = true;
+    await tap(tester, 'recv.confirm');
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    while (find.byKey(const Key('menu.receive')).evaluate().isEmpty) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(await session.setUnsentAside(), isTrue);     // its notice closed
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    expect(shown(), '0');
+    await tap(tester, 'queue.badge');
+    await tap(tester, 'queue.again');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(session.queue.length, 0);
+    expect(server.sent('receive').map((s) => s['qty']), ['4']);
+    expect(shown(), '4');                               // not to be received a second time
+  });
+
   // review run 254: the totals of the receipt come from the server; what waits in the queue of the device must be in
   // them after a reopen and a restart, or the same goods are received twice
   testWidgets('a receipt opened again (and after a restart) counts the lines still in the queue; back online they are '
@@ -330,6 +433,87 @@ void main() {
     expect(message(tester), contains('Neprešlo'));
   });
 
+  // review run 343: "take back" drops the copy of the receipt kept on the device, so the lost load after a refusal had
+  // nothing to fall back to and the refused goods stayed on the line as received
+  testWidgets('after a take back a refused receipt whose load is lost too keeps Retry, which takes it off the line',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown(int line) => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(Key('recv.line.$line')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'recv.confirm');
+    await tap(tester, 'recv.undo');
+    await tap(tester, 'ask.yes');
+    expect(server.sent('correct_receipt'), hasLength(1));
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000099');
+    await scan(tester, hub, 'TG0000000026');
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(shown(62), '3');
+
+    server.loseNextGet = '/v1/inbound-orders/7';
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    expect(session.queue.refused, hasLength(1));
+    expect(server.loseNextGet, isNull);
+    expect(message(tester), contains('Neprešlo'));
+    await tap(tester, 'work.retry');                      // what the line shows is not read from the server: Retry
+    expect(shown(62), '0');
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+  });
+
+  // receive simulator with Wi-Fi outages, seed 179624: the item was scanned again before the server refused what waited
+  testWidgets('a receipt refused while the same item is being counted is not in the total of the next one',
+      (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    server.commandsDown = true;
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.confirm');
+    await scan(tester, hub, '8580000000001');             // the next piece of the same item is being counted
+    expect(find.text('Prijaté 4 z 10 ks'), findsOneWidget);
+    await session.queue.setAside(session.queue.steps.single);
+    await tester.pumpAndSettle();
+    expect(shown(), '0');
+    expect(find.text('Prijaté 0 z 10 ks'), findsOneWidget); // the card read while counting too (review run 346)
+    await typeOnKeypad(tester, '3');
+    await tap(tester, 'recv.confirm');
+    expect(message(tester), contains('spolu 3 z 10'));    // not the refused 4 and 3
+    expect(shown(), '3');
+  });
+
+  testWidgets('a line the server writes between the question what is written and the receipt is counted once '
+      '(receive monkey with outages, seed 561989)', (tester) async {
+    final (server, hub, session) = await openReceiving(tester);
+    String shown() => tester.widget<CountOf>(
+        find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '6');
+    server
+      ..nextCommandLate = true                            // the device stopped waiting, the request is still on its way
+      ..commandsDown = true;                              // its repeat does not come through
+    await tap(tester, 'recv.confirm');
+    expect(session.queue.waiting, 1);
+    expect(server.sent('receive'), isEmpty);
+    await tap(tester, 'recv.refresh');
+    expect(server.sent('receive'), hasLength(1));         // written meanwhile
+    expect(shown(), '6');                                 // not 6 of the server and 6 of the queue
+    server.commandsDown = false;
+    await waitForQueue(tester);
+    await tap(tester, 'recv.refresh');
+    expect(shown(), '6');
+  });
+
   // review run 256: a step the server has written but whose answer has not come (slow, or lost) is both in the
   // server's total and in the queue — a reload must count it once
   for (final lost in [false, true]) {
@@ -371,7 +555,7 @@ void main() {
       await tester.pumpAndSettle();
       seen.add(shown());
       if (lost) {
-        expect(session.queue.waiting, 2);                 // the 4 still waits for its answer, the 3 for its turn
+        expect(session.queue.waiting, 1);                 // the 4 got its answer with the question (v21 A7), the 3 waits
         expect(seen.last, '7');                           // the server's 4 and the waiting 3, not 4 + 4 + 3
         server.commandsDown = false;
         await waitForQueue(tester);

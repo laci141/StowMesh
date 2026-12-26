@@ -171,11 +171,15 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   its own device of kind `pc` (`web-…`) with a session; failed web PINs count per login and per IP address.
 - **`sso_pass`** — ids (`jti`) of accepted single sign-on passes, so each is accepted once; `app_user.email`
   (lower case) is what a pass's subject is matched to ([web-sso.md](web-sso.md)).
+- **`installation`** — one row: the number of this installation; the scanners keep their queues for it (Z107).
 - **`client_command`** — idempotency of steps. The key is (`step_scope`, `client_step_id`): a scanner step lives in
-  the scope of its device, an ERP message step in the scope of the inbox. The domain inserts it as the first
+  the scope of its device, an ERP message step in the scope of the inbox. A step of a person is looked for under every
+  device (Z107): the scanner may have been connected as another one meanwhile. The domain inserts it as the first
   statement of the transaction; a repeated step hits the key, the transaction rolls back and the stored result is
   returned. A fingerprint of the command and its normalised arguments is stored — the same id with other arguments is
-  a `step_conflict`. A step refused because of a pending replan is stored with `final = false` and may be repeated.
+  a `step_conflict`. A step refused because of a pending replan is stored with `final = false` and may be repeated, also corrected.
+  `client_time` is kept within the session of the person, `scan_time` is the time the device gave: late steps are
+  compared by it (Z101).
 - **`status_history`** — who, from which device and session, when and why changed the status of any document.
   Immutable (trigger + permissions); a transition to `cancelled` / `rejected` without a reason is refused.
 - **`event_log`** — operational log for diagnostics (logins, scan errors, slow queries).

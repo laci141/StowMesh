@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of});
 
   final WorkStep step;
 
@@ -27,10 +27,22 @@ class QueuedStep {
   /// {status, code, message, lang} of the refusal; null = waits to be sent.
   Map<String, Object?>? refused;
 
+  /// Sent again from "Not through": also a step that needs the server (a move onto a ramp) may be in the queue then, and
+  /// the screens read what it changed once it is written.
+  final bool again;
+
+  /// The document of the step a [StepQueue.dropCommand] drops (its own [doc] keeps nothing back): its copy on the device
+  /// is out of date when the server wrote the step after all (review run 359).
+  final String? of;
+
+  /// In "Not through" without a refusal of the server: it gave no answer to this step, failed on it, or the person set
+  /// it aside (review v21 A7). The server has no record of it, so it still counts among the unsent ones.
+  bool get isLocal => refused?['local'] == true;
+
   /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
   Future<void>? _saving;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -40,10 +52,13 @@ class QueuedStep {
     return QueuedStep(step, j['doc'] as String,
         label: j['label'] is String ? j['label'] as String : null,
         shown: j['shown'] is Map ? Map<String, Object?>.from(j['shown'] as Map) : null,
-        refused: r is Map ? Map<String, Object?>.from(r) : null);
+        refused: r is Map ? Map<String, Object?>.from(r) : null,
+        again: j['again'] == true,
+        of: j['of'] is String ? j['of'] as String : null);
   }
 }
 
+typedef StepState = ({bool written, Map<String, dynamic>? result});
 typedef StepSender = Future<Map<String, dynamic>> Function(WorkStep step);
 
 /// B2 offline (design 20, chapter 4): the steps of a person whose result the screen could foretell from the data of
@@ -59,7 +74,7 @@ class StepQueue extends ChangeNotifier {
       this.maxAge = const Duration(hours: 8),
       DateTime Function()? clock,
       Future<void> Function(String key, Object? json)? write})
-      : _clock = clock ?? DateTime.now,
+      : _clock = clock ?? serverNow, // the steps carry the time of the server: a wrong clock of the device does not age them
         _write = write ?? ((k, j) => store.write(k, j == null ? null : jsonEncode(j)));
 
   final Store store;
@@ -91,6 +106,7 @@ class StepQueue extends ChangeNotifier {
 
   /// The server logged the person out: the queue waits for the login of the same person.
   bool waitsForLogin = false;
+  VoidCallback? onLoggedOut;
 
   /// Called after the server took a step: a screen of its document may want its answer (e.g. counting: "count
   /// again", the goods moved before a late count, design 20 4.3).
@@ -105,10 +121,32 @@ class StepQueue extends ChangeNotifier {
   static const maxServerErrors = 8;
   final _serverErrors = <String, int>{};
 
+  /// Review v21 A7: from this many attempts without an answer (at the age limit from the first one) the server is asked
+  /// whether it has the step. It answers that it has not, [maxSilent] times (at the age limit once): the step goes to
+  /// "Not through" and the others go on. Without an answer to the question the network or the server is down: it waits.
+  static const askAfter = 6, maxSilent = 3;
+  final _tries = <String, int>{}, _silent = <String, int>{};
+
+  /// The answer the server wrote for the step, or written = false; null = no answer to that either.
+  Future<StepState?> Function(WorkStep step)? ask;
+
+  /// The step the server does not answer though it answers otherwise: the person may set it aside at once.
+  QueuedStep? get stuck {
+    final q = _next;
+    return q != null && _silent.containsKey(q.step.id) ? q : null;
+  }
+
+  void _forget(String id) {
+    _serverErrors.remove(id);
+    _tries.remove(id);
+    _silent.remove(id);
+  }
+
   /// The record of the queue could not be read (cut or damaged): it was put aside on the device, not overwritten
   /// (review v20 A3); the session says so.
   bool broken = false;
 
+  /// [server] = the installation of the server, or its address (Session._home).
   static String keyOf(String server, int who) => 'queue|$server|$who';
 
   /// The queue of a logged-in person is open (the badge in the header shows only then).
@@ -119,13 +157,11 @@ class StepQueue extends ChangeNotifier {
   int get waiting => _steps.where((q) => q.refused == null).length;
   List<QueuedStep> get refused => [for (final q in _steps) if (q.refused != null) q];
 
-  /// How long the oldest step waiting to be sent has waited (a refused one waits for the person, not for the
-  /// network, and must not end the work offline: review v20 A19).
+  /// How long the oldest step that could be sent has waited (a refused one and those it holds back wait for the
+  /// person, not for the network, and must not end the work offline: review v20 A19, v21 A18).
   Duration get age {
-    for (final q in _steps) {
-      if (q.refused == null) return _clock().toUtc().difference(q.step.at);
-    }
-    return Duration.zero;
+    final q = _next;
+    return q == null ? Duration.zero : _clock().toUtc().difference(q.step.at);
   }
 
   bool get full => waiting >= maxSteps || age >= maxAge;
@@ -150,9 +186,16 @@ class StepQueue extends ChangeNotifier {
   /// The step being sent now: the server gets it with the call that tells it how many wait (Z102).
   QueuedStep? _sending;
 
-  /// The steps the server does not have yet, without the one on the way, and since when the oldest of them waits.
+  /// The step got no answer already: the call that carries it may fail again.
+  String? _failed;
+
+  /// The steps the server does not have yet, without the one on the way (unless it failed before), and since when the
+  /// oldest of them waits.
   (int, DateTime?) get unsent {
-    final left = [for (final q in _steps) if (q.refused == null && q != _sending) q.step.at];
+    final left = [
+      for (final q in _steps)
+        if (q.isLocal || (q.refused == null && (q != _sending || q.step.id == _failed))) q.step.at,
+    ];
     return (left.length, left.isEmpty ? null : left.reduce((a, b) => a.isBefore(b) ? a : b));
   }
 
@@ -170,6 +213,20 @@ class StepQueue extends ChangeNotifier {
     return q.unsent;
   }
 
+  /// The record [older] put before the record [newer] of the same person; null = [older] cannot be read.
+  static String? joined(String older, String newer) {
+    try {
+      final after = jsonDecode(newer) as List, have = {for (final j in after) ((j as Map)['step'] as Map)['id']};
+      return jsonEncode([
+        for (final j in jsonDecode(older) as List)
+          if (!have.contains(((j as Map)['step'] as Map)['id'])) j,
+        ...after,
+      ]);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Something of [doc] still waits or was refused (e.g. a receipt is not closed before its queue is through).
   bool hasDoc(String doc) => _steps.any((q) => q.doc == doc);
 
@@ -181,6 +238,8 @@ class StepQueue extends ChangeNotifier {
     waitsForLogin = false;
     _failures = 0;
     _serverErrors.clear();
+    _tries.clear();
+    _silent.clear();
     broken = false;
     final key = _key!, raw = await store.read(key);
     if (raw != null) {
@@ -191,10 +250,46 @@ class StepQueue extends ChangeNotifier {
         }
       } catch (_) {
         broken = true;
+        _steps.addAll(_whole(raw));
       }
-      if (broken) await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
+      if (broken) {
+        await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
+        try {
+          await _save(); // put aside once: the next login reads the steps that could be read
+        } catch (_) {
+          // the damaged record stays and is read again
+        }
+      }
     }
     notifyListeners();
+  }
+
+  /// The steps of a record that was cut: those written whole, up to the damage.
+  static List<QueuedStep> _whole(String raw) {
+    final out = <QueuedStep>[];
+    var depth = 0, start = 0, text = false;
+    for (var i = 0; i < raw.length; i++) {
+      final c = raw[i];
+      if (text) {
+        if (c == r'\') {
+          i++;
+        } else if (c == '"') {
+          text = false;
+        }
+      } else if (c == '"') {
+        text = true;
+      } else if (c == '{') {
+        if (depth++ == 0) start = i;
+      } else if (c == '}' && --depth == 0) {
+        try {
+          final q = QueuedStep.fromJson(jsonDecode(raw.substring(start, i + 1)));
+          if (q != null) out.add(q);
+        } on FormatException {
+          return out;
+        }
+      }
+    }
+    return out;
   }
 
   /// The person logged out: the queue stays on the device for their next login.
@@ -209,6 +304,16 @@ class StepQueue extends ChangeNotifier {
     final key = _key;
     if (key == null) return;
     await _write(key, _steps.isEmpty ? null : [for (final q in _steps) q.toJson()]);
+  }
+
+  /// [_save] after a change the older record on the device can stand in for: when it cannot be written (a full device),
+  /// a step sent goes again after a restart with its id, written once, and one dropped is in "Not through" again.
+  Future<void> _keep() async {
+    try {
+      await _save();
+    } catch (_) {
+      // the queue in the memory goes on; the next change writes it again
+    }
   }
 
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full, not
@@ -249,45 +354,82 @@ class StepQueue extends ChangeNotifier {
       _sending = next;
       try {
         final r = await send(next.step);
-        if (_key != key) return; // another person meanwhile
-        _steps.remove(next);
-        online = true;
-        waitsForLogin = false;
-        _failures = 0;
-        for (final f in [...sentListeners]) {
-          f(next, r);
-        }
+        if (_key != key) continue; // another person meanwhile: their queue goes on (review v21)
+        _through(next, r);
       } on ApiException catch (e) {
-        if (_key != key) return;
+        if (_key != key) continue;
         final broke = e.status == 500 && !e.code.startsWith('http_')
             ? _serverErrors.update(next.step.id, (n) => n + 1, ifAbsent: () => 1)
             : 0;
+        var silent = false;
         if (e.isUnanswered && broke < maxServerErrors) {
+          final id = next.step.id;
+          _failed = id;
+          final state = await _ask(next.step), result = state?.result;
+          if (_key != key) continue;
+          if (result != null) {
+            _through(next, result); // the answer that kept getting lost: a count may have to be done again
+          } else if (state?.written == false) {
+            silent = _silent.update(id, (n) => n + 1, ifAbsent: () => 1) >= maxSilent || age >= maxAge;
+          }
+          if (next.refused != null) { // set aside by the person meanwhile
+            _failures = 0;
+            continue;
+          }
+        }
+        if (!_steps.contains(next)) {
+          // through: saved below
+        } else if (e.isUnanswered && broke < maxServerErrors && !silent) {
           online = false;
           _failures++;
           final pause = Duration(seconds: [1, 2, 4, 8, 15, 30][(_failures - 1).clamp(0, 5)]);
           _retry = Timer(pause, () => flush(send));
           notifyListeners();
           return;
+        } else {
+          online = true;
+          if (e.isLoggedOut) {
+            waitsForLogin = true;
+            notifyListeners();
+            onLoggedOut?.call();
+            return;
+          }
+          _failures = 0;
+          if (next.step.command == dropCommand && !e.isUnanswered) {
+            _steps.remove(next); // a server that does not know it (older): the person has decided, nothing more to do
+          } else {
+            next.refused = {
+              'status': e.status,
+              'code': silent ? 'no_answer' : e.code,
+              'message': e.message,
+              'lang': e.lang,
+              if (e.isUnanswered) 'local': true,
+            };
+          }
         }
-        online = true;
-        if (e.status == 401) {
-          waitsForLogin = true;
-          notifyListeners();
-          return;
-        }
-        next.refused = {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang};
       } finally {
         _sending = null;
       }
-      _serverErrors.remove(next.step.id);
-      try {
-        await _save();
-      } catch (_) {
-        // the older record stays on the device: after a restart the step goes again with its id, written once
-      }
+      _forget(next.step.id);
+      await _keep();
       notifyListeners();
     }
+  }
+
+  /// The server has the step.
+  void _through(QueuedStep q, Map<String, dynamic> result) {
+    _steps.remove(q);
+    online = true;
+    waitsForLogin = false;
+    _failures = 0;
+    for (final f in [...sentListeners]) {
+      f(q, result);
+    }
+  }
+
+  Future<StepState?> _ask(WorkStep step) async {
+    final tries = _tries.update(step.id, (n) => n + 1, ifAbsent: () => 1);
+    return tries >= askAfter || age >= maxAge ? await ask?.call(step) : null;
   }
 
   int _held = 0;
@@ -305,20 +447,105 @@ class StepQueue extends ChangeNotifier {
     }
   }
 
-  /// A refused step is dropped (the person confirmed it; the server keeps its record of the refusal).
+  /// Tells the server that a step was dropped (Z108, review v21 A10).
+  static const dropCommand = 'drop_refused_step';
+
+  /// A refused step is dropped (the person confirmed it). The server is told in its place in the order: it never writes
+  /// the step and the office does not book it by hand as one still missing.
   Future<void> discard(QueuedStep q) async {
-    _steps.remove(q);
-    await _save();
+    final i = _steps.indexOf(q);
+    if (i < 0) return;
+    _forget(q.step.id);
+    final s = q.step;
+    _steps[i] = QueuedStep(
+        WorkStep(dropCommand, {
+          'dropped_step': s.id,
+          'dropped_command': s.command,
+          'dropped_time': s.at.toIso8601String(),
+          'dropped_args': {
+            ..._goods(s.args),
+            for (final e in s.args.entries)
+              if (e.key == 'issue_lines' || e.key == 'receipt_lines')
+                e.key: [for (final l in e.value as List) _goods((l as Map).cast<String, Object?>())],
+          },
+        }),
+        'drop:${s.id}',
+        label: q.label,
+        of: q.of ?? q.doc);
+    await _keep();
     notifyListeners();
   }
+
+  /// What the arguments of a step (or of one of its lines) say of the goods.
+  static Map<String, Object?> _goods(Map<String, Object?> args) => {
+        for (final e in args.entries)
+          if ((e.key.endsWith('_id') && e.value is int) || ((e.key == 'qty' || e.key == 'tag_code') && e.value != null))
+            e.key: e.value is int ? e.value : '${e.value}',
+      };
 
   /// A refused step goes again with corrected data and the same id (the server takes a refused step with new data,
   /// K26); it keeps its place in the order.
   Future<void> resend(QueuedStep q, Map<String, Object?> args) async {
+    _renew(q, args);
+    await _keep();
+    notifyListeners();
+  }
+
+  void _renew(QueuedStep q, Map<String, Object?> args) {
     final i = _steps.indexOf(q);
     if (i < 0) return;
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown);
-    await _save();
+    _forget(q.step.id);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true);
+  }
+
+  /// Refused steps go again as they are, in their order and with their ids (review v21 A9): the server was repaired, or
+  /// the office removed the cause of the refusal.
+  Future<void> again(Iterable<QueuedStep> refused) async {
+    for (final q in [...refused]) {
+      _renew(q, q.step.args);
+    }
+    await _keep();
+    notifyListeners();
+  }
+
+  /// A step kept apart (sent again from the home screen or after a login) that the server refused: the screen with its
+  /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods, also a whole
+  /// tag moved (review run 350): a move of stock in the document the queue gives it, so a later one does not overtake it.
+  /// false = the device could not write it (review run 355): the caller keeps the record of the step.
+  Future<bool> keepRefused(WorkStep step, ApiException e, {String? label}) =>
+      _keepApart(step, label, {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang});
+
+  /// A step kept apart the person goes on without: as [setAside] (review run 353).
+  Future<bool> keepAside(WorkStep step, {String? label}) => _keepApart(step, label, {'code': 'set_aside', 'local': true});
+
+  Future<bool> _keepApart(WorkStep step, String? label, Map<String, Object?> refused) async {
+    if (!step.hasGoods || _steps.any((q) => q.step.id == step.id)) return true;
+    if (_key == null) return false;
+    final doc = switch (step.command) {
+      'tag_move' => 'tag:${step.args['tag_code']}',
+      'putaway' => 'stock:${step.args['stock_id']}', // sent again, its goods go from the lists of stock (seed 777884)
+      _ => 'step:${step.id}',
+    };
+    final q = QueuedStep(step, doc, label: label, refused: refused);
+    _steps.add(q);
+    try {
+      await _save();
+      return true;
+    } catch (_) {
+      _steps.remove(q);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// The person sets aside a step the server does not answer: it waits in "Not through", the other documents go on.
+  Future<void> setAside(QueuedStep q) async {
+    if (q.refused != null || !_steps.contains(q)) return;
+    q.refused = {'code': 'set_aside', 'local': true};
+    _forget(q.step.id);
+    _failures = 0;
+    await _keep();
     notifyListeners();
   }
 

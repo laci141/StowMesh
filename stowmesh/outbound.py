@@ -171,8 +171,14 @@ def _allocate_lines(c, ctx, order, lines, plan=None, limit=None):
     item_need = {i: min(q, budget.get(i, q)) for i, q in item_need.items()}
     if plan is None:
         cand, rest, _ = plan = plan_candidates(c, order.warehouse_id, item_need, order_id=order.id)
-        free = _free_after_writeoff(c, [Row({**r, "free": r.qty - r.allocated_qty})
-                                        for r in lock_stock(c, plan_ids(plan)).values()])
+        got = lock_stock(c, plan_ids(plan))
+        places = sorted({r.location_id for r in got.values() if r.location_id})
+        for k in range(0, len(places), 1000):      # its tag was carried away between the plan and the lock
+            p = {}
+            if c.scalar(f"SELECT COUNT(*) FROM {S}.location_effective WHERE id IN ({in_list('l', places[k:k + 1000], p)}) "
+                        "AND effective_kind NOT IN ('storage', 'pick')", p):
+                raise Retry()
+        free = _free_after_writeoff(c, [Row({**r, "free": r.qty - r.allocated_qty}) for r in got.values()])
     else:
         cand, rest, planned = plan          # locked by the caller; the state may have changed since in the same transaction
         rest = rest | {i for i, q in item_need.items() if q > planned.get(i, 0)}

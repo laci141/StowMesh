@@ -20,7 +20,7 @@
 
 {% macro diff_cells(d) %}
 <td class="px-3 py-2 text-xs text-text-mute whitespace-nowrap">{{ d.created_at|when(tz) }}</td>
-<td class="px-3 py-2">{{ ui.place(d.location_code, None, d.location_id) }}</td>
+<td class="px-3 py-2">{{ ui.place(d.location_code, None, d.location_id) }}{% if d.location_id in refused %}<div class="text-xs"><a href="/web/refused?warehouse={{ wh }}" class="font-semibold text-rose-700 hover:underline">{{ _("a refused step waits here") }}</a></div>{% endif %}</td>
 <td class="px-3 py-2"><a href="/web/item/{{ d.item_id }}" class="font-mono text-xs text-primary hover:underline">{{ d.sku }}</a> <span>{{ d.item_name }}</span></td>
 <td class="px-3 py-2 text-right tabular-nums">{{ d.expected_qty|num }}</td>
 <td class="px-3 py-2 text-right tabular-nums">{{ d.counted_qty|num }}</td>
@@ -78,6 +78,7 @@
                 </tbody>
             </table>
         </div>
+        {% if v.refused %}{{ ui.notice(_("Steps of the scanners the server refused wait at these places: {places}. The goods may lie elsewhere — settle them on the page Not through first.", places=v.refused[:20]|join(", "))) }}{% endif %}
         {% if can_batch %}
         <div class="flex flex-wrap items-end gap-3">
             <button type="submit" name="action" value="categories" class="btn btn-md btn-secondary">{{ _("Save categories") }}</button>

@@ -102,7 +102,7 @@ def upgrade_web(db):
     notify_emails, notify_events, notify_new_goods_hours; the profile of a warehouse (B4) — the settings profile,
     loans_enabled, batch_move, receipt_location_shelf; the capacity of a place (B1 variant 4) — location.max_qty,
     max_volume_l, max_weight_kg; the steps waiting on a device (Z102) — device.queue_steps, queue_since; refused steps
-    (Z104) — the table refused_step; the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
+    (Z104) — the table refused_step; the number of the installation (Z107); the settings receipt_part_min, notify_erp_wait_hours and the transition of a receipt
     closed -> receiving, an opening balance taken back before go-live (review v20). Repeating changes nothing. Returns a list of changes."""
     text = FILES[db.dialect].read_text(encoding="utf-8")
     done = []
@@ -125,6 +125,11 @@ def upgrade_web(db):
             c.execute(_statement(text, "CREATE TABLE stowmesh.refused_step"))
             c.execute(_statement(text, "CREATE INDEX refused_step_time"))
             done.append("refused_step")
+        if not c.scalar(HAS_TABLE[db.dialect], {"t": "installation"}):                              # Z107
+            c.execute(_statement(text, "CREATE TABLE stowmesh.installation"))
+            done.append("installation")
+        if not c.scalar("SELECT COUNT(*) FROM stowmesh.installation"):
+            c.execute(_statement(text, "INSERT INTO stowmesh.installation"))
         capacity = []                                                               # B1 variant 4: capacity
         for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
                          ("max_weight_kg", "NUMERIC(10, 3)")):
@@ -160,8 +165,11 @@ def upgrade_web(db):
                      "receipt_part_min", "notify_erp_wait_hours"):               # review v20 A14, A15
             if _widen_check(c, db.dialect, text, "setting", "setting_ck1", "name", name):
                 done.append(f"setting.{name}")
+        if db.dialect == MS and c.scalar(NO_VIEW_DEFINITION):                                      # review v21
+            c.execute("GRANT VIEW DEFINITION ON SCHEMA::stowmesh TO stowmesh_app")
+            done.append("stowmesh_app: VIEW DEFINITION")
         if db.dialect == PG and done:
-            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step"):
+            for table in ("sso_pass", "user_warehouse", "notice_sent", "refused_step", "installation"):
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_app"}):
                     c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON stowmesh.{table} TO stowmesh_app")
                 if table in done and c.scalar(HAS_ROLE, {"r": "stowmesh_read"}):
@@ -170,6 +178,11 @@ def upgrade_web(db):
                 c.execute("GRANT SELECT (email) ON stowmesh.app_user TO stowmesh_read")
     return done
 
+
+# the role of the application does not see the text of the constraints yet (schema_state reads it)
+NO_VIEW_DEFINITION = """SELECT CASE WHEN DATABASE_PRINCIPAL_ID('stowmesh_app') IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM sys.database_permissions WHERE class = 3 AND major_id = SCHEMA_ID('stowmesh') AND permission_name = 'VIEW DEFINITION'
+ AND state IN ('G', 'W') AND grantee_principal_id = DATABASE_PRINCIPAL_ID('stowmesh_app')) THEN 1 ELSE 0 END"""
 
 CHECK_NOW = {
     PG: "SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_namespace n ON n.oid = k.connamespace "

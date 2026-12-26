@@ -384,6 +384,61 @@ def test_a_late_pick_after_a_count_asks_for_a_new_count(world):
     w.do("putaway", stock_id=_stock_id(w, a, w.x), to_location_id=w.dock, qty=w.stock(a, w.x)[0])
 
 
+def test_a_late_move_after_an_unfinished_count_asks_for_a_new_count(world):
+    """The other item of the place was skipped for now: the difference of the counted one was written all the same."""
+    w = world
+    w.set("count_check", "0")
+    a, b = _loc(w, "LM-U1"), _loc(w, "LM-U2")
+    st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+    w.received_stock("X100", 2, to=a)
+    scanned = _now(w)
+    cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+    w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7)
+    assert w.do("finish_location", count_id=cid, location_id=a, partial=True)["status"] == "incomplete"
+    run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+    assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
+
+
+def test_a_late_move_takes_back_the_check_count(world):
+    """Counted and checked without the 3 pieces carried away before: neither number holds after the late step."""
+    w = world
+    w.set("count_check", "1")
+    try:
+        a, b = _loc(w, "LM-U3"), _loc(w, "LM-U4")
+        st = w.received_stock("Y200", 10, to=a)["to_stock_id"]
+        scanned = _now(w)
+        cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+        w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7)
+        w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7, mode="check")
+        run(w.db, _late(w, scanned), "putaway", stock_id=st, to_location_id=b, qty=3)
+        with w.db.connect() as c:
+            e = c.one(f"SELECT e.needs_recount, e.check_qty, e.check_by FROM {S}.count_entry e JOIN {S}.count_location cl "
+                      "ON cl.id = e.count_location_id WHERE cl.count_id = %(c)s", {"c": cid})
+        assert (bool(e.needs_recount), e.check_qty, e.check_by) == (True, None, None)
+        w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7, mode="recount")
+        assert w.do("finish_location", count_id=cid, location_id=a)["changes"] == []
+    finally:
+        w.set("count_check", "0")
+
+
+def test_a_late_check_count_after_goods_were_put_down(world, monkeypatch):
+    """Goods not on a receipt are no stock movement: only their time tells that the checker did not see them."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    w.set("count_check", "1")
+    try:
+        a = _loc(w, "LM-U5")
+        w.received_stock("Y200", 10, to=a)
+        cid = w.do("create_count", warehouse_id=w.wh, location_ids=[a])["count_id"]
+        w.do("count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7)
+        looked = _now(w)
+        w.do("receive_unexpected", Ctx(user_id=w.boss), item_id=w.y, qty=5, location_id=a)
+        assert run(w.db, _late(w, looked), "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=7,
+                   mode="check")["needs_recount"]
+    finally:
+        w.set("count_check", "0")
+
+
 def test_a_late_move_before_the_place_is_finished_counts_the_item_again(world):
     w = world
     w.set("count_check", "0")

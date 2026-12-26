@@ -136,7 +136,8 @@ def test_upgrade_count_adds_check_columns_once(dialect):
                 c.execute(f"ALTER TABLE stowmesh.count_entry DROP {kind} {k}")
             if dialect == MY:                        # MariaDB leaves an index behind after a foreign key
                 c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_check_by_fkey")
-                c.execute("ALTER TABLE stowmesh.count_entry DROP INDEX count_entry_recount_location_id_fkey")
+            c.execute("DROP INDEX " + ("stowmesh." if dialect == PG else "") + "count_entry_recount"
+                      + ("" if dialect == PG else " ON stowmesh.count_entry"))
             for col in ("check_qty", "check_by", "outcome", "recount_location_id"):
                 c.execute(f"ALTER TABLE stowmesh.count_entry DROP COLUMN {col}")
             c.execute("ALTER TABLE stowmesh.count_entry_log DROP CONSTRAINT count_entry_log_mode_check")

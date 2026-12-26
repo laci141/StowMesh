@@ -8,6 +8,7 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/putaway.dart';
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
+import 'package:stowmesh_scanner/widgets/work_steps.dart' show WorkSteps;
 
 import 'fake_server.dart';
 import 'sim_operator.dart';
@@ -28,12 +29,27 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[
+  750001, // 26.12.2026: a move without an answer left on the screen vanished with the next move (review run 353)
+  777884, // 26.12.2026: the same move sent again from "Not through" was offered a second time
+];
 
 /// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
 /// every gate.
 const _outageRegressionSeeds = <int>[
   33046, // 24.12.2026: with a colleague: a step written while the list opened from its copy was offered again
+  // 26.12.2026: with a colleague: the form of a row taken from the copy kept its quantity when the server answered again
+  376147, 376297, 376324, 376327, 376473, 376477, 376573, 376597,
+  701525, // 26.12.2026: with a colleague: "it is full" kept the form of goods he had taken whole
+];
+
+/// Seeds of the runs with a step the server does not answer that once found a fault.
+const _silentRegressionSeeds = <int>[
+  44, 51, 5029, // 25.12.2026: a move sent again from "Not through" was offered a second time; its list lost
+  748774, // 25.12.2026: a move kept in the queue before the ramp had loaded showed an empty ramp without Retry
+  720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
+  701140, // 26.12.2026: the simulator: a move set aside was written after the ramp had been read again
+  578001, // 26.12.2026: a move onto the ramp sent again from "Not through": its new row was not on the list
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
@@ -77,8 +93,8 @@ num _num(Object? q) => num.tryParse('$q'.replaceAll(',', '.')) ?? 0;
 
 class _Storekeeper extends Operator {
   _Storekeeper(super.tester, super.server, super.hub, super.seed, this.session,
-      {this.outages = false, this.colleague = false}) {
-    if (outages) session.queue.addListener(_noteQueued);
+      {this.outages = false, this.colleague = false, this.silent = false}) {
+    session.queue.addListener(_noteQueued);
   }
 
   final Session session;
@@ -86,11 +102,29 @@ class _Storekeeper extends Operator {
   /// B2 offline: the Wi-Fi goes away and comes back during the careless run.
   final bool outages;
 
+  /// The server gives no answer to one move while it answers the others (review v21 A7): the person sets it aside, sends
+  /// it again or drops it, one or all at once (A9), also while it is written and only the answer is missing.
+  final bool silent;
+
   /// A colleague with the network takes goods from the same ramp (review v20 chapter C): the list on the screen is then
   /// old until it is read again, and a move of goods he took is refused and told, never lost or written twice.
   final bool colleague;
   final taken = <int, int>{}; // stock id -> lists of the ramp delivered before he took from it
-  bool stale(int id) => taken.containsKey(id) && server.ramps.length <= taken[id]!;
+  bool stale(int id) =>
+      (taken.containsKey(id) && server.ramps.length <= taken[id]!) ||
+      asideSteps.entries.any((e) => e.value == id && server.ramps.length <= (server.writtenAfter[e.key] ?? -1)) ||
+      _unanswered(server.rowsMade[id]);
+
+  /// A row made on the ramp by a move that is written but not answered: nobody told the device of it (seed 578001).
+  bool _unanswered(String? step) =>
+      step != null &&
+      server.ramps.length <= (server.writtenAfter[step] ?? -1) &&
+      session.queue.steps.any((q) => q.step.id == step || q.step.args['dropped_step'] == step);
+
+  /// Moves set aside without an answer -> their stock row. A request the device stopped waiting for may come to the
+  /// server after the ramp was read again: the list is then old until the next reading, like after a colleague
+  /// (seed 701140); a second move of the goods is refused there and nothing is lost.
+  final asideSteps = <String, int>{};
 
   /// He takes only what really lies there: what the server has less what this person carried away without the network.
   Future<void> colleagueTakes() async {
@@ -106,13 +140,29 @@ class _Storekeeper extends Operator {
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
-  void _noteQueued() => queued.addAll([for (final q in session.queue.steps) q.step.id]);
+  void _noteQueued() {
+    queued.addAll([for (final q in session.queue.steps) q.step.id]);
+    for (final q in session.queue.refused.where((q) => q.isLocal)) {
+      final a = q.step.args;
+      aside.add(a['stock_id']);
+      final id = a['stock_id'] ??
+          server.stock.where((s) => s['location_kind'] == 'tag' && s['location_code'] == a['tag_code']).firstOrNull?['stock_id'];
+      if (id is int) asideSteps[q.step.id] = id;
+    }
+  }
+
+  /// Stock rows with a move that waited in "Not through" without an answer: the goods were offered again though the
+  /// server may have written it, so it or the next one may find nothing to move.
+  final aside = <Object?>{};
   @override
   Set<String> get keptSteps => queued;
 
   StateTable get table => outages ? _outageStates : _states;
 
   bool get onScreen => find.byType(PutawayScreen).evaluate().isNotEmpty;
+
+  @override
+  bool get fromKept => onScreen && (tester.state(find.byType(PutawayScreen)) as WorkSteps).fromKept != null;
 
   /// The stage of the screen: a row taken (target, qty), a place as the source (item), or the ramp (source).
   String get stage => has('put.confirm')
@@ -199,8 +249,36 @@ class _Storekeeper extends Operator {
   num get rampOnServer => server.stock.where((s) => s['place_code'] == 'RAMPA').fold<num>(0, (a, s) => a + _num(s['qty']));
 
   /// "Not through" holds back a move: the person reads it and drops the steps.
-  Future<bool> resolveRefused() async {
-    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+  Future<bool> resolveRefused({bool careful = false}) async {
+    // without the queue of the device: a step left without an answer on a screen before (review run 353)
+    if ((silent || !outages) && has('queue.badge') && !has('ask.yes') && (session.queue.refused.isNotEmpty || session.queue.stuck != null)) {
+      final offered = <String>[];
+      await tap('queue.badge');
+      for (final k in ['queue.set_aside', 'queue.again', 'queue.again_all', 'queue.discard']) {
+        if (has(k)) offered.add(k);
+      }
+      if (offered.isEmpty && !careful) { // it went through just now
+        await tester.binding.handlePopRoute();
+        await settle();
+        return true;
+      }
+      // the careful one sends again what got no answer and drops what the server refused
+      final what = careful
+          ? (session.queue.refused.any((q) => q.isLocal) ? 'queue.again' : 'queue.discard')
+          : offered[rnd.nextInt(offered.length)];
+      if (!careful) used.update(what, (n) => n + 1, ifAbsent: () => 1);
+      if (careful && what == 'queue.again') {
+        await tap(has('queue.again_all') ? 'queue.again_all' : 'queue.again');
+      } else if (has(what)) {
+        await tester.ensureVisible(find.byKey(Key(what)).first);
+        await tap(what);
+        if (what == 'queue.discard') await tap('queue.discard.yes');
+      }
+      await tester.binding.handlePopRoute();
+      await settle();
+      return true;
+    }
+    if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
@@ -211,6 +289,9 @@ class _Storekeeper extends Operator {
     await settle();
     return true;
   }
+
+  /// What the person did with the steps in "Not through", over all runs.
+  static final used = <String, int>{};
 
   Future<void> tapRow() async {
     final rows = listed.keys.toList();
@@ -231,7 +312,20 @@ class _Storekeeper extends Operator {
     final retry = [
       if (enabled('work.retry')) (5, () => tap('work.retry')),
       if (has('ask.yes')) ...[(3, () => tap('ask.yes')), (3, () => tap('ask.no'))], // a question: either answer
-      if (outages && session.queue.refused.isNotEmpty) (2, resolveRefused),
+      if (session.queue.refused.isNotEmpty || (silent && session.queue.stuck != null)) (silent ? 4 : 2, resolveRefused),
+      if (silent && server.silentSteps.isNotEmpty && session.queue.waiting > 0) (8, () async {
+        log.add('time passes (45 s)'); // the server is asked about the step after half a minute, given up after two more
+        await tester.pump(const Duration(seconds: 45));
+        await settle();
+      }),
+      if (silent && server.silenceNext == null) (8, () async {
+        server.silenceNext = rnd.nextInt(3) == 0;
+        log.add('the server will not answer the next move${server.silenceNext! ? ', but writes it' : ''}');
+      }),
+      if (silent && server.silentSteps.isNotEmpty) (1, () async {
+        log.add('the server is repaired');
+        server.silentSteps.clear();
+      }),
     ];
     final common = <(int, Future<void> Function())>[
       ...networkMoves('/v1/work/putaway'),
@@ -308,15 +402,27 @@ class _Storekeeper extends Operator {
       if ((now - total).abs() > 0.0005) violation = 'item $item: $now in the warehouse, $total at the start';
     }
     for (final q in session.queue.refused) {
-      if (q.refused?['code'] == 'insufficient_stock' && !taken.containsKey(q.step.args['stock_id'])) {
+      if (q.refused?['code'] == 'insufficient_stock' && !aside.contains(q.step.args['stock_id']) && !taken.containsKey(q.step.args['stock_id'])) {
         violation = 'the queue kept a move of more than lies there: ${q.label} (${q.step.args})';
       }
     }
-    if (!onScreen || stage != 'source' || has('work.retry') || busy || has('ask.yes')) return;
+    if (!onScreen || has('work.retry') || busy || has('ask.yes')) return;
+    if (stage == 'target' || stage == 'qty') {
+      // the form of a row taken offers what is left of it, also after a move of it was set aside or sent again (run 348)
+      final row = (tester.state(find.byType(PutawayScreen)) as dynamic).taken as PutRow, id = row.stockId;
+      if (row.placeCode != 'RAMPA' || stale(id) || (fromKept && aside.contains(id))) return;
+      final left = rampWithQueue[id] ?? 0;
+      if ((_num(row.qty) - left).abs() > 0.0005) {
+        violation = 'the form of row $id offers ${row.qty}, $left is left (queue: '
+            '${[for (final q in session.queue.steps) '${q.step.command} ${q.step.args} ${q.refused ?? ''}']})';
+      }
+      return;
+    }
+    if (stage != 'source') return;
     final shown = await allListed(), want = rampWithQueue;
     final bad = {
       for (final id in {...shown.keys, ...want.keys})
-        if (!stale(id) && ((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
+        if (!stale(id) && !(fromKept && aside.contains(id)) && ((shown[id] ?? 0) - (want[id] ?? 0)).abs() > 0.0005) id: '${shown[id]} shown, ${want[id]} expected',
     };
     if (bad.isNotEmpty) {
       violation = 'the ramp listed is not the server${outages ? ' less the queue' : ''}: $bad'
@@ -328,7 +434,7 @@ class _Storekeeper extends Operator {
   /// The careful storekeeper: answers, retries, cancels a row half done, then puts each ramp row whole onto A-01-03.
   Future<bool> finish() async {
     for (var i = 0; i < 60; i++) {
-      if (await resolveRefused()) continue; // a move of goods the colleague took: read and dropped
+      if (await resolveRefused(careful: true)) continue; // a move of goods the colleague took: read and dropped
       if (has('ask.no')) {
         await tap('ask.no'); // a question open (the Back question #2 A28, a new label): stay
       } else if (has('work.retry')) {
@@ -362,20 +468,27 @@ void main() {
   tearDownAll(() {
     _states.report(env);
     _outageStates.report(env);
+    // ignore: avoid_print
+    if (env.stats) print('steps without an answer: ${_Storekeeper.used}');
+    if (env.count >= 200) {
+      for (final k in ['queue.set_aside', 'queue.again', 'queue.discard']) { // all at once: review_v21_test A9
+        expect(_Storekeeper.used[k] ?? 0, greaterThanOrEqualTo(5), reason: 'the simulator hardly used $k: ${_Storekeeper.used}');
+      }
+    }
   });
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false, bool colleague = false}) {
+  void careless(int seed, {bool outages = false, bool colleague = false, bool silent = false}) {
     testWidgets('careless putaway storekeeper${outages ? ' with Wi-Fi outages' : ''}'
-        '${colleague ? ' and a colleague' : ''}, seed $seed'
+        '${colleague ? ' and a colleague' : ''}${silent ? ' and a step without an answer' : ''}, seed $seed'
         '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
       if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
       final hub = ScanHub();
       addTearDown(hub.dispose);
       final (server, session) = await _open(tester, hub, outages: outages);
-      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages, colleague: colleague);
+      final run = _Storekeeper(tester, server, hub, seed, session, outages: outages, colleague: colleague, silent: silent);
       run.table.runs++;
-      for (var i = 0; i < steps; i++) {
+      for (var i = 0; i < (silent ? 40 : steps); i++) {
         final refusedBefore = server.refusalCodes.length, queuedBefore = run.queued.length;
         await run.mistake();
         if (run.onScreen) run.log.add('  -> ${run.state} ${run.listed} ${run.banner ?? ''}');
@@ -390,6 +503,9 @@ void main() {
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
       }
+      server
+        ..silenceNext = null
+        ..silentSteps.clear();
       run
         ..calmNetwork()
         ..log.add('--- careful storekeeper');
@@ -398,7 +514,7 @@ void main() {
         for (var i = 0; i < 6 && session.queue.length > 0; i++) {
           if (session.queue.refused.isNotEmpty) {
             if (run.has('ask.no')) await run.tap('ask.no');
-            await run.resolveRefused();
+            await run.resolveRefused(careful: true);
           }
           await tester.pump(const Duration(seconds: 31));
           await run.settle();
@@ -425,5 +541,8 @@ void main() {
   for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
     careless(seed, outages: true, colleague: true);
+  }
+  for (final seed in {...env.seeds.take(max(1, env.count ~/ 2)), ..._silentRegressionSeeds}) {
+    careless(seed, outages: true, silent: true);
   }
 }

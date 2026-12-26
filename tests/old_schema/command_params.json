@@ -1,0 +1,1472 @@
+{
+"13a3bd8": {
+"ack_receipt_part": [
+"part_id",
+"send_no"
+],
+"add_item_barcodes": [
+"erp_system_id",
+"erp_code",
+"barcodes"
+],
+"allocate": [
+"order_id"
+],
+"answer_check": [
+"location_id",
+"item_id",
+"question",
+"ok",
+"seen_qty"
+],
+"assign_parcel_check": [
+"parcel_id",
+"mode",
+"user_id",
+"note"
+],
+"assign_run": [
+"run_id",
+"user_id"
+],
+"cancel_carrier_shipment": [
+"order_id"
+],
+"cancel_difference_batch": [
+"batch_id",
+"reason"
+],
+"cancel_order": [
+"order_id",
+"reason",
+"erp_version"
+],
+"cancel_parcel": [
+"parcel_id",
+"reason"
+],
+"cancel_return": [
+"order_id"
+],
+"cancel_tag_return": [
+"tag_return_id"
+],
+"cancel_wave": [
+"wave_id",
+"reason"
+],
+"capture_new_goods": [
+"qty",
+"warehouse_id",
+"barcode",
+"tag_code",
+"location_id",
+"note",
+"photos"
+],
+"change_loan": [
+"loan_id",
+"due_on",
+"note"
+],
+"change_outbound_order": [
+"order_id",
+"erp_version",
+"lines",
+"priority",
+"customer_ref",
+"ship_to",
+"carrier_code",
+"channel",
+"due_at",
+"attrs",
+"note",
+"line_notes"
+],
+"close_carrier_day": [
+"warehouse_id",
+"carrier_code"
+],
+"close_parcel": [
+"parcel_id"
+],
+"close_receipt": [
+"order_id",
+"confirm_discrepancies"
+],
+"close_receipt_part": [
+"order_id"
+],
+"collect_stop": [
+"run_id",
+"item_id",
+"qty",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"confirm_difference_batch": [
+"batch_id"
+],
+"correct_receipt": [
+"stock_id",
+"qty",
+"reason"
+],
+"count_scan": [
+"count_id",
+"location_id",
+"qty",
+"item_id",
+"mode",
+"from_qty",
+"tag_code"
+],
+"create_count": [
+"warehouse_id",
+"location_ids",
+"kind",
+"scope",
+"item_id"
+],
+"create_difference_batch": [
+"warehouse_id",
+"erp_system_id",
+"until",
+"note"
+],
+"create_inbound_order": [
+"warehouse_id",
+"erp_system_id",
+"erp_doc_id",
+"erp_doc_no",
+"lines",
+"kind",
+"hold_on_receipt",
+"erp_version"
+],
+"create_location": [
+"code",
+"zone_code",
+"warehouse_id",
+"kind"
+],
+"create_locations": [
+"zone_code",
+"codes",
+"template",
+"warehouse_id",
+"kind",
+"preview"
+],
+"create_outbound_order": [
+"warehouse_id",
+"erp_system_id",
+"erp_doc_id",
+"erp_doc_no",
+"lines",
+"kind",
+"priority",
+"erp_version",
+"customer_ref",
+"ship_to",
+"carrier_code",
+"channel",
+"due_at",
+"attrs",
+"note",
+"line_notes"
+],
+"create_return": [
+"warehouse_id",
+"erp_system_id",
+"orig_doc_no"
+],
+"create_wave": [
+"warehouse_id",
+"order_ids",
+"template_code",
+"release"
+],
+"derive_walk_seq": [
+"warehouse_id",
+"start_code",
+"step"
+],
+"drop_cart": [
+"run_id",
+"location_id"
+],
+"finish_location": [
+"count_id",
+"location_id",
+"partial"
+],
+"finish_parcel_check": [
+"parcel_id",
+"mode",
+"counts",
+"codes",
+"check_id"
+],
+"found_here": [
+"location_id",
+"item_id",
+"qty"
+],
+"generate_layout": [
+"warehouse_id",
+"code",
+"name",
+"parent_code",
+"template"
+],
+"hold_stock": [
+"stock_id",
+"qty",
+"hold",
+"reason",
+"erp_system_id"
+],
+"import_issued_tags": [
+"warehouse_id",
+"issued_lines",
+"source"
+],
+"import_space_model": [
+"warehouse_id",
+"model",
+"csv",
+"scope"
+],
+"import_tags": [
+"codes",
+"source"
+],
+"issue_stock": [
+"warehouse_id",
+"reason",
+"issue_lines",
+"recipient",
+"note",
+"erp_system_id",
+"project"
+],
+"learn_barcode": [
+"item_id",
+"barcode"
+],
+"leave_run": [
+"run_id"
+],
+"lend": [
+"location_id",
+"item_id",
+"qty",
+"borrower_id",
+"ident",
+"name",
+"due_on",
+"note"
+],
+"lose_loan": [
+"loan_id",
+"qty",
+"reason",
+"note",
+"erp_system_id"
+],
+"mark_full": [
+"location_id",
+"item_id"
+],
+"merge_order": [
+"order_id",
+"parcel_id",
+"entry_method"
+],
+"move_allocated": [
+"task_id",
+"qty",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"open_parcel": [
+"sscc",
+"order_id",
+"shipment_id",
+"parcel_type_code",
+"close_open",
+"pick_area"
+],
+"opening": [
+"location_id",
+"item_id",
+"qty",
+"migration_id",
+"tag_code",
+"best_before"
+],
+"pack_order": [
+"order_id"
+],
+"pick": [
+"task_id",
+"qty",
+"parcel_id",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"pick_later": [
+"task_id",
+"location_id"
+],
+"pick_short": [
+"task_id",
+"location_id",
+"reason",
+"short_reason"
+],
+"print_labels": [
+"warehouse_id",
+"kind",
+"codes",
+"item_ids",
+"printer_code",
+"template_code"
+],
+"print_parcel_labels": [
+"order_id",
+"count",
+"printer_code",
+"template_code"
+],
+"print_tags": [
+"warehouse_id",
+"count"
+],
+"process_replan": [
+"request_id"
+],
+"putaway": [
+"stock_id",
+"qty",
+"to_location_id",
+"reason",
+"task_id",
+"tag_code",
+"entry_method"
+],
+"receive": [
+"inbound_line_id",
+"qty",
+"location_id",
+"fifo_date",
+"best_before",
+"tag_code",
+"condition"
+],
+"receive_free": [
+"warehouse_id",
+"receipt_lines",
+"supplier",
+"delivery_note",
+"note",
+"erp_system_id"
+],
+"receive_return": [
+"order_id",
+"item_id",
+"qty",
+"location_id",
+"reason",
+"condition",
+"fifo_date",
+"best_before",
+"tag_code"
+],
+"receive_unexpected": [
+"item_id",
+"qty",
+"location_id",
+"tag_code",
+"inbound_order_id",
+"note"
+],
+"recount_list": [
+"warehouse_id",
+"limit"
+],
+"reject_new_goods": [
+"new_goods_id",
+"note"
+],
+"reject_receipt_part": [
+"part_id",
+"reason",
+"send_no"
+],
+"release": [
+"order_id"
+],
+"release_stock": [
+"stock_id",
+"qty",
+"reason",
+"erp_system_id"
+],
+"release_wave": [
+"wave_id"
+],
+"reopen_parcel": [
+"parcel_id",
+"close_open"
+],
+"report_signal": [
+"location_id",
+"kind",
+"item_id",
+"note"
+],
+"reprint_job": [
+"job_id",
+"printer_code"
+],
+"request_carrier_labels": [
+"order_id",
+"carrier_code"
+],
+"resend_receipt_part": [
+"part_id"
+],
+"resolve_new_goods": [
+"new_goods_id",
+"item_id",
+"sku",
+"name",
+"uom",
+"category",
+"tag_tracked",
+"erp_system_id",
+"note",
+"inbound_line_id"
+],
+"resolve_parcel_check": [
+"check_id",
+"note"
+],
+"return_loan": [
+"loan_id",
+"qty",
+"location_id",
+"condition",
+"note"
+],
+"save_item": [
+"erp_system_id",
+"sku",
+"name",
+"item_id",
+"uom",
+"weight_kg",
+"volume_l",
+"tag_tracked",
+"is_active",
+"barcodes",
+"fragile",
+"category",
+"min_qty"
+],
+"save_user": [
+"login",
+"name",
+"roles",
+"is_active"
+],
+"set_carrier_departures": [
+"warehouse_id",
+"carrier_code",
+"times",
+"days",
+"lead_min"
+],
+"set_difference_category": [
+"batch_id",
+"categories"
+],
+"set_item_handling": [
+"item_id",
+"pack_qty",
+"critical"
+],
+"set_item_image": [
+"erp_system_id",
+"erp_code",
+"data_base64",
+"content_type",
+"seq"
+],
+"set_label_template": [
+"warehouse_id",
+"kind",
+"code",
+"body"
+],
+"set_order_priority": [
+"order_id",
+"priority"
+],
+"set_parcel_tracking": [
+"parcel_id",
+"tracking_no",
+"carrier_code"
+],
+"set_pick_area": [
+"zone_code",
+"pick_area",
+"warehouse_id"
+],
+"set_pick_rules": [
+"warehouse_id",
+"rules",
+"reason",
+"valid_from"
+],
+"set_setting": [
+"warehouse_id",
+"name",
+"value"
+],
+"set_work_scope": [
+"user_id",
+"warehouse_id",
+"zone_codes",
+"space_codes"
+],
+"ship_order": [
+"order_id",
+"tracking"
+],
+"ship_shipment": [
+"shipment_id",
+"tracking",
+"carrier_doc_no"
+],
+"sort_item": [
+"run_id",
+"item_id",
+"parcel_id",
+"qty",
+"entry_method"
+],
+"start_run": [
+"run_id",
+"cart_code"
+],
+"tag_move": [
+"tag_code",
+"to_location_id",
+"reason",
+"count_location_id"
+],
+"tag_return": [
+"tag_code",
+"to_location_id",
+"qty"
+],
+"take_next_run": [
+"warehouse_id",
+"travel_mode"
+],
+"unassign_run": [
+"run_id"
+],
+"unpick": [
+"parcel_id",
+"item_id",
+"qty",
+"location_id",
+"order_id",
+"entry_method"
+],
+"unrelease_wave": [
+"wave_id"
+],
+"upsert_borrower": [
+"ident",
+"name",
+"user_id",
+"note",
+"is_active"
+],
+"upsert_carrier": [
+"warehouse_id",
+"code",
+"name",
+"adapter",
+"config",
+"rules",
+"priority",
+"label_on",
+"printer_code",
+"is_active"
+],
+"upsert_cart_type": [
+"code",
+"name",
+"slots",
+"max_volume_l",
+"max_weight_kg",
+"travel_mode"
+],
+"upsert_hold_code": [
+"code",
+"name"
+],
+"upsert_issue_reason": [
+"code",
+"name",
+"project_required"
+],
+"upsert_item": [
+"erp_system_id",
+"erp_code",
+"sku",
+"name",
+"uom",
+"weight_kg",
+"volume_l",
+"tag_tracked",
+"is_active",
+"barcodes",
+"fragile",
+"category",
+"min_qty",
+"names",
+"pack_qty",
+"critical",
+"other_codes",
+"erp_version"
+],
+"upsert_local_item": [
+"owner_id",
+"sku",
+"name",
+"uom",
+"tag_tracked",
+"is_active",
+"barcodes"
+],
+"upsert_printer": [
+"warehouse_id",
+"code",
+"name",
+"address",
+"dpi",
+"is_active"
+],
+"upsert_project": [
+"code",
+"name",
+"is_active",
+"external_ref"
+],
+"upsert_return_reason": [
+"code",
+"name"
+],
+"upsert_short_reason": [
+"code",
+"name",
+"is_active"
+],
+"upsert_travel_mode": [
+"code",
+"name",
+"speed_mps"
+],
+"upsert_wave_template": [
+"warehouse_id",
+"code",
+"name",
+"release_mode",
+"times",
+"days",
+"min_orders",
+"max_wait_min",
+"lead_min",
+"carrier_code",
+"is_active"
+],
+"wave_tick": [
+"warehouse_id",
+"now"
+]
+},
+"a131abb": {
+"ack_receipt_part": [
+"part_id",
+"send_no"
+],
+"add_item_barcodes": [
+"erp_system_id",
+"erp_code",
+"barcodes"
+],
+"allocate": [
+"order_id"
+],
+"answer_check": [
+"location_id",
+"item_id",
+"question",
+"ok",
+"seen_qty"
+],
+"assign_parcel_check": [
+"parcel_id",
+"mode",
+"user_id",
+"note"
+],
+"assign_run": [
+"run_id",
+"user_id"
+],
+"cancel_carrier_shipment": [
+"order_id"
+],
+"cancel_difference_batch": [
+"batch_id",
+"reason"
+],
+"cancel_order": [
+"order_id",
+"reason",
+"erp_version"
+],
+"cancel_parcel": [
+"parcel_id",
+"reason"
+],
+"cancel_return": [
+"order_id"
+],
+"cancel_tag_return": [
+"tag_return_id"
+],
+"cancel_wave": [
+"wave_id",
+"reason"
+],
+"capture_new_goods": [
+"qty",
+"warehouse_id",
+"barcode",
+"tag_code",
+"location_id",
+"note",
+"photos",
+"adopt"
+],
+"change_loan": [
+"loan_id",
+"due_on",
+"note"
+],
+"change_outbound_order": [
+"order_id",
+"erp_version",
+"lines",
+"priority",
+"customer_ref",
+"ship_to",
+"carrier_code",
+"channel",
+"due_at",
+"attrs",
+"note",
+"line_notes"
+],
+"clear_full": [
+"location_id",
+"item_id"
+],
+"close_carrier_day": [
+"warehouse_id",
+"carrier_code"
+],
+"close_count": [
+"count_id",
+"reason"
+],
+"close_parcel": [
+"parcel_id"
+],
+"close_receipt": [
+"order_id",
+"confirm_discrepancies"
+],
+"close_receipt_part": [
+"order_id"
+],
+"collect_stop": [
+"run_id",
+"item_id",
+"qty",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"confirm_difference_batch": [
+"batch_id",
+"version",
+"categories"
+],
+"correct_receipt": [
+"stock_id",
+"qty",
+"reason"
+],
+"count_checks": [
+"warehouse_id"
+],
+"count_scan": [
+"count_id",
+"location_id",
+"qty",
+"item_id",
+"mode",
+"from_qty",
+"tag_code"
+],
+"create_count": [
+"warehouse_id",
+"location_ids",
+"kind",
+"scope",
+"item_id",
+"zone_code",
+"code_prefix"
+],
+"create_difference_batch": [
+"warehouse_id",
+"erp_system_id",
+"until",
+"note"
+],
+"create_inbound_order": [
+"warehouse_id",
+"erp_system_id",
+"erp_doc_id",
+"erp_doc_no",
+"lines",
+"kind",
+"hold_on_receipt",
+"erp_version"
+],
+"create_location": [
+"code",
+"zone_code",
+"warehouse_id",
+"kind"
+],
+"create_locations": [
+"zone_code",
+"codes",
+"template",
+"warehouse_id",
+"kind",
+"preview"
+],
+"create_outbound_order": [
+"warehouse_id",
+"erp_system_id",
+"erp_doc_id",
+"erp_doc_no",
+"lines",
+"kind",
+"priority",
+"erp_version",
+"customer_ref",
+"ship_to",
+"carrier_code",
+"channel",
+"due_at",
+"attrs",
+"note",
+"line_notes"
+],
+"create_return": [
+"warehouse_id",
+"erp_system_id",
+"orig_doc_no"
+],
+"create_wave": [
+"warehouse_id",
+"order_ids",
+"template_code",
+"release"
+],
+"delete_putaway_rule": [
+"rule_id"
+],
+"derive_walk_seq": [
+"warehouse_id",
+"start_code",
+"step"
+],
+"drop_cart": [
+"run_id",
+"location_id"
+],
+"finish_location": [
+"count_id",
+"location_id",
+"partial"
+],
+"finish_parcel_check": [
+"parcel_id",
+"mode",
+"counts",
+"codes",
+"check_id"
+],
+"found_here": [
+"location_id",
+"item_id",
+"qty"
+],
+"generate_layout": [
+"warehouse_id",
+"code",
+"name",
+"parent_code",
+"template"
+],
+"hold_stock": [
+"stock_id",
+"qty",
+"hold",
+"reason",
+"erp_system_id"
+],
+"import_issued_tags": [
+"warehouse_id",
+"issued_lines",
+"source"
+],
+"import_space_model": [
+"warehouse_id",
+"model",
+"csv",
+"scope"
+],
+"import_tags": [
+"codes",
+"source"
+],
+"issue_stock": [
+"warehouse_id",
+"reason",
+"issue_lines",
+"recipient",
+"note",
+"erp_system_id",
+"project"
+],
+"learn_barcode": [
+"item_id",
+"barcode"
+],
+"leave_run": [
+"run_id"
+],
+"lend": [
+"location_id",
+"item_id",
+"qty",
+"borrower_id",
+"ident",
+"name",
+"due_on",
+"note"
+],
+"lose_loan": [
+"loan_id",
+"qty",
+"reason",
+"note",
+"erp_system_id"
+],
+"mark_full": [
+"location_id",
+"item_id"
+],
+"merge_order": [
+"order_id",
+"parcel_id",
+"entry_method"
+],
+"move_allocated": [
+"task_id",
+"qty",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"open_parcel": [
+"sscc",
+"order_id",
+"shipment_id",
+"parcel_type_code",
+"close_open",
+"pick_area"
+],
+"opening": [
+"location_id",
+"item_id",
+"qty",
+"migration_id",
+"tag_code",
+"best_before"
+],
+"pack_order": [
+"order_id"
+],
+"pick": [
+"task_id",
+"qty",
+"parcel_id",
+"location_id",
+"tag_code",
+"entry_method"
+],
+"pick_later": [
+"task_id",
+"location_id"
+],
+"pick_short": [
+"task_id",
+"location_id",
+"reason",
+"short_reason"
+],
+"print_labels": [
+"warehouse_id",
+"kind",
+"codes",
+"item_ids",
+"printer_code",
+"template_code"
+],
+"print_parcel_labels": [
+"order_id",
+"count",
+"printer_code",
+"template_code"
+],
+"print_tags": [
+"warehouse_id",
+"count"
+],
+"process_replan": [
+"request_id"
+],
+"putaway": [
+"stock_id",
+"qty",
+"to_location_id",
+"reason",
+"task_id",
+"tag_code",
+"entry_method",
+"adopt"
+],
+"receive": [
+"inbound_line_id",
+"qty",
+"location_id",
+"fifo_date",
+"best_before",
+"tag_code",
+"condition",
+"adopt"
+],
+"receive_free": [
+"warehouse_id",
+"receipt_lines",
+"supplier",
+"delivery_note",
+"note",
+"erp_system_id"
+],
+"receive_return": [
+"order_id",
+"item_id",
+"qty",
+"location_id",
+"reason",
+"condition",
+"fifo_date",
+"best_before",
+"tag_code",
+"adopt"
+],
+"receive_unexpected": [
+"item_id",
+"qty",
+"location_id",
+"tag_code",
+"inbound_order_id",
+"note",
+"adopt"
+],
+"recount_list": [
+"warehouse_id",
+"limit"
+],
+"reject_new_goods": [
+"new_goods_id",
+"note"
+],
+"reject_receipt_part": [
+"part_id",
+"reason",
+"send_no"
+],
+"release": [
+"order_id"
+],
+"release_stock": [
+"stock_id",
+"qty",
+"reason",
+"erp_system_id"
+],
+"release_wave": [
+"wave_id"
+],
+"reopen_parcel": [
+"parcel_id",
+"close_open"
+],
+"report_signal": [
+"location_id",
+"kind",
+"item_id",
+"note"
+],
+"reprint_job": [
+"job_id",
+"printer_code"
+],
+"request_carrier_labels": [
+"order_id",
+"carrier_code"
+],
+"resend_receipt_part": [
+"part_id"
+],
+"reset_setting": [
+"warehouse_id",
+"name"
+],
+"resolve_new_goods": [
+"new_goods_id",
+"item_id",
+"sku",
+"name",
+"uom",
+"category",
+"tag_tracked",
+"erp_system_id",
+"note",
+"inbound_line_id"
+],
+"resolve_parcel_check": [
+"check_id",
+"note"
+],
+"return_loan": [
+"loan_id",
+"qty",
+"location_id",
+"condition",
+"note"
+],
+"save_item": [
+"erp_system_id",
+"sku",
+"name",
+"item_id",
+"uom",
+"weight_kg",
+"volume_l",
+"tag_tracked",
+"is_active",
+"barcodes",
+"fragile",
+"category",
+"min_qty"
+],
+"save_putaway_rule": [
+"warehouse_id",
+"seq",
+"zone_code",
+"space_code",
+"category",
+"abc",
+"min_volume_l",
+"max_volume_l",
+"min_weight_kg",
+"max_weight_kg",
+"is_active",
+"rule_id"
+],
+"save_user": [
+"login",
+"name",
+"roles",
+"is_active",
+"warehouse_ids"
+],
+"set_carrier_departures": [
+"warehouse_id",
+"carrier_code",
+"times",
+"days",
+"lead_min"
+],
+"set_difference_category": [
+"batch_id",
+"categories"
+],
+"set_item_handling": [
+"item_id",
+"pack_qty",
+"critical"
+],
+"set_item_image": [
+"erp_system_id",
+"erp_code",
+"data_base64",
+"content_type",
+"seq"
+],
+"set_label_template": [
+"warehouse_id",
+"kind",
+"code",
+"body"
+],
+"set_order_priority": [
+"order_id",
+"priority"
+],
+"set_parcel_tracking": [
+"parcel_id",
+"tracking_no",
+"carrier_code"
+],
+"set_pick_area": [
+"zone_code",
+"pick_area",
+"warehouse_id"
+],
+"set_pick_rules": [
+"warehouse_id",
+"rules",
+"reason",
+"valid_from"
+],
+"set_setting": [
+"warehouse_id",
+"name",
+"value",
+"keep"
+],
+"set_work_scope": [
+"user_id",
+"warehouse_id",
+"zone_codes",
+"space_codes"
+],
+"ship_order": [
+"order_id",
+"tracking"
+],
+"ship_shipment": [
+"shipment_id",
+"tracking",
+"carrier_doc_no"
+],
+"sort_item": [
+"run_id",
+"item_id",
+"parcel_id",
+"qty",
+"entry_method"
+],
+"start_run": [
+"run_id",
+"cart_code"
+],
+"tag_move": [
+"tag_code",
+"to_location_id",
+"reason",
+"count_location_id"
+],
+"tag_return": [
+"tag_code",
+"to_location_id",
+"qty"
+],
+"take_next_run": [
+"warehouse_id",
+"travel_mode"
+],
+"unassign_run": [
+"run_id"
+],
+"undo_tag_adoption": [
+"code"
+],
+"unpick": [
+"parcel_id",
+"item_id",
+"qty",
+"location_id",
+"order_id",
+"entry_method"
+],
+"unrelease_wave": [
+"wave_id"
+],
+"update_location": [
+"location_id",
+"code",
+"zone_code",
+"walk_seq",
+"clear_walk_seq",
+"is_active",
+"set_capacity",
+"max_qty",
+"max_volume_l",
+"max_weight_kg"
+],
+"upsert_borrower": [
+"ident",
+"name",
+"user_id",
+"note",
+"is_active"
+],
+"upsert_carrier": [
+"warehouse_id",
+"code",
+"name",
+"adapter",
+"config",
+"rules",
+"priority",
+"label_on",
+"printer_code",
+"is_active"
+],
+"upsert_cart_type": [
+"code",
+"name",
+"slots",
+"max_volume_l",
+"max_weight_kg",
+"travel_mode"
+],
+"upsert_hold_code": [
+"code",
+"name"
+],
+"upsert_issue_reason": [
+"code",
+"name",
+"project_required"
+],
+"upsert_item": [
+"erp_system_id",
+"erp_code",
+"sku",
+"name",
+"uom",
+"weight_kg",
+"volume_l",
+"tag_tracked",
+"is_active",
+"barcodes",
+"fragile",
+"category",
+"min_qty",
+"names",
+"pack_qty",
+"critical",
+"other_codes",
+"erp_version"
+],
+"upsert_local_item": [
+"owner_id",
+"sku",
+"name",
+"uom",
+"tag_tracked",
+"is_active",
+"barcodes"
+],
+"upsert_printer": [
+"warehouse_id",
+"code",
+"name",
+"address",
+"dpi",
+"is_active"
+],
+"upsert_project": [
+"code",
+"name",
+"is_active",
+"external_ref"
+],
+"upsert_return_reason": [
+"code",
+"name"
+],
+"upsert_short_reason": [
+"code",
+"name",
+"is_active"
+],
+"upsert_travel_mode": [
+"code",
+"name",
+"speed_mps"
+],
+"upsert_wave_template": [
+"warehouse_id",
+"code",
+"name",
+"release_mode",
+"times",
+"days",
+"min_orders",
+"max_wait_min",
+"lead_min",
+"carrier_code",
+"is_active"
+],
+"wave_tick": [
+"warehouse_id",
+"now"
+]
+}
+}

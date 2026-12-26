@@ -23,12 +23,13 @@ class App extends InheritedNotifier<Session> {
 /// quantity …); it is used when the server wrote it in the language of the app, otherwise the translation of the
 /// error code is shown.
 String errorText(T t, Object e) {
-  final text = _errorText(t, e);
+  final text = errorMessage(t, e);
   uiLog.error(text, e is ApiException ? e.code : null); // every error the person sees, in the record of the app use
   return text;
 }
 
-String _errorText(T t, Object e) {
+/// [errorText] without the record, for a widget being built (the record looks the screen up in the tree).
+String errorMessage(T t, Object e) {
   if (e is ApiException) {
     if (e.code == 'insecure_http') return t('err.insecure_http');
     if (e.code == 'offline_code') return t('err.offline_code');
@@ -52,7 +53,7 @@ Future<R> withSession<R>(BuildContext context, Future<R> Function(Session s) cal
   try {
     return await call(s);
   } on ApiException catch (e) {
-    if (e.status == 401) await s.sessionExpired();
+    if (e.isLoggedOut) await s.sessionExpired();
     rethrow;
   }
 }

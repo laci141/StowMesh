@@ -224,7 +224,8 @@ void main() {
     await tester.tap(find.byKey(const Key('work.retry')));
     await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
-    expect(server.sent('pick'), hasLength(2));
+    expect(server.sent('pick'), hasLength(1));
+    expect(server.lateCopies, hasLength(1), reason: 'the first try came after Retry was written');
     expect(server.picks, 1, reason: 'the late first try and Retry carry the same step id');
     expect(find.byKey(const Key('work.retry')), findsNothing);
   });

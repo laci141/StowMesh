@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 from .. import refusals
 from ..core import S, DomainError
 from ..db import Overloaded, Unavailable
-from ..domain import COMMANDS, run
+from ..domain import COMMANDS, late_refused, run
 from ..i18n import Msg, from_json, localize
 from .auth import Principal, user
 from .errors import BAD_REQUEST, ApiError, answer_of, request_lang
@@ -58,6 +58,7 @@ ROLES = {
     "close_receipt": ("receiver", "supervisor", "office"),
     "reopen_receipt": ("office", "supervisor"),               # closed by mistake, the ERP has not taken it yet
     "settle_refused_step": ("office", "supervisor"),          # Z104: a step a scanner could not write
+    "drop_refused_step": FLOOR + ("office", "admin"),         # Z108: … its worker dropped it
     "receive_free": ("receiver", "supervisor", "office"),
     "upsert_return_reason": ("office", "supervisor"),
     "create_return": ("receiver", "supervisor"),
@@ -298,6 +299,7 @@ PARAMS = {
     # administration (Z80)
     "zone_code": str, "space_code": str, "login": str, "roles": _list(list[str], 20), "preview": bool,
     "refused_step_id": INT,                                   # Z104
+    "dropped_step": UUID, "dropped_command": str, "dropped_time": datetime, "dropped_args": dict,   # Z108
     "warehouse_ids": _list(list[INT], 100),                   # B3.4: the warehouses of a person
     "code_prefix": str, "walk_seq": INT, "clear_walk_seq": bool,   # B3.5, B3.6: rounds by aisle, places
     "pick_area": str,                                         # V-D1, V-D3: picking area
@@ -374,11 +376,13 @@ def request_model(name, fn):
     return create_model(f"{camel}Request", __config__=ConfigDict(extra="forbid"), **fields)
 
 
-def _refused(db, who, ctx, name, fn, kw, code, msg, odd=None):
+def _refused(db, who, ctx, name, fn, kw, code, msg, odd=None, ran=False):
     """Z104: a refused step of a person on a scanner is kept for the office (not of an ERP adapter); odd = arguments
-    that do not fit the command."""
+    that do not fit the command. The places of one refused before run() are checked here (A1), before it is kept."""
     if who.session_id is None or code in refusals.NOT_KEPT:
         return
+    if not ran:
+        late_refused(db, ctx, name, kw)
     try:
         wh = warehouse_scope.warehouse_of(db, who, fn, kw)
     except Exception:  # noqa: BLE001 — the scanner gets its refusal in any case
@@ -428,7 +432,7 @@ def _endpoint(name, model, roles, fn):
             warehouse_scope.check_command(db, who, name, fn, kw)    # B3.4
             result = run(db, ctx, name, **kw)
         except (ApiError, DomainError) as e:
-            _refused(db, who, ctx, name, fn, kw, e.code, e.msg)
+            _refused(db, who, ctx, name, fn, kw, e.code, e.msg, ran=isinstance(e, DomainError))
             raise
         except (Overloaded, Unavailable):        # not a refusal: the scanner keeps the step and sends it again
             raise
@@ -438,7 +442,7 @@ def _endpoint(name, model, roles, fn):
             raise
         status = 202 if isinstance(result, dict) and result.get("status") == "pending_replan" else 200
         if status == 202:                    # not written either: the order is planned again first (Z38)
-            _refused(db, who, ctx, name, fn, kw, result["code"], from_json(result["message_i18n"]))
+            _refused(db, who, ctx, name, fn, kw, result["code"], from_json(result["message_i18n"]), ran=True)
         return JSONResponse(localize(result, request_lang(request)), status_code=status)
     handler.__name__ = name
     return handler

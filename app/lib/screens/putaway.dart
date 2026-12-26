@@ -93,6 +93,9 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   bool _stale = false; // a move was written, the lists are not read since (review v19 V9)
   PutStage _stage = PutStage.source;
   PutRow? _row;
+  bool _rowOld = false; // a move of the queue changed what is left and the row taken was not read since
+  int _changes = 0; // moves refused or sent again so far (a row being taken meanwhile is looked up again)
+  Set<int> _onRamp = const {}; // stock ids of the ramp as read, also those the queue moves away whole
   String? _sourceTag; // the item was picked up by scanning its tag
   int? _targetId;
   String? _targetCode;
@@ -105,8 +108,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey)
-    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () => guard(_readAgain));
+    // B2: a move of the queue the server refuses was taken off the lists here — read them again (putaway monkey);
+    // when that reading is lost, "Retry" reads them: the goods of the move are missing there (seed 5029)
+    watchRefusalsOf((d) => d.startsWith('stock:') || d.startsWith('tag:'), () {
+      _stale = true;
+      _changes++;
+      return guard(_readAgain);
+    });
     if (_ramp == null && !busy) _loadRamp();
   }
 
@@ -129,11 +137,23 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     try {
       final r = await _lists();
       if (!mounted) return;
+      final rows = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
       setState(() {
-        _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+        _onRamp = {for (final x in rows) x.stockId};
+        _ramp = _lessQueued(rows);
         _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
       });
       if (fromKept == null) learnCodes(_get, r['codes']);
+      if (_row == null) return;
+      // the server answers again and its list replaces the copy of the device while a row is taken: a colleague may have
+      // taken from it meanwhile (putaway monkey, seed 376147)
+      try {
+        await _follow();
+      } catch (_) {
+        _rowOld = _row != null; // read before the move
+        rethrow;
+      }
+      if (mounted && _row == null) fail(t('err.insufficient_stock')); // the form does not go without a word
     } catch (e) {
       fail(e);
     } finally {
@@ -179,6 +199,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   void _clearRow() {
     _row = null;
+    _rowOld = false;
     _sourceTag = null;
     _targetId = null;
     _targetCode = null;
@@ -206,8 +227,18 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     }
   }
 
-  Future<void> _take(PutRow row, {String? tag, bool manual = false}) async =>
-      _select(await _hold(row), tag: tag, manual: manual);
+  Future<void> _take(PutRow row, {String? tag, bool manual = false}) async {
+    final before = _changes;
+    _select(await _hold(row), tag: tag, manual: manual);
+    await _followSince(before);
+  }
+
+  /// The row came from lists read before a move of the queue was refused or sent again.
+  Future<void> _followSince(int before) async {
+    if (_changes == before) return;
+    _rowOld = true;
+    if (!_stale) await _follow(); // stale: the reading on the way follows it, a lost one is read before the move
+  }
 
   void _select(PutRow row, {String? tag, bool manual = false}) {
     _clearRow();
@@ -296,6 +327,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _scanTarget(String code, bool manual) async {
     final row = _row!;
     final s = await _scan(code, 'place');
+    if (_row?.stockId != row.stockId) return fail(t('err.insufficient_stock')); // the queue moves all of it meanwhile
     final loc = s.isPlace ? s.location! : null;
     code = s.code;
     if (loc == null) {
@@ -335,7 +367,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   /// A code of the warehouse's label shape after a place: a new label only after a yes (A3).
   Future<void> _adoptTag(String code, bool manual) async {
     final row = _row;
-    if (!await askAdopt(code) || !mounted || _row != row || _targetId == null) return;
+    if (!await askAdopt(code) || !mounted || _row?.stockId != row?.stockId || _targetId == null) return;
     setState(() {
       _newTag = code;
       _adopt = true;
@@ -355,6 +387,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<Scanned> _scan(String code, String context) => scanHere(_get, code, context: context);
 
   Future<void> _confirm() async {
+    if (_rowOld && !await _rowRead()) return;
     final row = _row!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
@@ -372,8 +405,17 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     );
   }
 
-  Future<void> _moveTag() =>
-      _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}));
+  Future<void> _moveTag() async {
+    if (_rowOld && !await _rowRead()) return;
+    await _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}));
+  }
+
+  /// The lists did not read back after a change in the queue: what is left is read before it is moved, never guessed.
+  Future<bool> _rowRead() async {
+    await guard(() => _readAgain(offer: false));
+    if (mounted && _row == null) fail(t('err.insufficient_stock'));
+    return mounted && _row != null && !_rowOld;
+  }
 
   /// "It is full": the suggested place takes no more of the item — the next suggestion comes (Z91).
   Future<void> _full() async {
@@ -399,7 +441,17 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
           'location_id': ?_placeId,
           'item_id': [row.itemId],
         })).where((r) => r.stockId == row.stockId).firstOrNull;
-    if (again != null) _row = await _hold(again);
+    if (again != null) {
+      final before = _changes, held = await _hold(again);
+      if (_row?.stockId == row.stockId) {
+        _update(held);
+        await _followSince(before);
+      }
+    } else {
+      // a colleague took all of it meanwhile: the form went on offering it (putaway monkey, seed 701525)
+      await _follow();
+      if (mounted && _row == null) return fail(t('err.insufficient_stock'));
+    }
     if (mounted) warn(t('put.marked_full', {'place': place}));
   }
 
@@ -410,16 +462,17 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
+    final row = _row!;
     final doc = _docOf(step);
     // onto a ramp, or onto the place the goods lie on (out of a tag): a list of the screen gains a row it cannot
     // foretell — such a move needs the server (putaway monkey)
     final here = _targetKind == 'receiving' || (_targetCode != null && _targetCode == _row?.placeCode);
     await guard(() async => r = _foretold(step) && !here
         ? await runQueued(step, doc, label: _label(step))
-        : await runAfterQueue(step, doc));
+        : await runAfterQueue(step, doc, label: _label(step)));
     // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
     if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
-    if (r != null && mounted) await _after(step, queued: r!['queued'] == true);
+    if (r != null && mounted) await _after(step, row, queued: r!['queued'] == true);
   }
 
   /// B2 offline: the steps of one stock row (or one tag) in the queue of the device.
@@ -486,8 +539,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     }
   }
 
-  Future<void> _after(WorkStep step, {bool queued = false}) async {
-    final row = _row!;
+  Future<void> _after(WorkStep step, PutRow row, {bool queued = false}) async {
     final place = _newTag ?? _targetCode ?? '';
     final text = step.command == 'tag_move'
         ? t('put.tag_done', {'tag': _sourceTag, 'place': place})
@@ -503,8 +555,14 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         } else {
           _toSource();
         }
-        _ramp = _less(_ramp ?? const [], [step]);
+        if (_ramp != null) _ramp = _less(_ramp!, [step]);
       });
+      if (_ramp == null) {
+        // the ramp has not loaded yet (a tag or a place was scanned without it): not read is not empty — it is read now,
+        // and when that is lost the error keeps "Retry" (putaway monkey, seed 748774)
+        await _loadRamp();
+        if (!mounted || _ramp == null) return;
+      }
       return ok(text);
     }
     // AI review v19 V9: the move is written — the form goes at once, the old lists with it; a failed read after
@@ -534,38 +592,76 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _takenByOthers() async {
     try {
       await _reload();
-      final row = _row;
-      if (row == null) return;
-      final rows = _placeId != null ? _placeRows = await _rowsAt(_placeId!) : _ramp!;
-      final left = rows.where((r) => r.stockId == row.stockId).firstOrNull ??
-          (await _rowsOf({'location_id': ?_placeId, 'item_id': [row.itemId]}))
-              .where((r) => r.stockId == row.stockId).firstOrNull;
-      if (!mounted) return;
-      setState(() {
-        if (left != null) {
-          _row = PutRow.fromJson({...left.json, 'suggestion': row.json['suggestion']});
-          suggestQty(_qty, left.qty);
-        } else if (_placeRows.isNotEmpty) {
-          _clearRow();
-          _stage = PutStage.item;
-        } else {
-          _toSource();
-        }
-      });
+      await _follow(offer: true);
     } on ApiException {
       _stale = true; // the lists were not read: "Retry" reads them
+      _rowOld = _row != null;
     }
   }
 
-  Future<void> _readAgain() async {
-    await _reload();
+  /// The row taken as the lists just read have it: a colleague took from it, or a move of the queue was refused or sent
+  /// again (review run 348: the form went on offering 10 with 4 of them on their way). Nothing left = the form goes.
+  /// [offer]: see [_update].
+  Future<void> _follow({bool? offer}) async {
+    final row = _row, place = _placeId;
+    if (row == null) return;
+    if (pending != null) {
+      _rowOld = true; // a step without an answer keeps its form; what is left is read before the next one
+      return;
+    }
+    bool same(PutRow r) => r.stockId == row.stockId;
+    final rows = place != null ? _placeRows = await _rowsAt(place) : _ramp!;
+    var left = rows.where(same).firstOrNull;
+    if (left == null && (place != null || !_onRamp.contains(row.stockId))) {
+      left = (await _rowsOf({'location_id': ?place, 'item_id': [row.itemId]})).where(same).firstOrNull;
+      if (left == null && place == null && row.isTag) { // a tag scanned elsewhere than on the ramp
+        left = (await _stock({'tag_code': row.locationCode}))
+            .where((r) => same(r) && r.placeCode == row.placeCode).firstOrNull;
+      }
+    }
+    if (!mounted || _row?.stockId != row.stockId) return;
+    setState(() {
+      if (left != null) {
+        _update(PutRow.fromJson({...left.json, 'suggestion': row.json['suggestion']}), offer: offer);
+      } else if (_placeRows.isNotEmpty) {
+        _clearRow();
+        _stage = PutStage.item;
+      } else {
+        _toSource();
+      }
+    });
+  }
+
+  /// [now] in place of the row taken. Its quantity is offered when the person typed no other one ([offer] null), always
+  /// (true) or never (false: the person has just confirmed what the field says).
+  void _update(PutRow now, {bool? offer}) {
+    final untouched = _qty.text == _row!.qty;
+    _row = now;
+    _rowOld = false;
+    if (offer ?? untouched) suggestQty(_qty, now.qty);
+  }
+
+  /// The row taken, for the simulator.
+  @visibleForTesting
+  PutRow? get taken => _row;
+
+  Future<void> _readAgain({bool? offer}) async {
+    try {
+      await _reload();
+      await _follow(offer: offer);
+    } catch (_) {
+      _rowOld = _row != null;
+      rethrow;
+    }
     if (_placeId != null && _placeRows.isEmpty) _toSource();
     _stale = false;
   }
 
   Future<void> _reload() async {
     final r = await _lists();
-    _ramp = _lessQueued([for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)]);
+    final rows = [for (final x in r['rows'] as List) PutRow.fromJson(x as Map<String, dynamic>)];
+    _onRamp = {for (final x in rows) x.stockId};
+    _ramp = _lessQueued(rows);
     _carts = (r['carts'] as List).cast<Map<String, dynamic>>();
     if (fromKept == null) learnCodes(_get, r['codes']);
     if (_placeId != null && _stage == PutStage.item) _placeRows = await _rowsAt(_placeId!);

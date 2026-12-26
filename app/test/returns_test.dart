@@ -143,6 +143,39 @@ void main() {
     expect(find.text('DV-5'), findsOneWidget);
   });
 
+  // 26.12.2026, as putaway monkey seed 777884
+  testWidgets('goods left without an answer and sent again from "Not through" are in the total of the return', (tester) async {
+    for (final lost in [false, true]) {
+      final (server, hub) = await openReturns(tester);
+      final session = tester.widget<StowmeshApp>(find.byType(StowmeshApp)).session;
+      await tap(tester, 'ret.order.5');
+      await scan(tester, hub, '8580000000001');
+      await details(tester, '2', 'sellable', 'WRONG_PART');
+      server.loseNextRequest = true;
+      await scan(tester, hub, 'RAMPA');
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      while (find.byKey(const Key('menu.returns')).evaluate().isEmpty) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      expect(await session.setUnsentAside(), isTrue);           // its notice closed
+      await tester.pumpAndSettle();
+      await tap(tester, 'menu.returns');
+      await tap(tester, 'ret.order.5');
+      expect(find.text('0 / 2 ks'), findsOneWidget);
+      await tap(tester, 'queue.badge');
+      if (lost) server.loseNextGet = '/v1/inbound-orders/5';
+      await tap(tester, 'queue.again');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(server.sent('receive_return'), hasLength(1));
+      if (lost) await tap(tester, 'work.retry');                // the reading after it got no answer
+      expect(find.text('2 / 2 ks'), findsOneWidget);            // not to be received a second time
+      expect(find.byKey(const Key('work.retry')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('announced return: the scanned item fills the line from the ERP', (tester) async {
     final (server, hub) = await openReturns(tester);
     await tap(tester, 'ret.order.5');

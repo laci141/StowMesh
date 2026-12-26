@@ -40,11 +40,14 @@ const _regressionSeeds = <int>[
   883029, // 16.12.2026: two loads on slow Wi-Fi, the first to end unblocked the screen; a late item answer switched
   //         the line under the next quantity (Zebra; WorkSteps.busy counts the work on the way)
   5196, // 18.12.2026 (Zebra): the simulator took the second tap of a double tap, sent after an answer, as a press while busy
+  749360, // 25.12.2026 (Zebra): a late copy of a receipt written by Retry counted as a receipt of the next scan
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
 const _outageRegressionSeeds = <int>[
   749970, 750003, // 23.12.2026: a reload finding the receipt closed and the answer to "close" both popped: the list too
+  561989, // 25.12.2026: a step written between the question what is written and the receipt: 6 pieces shown as 12
+  179624, // 25.12.2026 (Zebra): a refused step stayed in the total of the next receipt of the item scanned before
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
@@ -174,17 +177,23 @@ class _Receiver extends Operator {
     if (!outages || !onOrder || busy || has('work.retry') || datePicker) return;
     for (final l in _came.keys) {
       final f = find.descendant(of: find.byKey(Key('recv.line.$l')), matching: find.byType(CountOf));
-      if (f.evaluate().isEmpty) continue;
-      final shown = num.parse(tester.widget<CountOf>(f.first).value);
+      final card = find.byKey(const Key('recv.so_far')); // the card of the item being counted (review run 346)
+      final onCard = card.evaluate().isNotEmpty &&
+          tester.widget<Text>(find.byKey(const Key('recv.sku'))).data == _skuOf[l];
       final waiting = [
         for (final q in session.queue.steps)
           if (q.doc == 'receipt:7' && q.refused == null && q.step.command == 'receive' &&
               q.step.args['inbound_line_id'] == l && !server.acceptedSteps.contains(q.step.id))
             num.parse('${q.step.args['qty']}'),
       ].fold<num>(0, (s, q) => s + q);
-      if (shown != received(l) + waiting) {
-        violation = 'line $l shows $shown, the server has ${received(l)} and $waiting waits in the queue '
-            '(refused: ${[for (final q in session.queue.refused) '${q.step.command} ${q.step.args} ${q.refused}']})';
+      for (final (where, shown) in [
+        if (f.evaluate().isNotEmpty) ('line', tester.widget<CountOf>(f.first).value),
+        if (onCard) ('card of line', tester.widget<Text>(card).data!.split(' ')[1]), // "Prijaté 4 z 10 ks"
+      ]) {
+        if (num.parse(shown) != received(l) + waiting) {
+          violation = '$where $l shows $shown, the server has ${received(l)} and $waiting waits in the queue '
+              '(refused: ${[for (final q in session.queue.refused) '${q.step.command} ${q.step.args} ${q.refused}']})';
+        }
       }
     }
   }

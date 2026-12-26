@@ -8,6 +8,7 @@
    ],
    "device_id": "number",
    "erp_system_id": "null",
+   "installation": "string",
    "offline": {
     "max_hours": "number",
     "max_steps": "number"

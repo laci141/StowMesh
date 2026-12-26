@@ -15,6 +15,13 @@ String linesOfMax(T t, int n) => n >= maxStepLines - 10
     ? t('lines.of_max', {'lines': t.n('iss.lines', n), 'max': '$maxStepLines'})
     : t.n('iss.lines', n);
 
+/// What a step of [lines] did, in words, one line each: the list "Not through" shows them when the server refuses it
+/// later (review v21), the goods are already carried.
+String linesLabel(T t, List<({String qty, String uom, String sku, String place})> lines) => [
+      if (lines.length > 1) '${t.n('iss.lines', lines.length)} · ${lines.first.place}',
+      for (final l in lines) '${l.qty} ${l.uom} · ${l.sku} · ${l.place}',
+    ].join('\n');
+
 /// Lines collected on a screen before one step sends them all (receipt without a document, issue): kept on the device
 /// at every change and offered back when the same person opens the screen again — after a forced logout, the idle
 /// limit or a restart of the app (review v17 S3).

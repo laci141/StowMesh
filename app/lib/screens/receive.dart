@@ -178,6 +178,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   List<RecvLine>? _lines;
   RecvStage _stage = _rampId == null ? RecvStage.place : RecvStage.item;
   RecvLine? _line;
+  final _counted = <String>{}; // waiting steps in the totals of the last load
   String? _tag;
   bool _adopt = false; // _tag is a code of the label shape confirmed as a new label (A3)
   DateTime? _fifo;
@@ -226,7 +227,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         // B2 offline: what this receipt still has in the queue of the device is received here, though the server has
         // not got it — after a reopen, "Refresh" or a restart the goods must not look not yet received (review run 254)
         final waiting = <int, num>{};
+        _counted.clear();
         for (final q in waitingOf(_doc)) {
+          _counted.add(q.step.id);
           final a = q.step.args;
           if (q.step.command == 'receive' && a['inbound_line_id'] is int) {
             waiting[a['inbound_line_id'] as int] = (waiting[a['inbound_line_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
@@ -258,7 +261,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   /// The lines did not load (a lost answer when the receipt opened): only "Retry" makes sense (simulator S02).
   @override
-  bool get canReload => _lines == null && !busy;
+  bool get canReload => (_lines == null || refusalUnread) && !busy;
 
   @override
   void onScan(Scan scan) {
@@ -488,6 +491,10 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
   }
 
+  /// The line as the list has it now: [_line] stays as it was scanned, a load that came since (a waiting step refused)
+  /// changed only the list. Goods not on the receipt are not in the list.
+  RecvLine _now(RecvLine l) => _lines?.where((x) => x.id == l.id).firstOrNull ?? l;
+
   /// B2 offline: the steps of this receipt in the queue of the device.
   String get _doc => 'receipt:${widget.orderId}';
 
@@ -496,11 +503,14 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     // design 20, 4.1: a line received is foretold (its new total); adopting a new tag code, an undo (it needs the
     // stock row the server answered) and closing need the server — they go after the queue of the receipt
     final foretold = step.command == 'receive' && step.args['adopt'] != true;
+    final label = '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}';
     await guard(() async => r = switch (step.command) {
-          _ when foretold => await runQueued(step, _doc,
-              label: '${formatQty('${step.args['qty']}')} ${_line?.uom ?? ''} · ${_line?.sku ?? ''} · ${widget.docNo}'),
-          'receive' || 'correct_receipt' || 'close_receipt' => await runAfterQueue(step, _doc),
-          _ => await run(step),
+          _ when foretold => await runQueued(step, _doc, label: label),
+          'receive' => await runAfterQueue(step, _doc, label: label),
+          'correct_receipt' => await runAfterQueue(step, _doc,
+              label: '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}'),
+          'close_receipt' => await runAfterQueue(step, _doc),
+          _ => await run(step, label: label),
         });
     if (r == null || !mounted) return;
     final res = r!;
@@ -512,7 +522,12 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       case 'receive':
         final l = _line!;
         final qty = '${step.args['qty']}';
-        final total = kept ? l.received + num.parse(qty) : num.parse('${res['qty_received']}');
+        // the total of the list, not of the line as it was scanned: a waiting step may have been refused since, and a
+        // load that came meanwhile may count this step already (receive monkey with outages, seed 179624)
+        final now = _now(l);
+        final total = kept
+            ? now.received + (_counted.contains(step.id) ? 0 : num.parse(qty))
+            : num.parse('${res['qty_received']}');
         // a line kept in the queue has no stock row yet: no undo until the server has it
         _last = kept ? null : (stockId: res['stock_id'] as int, lineId: l.id, qty: qty, sku: l.sku, uom: l.uom);
         var text = t('recv.received', {
@@ -566,7 +581,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   Future<void> retry() async {
     final step = pending;
     if (step != null) return _send(step);
-    if (_lines == null && await _load() && mounted) setState(() => error = null);
+    if ((_lines == null || refusalUnread) && await _load() && mounted) setState(() => error = null);
   }
 
   String _prompt() => switch (_stage) {
@@ -697,7 +712,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           Text(t('recv.place_hint'), key: const Key('recv.place_hint'), style: const TextStyle(fontSize: 16)),
         ]),
       if (_stage == RecvStage.quarantine) _quarantineCard(),
-      if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
+      if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(_now(line)),
       if (_lines != null) ...[
         const SizedBox(height: 16),
         FieldLabel(t('recv.lines_left', {'n': left, 'of': lines.length}), key: const Key('recv.lines_left')),
@@ -785,7 +800,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       else
         Text(t('recv.so_far', {
           'received': qtyText(l.received), 'expected': qtyText(l.expected), 'uom': l.uom,
-        }), style: const TextStyle(fontSize: 16)),
+        }), key: const Key('recv.so_far'), style: const TextStyle(fontSize: 16)),
       if (_tag != null) checkLine(true, t('put.new_tag', {'tag': _tag})),
       const SizedBox(height: 12),
       QtyField(controller: _qty, uom: l.uom, fieldKey: const Key('recv.qty')),
