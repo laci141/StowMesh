@@ -68,6 +68,7 @@ const _outageRegressionSeeds = <int>[
   85, // 24.12.2026: with a colleague: fails when the screen does not load the order again after a refused step
   578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
+  395677, // 27.12.2026: the simulator blamed on a scan under a question the replan of a step the queue wrote meanwhile
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
@@ -400,8 +401,12 @@ class _Run {
     await scan(rnd.nextBool() ? 'A-01-02' : _barcode[sku] ?? '8580000000001');
     if (!has('ask.yes')) violation = 'a scan closed the question';
     // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the scan's (seeds 482434,
-    // 482572)
-    final own = [for (final c in server.commands.skip(before)) if (!kept.contains(c['step_id'])) c];
+    // 482572); a replan has an id of its own and belongs to the step that waits for it: a step of the scan would be
+    // here itself (seed 395677)
+    final own = [
+      for (final c in server.commands.skip(before))
+        if (!kept.contains(c['step_id']) && c['command'] != 'process_replan') c,
+    ];
     if (own.isNotEmpty) violation = 'a scan while asked sent $own';
   }
 
