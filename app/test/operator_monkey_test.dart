@@ -71,6 +71,7 @@ const _outageRegressionSeeds = <int>[
 /// Seeds of the runs with a step the server does not answer that once found a fault.
 const _silentRegressionSeeds = <int>[
   133, 142, 971317, 971367, 971373, 971391, 971395, 1500378, // 26.12.2026: a task done again after its step was set aside, then both sent
+  481983, // 27.12.2026: the simulator stopped on two steps in "Not through", each with its own button
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -219,7 +220,7 @@ class _Run {
   bool enabled(String key) {
     final f = find.byKey(Key(key));
     if (f.evaluate().isEmpty) return false;
-    final w = tester.widget(f);
+    final w = tester.widget(f.first); // "Not through" may hold more steps
     return w is ButtonStyleButton ? w.onPressed != null : true;
   }
 
