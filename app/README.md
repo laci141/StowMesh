@@ -88,6 +88,9 @@ The APK can be installed directly (no app store needed), e.g. through the device
 
 ### Release gate
 
+Before the gate raise the version in `pubspec.yaml` and `lib/version.dart` above the one on the devices: an app is
+offered only a higher version, so an APK with the same number never reaches them.
+
 An APK for warehouse workers is built only through the gate, from the repository root:
 
 ```
