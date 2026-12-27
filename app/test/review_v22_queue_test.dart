@@ -466,6 +466,40 @@ void main() {
       });
     }
 
+    // review run 392: the server refuses the goods of a run let go (tests/test_e4.py)
+    Future<void> leaveRun(WidgetTester tester) async {
+      await tap(tester, 'run.leave');
+      await yes(tester);
+    }
+
+    for (final closeNotice in [false, true]) {
+      testWidgets('sorted from the cart, "Leave run", the notice ${closeNotice ? 'closed' : 'still open'}', (tester) async {
+        final (server, _, s) = await sorted(tester, closeNotice);
+        await tap(tester, 'menu.run');
+        await leaveRun(tester);
+        expect(server.sent('leave_run'), isEmpty);
+        await held(tester, server, s, 'sort_item');
+        await leaveRun(tester);                               // settled: the run is let go
+        expect(server.sent('leave_run'), hasLength(1));
+      });
+    }
+
+    // the goods of a slot of the run are kept under their order
+    for (final (of, waits) in [('pick:3', true), ('pick:33', false), ('run:11', false)]) {
+      testWidgets('a step kept as $of, "Leave run" of the run with order 3: ${waits ? 'waits' : 'goes'}', (tester) async {
+        final server = FakeServer()..offline = queueOn;
+        server.userCommands = [...server.userCommands, 'take_next_run', 'leave_run'];
+        final (_, s) = await start(tester, server);
+        await tap(tester, 'menu.run');
+        await tap(tester, 'run.take');
+        await s.queue.keepAside(WorkStep('pick', {'task_id': 7, 'qty': '1', 'tag_code': 'TG0000000026', 'parcel_id': 50}), of: of);
+        await leaveRun(tester);
+        expect(server.sent('leave_run'), hasLength(waits ? 0 : 1));
+        expect(find.byKey(const Key('work.error')), waits ? findsOneWidget : findsNothing);
+        expect(s.queue.refused, hasLength(1));
+      });
+    }
+
     testWidgets('another order is not held back by it', (tester) async {
       final (server, hub, s) = await sorted(tester, true);
       server.parcels[second] = {'parcel_id': 90, 'sscc': second, 'outbound_order_id': 4, 'status': 'open', 'units': 1};
