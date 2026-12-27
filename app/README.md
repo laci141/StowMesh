@@ -10,6 +10,7 @@ Works on rugged scanners and on ordinary phones. Every scan goes through one inp
   with Enter; it is taken even when no field has focus, and also while the quantity field has focus (a fast run of
   keys ending with Enter is a scan, keys typed by hand go into the field).
 - **Camera:** the camera button on every scan screen (ML Kit barcode reader through `mobile_scanner`, works offline).
+  The usage statistics ML Kit sends to Google are switched off in `AndroidManifest.xml`.
 - **By hand:** the keyboard button; a typed item code is reported to the server as manual entry.
 
 ## Picking

@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- update from inside the app (Update button): the system installer still asks the person to confirm -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -44,6 +45,11 @@
             android:name=".UpdateService"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
+        <!-- no usage statistics to Google: ML Kit (camera scanning) sends them through the backend registered here;
+             without it the library drops every record, reading of codes does not need it -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
