@@ -164,8 +164,9 @@ void main() {
     expect(done(tester, '40'), isNull);
   });
 
-  /// A tag the list of the place does not have, counted there (needs the server): lost, left, its notice closed.
-  Future<(FakeServer, ScanHub, Session)> foundTag(WidgetTester tester) async {
+  /// A tag the list of the place does not have, counted there (needs the server): lost, left, its notice closed
+  /// ([notice] false: the notice still open, the step is not in the queue yet).
+  Future<(FakeServer, ScanHub, Session)> foundTag(WidgetTester tester, {bool notice = true}) async {
     final (server, hub, s) = await openCounting(tester);
     await scan(tester, hub, place);
     await scan(tester, hub, brake);
@@ -180,8 +181,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());                 // left with the step unanswered
     await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
     await tester.pumpAndSettle();
-    await tap(tester, 'home.notice_close');
-    expect(s.queue.refused, hasLength(1));
+    if (notice) await tap(tester, 'home.notice_close');
+    expect((s.queue.refused.length, s.unsent?.step.command), notice ? (1, null) : (0, 'count_scan'));
     await tap(tester, 'menu.count');
     await scan(tester, hub, place);
     return (server, hub, s);
@@ -193,6 +194,17 @@ void main() {
     final finished = server.sent('finish_location').length;
     await again(tester);
     expect(finished, 0);
+  });
+
+  testWidgets('C9 the same with its notice on the home screen left open (review run 383)', (tester) async {
+    final (server, _, s) = await foundTag(tester, notice: false);
+    await finish(tester);
+    expect(server.sent('finish_location'), isEmpty);
+    expect(message(tester), contains('neprešl'));
+    expect((s.queue.refused.single.step.command, s.unsent), ('count_scan', null));
+    await again(tester);
+    await finish(tester);
+    expect(server.sent('finish_location'), hasLength(1));
   });
 
   testWidgets('C8 the count of a tag found there, sent again and waiting for the network, is shown as counted', (tester) async {
@@ -217,12 +229,14 @@ void main() {
     if (to != null) await scan(tester, hub, to);
   }
 
-  /// 2 pcs of the announced return DV-5 lost on the way; the screen left, the notice closed.
-  Future<(FakeServer, ScanHub, Session)> lostReturn(WidgetTester tester, {bool late = false, bool own = false}) async {
+  /// 2 pcs of the announced return DV-5 lost on the way; the screen left, the notice closed ([notice] false: still
+  /// open, the step is not in the queue yet). [other]: another item came through before.
+  Future<(FakeServer, ScanHub, Session)> lostReturn(WidgetTester tester,
+      {bool late = false, bool own = false, bool notice = true, bool other = false, Map<String, int> offline = queueOn}) async {
     forgetReturnPlaces();
     final server = FakeServer()
       ..userCommands = ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt']
-      ..offline = queueOn;
+      ..offline = offline;
     final (hub, s) = await start(tester, server);
     await tap(tester, 'menu.returns');
     if (own) {
@@ -231,6 +245,15 @@ void main() {
     } else {
       await tap(tester, 'ret.order.5');
     }
+    if (other) {
+      await scan(tester, hub, '8580000000099');
+      await typeOnKeypad(tester, '1');
+      await tap(tester, 'ret.cond.sellable');
+      await tap(tester, 'ret.reason.WRONG_PART');
+      await tap(tester, 'ret.confirm');
+      await scan(tester, hub, 'RAMPA');
+      expect(server.sent('receive_return'), hasLength(1));
+    }
     if (late) {
       server
         ..nextCommandLate = true
@@ -238,13 +261,13 @@ void main() {
     } else {
       server.loseNextRequest = true;
     }
-    await give(tester, hub, '2');
+    await give(tester, hub, '2', to: other ? null : 'RAMPA');
     expect(find.byKey(const Key('work.retry')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
     await tester.pumpAndSettle();
-    await tap(tester, 'home.notice_close');
-    expect(s.queue.refused, hasLength(1));
+    if (notice) await tap(tester, 'home.notice_close');
+    expect((s.queue.refused.length, s.unsent?.step.command), notice ? (1, null) : (0, 'receive_return'));
     await tap(tester, 'menu.returns');
     return (server, hub, s);
   }
@@ -319,6 +342,48 @@ void main() {
       await tap(tester, 'ask.yes');
     }
     expect(server.sent('cancel_return'), isEmpty);
+  });
+
+  testWidgets('R8 a return is not cancelled while its goods have no answer and their notice is still open (review run 383)',
+      (tester) async {
+    final (server, _, s) = await lostReturn(tester, own: true, notice: false);
+    await tester.tap(order(server));
+    await tester.pumpAndSettle();
+    await tap(tester, 'ret.cancel');
+    await tester.pump(const Duration(seconds: 1));
+    await tap(tester, 'ask.yes');
+    expect(server.sent('cancel_return'), isEmpty);
+    expect(message(tester), contains('neprešl'));
+    expect((s.queue.refused.single.step.command, s.unsent), ('receive_return', null));
+  });
+
+  testWidgets('R9 a return is not closed while its goods have no answer and their notice is still open (review run 383)',
+      (tester) async {
+    final (server, _, s) = await lostReturn(tester, notice: false, other: true);
+    await tap(tester, 'ret.order.5');
+    await tap(tester, 'ret.close');
+    expect(server.sent('close_receipt'), isEmpty);
+    expect(message(tester), contains('neprešl'));
+    expect((s.queue.refused.single.step.command, s.unsent), ('receive_return', null));
+    await again(tester);
+    expect(find.text('2 / 2 ks'), findsOneWidget);
+    await tap(tester, 'ret.close');
+    expect(server.sent('close_receipt'), hasLength(1));
+  });
+
+  testWidgets('R10 nor in a warehouse that keeps no steps without network (offline_max_steps 0)', (tester) async {
+    final (server, _, s) = await lostReturn(tester, own: true, notice: false, offline: {'max_steps': 0, 'max_hours': 8});
+    await tester.tap(order(server));
+    await tester.pumpAndSettle();
+    await tap(tester, 'ret.cancel');
+    await tester.pump(const Duration(seconds: 1));
+    await tap(tester, 'ask.yes');
+    expect(server.sent('cancel_return'), isEmpty);
+    await again(tester);                                       // "Not through" sends it there too
+    expect((s.queue.length, server.sent('receive_return').length), (0, 1));
+    expect(find.byKey(const Key('ret.cancel')), findsNothing); // the goods are there: closed, not cancelled
+    await tap(tester, 'ret.close');
+    expect(server.sent('close_receipt'), hasLength(1));
   });
 
   testWidgets('R7 returned goods sent again, a reading after it lost: they are in the total once', (tester) async {

@@ -465,12 +465,20 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   /// A step that never goes offline (e.g. finishing a document) after steps of its document kept in the queue: they
   /// go first; while they wait for the network (or the server refused one) the step is not sent.
-  /// A document is not closed before a step kept apart from its queue either ([StepQueue.keepAside]); on a server
-  /// without the queue as before.
+  /// A document is not closed before a step kept apart from its queue either ([StepQueue.keepAside]), nor before one
+  /// still kept outside it ([Session.unsent]) - also in a warehouse that keeps no steps without network: "Not through"
+  /// sends them there too.
   Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc, {String? label}) async {
     final session = App.of(context).session;
-    final closes = session.queue.maxSteps > 0 &&
-        const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return'}.contains(step.command);
+    final closes = const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return'}.contains(step.command);
+    // a step without an answer left on another screen, its notice still open, is not in the queue yet (review run 383)
+    for (var u = session.unsent; closes && u != null && u.step.id != step.id; u = session.unsent) {
+      if (!await session.setUnsentAside()) {
+        fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+        return null;
+      }
+      if (!mounted) return null;
+    }
     int left() => session.queue.steps.where((q) => closes ? q.isOf(doc) : q.doc == doc).length;
     if (left() > 0) await session.flushQueue();
     if (!mounted) return null;

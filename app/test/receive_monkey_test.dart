@@ -94,7 +94,7 @@ Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool outages 
 
 class _Receiver extends Operator {
   _Receiver(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false, this.silent = false}) {
-    if (outages) session.queue.addListener(_noteQueued);
+    session.queue.addListener(_noteQueued); // a step without an answer also without the queue (run 383)
   }
 
   final Session session;
@@ -350,7 +350,7 @@ class _Receiver extends Operator {
   /// "Not through" holds back the receipt: the person reads it (the goods stay on the ramp) and drops the steps; the
   /// steps of the receipt it held back go then.
   Future<bool> resolveRefused() async {
-    if (!outages || session.queue.refused.isEmpty || datePicker || has('ask.yes') || !has('queue.badge')) return false;
+    if (session.queue.refused.isEmpty || datePicker || has('ask.yes') || !has('queue.badge')) return false;
     if (silent) return _notThrough(careful: true);
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
@@ -615,10 +615,8 @@ void main() {
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       run.checkWritten();
-      if (outages) {
-        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
-            reason: 'steps left in the queue\n${run.report}');
-      }
+      expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+          reason: 'steps left in the queue\n${run.report}');
       run.table.met(seed, run.knownMet);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });

@@ -28,11 +28,11 @@ import 'zebra_screen.dart';
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[383201, 383304, 383476, 384109];
 
 /// Seeds of the runs with Wi-Fi outages and with a step without an answer that once found a fault.
 const _outageRegressionSeeds = <int>[];
-const _silentRegressionSeeds = <int>[];
+const _silentRegressionSeeds = <int>[383004, 383015, 383037, 383039, 383144];
 
 /// What came with DV-5: 2 sellable brake pads and a damaged filter the ERP did not announce.
 const _came = [
@@ -71,7 +71,7 @@ Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool outages 
 
 class _Returner extends Operator {
   _Returner(super.tester, super.server, super.hub, super.seed, this.session, {this.outages = false, this.silent = false}) {
-    if (outages) session.queue.addListener(_noteQueued);
+    session.queue.addListener(_noteQueued);
   }
 
   final Session session;
@@ -149,10 +149,22 @@ class _Returner extends Operator {
     if (rnd.nextInt(8) > 0) await tap(rnd.nextInt(3) > 0 ? 'ret.reason.WRONG_PART' : 'ret.reason.TRANSPORT');
   }
 
-  /// Leaves with a step without an answer and closes its notice on the home screen: the step goes to "Not through".
+  /// Leaves with a step without an answer and closes its notice on the home screen: the step goes to "Not through". Or
+  /// does not mind the notice, opens the same return again and closes or cancels it (review run 383).
   Future<void> leaveIt() async {
+    final order = onReturn ? orderId : null;
     for (var i = 0; i < 4 && (onReturn || onList); i++) {
       await back();
+    }
+    if (order != null && rnd.nextInt(3) == 0) {
+      await tap('menu.returns');
+      await tap('ret.order.$order');
+      await tap(has('ret.close') ? 'ret.close' : 'ret.cancel');
+      if (has('ask.yes')) {
+        await tester.pump(const Duration(seconds: 1));
+        await tap('ask.yes');
+      }
+      return;
     }
     await tap('home.notice_close');
     if (rnd.nextBool()) await tap('menu.returns');
@@ -335,7 +347,7 @@ class _Returner extends Operator {
     var placesChosen = false, fresh = false;
     for (var i = 0; i < 120; i++) {
       final missing = _came.where((x) => received[x.code]! < x.qty).firstOrNull;
-      if (outages && !datePicker && session.queue.refused.isNotEmpty && await notThrough(careful: true)) continue;
+      if (!datePicker && session.queue.refused.isNotEmpty && await notThrough(careful: true)) continue;
       if (datePicker) {
         await tapText('Zrušiť');
       } else if (has('ask.yes')) {
@@ -377,9 +389,20 @@ class _Returner extends Operator {
     for (final MapEntry(:key, :value) in got.entries) {
       if (value.length > 1) violation = 'one move wrote ${value.length} steps of $key';
     }
+    Map<String, dynamic> sent(String step) => server.commands.firstWhere((c) => c['step_id'] == step);
+    // closing or cancelling a return is not even sent while goods received on it have no answer (review run 383)
+    for (final c in server.commands.skip(before)) {
+      if (c['command'] != 'close_receipt' && c['command'] != 'cancel_return') continue;
+      final order = c['order_id'];
+      final lost = [?session.unsent?.step, for (final q in session.queue.steps) q.step].where((s) =>
+          s.command == 'receive_return' && s.args['order_id'] == order && !server.acceptedSteps.contains(s.id));
+      if (lost.isNotEmpty) {
+        violation = '${c['command']} of return $order was sent while ${lost.first.args['qty']} ${_skuOf[lost.first.args['item_id']]} '
+            'received on it had no answer';
+      }
+    }
     if (has('work.retry') || compound || (!onReturn && !onList)) return;
     final text = banner ?? '-';
-    Map<String, dynamic> sent(String step) => server.commands.firstWhere((c) => c['step_id'] == step);
     if (onReturn) {
       for (final step in got['receive_return']!) {
         final c = sent(step);
@@ -400,6 +423,8 @@ class _Returner extends Operator {
   /// twice, never one missing.
   void checkLines() {
     if (!onReturn || busy || datePicker || has('work.retry') || writtenUnknown(server, session)) return;
+    // a take back waiting in the queue is not foretold; written without an answer, the screen reads it once it comes (seed 383037)
+    if (session.queue.steps.any((q) => q.step.command == 'correct_receipt' && server.acceptedSteps.contains(q.step.id))) return;
     final list = find.descendant(of: find.byType(ReturnOrderScreen), matching: find.byType(ListView));
     if (list.evaluate().isEmpty) return;
     final cards = (tester.widget<ListView>(list.first).childrenDelegate as SliverChildListDelegate).children;
@@ -419,7 +444,14 @@ class _Returner extends Operator {
 
   void takeOver() {
     log.add('--- careful storekeeper');
-    afterCareless = received;
+    // a take back of theirs still without an answer goes from "Not through" later (seed 383015)
+    final takenBack = [?session.unsent?.step, for (final q in session.queue.steps) q.step]
+        .where((s) => s.command == 'correct_receipt' && !server.acceptedSteps.contains(s.id));
+    num later(int item, String condition, String reason) => takenBack.where((s) {
+          final line = server.returnLines[5]!.where((l) => l['line_id'] == server.receipts[s.args['stock_id']]?.$1).firstOrNull;
+          return line?['item_id'] == item && line?['return_condition'] == condition && line?['return_reason'] == reason;
+        }).fold<num>(0, (n, s) => n + num.parse('${s.args['qty']}'));
+    afterCareless = {for (final x in _came) x.code: received[x.code]! - later(x.item, x.condition, x.reason)};
     carelessCloses = {
       for (final c in server.commands) if (c['command'] == 'close_receipt' && c['order_id'] == 5) c['step_id'] as String,
       for (final q in session.queue.steps) if (q.step.command == 'close_receipt') q.step.id,
@@ -518,10 +550,8 @@ void main() {
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       expect(run.violation, isNull, reason: run.report);
       run.checkWritten();
-      if (outages) {
-        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
-            reason: 'steps left in the queue\n${run.report}');
-      }
+      expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+          reason: 'steps left in the queue\n${run.report}');
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }
