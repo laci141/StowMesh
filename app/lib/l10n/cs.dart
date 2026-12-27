@@ -1037,6 +1037,7 @@ const Map<String, String> cs = {
   'home.unsent_left': 'Poslední krok neměl odpověď, když jsi odešel z obrazovky — zkontroluj ho, nebo ho pošli znovu',
   'home.unsent_not_kept': 'Čtečka neumí uložit poslední krok bez odpovědi, asi je plná — pošli ho znovu z úvodní obrazovky',
   'offline.doc_waits': 'Kroky tohoto dokladu uložené bez sítě ještě neprošly ({n}) — počkej na síť',
+  'offline.doc_refused': 'Kroky tohoto dokladu neprošly ({n}) — otevři Neprošlo (červené číslo nahoře) a dořeš je',
   'offline.queue_first': 'Nejdřív musí projít starší kroky ze čtečky ({n}) — počkej na síť a zkus to znovu',
   'offline.older_first': 'Neodesláno. Nejdřív musí projít starší krok bez odpovědi: {label}. Zkus to znovu, nebo pošli starší krok z úvodní obrazovky',
   'home.queue_other': 'Ve čtečce čekají kroky jiného člověka — odešlou se, až se přihlásí',

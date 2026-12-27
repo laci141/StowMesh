@@ -1037,6 +1037,7 @@ const Map<String, String> ro = {
   'home.unsent_left': 'Ultimul pas nu avea răspuns când ai ieșit din ecran — verifică-l sau trimite-l din nou',
   'home.unsent_not_kept': 'Dispozitivul nu poate salva ultimul pas fără răspuns, probabil e plin — trimite-l din nou de pe ecranul principal',
   'offline.doc_waits': 'Pașii acestui document salvați fără rețea nu au trecut încă ({n}) — așteaptă rețeaua',
+  'offline.doc_refused': 'Pași ai acestui document nu au trecut ({n}) — deschide Nu a trecut (numărul roșu de sus) și rezolvă-i',
   'offline.queue_first': 'Întâi trebuie să treacă pașii mai vechi de pe dispozitiv ({n}) — așteaptă rețeaua și încearcă din nou',
   'offline.older_first': 'Netrimis. Întâi trebuie să treacă un pas mai vechi fără răspuns: {label}. Încearcă din nou sau trimite pasul mai vechi de pe ecranul principal',
   'home.queue_other': 'Pe dispozitiv așteaptă pașii altei persoane — se trimit când se autentifică ea',

@@ -534,11 +534,13 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     };
     if (!mounted) return null;
     bool holds(QueuedStep q) => (q.isOf(doc) && !forIt(q)) || also.any(q.isOf) || (elsewhere(q) && closing.contains(q.step.args['parcel_id']));
-    int left() => session.queue.steps.where((q) => closes ? holds(q) : q.doc == doc).length;
-    if (left() > 0) await session.flushQueue();
+    List<QueuedStep> left() => [for (final q in session.queue.steps) if (closes ? holds(q) : q.doc == doc) q];
+    if (left().isNotEmpty) await session.flushQueue();
     if (!mounted) return null;
-    if (left() > 0) {
-      fail(t('offline.doc_waits', {'n': left()}));
+    final still = left();
+    if (still.isNotEmpty) {
+      // a step in "Not through" waits for the person, not for the network (picker seed 836807)
+      fail(t(still.any((q) => q.refused != null) ? 'offline.doc_refused' : 'offline.doc_waits', {'n': still.length}));
       return null;
     }
     return run(step, label: label, of: doc);

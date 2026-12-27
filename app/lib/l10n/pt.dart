@@ -1020,6 +1020,7 @@ const Map<String, String> pt = {
   'home.unsent_left': 'O último passo não tinha resposta quando saíste do ecrã — verifica-o ou envia-o de novo',
   'home.unsent_not_kept': 'O dispositivo não consegue guardar o último passo sem resposta, deve estar cheio — envia-o de novo a partir do ecrã inicial',
   'offline.doc_waits': 'Os passos deste documento guardados sem rede ainda não passaram ({n}) — espera pela rede',
+  'offline.doc_refused': 'Há passos deste documento que não passaram ({n}) — abre Não passou (o número vermelho em cima) e resolve-os',
   'offline.queue_first': 'Primeiro têm de passar os passos mais antigos do dispositivo ({n}) — espera pela rede e tenta de novo',
   'offline.older_first': 'Não enviado. Primeiro tem de passar um passo mais antigo sem resposta: {label}. Tenta de novo, ou envia o passo mais antigo a partir do ecrã inicial',
   'home.queue_other': 'Há passos de outra pessoa à espera no dispositivo — são enviados quando ela iniciar sessão',

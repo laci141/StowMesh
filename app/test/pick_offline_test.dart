@@ -50,6 +50,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pick.close_parcel')));
     await tester.pumpAndSettle();
     expect(server.sent('close_parcel'), isEmpty);                 // the pick goes first
+    expect(find.textContaining('počkaj na sieť'), findsOneWidget);
     expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget);
 
     server.down = false;
@@ -166,6 +167,9 @@ void main() {
         expect(server.sent('open_parcel'), hasLength(1));
         expect(server.parcels[first]!['status'], 'open');
         expect(find.byKey(const Key('work.error')), findsOneWidget);
+        // the network is fine, waiting for it would never help (picker seed 836807)
+        expect(find.textContaining('otvor Neprešlo'), findsOneWidget);
+        expect(find.textContaining('počkaj na sieť'), findsNothing);
         await sendAgain(tester, server, session);
       });
 

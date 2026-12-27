@@ -1020,6 +1020,7 @@ const Map<String, String> nl = {
   'home.unsent_left': 'De laatste stap had geen antwoord toen je het scherm verliet — controleer hem of verstuur hem opnieuw',
   'home.unsent_not_kept': 'Het apparaat kan de laatste stap zonder antwoord niet bewaren, het is waarschijnlijk vol — verstuur hem opnieuw vanaf het startscherm',
   'offline.doc_waits': 'Stappen van dit document die zonder netwerk zijn bewaard, zijn nog niet door ({n}) — wacht op het netwerk',
+  'offline.doc_refused': 'Stappen van dit document zijn niet door ({n}) — open Niet door (het rode getal bovenaan) en handel ze af',
   'offline.queue_first': 'Eerst moeten oudere stappen van dit apparaat door ({n}) — wacht op het netwerk en probeer opnieuw',
   'offline.older_first': 'Niet verstuurd. Eerst moet een oudere stap zonder antwoord door: {label}. Probeer opnieuw, of verstuur de oudere stap vanaf het startscherm',
   'home.queue_other': 'Op dit apparaat wachten stappen van iemand anders — ze worden verzonden zodra die persoon zich aanmeldt',

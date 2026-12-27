@@ -1020,6 +1020,7 @@ const Map<String, String> hu = {
   'home.unsent_left': 'Az utolsó lépésre nem jött válasz, amikor kiléptél a képernyőről — ellenőrizd, vagy küldd újra',
   'home.unsent_not_kept': 'Az eszköz nem tudja elmenteni az utolsó, válasz nélküli lépést, valószínűleg megtelt — küldd el újra a kezdőképernyőről',
   'offline.doc_waits': 'A bizonylat hálózat nélkül mentett lépései még nem mentek át ({n}) — várd meg a hálózatot',
+  'offline.doc_refused': 'A bizonylat lépései nem mentek át ({n}) — nyisd meg: Nem ment át (piros szám fent), és rendezd őket',
   'offline.queue_first': 'Előbb az eszköz régebbi lépéseinek kell átmenniük ({n}) — várd meg a hálózatot, és próbáld újra',
   'offline.older_first': 'Nincs elküldve. Előbb egy régebbi, válasz nélküli lépésnek kell átmennie: {label}. Próbáld újra, vagy küldd el a régebbi lépést a kezdőképernyőről',
   'home.queue_other': 'Az eszközön egy másik ember lépései várnak — akkor mennek el, ha ő bejelentkezik',

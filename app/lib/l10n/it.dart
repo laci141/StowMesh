@@ -1020,6 +1020,7 @@ const Map<String, String> it = {
   'home.unsent_left': 'L\'ultimo passo non aveva risposta quando hai lasciato la schermata — controllalo o invialo di nuovo',
   'home.unsent_not_kept': 'Il dispositivo non riesce a salvare l\'ultimo passo senza risposta, forse è pieno — invialo di nuovo dalla schermata iniziale',
   'offline.doc_waits': 'I passi di questo documento salvati senza rete non sono ancora passati ({n}) — aspetta la rete',
+  'offline.doc_refused': 'Alcuni passi di questo documento non sono passati ({n}) — apri Non passato (il numero rosso in alto) e risolvili',
   'offline.queue_first': 'Prima devono passare i passi più vecchi del dispositivo ({n}) — aspetta la rete e riprova',
   'offline.older_first': 'Non inviato. Prima deve passare un passo più vecchio senza risposta: {label}. Riprova, o invia il passo più vecchio dalla schermata iniziale',
   'home.queue_other': 'Sul dispositivo ci sono passi di un’altra persona in attesa — partono quando accede',

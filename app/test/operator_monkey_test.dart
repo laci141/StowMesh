@@ -79,6 +79,7 @@ const _silentRegressionSeeds = <int>[
 /// … and with another label meanwhile.
 const _labelRegressionSeeds = <int>[
   768403, // 27.12.2026: two readings of the screen held the queue at once and the step sent again was never sent
+  836807, // 27.12.2026: closing refused for a pick without an answer said "wait for the network" though it was in "Not through"
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -823,6 +824,9 @@ class _Run {
           return false;
         }
         await tap(has('pick.close_parcel') ? 'pick.close_parcel' : 'pick.to_list');
+        // a pick left without an answer on the screen before, its notice still open: closing puts it into "Not through"
+        // and says so - it goes again from there, then the parcel is closed (seed 836807)
+        if (onOrder && outages && session!.queue.refused.isNotEmpty && find.textContaining('otvor Neprešlo').evaluate().isNotEmpty) continue;
         if (onOrder) {
           log.add('?? the document screen stays after closing');
           return false;
