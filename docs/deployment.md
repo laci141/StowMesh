@@ -94,6 +94,11 @@ restored database has never seen, and it gives the numbers of rows out again, so
    `python -m stowmesh.api new-installation`. It gives the database its own number and ends every login: scanners do not
    send it the steps they still hold, and tell the person about them. A supervisor or an administrator drops them on the
    scanner once the goods are put right.
+   **Scanners with the app 0.2.0+50 or older** do not know the number of the installation: after the next login they
+   would send the steps they still hold, and the server could not tell that they mean other goods. Before the API starts,
+   run `python -m stowmesh.api revoke <device>` for each of them too. The old app then disconnects itself at its start or
+   at the login and drops those steps without showing them, so they must be written down in step 1. Update the app only
+   after that, not before, and connect the scanner with a new code.
 4. Start the API. Everybody signs in again.
 5. Do again, or count, what was done after the backup: the goods lie where the people put them, not where the backup says.
 
