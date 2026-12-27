@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/pick_list.dart' show PickListScreen;
 import 'package:stowmesh_scanner/screens/pick_order.dart' show PickOrderScreen;
@@ -125,7 +126,8 @@ final _moves = <String, int>{};
 var _movesTotal = 0;
 
 class _Run {
-  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false, this.silent = false})
+  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false, this.silent = false,
+      this.labels = false})
     : rnd = Random(seed) {
     if (outages) session!.queue.addListener(_noteQueued);
   }
@@ -136,6 +138,10 @@ class _Run {
 
   /// The server gives no answer to one pick while it answers the others (review v22 C4).
   final bool silent;
+
+  /// Back on the order the person takes another label than that of its open parcel (review run 386).
+  final bool labels;
+  static var labelsWhileUnsettled = 0; // ... while a pick of the order had no answer, over all runs
   static final used = <String, int>{}; // what the person did with the steps in "Not through", over all runs
 
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
@@ -706,7 +712,38 @@ class _Run {
         if (session!.queue.refused.isNotEmpty || session!.queue.stuck != null) (6, () => _notThrough()),
       ],
       if (colleague) (session!.queue.waiting > 0 ? 8 : 2, colleaguePicks),
+      if (labels && (p == 'Naskenuj artikel' || askedPlace != null)) (12, otherLabel),
     ];
+  }
+
+  /// A pick out of a tag gets no answer, the app is started again and the person takes a new label (or that of a closed
+  /// parcel) instead of the open one: "yes, that one is full".
+  Future<void> otherLabel() async {
+    await scan(sku == 'FIL-200' ? 'TG0000000034' : 'TG0000000026');
+    if (!enabled('pick.confirm')) return;
+    server.loseNextRequest = true;
+    await tap('pick.confirm');
+    server.loseNextRequest = false;
+    if (session!.unsent?.step.command != 'pick') return;
+    log.add('the app is started again');
+    leftOrder = true;
+    server.loseNextGet = null; // the list of orders loads
+    await tester.pumpWidget(const SizedBox()); // the screen itself does not let the person leave now
+    await tester.pumpWidget(StowmeshApp(session: session!, scanner: hub));
+    await settle();
+    if (rnd.nextBool()) await tap('home.notice_close');
+    await tap('menu.pick');
+    await reopen();
+    if (!prompt.startsWith('Pokračuj do balíka ')) return;
+    final apart = [?session!.unsent?.step, for (final q in session!.queue.refused) if (q.doc.startsWith('step:')) q.step];
+    if (apart.any((x) => x.command == 'pick')) labelsWhileUnsettled++;
+    final closed = [
+      for (final p in server.parcels.values)
+        if (p['outbound_order_id'] == 3 && p['status'] == 'closed') p['sscc'] as String,
+    ];
+    await scan(closed.isNotEmpty && rnd.nextBool() ? closed[rnd.nextInt(closed.length)] : nextSscc());
+    await tester.pump(const Duration(seconds: 1));
+    if (has('ask.yes')) await tap('ask.yes');
   }
 
   /// One random mistake (or a correct move — careless people also do things right).
@@ -1093,11 +1130,12 @@ void main() {
         if (!_buckets.contains(e.key)) '${e.key} ${e.value}'].join(', ')}',
     );
     // ignore: avoid_print
-    if (env['MONKEY_STATS'] == '1') print('picks without an answer: ${_Run.used}');
+    if (env['MONKEY_STATS'] == '1') print('picks without an answer: ${_Run.used}, another label meanwhile: ${_Run.labelsWhileUnsettled}');
     if (count >= 200) {
       for (final k in ['queue.set_aside', 'queue.again', 'queue.discard']) {
         expect(_Run.used[k] ?? 0, greaterThanOrEqualTo(5), reason: 'the simulator hardly used $k: ${_Run.used}');
       }
+      expect(_Run.labelsWhileUnsettled, greaterThanOrEqualTo(5), reason: 'hardly another label while a pick had no answer');
     }
     if (count < 100) return; // a few seeds say little about the shares
     for (final b in _buckets) {
@@ -1112,8 +1150,8 @@ void main() {
   _flowMatrix(zebra);
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false, bool colleague = false, bool silent = false}) {
-    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}${silent ? ' and a step without an answer' : ''}, seed $seed'
+  void careless(int seed, {bool outages = false, bool colleague = false, bool silent = false, bool labels = false}) {
+    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}${silent ? ' and a step without an answer' : ''}${labels ? ' and another label' : ''}, seed $seed'
         '${zebra ? ' (Zebra)' : ''}',
         (tester) async {
       if (zebra) useZebraScreen(tester, fontScale: 1.15);
@@ -1130,7 +1168,7 @@ void main() {
       }
       hub.startKeyboard();
       addTearDown(hub.dispose);
-      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague, silent: silent);
+      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague, silent: silent, labels: labels);
       server.silentCommands = {'pick', 'pick_short', 'pick_later'};
       await run.startAt(run.rnd.nextInt(4));
 
@@ -1200,5 +1238,8 @@ void main() {
   }
   for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._silentRegressionSeeds}) {
     careless(seed, outages: true, silent: true);
+  }
+  for (final seed in seeds.take(max(1, count ~/ 4))) {
+    careless(seed, outages: true, silent: true, labels: true);
   }
 }

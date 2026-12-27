@@ -470,7 +470,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// sends them there too.
   Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc, {String? label}) async {
     final session = App.of(context).session;
-    final closes = const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return'}.contains(step.command);
+    // a new label, or a closed parcel opened again, closes the open parcel of the order (close_open, review run 386)
+    final closes = const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return'}.contains(step.command) ||
+        step.args['close_open'] == true;
+    // the goods waiting for the very parcel opened again do not stop it: they can be settled only once it is open
+    bool forIt(QueuedStep q) => step.command == 'reopen_parcel' && q.step.args['parcel_id'] == step.args['parcel_id'];
     // a step without an answer left on another screen, its notice still open, is not in the queue yet (review run 383)
     for (var u = session.unsent; closes && u != null && u.step.id != step.id; u = session.unsent) {
       if (!await session.setUnsentAside()) {
@@ -479,7 +483,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       }
       if (!mounted) return null;
     }
-    int left() => session.queue.steps.where((q) => closes ? q.isOf(doc) : q.doc == doc).length;
+    int left() => session.queue.steps.where((q) => closes ? q.isOf(doc) && !forIt(q) : q.doc == doc).length;
     if (left() > 0) await session.flushQueue();
     if (!mounted) return null;
     if (left() > 0) {

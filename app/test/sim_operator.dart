@@ -614,8 +614,8 @@ List<(int, Future<void> Function())> silentMoves(FakeServer server, Session sess
 bool writtenUnknown(FakeServer server, Session session) => session.queue.steps.any((q) =>
     (q.refused != null && server.acceptedSteps.contains(q.step.id)) || server.acceptedSteps.contains(q.step.args['dropped_step']));
 
-/// "Not through" opened by its badge: one of the offered things done with one step (or with all). [careful]: what got no
-/// answer goes again, what the server refused is dropped. false = nothing is there.
+/// "Not through" opened by its badge: one of the offered things done with one step (or with all). [careful]: one
+/// after another, what got no answer goes again, what the server refused is dropped. false = nothing is there.
 Future<bool> useNotThrough(WidgetTester tester, Session session, Random rnd, Map<String, int> used, bool Function(String key) has,
     Future<void> Function(String key) tap, Future<void> Function() settle, {bool careful = false}) async {
   if (!has('queue.badge') || has('ask.yes') || (session.queue.refused.isEmpty && session.queue.stuck == null)) return false;
@@ -625,7 +625,7 @@ Future<bool> useNotThrough(WidgetTester tester, Session session, Random rnd, Map
     final again = has('queue.again_all') ? 'queue.again_all' : 'queue.again';
     final what = !careful
         ? offered[rnd.nextInt(offered.length)]
-        : (session.queue.refused.any((q) => q.isLocal) ? again : 'queue.discard');
+        : (session.queue.refused.firstOrNull?.isLocal ?? false ? again : 'queue.discard');
     if (!careful) used.update(what, (n) => n + 1, ifAbsent: () => 1);
     if (has(what)) {
       await tester.ensureVisible(find.byKey(Key(what)).first);
