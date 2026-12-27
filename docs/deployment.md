@@ -161,7 +161,7 @@ Environment:
 ```
 python -m stowmesh.api user jane --name "Jane" --roles admin --new-pin   # first administrator; others in the app (Users)
 python -m stowmesh.api upgrade                                # after installing newer code: the database to its version
-python -m stowmesh.api new-installation                       # after copying or restoring a database: its own number, everybody signs in again
+python -m stowmesh.api new-installation                       # after copying or restoring a database: its own number, everybody signs in again; old apps need `revoke` too (section 2, Backup)
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
 python -m stowmesh.api badge jane                             # personal card (or on the web: Users)
 python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner (or on the web: Devices)

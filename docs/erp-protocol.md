@@ -126,11 +126,18 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 
 ### 3.4 Restoring the database from a backup
 
-1. Stop the adapter and the API. Restore the Stowmesh database; keep the adapter's own record of done keys as it is
+The scanners need their own steps, before the restore and again before the API starts, otherwise a step still waiting on
+a scanner can move other goods. They are in [deployment.md, section 2, Backup](deployment.md#backup); the steps below
+say where they belong and add what concerns the adapter.
+
+1. Let the scanners send their queues while the old server still answers (deployment.md, step 1).
+2. Stop the adapter and the API. Restore the Stowmesh database; keep the adapter's own record of done keys as it is
    (do not restore it to the same time).
-2. Start the API, then the adapter. A message that was in the backup keeps its key, so what the ERP already booked is
+3. **Do not start the API yet:** run `upgrade` if the backup is older than the code, `new-installation`, and `revoke` for
+   each scanner with the app 0.2.0+50 or older (deployment.md, step 3). The service token of the adapter stays valid.
+4. Start the API, then the adapter. A message that was in the backup keeps its key, so what the ERP already booked is
    recognized and only confirmed; a message written after the restore has a new key and is booked.
-3. What people did between the backup and the failure is not in Stowmesh, but the ERP may have booked it. Compare the
+5. What people did between the backup and the failure is not in Stowmesh, but the ERP may have booked it. Compare the
    stock (section 7) and count the places worked on in that time before the difference batch.
 
 ## 4. Partial receipts
