@@ -206,7 +206,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // a typed "0" + Enter is a slip on the keypad as easily as an answer: it asks like "Not found" (simulator
       // seed 228); the NOTHING HERE button after "−" stays without a question (V-M2)
       case PadKind.enter when _stage == PickStage.qty:
-        _zero ? _short() : _confirm();
+        _zero ? _short() : _pressConfirm();
       case PadKind.escape when _stage == PickStage.qty && _tagCode == null:
         setState(() => _stage = PickStage.item);
       case PadKind.escape when _stage == PickStage.qty || _stage == PickStage.item:
@@ -227,9 +227,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       setState(() {
         _qty.text = formatQty('$rest');
         _qtyTyped = false;
+        qtyReplaced(_qty);
       });
     } else if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
-      await _load(); // expired: the task got another place; over_pick: the task changed meanwhile
+      await readAfterRefusal(_load); // expired: the task got another place; over_pick: the task changed meanwhile
     } else if (_placeRefused.contains(e.code) && _stage == PickStage.qty && mounted) {
       final row = _current, place = _tagCode ?? _scannedPlace;
       setState(_resetPlace); // the error stays; the picker scans the place again
@@ -613,6 +614,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// "−" went down to 0: the box or tag at the place is empty (V-M2).
   bool get _zero => num.tryParse(_qty.text.replaceAll(',', '.')) == 0;
+
+  Future<void> _pressConfirm() async {
+    if (!pressMeantOld(_qty)) await _confirm();
+  }
 
   Future<void> _confirm() async {
     final row = _current!;
@@ -1106,7 +1111,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                   )
                 : FilledButton.icon(
                     key: const Key('pick.confirm'),
-                    onPressed: blocked ? null : _confirm,
+                    onPressed: blocked ? null : _pressConfirm,
                     icon: const Icon(Icons.check),
                     label: Text(
                       t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),

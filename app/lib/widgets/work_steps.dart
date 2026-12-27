@@ -85,6 +85,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (_onQueue != null) _watched?.removeListener(_onQueue!);
     _watched?.sentListeners.remove(_onSent);
     _keptRetry?.cancel();
+    _replacedPause?.cancel();
     busyInputs.dispose();
     super.dispose();
   }
@@ -115,6 +116,28 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   void suggestQty(TextEditingController qty, String text) {
     qty.text = text;
     _keypadWrote[qty] = null;
+  }
+
+  Timer? _replacedPause;
+  String? _replacedBy;
+
+  /// The server refused the quantity and [qty] now offers another one: a press of Confirm on its way still meant the old
+  /// one ([pressMeantOld]).
+  void qtyReplaced(TextEditingController qty) {
+    _replacedBy = qty.text;
+    _replacedPause?.cancel();
+    _replacedPause = Timer(const Duration(seconds: 1), () {});
+  }
+
+  /// Confirm pressed again and again on slow Wi-Fi: the presses after the refusal would write the offered quantity the
+  /// person has not read (picker seed 768457, review run 394). It is taken after a pause without a press, or at once
+  /// when the person typed another quantity.
+  bool pressMeantOld(TextEditingController qty) {
+    if (!(_replacedPause?.isActive ?? false) || qty.text != _replacedBy) return false;
+    qtyReplaced(qty);
+    uiLog.add('msg', {'level': 'busy_input', 'what': 'early'});
+    Sounds.cue(Cue.error);
+    return true;
   }
 
   void fail(Object e) {
@@ -394,6 +417,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The load after a refusal was lost and there was no copy to show (a step the screen does not foretell drops it):
   /// the screen may still show the refused step as done, so [canReload] keeps "Retry" until a load comes (review run 343).
   bool refusalUnread = false;
+
+  /// The document read again after a refusal shown now ([onRejected]). When that reading is lost, the person still reads
+  /// why the step was refused, not the network error over it, and "Retry" reads the document (review run 394).
+  Future<void> readAfterRefusal(Future<void> Function() load) async {
+    final why = error;
+    refusalUnread = true;
+    await load();
+    if (mounted && refusalUnread) setState(() => error = why);
+  }
 
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals

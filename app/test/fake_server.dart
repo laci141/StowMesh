@@ -2020,7 +2020,11 @@ class FakeServer {
         final q = num.parse('${b['qty']}');
         if (itemPlaces != null && q > rest) {
           refused++;
-          return _json(409, {'error': 'over_pick', 'message': 'Úloha má na vychystanie $rest, nie $q'});
+          return _json(409, {
+            'error': 'over_pick',
+            'message': 'Z tohto miesta vezmi najviac $rest, nie $q',
+            'data': {'rest': '$rest'},
+          });
         }
         picks++;
         pickedQty[task['task_id'] as int] = (pickedQty[task['task_id']] ?? 0) + q;

@@ -54,7 +54,7 @@ const _regressionSeeds = <int>[
   739732, 739832, // 18.12.2026: a confirm while the reasons of "not found" loaded: the question of that pick got lost
   739983, // 18.12.2026: Back on a done order asked "close the parcel?" and the next Enter closed it
   405309, // 22.12.2026: "Close parcel" tapped again while the lost closing waited for Retry sent a new closing
-  768457, // 27.12.2026 (Zebra): the simulator took a new try after a refused pick, its reload lost, as a second pick
+  768457, // 27.12.2026 (Zebra): Confirm pressed on after a refused 5 wrote the 2 the server offered instead
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
@@ -488,12 +488,12 @@ class _Run {
   }
 
   /// Picks sent since [before] (a step sent again — Retry, replan — is one pick), not the steps the queue of the
-  /// device [kept] before and writes now that the Wi-Fi is back (B2). A pick after a refused one is a new try, not a
-  /// second pick (seed 768457); one after a pick written or without an answer counts, whatever the server said to it.
+  /// device [kept] before and writes now that the Wi-Fi is back (B2). A pick after a refused one counts too: the
+  /// presses meant the refused quantity, not the one offered in its place (seed 768457).
   int _picksSince(int before, Set<String> kept) => {
     for (final c in server.commands.skip(before))
       if (c['command'] == 'pick' && !kept.contains(c['step_id'])) c['step_id'],
-  }.skipWhile((id) => server.refusedSteps.containsKey(id) && !server.acceptedSteps.contains(id)).length;
+  }.length;
 
   /// The impatient picker (pilot 12.12.2026, slow Wi-Fi): presses something, and while the answer is on the way
   /// taps the button again (also twice quickly or with a sliding finger), scans the same code again or presses

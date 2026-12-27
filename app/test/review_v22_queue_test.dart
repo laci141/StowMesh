@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
@@ -199,6 +200,77 @@ void main() {
     expect((server.pickedQty[7], s.queue.length), (2, 0));
   });
 
+  // ---------------------------------------------------------------- the reason of a refusal (review run 394)
+  Future<(FakeServer, ScanHub)> picking(WidgetTester tester) async {
+    final server = FakeServer()
+      ..askAfterPick = null
+      ..itemPlaces = {40: {101}};
+    final (hub, _) = await start(tester, server);
+    await tap(tester, 'menu.pick');
+    await tester.tap(find.text('A-01-02'));
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '000000000000000123');
+    return (server, hub);
+  }
+
+  testWidgets('more than the task needs from a tag: the picker stays at the quantity with what is left, one more press '
+      'picks it', (tester) async {
+    final (server, hub) = await picking(tester);
+    await scan(tester, hub, 'TG0000000026');
+    await tester.enterText(find.byKey(const Key('pick.qty')), '5');
+    await tester.pumpAndSettle();
+    server.latency = const Duration(milliseconds: 800);
+    final confirm = find.byKey(const Key('pick.confirm'));
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 7; i++) {                              // the answer comes between them: all meant the 5
+      i.isEven ? await tester.tap(confirm, warnIfMissed: false) : await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(tester.widget<TextField>(find.byKey(const Key('pick.qty'))).controller!.text, '2');
+    expect((server.pickedQty[7], server.sent('pick').length), (null, 1));
+    expect(message(tester), contains('najviac 2'));
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tap(tester, 'pick.confirm');
+    expect(server.pickedQty[7], 2);
+  });
+
+  testWidgets('another quantity typed after the refusal is taken at once', (tester) async {
+    final (server, hub) = await picking(tester);
+    await scan(tester, hub, 'TG0000000026');
+    await tester.enterText(find.byKey(const Key('pick.qty')), '5');
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const Key('pick.confirm'));
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(message(tester), contains('najviac 2'));
+    await tester.enterText(find.byKey(const Key('pick.qty')), '1');
+    await tester.pump();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(server.pickedQty[7], 1);
+  });
+
+  testWidgets('a refused pick, the order read after it lost: the reason stays, "Retry" reads the order', (tester) async {
+    final (server, hub) = await picking(tester);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server
+      ..refuseNext = ('pick', 'task_closed', 'Úloha je už uzavretá')
+      ..loseNextGet = '/v1/work/pick';
+    await tap(tester, 'pick.confirm');
+    expect(server.loseNextGet, isNull);
+    expect(message(tester), 'Úloha je už uzavretá');
+    await tap(tester, 'work.retry');
+    expect(message(tester), isNull);
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+    expect(prompt(tester), contains('A-01-02'));
+  });
+
   // ---------------------------------------------------------------- T3, T4 the cart
   FakeServer cart() => FakeServer()
     ..batchRun = true
@@ -241,6 +313,22 @@ void main() {
     expect(find.byKey(const Key('work.error')), findsNothing);
     await scan(tester, hub, '8580000000099');
     expect(find.byKey(const Key('cart.collect')), findsOneWidget);
+  });
+
+  testWidgets('a refused stop, the run read after it lost: the reason stays, "Retry" reads the run', (tester) async {
+    final server = cart();
+    final (hub, _) = await openCart(tester, server);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server
+      ..refuseNext = ('collect_stop', 'expired', 'Dávka je po dátume spotreby')
+      ..loseNextGet = '/v1/runs/';
+    await tap(tester, 'cart.collect');
+    expect(server.loseNextGet, isNull);
+    expect(message(tester), 'Dávka je po dátume spotreby');
+    await tap(tester, 'work.retry');
+    expect(message(tester), isNull);
+    expect(find.byKey(const Key('work.retry')), findsNothing);
   });
 
   testWidgets('T4 goods of the cart sorted by "Send again" while they are chosen are not offered for sorting again',

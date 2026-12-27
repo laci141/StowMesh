@@ -292,7 +292,7 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
       _placeId = null; // the stop got another lot (maybe another place): collect from the new list
       _placeCode = null;
       _group = null;
-      await _load();
+      await readAfterRefusal(_load);
     }
   }
 

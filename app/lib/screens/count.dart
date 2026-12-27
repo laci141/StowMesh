@@ -627,7 +627,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   @override
   Future<void> onRejected(ApiException e) async {
     // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
-    if (e.code == 'count_conflict' || e.code == 'not_found') await _load();
+    if (e.code == 'count_conflict' || e.code == 'not_found') await readAfterRefusal(_load);
     if (!mounted) return;
     final data = e.data;
     final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;

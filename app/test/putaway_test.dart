@@ -342,10 +342,15 @@ void main() {
       await scan(tester, hub, '8580000000001');
       await scan(tester, hub, 'A-01-02');
       server.colleagueTakes(201, 7, 'NEZARADENE');
-      await tester.tap(find.byKey(const Key('put.confirm')));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 6; i++) {      // pressed on: all the presses meant the 10 (review run 394)
+        await tester.tap(find.byKey(const Key('put.confirm')), warnIfMissed: false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(server.acceptedSteps, isEmpty);
       expect(find.byKey(const Key('work.error')), findsOneWidget);
       expect(tester.widget<TextField>(find.byKey(const Key('put.qty'))).controller!.text, '3');
+      await tester.pump(const Duration(milliseconds: 1100));
       await tester.tap(find.byKey(const Key('put.confirm')));
       await tester.pumpAndSettle();
       expect(message(tester), 'Presunuté 3 ks na A-01-02');

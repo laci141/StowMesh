@@ -380,11 +380,15 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   /// Keypad: a smaller quantity and Enter = confirm (review v16 A2).
   @override
   void onKey(PadKey key) {
-    if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _confirm);
+    if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _pressConfirm);
   }
 
   /// One call per scan: the server says what the code is (review v19 H1, M7).
   Future<Scanned> _scan(String code, String context) => scanHere(_get, code, context: context);
+
+  Future<void> _pressConfirm() async {
+    if (!pressMeantOld(_qty)) await _confirm();
+  }
 
   Future<void> _confirm() async {
     if (_rowOld && !await _rowRead()) return;
@@ -593,6 +597,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     try {
       await _reload();
       await _follow(offer: true);
+      if (mounted && _row != null) qtyReplaced(_qty);
     } on ApiException {
       _stale = true; // the lists were not read: "Retry" reads them
       _rowOld = _row != null;
@@ -778,7 +783,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       primary: row != null && _stage == PutStage.qty
           ? FilledButton.icon(
               key: const Key('put.confirm'),
-              onPressed: blocked ? null : _confirm,
+              onPressed: blocked ? null : _pressConfirm,
               icon: const Icon(Icons.check),
               label: ListenableBuilder(
                 listenable: _qty,
