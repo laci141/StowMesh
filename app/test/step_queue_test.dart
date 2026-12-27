@@ -167,4 +167,42 @@ void main() {
     expect((q.length, q.online), (0, true));
     q.dispose();
   });
+
+  test('two screens reading at once hold the queue: the step waiting goes when the later one ends (seed 768403)', () async {
+    for (var apart = 0; apart < 8; apart++) { // how much later the second reading ends, in turns of the event loop
+      final q = await opened(who: apart);
+      final s = receive(apart);
+      await q.add(s, 'receipt:1');
+      Future<void> reading(int turns) async {
+        try {
+          await q.hold(() async {
+            for (var i = 0; i < turns; i++) {
+              await null;
+            }
+          });
+        } finally {
+          q.flush(server.send).ignore(); // as WorkSteps.settled
+        }
+      }
+
+      await Future.wait([reading(3), reading(3 + apart)]);
+      await pumpEventQueue();
+      expect((server.written.contains(s.id), q.length), (true, 0), reason: 'the second reading ended $apart turns later');
+      q.dispose();
+    }
+  });
+
+  test('a reading that holds the queue does not cancel its next try', () async {
+    final q = await opened();
+    final s = receive(1);
+    await q.add(s, 'receipt:1');
+    server.down = true;
+    await q.flush(server.send);
+    server.down = false;
+    await q.hold(() => q.flush(server.send)); // nothing is sent while it reads
+    expect(server.written, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 1300));
+    expect(server.written, [s.id]);
+    q.dispose();
+  });
 }

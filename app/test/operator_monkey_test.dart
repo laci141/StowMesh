@@ -54,6 +54,7 @@ const _regressionSeeds = <int>[
   739732, 739832, // 18.12.2026: a confirm while the reasons of "not found" loaded: the question of that pick got lost
   739983, // 18.12.2026: Back on a done order asked "close the parcel?" and the next Enter closed it
   405309, // 22.12.2026: "Close parcel" tapped again while the lost closing waited for Retry sent a new closing
+  768457, // 27.12.2026 (Zebra): the simulator took a new try after a refused pick, its reload lost, as a second pick
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
@@ -73,6 +74,11 @@ const _outageRegressionSeeds = <int>[
 const _silentRegressionSeeds = <int>[
   133, 142, 971317, 971367, 971373, 971391, 971395, 1500378, // 26.12.2026: a task done again after its step was set aside, then both sent
   481983, // 27.12.2026: the simulator stopped on two steps in "Not through", each with its own button
+];
+
+/// … and with another label meanwhile.
+const _labelRegressionSeeds = <int>[
+  768403, // 27.12.2026: two readings of the screen held the queue at once and the step sent again was never sent
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -482,11 +488,12 @@ class _Run {
   }
 
   /// Picks sent since [before] (a step sent again — Retry, replan — is one pick), not the steps the queue of the
-  /// device [kept] before and writes now that the Wi-Fi is back (B2).
+  /// device [kept] before and writes now that the Wi-Fi is back (B2). A pick after a refused one is a new try, not a
+  /// second pick (seed 768457); one after a pick written or without an answer counts, whatever the server said to it.
   int _picksSince(int before, Set<String> kept) => {
     for (final c in server.commands.skip(before))
       if (c['command'] == 'pick' && !kept.contains(c['step_id'])) c['step_id'],
-  }.length;
+  }.skipWhile((id) => server.refusedSteps.containsKey(id) && !server.acceptedSteps.contains(id)).length;
 
   /// The impatient picker (pilot 12.12.2026, slow Wi-Fi): presses something, and while the answer is on the way
   /// taps the button again (also twice quickly or with a sliding finger), scans the same code again or presses
@@ -1239,7 +1246,7 @@ void main() {
   for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._silentRegressionSeeds}) {
     careless(seed, outages: true, silent: true);
   }
-  for (final seed in seeds.take(max(1, count ~/ 4))) {
+  for (final seed in {...seeds.take(max(1, count ~/ 4)), ..._labelRegressionSeeds}) {
     careless(seed, outages: true, silent: true, labels: true);
   }
 }

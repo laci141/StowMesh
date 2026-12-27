@@ -344,7 +344,11 @@ class StepQueue extends ChangeNotifier {
 
   /// Sends what can be sent now; returns when the queue is through, the network is gone or the person logged out.
   /// Without an answer it starts again by itself after a growing pause (1 s … 30 s).
-  Future<void> flush(StepSender send) => _flushing ??= _flush(send).whenComplete(() => _flushing = null);
+  /// While a reading holds the queue ([hold]) nothing starts and the next try stays planned: of two readings the first to
+  /// end cancelled it, the second joined that sending already over, and the step waited for good (gate seed 768403).
+  Future<void> flush(StepSender send) => _flushing == null && _held > 0
+      ? Future.value()
+      : _flushing ??= _flush(send).whenComplete(() => _flushing = null);
 
   Future<void> _flush(StepSender send) async {
     _retry?.cancel();
