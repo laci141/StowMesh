@@ -35,8 +35,8 @@ class WorkStep {
   /// The same step (id, time of the scan) with corrected data — a refused step sent again (K26).
   WorkStep withArgs(Map<String, Object?> args) => WorkStep._(command, args, id, at, item);
 
-  /// It says what happened to goods (also a whole tag moved), not only to a document.
-  bool get hasGoods => args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
+  /// It says what happened to goods (also a whole tag moved, or an order merged into a parcel), not only to a document.
+  bool get hasGoods => command == 'merge_order' || args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
 
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 

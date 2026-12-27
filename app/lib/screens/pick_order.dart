@@ -550,10 +550,19 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _ when _foretold(step) => await runQueued(step, _doc, label: _label(step)),
           // a new parcel closes the open one (close_open): the picks still waiting for it go first (gate seed 775444)
           'pick' || 'pick_short' || 'close_parcel' || 'open_parcel' || 'reopen_parcel' =>
-            await runAfterQueue(step, _doc, label: _rowOf(step) == null ? null : _label(step)),
+            await runAfterQueue(step, _doc, label: _rowOf(step) == null ? null : _label(step), openParcels: _openParcels),
           _ => await run(step),
         });
     if (r != null && mounted) await _after(step, r!);
+  }
+
+  /// Every open parcel of the order: a new label closes them all, also one opened at the cart or the merge place.
+  Future<Set<int>> _openParcels() async {
+    final r = await withSession(context, (s) => s.api!.get('/v1/outbound-orders/${widget.orderId}', token: s.token));
+    return {
+      for (final p in (r['parcels'] as List? ?? const []).cast<Map<String, dynamic>>())
+        if (p['status'] == 'open' && p['shipment_id'] == null) p['parcel_id'] as int, // a common one stays open
+    };
   }
 
   /// B2 offline: the steps of this order in the queue of the device.

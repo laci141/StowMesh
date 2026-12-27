@@ -272,6 +272,213 @@ void main() {
     expect(find.byKey(const Key('cart.target.3')), findsNothing);
   });
 
+  // review run 389: goods from the cart or the merge place belong to the run, not to the order, but lie in its parcel
+  group('goods put into a parcel without an answer keep it open, also from the picking of its order:', () {
+    const first = '000000000000000123', second = '000000000000000130';
+
+    Future<void> leave(WidgetTester tester, Session s, bool closeNotice, String command) async {
+      await back(tester);
+      await back(tester);
+      expect(s.unsent?.step.command, command);
+      if (closeNotice) {
+        await tap(tester, 'home.notice_close');
+        expect(s.queue.refused.map((q) => q.step.command), [command]);
+      }
+    }
+
+    /// Item 41 sorted from the cart into the parcel [first] of order 3 without an answer, the run left.
+    Future<(FakeServer, ScanHub, Session)> sorted(WidgetTester tester, bool closeNotice) async {
+      final server = cart()..docNos[3] = 'VY-001';
+      final (hub, s) = await openCart(tester, server);
+      for (final (place, item) in [('A-01-02', '8580000000001'), ('B-05-01', '8580000000099')]) {
+        await scan(tester, hub, place);
+        await scan(tester, hub, item);
+        await tap(tester, 'cart.collect');
+      }
+      server.parcels[first] = {'parcel_id': 50, 'sscc': first, 'outbound_order_id': 3, 'status': 'open', 'units': 1};
+      await scan(tester, hub, '8580000000099');
+      server.loseNextRequest = true;
+      await scan(tester, hub, first);
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      await leave(tester, s, closeNotice, 'sort_item');
+      return (server, hub, s);
+    }
+
+    /// One more row of [order] to pick, so its picking asks for a parcel label.
+    void moreToPick(FakeServer server, int order) => server.pickRows.add({
+          'task_id': 20 + order, 'order_id': order, 'erp_doc_no': 'VY-00$order', 'item_id': 42, 'sku': 'SVI-300',
+          'item_name': 'Sviečka', 'uom': 'ks', 'location_id': 101, 'place_code': 'A-01-02', 'location_code': 'A-01-02',
+          'qty_to_pick': '1.000', 'later_at': null,
+        });
+
+    Future<void> openOrder(WidgetTester tester, int order) async {
+      await tap(tester, 'menu.pick');
+      await tap(tester, 'pick.order_title.$order');
+    }
+
+    Future<void> yes(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 1));
+      if (find.byKey(const Key('ask.yes')).evaluate().isNotEmpty) await tap(tester, 'ask.yes');
+    }
+
+    /// The parcel is still open, the screen says why, and the step sent again is written once.
+    Future<void> held(WidgetTester tester, FakeServer server, Session s, String command) async {
+      expect(server.parcels[first]!['status'], 'open');
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      expect(s.queue.refused.map((q) => q.step.command), [command]);
+      await s.queue.again(s.queue.refused);
+      await s.flushQueue();
+      await tester.pumpAndSettle();
+      expect((s.queue.length, server.sent(command).length, server.refused), (0, 1, 0));
+    }
+
+    for (final closeNotice in [false, true]) {
+      final notice = 'the notice ${closeNotice ? 'closed' : 'still open'}';
+
+      testWidgets('sorted from the cart, "Close parcel", $notice', (tester) async {
+        final (server, _, s) = await sorted(tester, closeNotice);
+        await openOrder(tester, 3);
+        await tap(tester, 'pick.close_parcel');
+        await yes(tester);
+        expect(server.sent('close_parcel'), isEmpty);
+        await held(tester, server, s, 'sort_item');
+        await tap(tester, 'pick.close_parcel');                // settled: it closes
+        await yes(tester);
+        expect(server.parcels[first]!['status'], 'closed');
+      });
+
+      testWidgets('sorted from the cart, a new label, $notice', (tester) async {
+        final (server, hub, s) = await sorted(tester, closeNotice);
+        moreToPick(server, 3);
+        await openOrder(tester, 3);
+        await scan(tester, hub, second);
+        await yes(tester);
+        expect(server.sent('open_parcel'), isEmpty);
+        await held(tester, server, s, 'sort_item');
+      });
+
+      testWidgets('sorted from the cart, another parcel opened again, $notice', (tester) async {
+        final (server, hub, s) = await sorted(tester, closeNotice);
+        server.parcels[second] = {'parcel_id': 90, 'sscc': second, 'outbound_order_id': 3, 'status': 'closed', 'units': 1};
+        moreToPick(server, 3);
+        await openOrder(tester, 3);
+        await scan(tester, hub, second);
+        await yes(tester);
+        expect(server.sent('reopen_parcel'), isEmpty);
+        await held(tester, server, s, 'sort_item');
+      });
+
+      testWidgets('merged, "Close parcel", $notice', (tester) async {
+        final server = FakeServer()
+          ..offline = queueOn
+          ..docNos[3] = 'VY-001'
+          ..pickRows = []
+          ..mergeOrders = [
+            {'order_id': 3, 'erp_doc_no': 'VY-001', 'customer_ref': 'K1', 'shipment_id': null, 'merge_level': null,
+             'merge_location_id': 107, 'merge_code': 'EXPED', 'parcels': [],
+             'parts': [{'run_id': 12, 'part_no': 1, 'status': 'done', 'cart_code': 'VOZ-01', 'ready': true}]},
+          ];
+        server.userCommands = [...server.userCommands, 'merge_order'];
+        server.parcels[first] = {'parcel_id': 50, 'sscc': first, 'outbound_order_id': 3, 'status': 'open', 'units': 1};
+        final (hub, s) = await start(tester, server);
+        await tap(tester, 'menu.merge');
+        await scan(tester, hub, 'exped');
+        await scan(tester, hub, 'VY-001');
+        server.loseNextRequest = true;
+        await scan(tester, hub, first);
+        expect(find.byKey(const Key('work.retry')), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());             // left with the step unanswered
+        await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+        await tester.pumpAndSettle();
+        expect(s.unsent?.step.command, 'merge_order');
+        if (closeNotice) {
+          await tap(tester, 'home.notice_close');
+          expect(s.queue.refused.single.label, contains('VY-001'));
+        }
+        await openOrder(tester, 3);
+        await tap(tester, 'pick.close_parcel');
+        await yes(tester);
+        expect(server.sent('close_parcel'), isEmpty);
+        await held(tester, server, s, 'merge_order');
+        expect(server.mergeOrders, isEmpty);
+      });
+    }
+
+    testWidgets('the order has a newer open parcel: that one closes, a new label would close both and waits', (tester) async {
+      final (server, hub, s) = await sorted(tester, true);
+      server.parcels[second] = {'parcel_id': 90, 'sscc': second, 'outbound_order_id': 3, 'status': 'open', 'units': 1};
+      moreToPick(server, 3);
+      await openOrder(tester, 3);
+      await scan(tester, hub, '000000000000000147');
+      await yes(tester);
+      expect(server.sent('open_parcel'), isEmpty);
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      await scan(tester, hub, second);
+      await tap(tester, 'pick.close_parcel_now');
+      await yes(tester);
+      expect((server.parcels[second]!['status'], server.parcels[first]!['status']), ('closed', 'open'));
+      expect(s.queue.refused, hasLength(1));
+    });
+
+    testWidgets('its own parcel, closed meanwhile, is opened again for it', (tester) async {
+      final (server, hub, s) = await sorted(tester, true);
+      server.parcels[first]!['status'] = 'closed';             // e.g. by the office
+      moreToPick(server, 3);
+      await openOrder(tester, 3);
+      await scan(tester, hub, first);
+      await yes(tester);
+      expect(server.sent('reopen_parcel'), hasLength(1));
+      await s.queue.again(s.queue.refused);
+      await s.flushQueue();
+      await tester.pumpAndSettle();
+      expect((s.queue.length, server.sent('sort_item').length, server.refused), (0, 1, 0));
+    });
+
+    // a pick of a run is kept under the whole order ('pick:3'), the list opens its parts ('pick:3:A')
+    for (final (of, area, waits) in [('pick:3', 'A', true), ('pick:3:A', 'A', true), ('pick:3:B', 'A', false)]) {
+      testWidgets('a pick kept as $of, a new label in part $area: ${waits ? 'waits' : 'goes'}', (tester) async {
+        Map<String, Object?> parcel(int id, String sscc, String area) => {
+              'parcel_id': id, 'sscc': sscc, 'outbound_order_id': 3, 'status': 'open', 'units': 1,
+              'order_part_id': 800 + id, 'pick_area': area, 'part_picker_id': 5,
+            };
+        final server = FakeServer()
+          ..strictFilters = true
+          ..offline = queueOn
+          ..pickRows = []
+          ..orderRows = [
+            {'order_id': 3, 'erp_doc_no': 'VY-001', 'customer': 'K1', 'priority': 0, 'places': 1, 'later': 0, 'mine': true,
+             'units': [{'uom': 'ks', 'qty': '1'}], 'split': true, 'pick_area': area, 'help': false, 'pickers': ['Ján'],
+             'first_place': 'A-01-02', 'place_code': 'A-01-02'},
+          ];
+        moreToPick(server, 3);
+        server.pickRows.single['pick_area'] = area;
+        server.parcels[first] = parcel(50, first, 'A');
+        server.parcels['000000000000000154'] = parcel(51, '000000000000000154', 'B');
+        final (hub, s) = await start(tester, server);
+        await s.queue.keepAside(
+            WorkStep('pick', {'task_id': 7, 'qty': '1', 'tag_code': 'TG0000000026', 'parcel_id': of == 'pick:3:B' ? 51 : 50}), of: of);
+        await openOrder(tester, 3);
+        await scan(tester, hub, second);
+        await yes(tester);
+        expect(server.sent('open_parcel'), hasLength(waits ? 0 : 1));
+        expect(server.parcels[first]!['status'], waits ? 'open' : 'closed');
+        expect(server.parcels['000000000000000154']!['status'], 'open');
+      });
+    }
+
+    testWidgets('another order is not held back by it', (tester) async {
+      final (server, hub, s) = await sorted(tester, true);
+      server.parcels[second] = {'parcel_id': 90, 'sscc': second, 'outbound_order_id': 4, 'status': 'open', 'units': 1};
+      moreToPick(server, 4);
+      await openOrder(tester, 4);
+      await scan(tester, hub, '000000000000000147');
+      await yes(tester);
+      expect(server.sent('open_parcel'), hasLength(1));
+      expect(server.parcels[second]!['status'], 'closed');
+      expect(s.queue.refused, hasLength(1));
+    });
+  });
+
   // ---------------------------------------------------------------- T5, T6 a step kept apart and its document
   /// A line received onto a new label (needs the server): lost on the way, its screen left, its notice closed.
   Future<void> adoptLost(WidgetTester tester, FakeServer server, ScanHub hub, Session s) async {

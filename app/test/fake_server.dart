@@ -159,6 +159,9 @@ class FakeServer {
         'data': {'runs': missing},
       });
     }
+    final p = parcels.values.where((x) => x['parcel_id'] == b['parcel_id']).firstOrNull;
+    if (p == null || p['status'] != 'open') return _refuse('bad_parcel', 'Balík nie je otvorený balík tejto výdajky');
+    p['units'] = ((p['units'] as num?) ?? 0) + (o['parts'] as List).length;
     mergeOrders.remove(o);
     onCart.removeWhere((x) => x['order_id'] == b['order_id']);
     return _json(200, {'order_id': b['order_id'], 'parcel_id': b['parcel_id'], 'order_status': 'picked'});
@@ -1890,7 +1893,7 @@ class FakeServer {
         final row = onCart
             .where((x) => x['item_id'] == b['item_id'] && x['order_id'] == p['outbound_order_id'])
             .firstOrNull;
-        if (row == null) {
+        if (row == null || p['status'] != 'open') { // carts.sort_item: only into an open parcel
           return _json(409, {
             'error': 'wrong_parcel',
             'message': 'Tento artikel do tohto balíka nepatrí',

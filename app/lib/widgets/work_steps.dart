@@ -468,7 +468,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// A document is not closed before a step kept apart from its queue either ([StepQueue.keepAside]), nor before one
   /// still kept outside it ([Session.unsent]) - also in a warehouse that keeps no steps without network: "Not through"
   /// sends them there too.
-  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc, {String? label}) async {
+  /// Nor is a parcel closed before goods put into it under another document: from a cart (the run), at the merge place, or
+  /// picked in a run and closed from the list of the parts (review run 389). [openParcels]: the open parcels of the order,
+  /// asked only when such a step waits and [step] closes whatever parcel is open (close_open) - there may be more of them
+  /// than the screen knows.
+  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc,
+      {String? label, Future<Set<int>> Function()? openParcels}) async {
     final session = App.of(context).session;
     // a new label, or a closed parcel opened again, closes the open parcel of the order (close_open, review run 386)
     final closes = const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return'}.contains(step.command) ||
@@ -483,7 +488,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       }
       if (!mounted) return null;
     }
-    int left() => session.queue.steps.where((q) => closes ? q.isOf(doc) && !forIt(q) : q.doc == doc).length;
+    // close_open closes only the parcel of the same part of the order: a pick of another part does not wait for it
+    bool otherPart(QueuedStep q) {
+      final d = q.of ?? q.doc;
+      return step.command != 'close_parcel' && d != doc && [d, doc].every((x) => x.startsWith('pick:') && x.split(':').length == 3);
+    }
+    bool elsewhere(QueuedStep q) => q.step.args['parcel_id'] is int && !q.isOf(doc) && !forIt(q) && !otherPart(q);
+    final closing = {
+      if (step.command == 'close_parcel') step.args['parcel_id'],
+      if (step.args['close_open'] == true && openParcels != null && session.queue.steps.any(elsewhere)) ...await openParcels(),
+    };
+    if (!mounted) return null;
+    bool holds(QueuedStep q) => (q.isOf(doc) && !forIt(q)) || (elsewhere(q) && closing.contains(q.step.args['parcel_id']));
+    int left() => session.queue.steps.where((q) => closes ? holds(q) : q.doc == doc).length;
     if (left() > 0) await session.flushQueue();
     if (!mounted) return null;
     if (left() > 0) {

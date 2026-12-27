@@ -130,9 +130,9 @@ class _MergeScreenState extends State<MergeScreen> with ScanListener, WorkSteps 
   }
 
   Future<void> _send(WorkStep step) async {
-    final r = await run(step);
-    if (r == null || !mounted) return;
     final doc = '${_order?['erp_doc_no'] ?? ''}';
+    final r = await run(step, label: '$doc · ${t('merge.title')}');
+    if (r == null || !mounted) return;
     _order = null;
     await _load();
     if (mounted) ok(t('merge.done', {'doc': doc}));
