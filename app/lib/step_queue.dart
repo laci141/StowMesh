@@ -577,6 +577,33 @@ class StepQueue extends ChangeNotifier {
     }
   }
 
+  /// The steps of "Not through" the office may have settled since (a dropped one under its first id).
+  Map<String, QueuedStep> get _open => {
+        for (final q in refused)
+          if (q.step.command == dropCommand) ...{
+            if (q.shown?['code'] != 'step_settled') '${q.step.args['dropped_step']}': q,
+          } else if (q.refused?['code'] != 'step_settled')
+            q.step.id: q,
+      };
+  List<String> get maybeSettled => [..._open.keys];
+
+  /// The office settled these steps after the server refused them (capability review 415): they are kept as if the
+  /// server had just answered so, the reason of the refusal stays.
+  Future<void> officeSettled(Set<String> ids) async {
+    final found = [for (final e in _open.entries) if (ids.contains(e.key)) e.value];
+    if (found.isEmpty) return;
+    for (final q in found) {
+      if (q.step.command == dropCommand) {
+        _steps[_steps.indexOf(q)] = QueuedStep(q.step, q.doc,
+            label: q.label, shown: {...?q.shown, 'code': 'step_settled'}, refused: q.refused, again: q.again, of: q.of);
+      } else {
+        q.refused = {...?q.refused, 'status': 409, 'code': 'step_settled'}..remove('local');
+      }
+    }
+    await _keep();
+    notifyListeners();
+  }
+
   /// The person sets aside a step the server does not answer: it waits in "Not through", the other documents go on.
   Future<void> setAside(QueuedStep q) async {
     if (q.refused != null || !_steps.contains(q)) return;

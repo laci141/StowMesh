@@ -38,6 +38,7 @@ class FakeServer {
   List<String>? syncCodes; // B2: the codes of the warehouse GET /v1/sync/codes answers (null = a server before it)
   final syncAsked = <List<int>>[]; // the parts each GET /v1/sync/codes asked ([] = the hashes)
   int syncStepsAsked = 0; // calls of GET /v1/sync/steps
+  final officeSettled = <String>{}; // step ids the office settled (Z104): final, never written
   static const _locationColumns = ['location_id', 'warehouse_id', 'code', 'kind', 'parent_id', 'parent_code',
       'tag_item_id', 'walk_seq', 'is_active', 'tag_sku', 'tag_item_name', 'tag_uom'];
   static const _itemColumns = ['item_id', 'owner_id', 'sku', 'name', 'uom', 'tag_tracked', 'is_active'];
@@ -1569,9 +1570,12 @@ class FakeServer {
         final ids = r.url.queryParametersAll['step_id'] ?? const [];
         if (ids.isEmpty || ids.length > 200) return _json(422, {'error': 'invalid_request', 'message': 'step_id'});
         return _json(200, {
-          'written': [for (final s in ids.toSet()) if (_steps.containsKey(s)) s],
+          'written': [for (final s in ids.toSet()) if (_steps.containsKey(s) || officeSettled.contains(s)) s],
           if (r.url.queryParameters['results'] == 'true')
-            'results': {for (final s in ids.toSet()) if (_steps.containsKey(s)) s: {..._steps[s]!}},
+            'results': {
+              for (final s in ids.toSet())
+                if (officeSettled.contains(s)) s: {'status': 'settled'} else if (_steps.containsKey(s)) s: {..._steps[s]!},
+            },
         });
       case '/v1/sync/codes': // B2 chapter 5: the plain answers of /v1/scan for [syncCodes], in 64 parts
         final codes = syncCodes;
@@ -1842,9 +1846,11 @@ class FakeServer {
     }
     if (name == 'drop_refused_step') { // Z108: told by the queue, no work of the person
       final id = b['dropped_step'] as String, written = _steps.containsKey(id);
+      if (officeSettled.contains(id)) return _json(200, {'status': 'settled'});
       if (!written) dropped[id] = b;
       return _json(200, {'status': written ? 'written' : 'dropped'});
     }
+    if (officeSettled.contains(step)) return _refuse('step_settled', 'Kancelária tento krok už vybavila — znova sa nezapíše');
     if (dropped.containsKey(step)) return _refuse('step_dropped', 'Krok bol na čítačke zahodený — nezapíše sa');
     final done = _steps[step];
     (done != null && !identical(_lastSent[step], r) ? lateCopies : commands).add({'command': name, ...b});

@@ -845,6 +845,30 @@ class Session extends ChangeNotifier {
     }
   }
 
+  /// The office may have settled a step of "Not through" after its refusal and nothing tells the scanner: asked before
+  /// the person is told what to do with the goods (capability review 415). Without an answer in a few seconds they are
+  /// told what the scanner knows; a later answer still changes it.
+  Future<void> askSettled() => _askSettled().timeout(const Duration(seconds: 3), onTimeout: () {});
+
+  Future<void> _askSettled() async {
+    final client = api, token = _sessionToken, ids = queue.maybeSettled;
+    if (client == null || token == null) return;
+    try {
+      for (var k = 0; k < ids.length; k += 100) { // a longer address is refused by a proxy (v20 A26)
+        final r = await client.get('/v1/sync/steps',
+            token: token, query: {'step_id': ids.skip(k).take(100).toList(), 'results': true});
+        final results = r['results'];
+        if (results is! Map) return; // a server before this question
+        await queue.officeSettled({
+          for (final e in results.entries)
+            if (e.value is Map && (e.value as Map)['status'] == 'settled') '${e.key}',
+        });
+      }
+    } on ApiException {
+      // no network, or a server before this question
+    }
+  }
+
   /// B2 offline (review run 263): the last loaded documents of the work screens, for a restart without network.
   final kept = KeptDocs();
 
