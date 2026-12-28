@@ -2519,6 +2519,8 @@ MESSAGES = {
         'Čaká {n} správ, najstaršia od {t}',
     'Dropped on the scanner {t} — it will not be written':
         'Zahodený na čítačke {t} — už sa nezapíše',
+    'The office settled it before the drop: {note} ({name})':
+        'Kancelária ho vybavila ešte pred zahodením: {note} ({name})',
     'Written later for the same goods:':
         'Neskôr zapísané pre ten istý tovar:',
     'and {n} more':

@@ -200,8 +200,10 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             command=dropped_command, args=_args(told), step_lines=_lines(told), code="no_answer", dropped_at=when, late=True,
             warehouse_id=_warehouse_told(c, ctx.user_id, dropped_command, told),
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
-    else:                                       # also one the office settled before: the goods may go back only now (A1)
-        update(c, "refused_step", row.id, {"dropped_at": when, "late": True})
+    else:
+        # also one the office settled before: the goods may go back only now (A1), so it waits for the office again (review
+        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice
+        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, "settled_at": None})
     return {"status": status}
 
 

@@ -173,13 +173,15 @@ SELECT n.id, n.qty, n.created_at, i.sku, n.barcode, loc.code AS location_code
             out.append(("new_goods", f"new_goods:{r.id}", f"{r.sku or r.barcode or '?'} {_q(r.qty)}"
                                                           f" @ {r.location_code or '—'} ({_aware(r.created_at):%d.%m. %H:%M})"))
     if "refused" in events:                                        # Z104
-        for r in fresh(c.all(f"""
-SELECT r.id, r.command, r.code, r.client_time, r.refused_at, d.code AS device, u.display_name
+        rows = c.all(f"""
+SELECT r.id, r.command, r.code, r.client_time, r.refused_at, r.settled_by, d.code AS device, u.display_name
   FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
  WHERE r.late = %(final)s AND r.warehouse_id = %(w)s AND {WAITING}
- ORDER BY r.id""", {"w": wh, "final": True}), "refused"):
-            out.append(("refused", f"refused:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} {r.display_name or ''} "
-                                                      f"({r.device}): {r.command} [{r.code}]"))
+ ORDER BY r.id""", {"w": wh, "final": True})
+        for kind, back in (("refused", False), ("refused_again", True)):       # settled, then dropped: told again (v23 B1)
+            for r in fresh([r for r in rows if (r.settled_by is not None) == back], kind):
+                out.append(("refused", f"{kind}:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} "
+                                                         f"{r.display_name or ''} ({r.device}): {r.command} [{r.code}]"))
     return out
 
 
