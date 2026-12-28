@@ -38,10 +38,11 @@ class WorkStep {
   /// It says what happened to goods (also a whole tag moved, or an order merged into a parcel), not only to a document.
   bool get hasGoods => command == 'merge_order' || args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
 
-  /// The row of the server or the item its goods are counted on: a later step of the same document with the same one may
-  /// be this work done again (capability review 425).
+  /// The row of the server or the item its quantity is counted on: a later step of the same document with the same one
+  /// may be this work done again (capability review 425). A whole tag moved again only goes elsewhere: null.
   String? get goodsKey {
-    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'tag_code', 'item_id']) {
+    if (args['qty'] == null) return null;
+    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id']) {
       if (args[k] != null) return '$k:${args[k]}';
     }
     return null;

@@ -492,6 +492,11 @@ void main() {
     expect((s.unsent, s.notice), (null, null));
   });
 
+  test('C13 a whole tag moved elsewhere after a move without an answer is not the same work again, a quantity is', () {
+    expect(WorkStep('tag_move', {'tag_code': 'TG0000000034', 'location_id': 102}).goodsKey, null); // tag store seed 425002
+    expect(WorkStep('return_loan', {'loan_id': 80, 'qty': '1', 'location_id': 101}).goodsKey, 'loan_id:80');
+  });
+
   testWidgets('C12 the answer lost and the server does not say whether it has the return: the next one is not sent', (tester) async {
     final (server, hub, _, gate) = await loanOnTheWay(tester);
     server
