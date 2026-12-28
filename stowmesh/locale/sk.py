@@ -2483,6 +2483,10 @@ MESSAGES = {
         'Nezapísané kroky čítačiek poslané dlho po skene (stránka Neprešlo)',
     'The ERP adapter does not take messages':
         'Adaptér ERP nepreberá správy',
+    'The ERP adapter does not run':
+        'Adaptér ERP nebeží',
+    'last heard from {t}; no documents come from the ERP and none go to it':
+        'naposledy sa ozval {t}; doklady z ERP neprichádzajú a do ERP neodchádzajú',
     'The ERP already took the closed receipt {doc} — the rest needs a new document from the ERP':
         'ERP už prevzalo uzavretý príjem {doc} — zvyšok potrebuje nový doklad z ERP',
     'The office already settled this step — it is not written again':

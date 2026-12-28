@@ -269,6 +269,8 @@ CREATE TABLE stowmesh.erp_system (
     waiting_docs INTEGER,
     waiting_since DATETIME(6),
     waiting_note VARCHAR(500),
+    -- when its adapter last asked for messages (POST /v1/outbox/fetch)
+    adapter_seen_at DATETIME(6),
     CONSTRAINT erp_system_pkey PRIMARY KEY (id),
     CONSTRAINT erp_system_doc_source_check CHECK (doc_source IN ('erp', 'wms')),
     CONSTRAINT erp_system_cancel_source_check CHECK (cancel_source IN ('erp', 'wms')),

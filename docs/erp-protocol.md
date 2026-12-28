@@ -162,6 +162,10 @@ understand) is known to nobody in the warehouse. The adapter says so with
 each pass (`count: 0` = nothing waits). When the oldest waits longer than `notify_erp_wait_hours`, the office sees it on the
 board and in the e-mail.
 
+An adapter that does not run says nothing. The office is told the same way when it has not called `POST /v1/outbox/fetch` for
+`notify_erp_wait_hours`: call it in each pass, also when nothing is expected. An adapter taken out of use is not reported
+once its token is revoked (`python -m stowmesh.api revoke <device>`).
+
 ## 5. New versions and cancellation of outbound orders
 
 - `change_outbound_order` receives the whole new document. Lines are paired by `erp_line_id`: a missing line is

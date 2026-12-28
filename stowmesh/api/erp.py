@@ -169,6 +169,7 @@ class Nack(BaseModel):
 
 @router.post("/outbox/fetch", summary="Picking up messages for the ERP (a lease; confirm with ack)")
 def outbox_fetch(body: Fetch, request: Request, who: Principal = Depends(adapter)):
+    outbox.adapter_seen(request.app.state.db, who.erp_system_id)
     r = outbox.fetch(request.app.state.db, who.erp_system_id, limit=body.limit, types=body.types, lease=body.lease_s)
     return {**r, "messages": [row_out(m) | {"payload": m["payload"]} for m in r["messages"]]}
 
