@@ -186,6 +186,10 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             "WHERE k.step_scope <> 0 AND k.client_step_id = %(s)s AND (w.user_id IS NULL OR w.user_id <> %(u)s)",
             {"s": dropped_step, "u": ctx.user_id})):                 # somebody else's (K11)
         raise DomainError("not_found", "{what} does not exist", what=Msg("Refused step"))
+    if told_settled and row is not None and row.settled_at is not None:
+        # only cleared from the list of the scanner: no goods go back, so it is no work for the office (capability review
+        # 419) and the counts since the settling hold, also one still in a queue - no dropped_at (420)
+        return {"status": SETTLED}
     told = _checked(dropped_args or {})
     goods, again = counting.goods_of(c, told), row is not None and row.dropped_at is not None
     if row is not None:
@@ -203,9 +207,8 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
     else:
         # also one the office settled before: the goods may go back only now (A1), so it waits for the office again (review
-        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice. One only
-        # cleared from the list of the scanner is no work for the office (capability review 419)
-        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, **({} if told_settled else {"settled_at": None})})
+        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice
+        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, "settled_at": None})
     return {"status": status}
 
 
