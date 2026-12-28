@@ -1758,6 +1758,7 @@ MESSAGES = {
         "Blokácia poškodenej vrátky",
     "Hold code of damaged goods from a return.":
         "Kód blokácie poškodeného tovaru z vrátky.",
+    "Receiving without a document": "Príjem bez dokladu",
     "Issue without a document":
         "Výdaj bez dokladu",
     "The supervisor and the office may issue goods without a document from the ERP.":

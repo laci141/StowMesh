@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import timezone
 
 from . import counting
-from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, normalize_code, own_places, require_role, update
+from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, locked_each, normalize_code, own_places, require_role, update
 from .db import DatabaseError, IntegrityError
 from .i18n import Msg, to_json
 
@@ -76,8 +76,8 @@ def keep(db, ctx, command, kw, code, msg, warehouse_id):
 
 def _keep(db, ctx, command, kw, code, msg, warehouse_id):
     with db.begin() as c:
-        row = next(iter(locked(c, "refused_step", "client_step_id = %(s)s AND (device_id = %(d)s OR user_id = %(u)s)",
-                               {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
+        row = next(iter(locked_each(c, "refused_step", "client_step_id = %(s)s AND (device_id = %(d)s OR user_id = %(u)s)",
+                                    {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
         now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
         scan = _utc(ctx.client_time)
         what = {"command": command, "args": _args(kw), "step_lines": _lines(kw), "code": code,
@@ -178,7 +178,7 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
     if not re.fullmatch(r"[a-z_]{1,40}", dropped_command):
         raise DomainError("invalid_value", "The command does not exist")
     scan = None if dropped_time is None else _utc(dropped_time)
-    kept = locked(c, "refused_step", "client_step_id = %(s)s", {"s": dropped_step})
+    kept = locked_each(c, "refused_step", "client_step_id = %(s)s", {"s": dropped_step})
     row = next((r for r in kept if r.user_id == ctx.user_id), None)
     if row is None and (kept or c.scalar(
             f"SELECT COUNT(*) FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
