@@ -74,6 +74,7 @@ CHECK_STATUS = {"assigned": Msg("Waiting for the check"), "ok": Msg("Checked wit
                 "cancelled": Msg("Check cancelled")}
 CHECK_MODE = {"items": Msg("items only"), "qty": Msg("with the number of pieces")}
 EXPIRED = Msg("The form expired, try again.")
+HANDED_OVER = Msg("The order is already handed over, it was not cancelled.")
 
 env.globals.update(order_status=ORDER_STATUS, line_status=LINE_STATUS, wave_status=WAVE_STATUS,
                    run_status=RUN_STATUS, check_mode=CHECK_MODE)
@@ -433,12 +434,20 @@ async def order_action(request: Request, order_id: int):
         if action == "cancel":
             with request.app.state.db.connect() as c:
                 head, _ = _order(c, order_id)
-            if head is None or not _here_cancelled(head):         # an order from ERP is cancelled by ERP
+            if head is None or not (head.local_doc or head.cancel_source == "wms"):
                 return (None, Msg("An order from ERP is cancelled by ERP.")), None
+            if head.status in ("confirmed", "shipped"):
+                return (None, HANDED_OVER), None
+            # an order cancelled already goes on: the form sent again is the same step (review v23 A11)
+            if not _here_cancelled(head) and head.status not in ("cancel_pending", "cancelled"):
+                return (None, Msg("The order is picked already, it is not cancelled here.")), None
             reason = (form.get("reason") or "").strip()[:500]
             if not reason:
                 return (None, Msg("Write the reason of the cancellation.")), None
-            return do(request, me, "cancel_order", step, order_id=order_id, reason=reason), "cancelled"
+            result, err = do(request, me, "cancel_order", step, order_id=order_id, reason=reason)
+            if not err and result.get("cancelled") is False:      # handed over since the page was read (review v23 A10)
+                return (None, HANDED_OVER), None
+            return (result, err), "cancelled"
         if action == "unpick":
             return _unpick(request, me, order_id, step, form), "returned"
         if action == "priority":

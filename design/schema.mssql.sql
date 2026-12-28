@@ -165,6 +165,7 @@ CREATE TABLE stowmesh.device (
     last_seen DATETIMEOFFSET NULL,
     queue_steps INTEGER NULL,
     queue_since DATETIMEOFFSET NULL,
+    app_version NVARCHAR(40) NULL,
     CONSTRAINT device_pkey PRIMARY KEY (id),
     CONSTRAINT device_code_key UNIQUE (code)
 )
@@ -939,6 +940,10 @@ CREATE TABLE stowmesh.outbox_message (
 GO
 
 CREATE INDEX outbox_due ON stowmesh.outbox_message (message_type, next_attempt_at) WHERE status IN ('pending', 'sent')
+GO
+
+-- review v23 A18: what the ERP did not take, on the board and in the e-mails; the queue keeps every message ever sent
+CREATE INDEX outbox_failed ON stowmesh.outbox_message (status, id) WHERE status IN ('rejected', 'dead')
 GO
 
 -- K6: a repeated send has its own key (send number), ERP deduplicates by it

@@ -83,18 +83,20 @@ Schema changes are applied by hand-written scripts for both databases; there is 
 ### Backup
 
 Backup and restore are the operator's job (`pg_dump` / native SQL Server backups): everything is in the one database.
+On MariaDB run `mariadb-dump --skip-add-locks`: with the locks it writes by default the restore ends with the error 1100.
 
 **Restoring a backup, or putting another database at the address of the server.** The scanners may hold steps the
 restored database has never seen, and it gives the numbers of rows out again, so such a step could move other goods:
 
 1. Before the restore, while the old server still answers, let every scanner send its queue: *Devices* in the console
    shows how many steps wait on each. What cannot be sent is written down from the scanner and done again by hand.
+   Write down from the same page which scanners have the app 0.2.0+50 or older, or no version shown: step 3 needs them.
 2. Stop the API and restore the database.
 3. Run `python -m stowmesh.api upgrade` if the backup is older than the code, then
    `python -m stowmesh.api new-installation`. It gives the database its own number and ends every login: scanners do not
    send it the steps they still hold, and tell the person about them. A supervisor or an administrator drops them on the
    scanner once the goods are put right.
-   **Scanners with the app 0.2.0+50 or older** do not know the number of the installation: after the next login they
+   **Scanners with the app 0.2.0+50 or older** (the list from step 1) do not know the number of the installation: after the next login they
    would send the steps they still hold, and the server could not tell that they mean other goods. Before the API starts,
    run `python -m stowmesh.api revoke <device>` for each of them too. The old app then disconnects itself at its start or
    at the login and drops those steps without showing them, so they must be written down in step 1. Update the app only
