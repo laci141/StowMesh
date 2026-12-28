@@ -325,7 +325,10 @@ class StepQueue extends ChangeNotifier {
   /// open, or the device could not write it (then the step is not in the queue either, review v20 A4) — the screen
   /// sends the step online as before, with the same id.
   Future<bool> add(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
-    if (_key == null || full) return false;
+    if (_key == null) return false;
+    // set aside from another screen while its answer was on the way: it waits in "Not through" already
+    if (_steps.any((q) => q.step.id == step.id && q.isLocal)) return true;
+    if (full) return false;
     final q = QueuedStep(step, doc, label: label, shown: shown), saved = Completer<void>();
     q._saving = saved.future;
     _steps.add(q);
@@ -404,7 +407,8 @@ class StepQueue extends ChangeNotifier {
             return;
           }
           _failures = 0;
-          if (next.step.command == dropCommand && !e.isUnanswered) {
+          final drop = next.step.command == dropCommand;
+          if (drop && e.code == 'not_found') {
             _steps.remove(next); // a server that does not know it (older): the person has decided, nothing more to do
           } else {
             next.refused = {
@@ -412,7 +416,7 @@ class StepQueue extends ChangeNotifier {
               'code': silent ? 'no_answer' : e.code,
               'message': e.message,
               'lang': e.lang,
-              if (e.isUnanswered) 'local': true,
+              if (e.isUnanswered || drop) 'local': true, // the office does not know of the drop yet: it goes again
             };
           }
         }
@@ -422,6 +426,20 @@ class StepQueue extends ChangeNotifier {
       _forget(next.step.id);
       await _keep();
       notifyListeners();
+    }
+  }
+
+  /// The server wrote a step sent directly (or it went into the queue) whose screen was left meanwhile: a screen open on
+  /// its goods reads them again, and set aside before its answer came it waits no more (review v23 A2).
+  void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of}) {
+    final n = _steps.length;
+    if (result['queued'] != true) _steps.removeWhere((q) => q.step.id == step.id);
+    if (_steps.length != n) {
+      unawaited(_keep());
+      notifyListeners();
+    }
+    for (final f in [...sentListeners]) {
+      f(QueuedStep(step, 'step:${step.id}', of: of), result);
     }
   }
 
@@ -481,6 +499,7 @@ class StepQueue extends ChangeNotifier {
         }),
         'drop:${s.id}',
         label: q.label,
+        shown: {'code': q.refused?['code']}, // what the person is told about the goods while the server does not know it
         of: q.doc);
     await _keep();
     notifyListeners();
@@ -529,7 +548,16 @@ class StepQueue extends ChangeNotifier {
   Future<bool> keepAside(WorkStep step, {String? label, String? of}) => _keepApart(step, label, of, {'code': 'set_aside', 'local': true});
 
   Future<bool> _keepApart(WorkStep step, String? label, String? of, Map<String, Object?> refused) async {
-    if (!step.hasGoods || _steps.any((q) => q.step.id == step.id)) return true;
+    if (!step.hasGoods) return true;
+    final there = _steps.where((q) => q.step.id == step.id).firstOrNull;
+    if (there != null) {
+      if (there.isLocal && refused['local'] != true) { // set aside before the refusal came: now it is known why
+        there.refused = refused;
+        await _keep();
+        notifyListeners();
+      }
+      return true;
+    }
     if (_key == null) return false;
     final doc = switch (step.command) {
       'tag_move' => 'tag:${step.args['tag_code']}',

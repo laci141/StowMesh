@@ -218,6 +218,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       session.settled(step);
       error = null; // e.g. the network error before "Retry"
       _keptWritten(session, step, doc, label, shown);
+      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of);
       return r;
     } on ApiException catch (e) {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
@@ -226,12 +227,16 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         session.settled(step);
         error = null;
         session.queue.online = false;
+        if (!mounted) session.queue.wroteAway(step, queued, of: doc);
         unawaited(session.flushQueue());
         return queued;
       }
       if (!e.isUnanswered) {
         pending = null;
-        if (e.status != 401) session.settled(step); // refused; 401 = logged out, the step waits for the login
+        if (e.status != 401) { // refused; 401 = logged out, the step waits for the login
+          // its screen was left: nobody reads the refusal there, the goods in hand wait in "Not through"
+          if (mounted || await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) session.settled(step);
+        }
       } else if (_keptDoc != null) {
         // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
         unawaited(session.kept.drop(_keptDoc!));

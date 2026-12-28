@@ -332,7 +332,7 @@ class Session extends ChangeNotifier {
   /// Lines collected on a screen and not sent yet (review v17 S3): kept on the device for each server, person and
   /// screen at every change, so a forced logout or a restart does not lose them; another person never sees them.
   String? _draftKey(String screen) {
-    final server = api?.baseUrl, who = user?.id;
+    final server = _home ?? api?.baseUrl, who = user?.id; // its rows are of one database (Z107), as those of the queue
     return server == null || who == null ? null : 'draft|$server|$who|$screen';
   }
 
@@ -466,7 +466,25 @@ class Session extends ChangeNotifier {
     await _write(() => _moveRecords(url, _home!, left)).catchError((Object _) {});
     // the device could not write the person's own steps (full): they are worked with where they are, the next login
     // tries again; those of a colleague that stayed there are not hidden from this person (review v22 A28)
-    if (left.contains('queue|$url|$who') || left.contains('unsent|$url|$who')) _home = url;
+    if (left.contains('queue|$url|$who') || left.contains('unsent|$url|$who')) {
+      _home = url;
+    } else {
+      await _write(() => _moveDrafts(url, _home!)).catchError((Object _) {});
+    }
+  }
+
+  /// The lines collected by an app that kept them under the address of the server.
+  Future<void> _moveDrafts(String url, String home) async {
+    final keys = await _draftKeys();
+    for (final k in [...keys.where((k) => k.startsWith('draft|$url|'))]) {
+      final to = 'draft|$home|${k.substring('draft|$url|'.length)}';
+      if (!keys.contains(to)) await store.write(to, await store.read(k));
+      keys.add(to);
+      await store.write('draft_keys', jsonEncode(keys.toList()));
+      await store.write(k, null);
+      keys.remove(k);
+    }
+    await store.write('draft_keys', jsonEncode(keys.toList()));
   }
 
   /// The steps kept before the server had its number: under its address. [left] = the records that could not be moved; of
@@ -588,6 +606,10 @@ class Session extends ChangeNotifier {
   bool settled(WorkStep step) {
     if (_unsent?.step.id != step.id) return false;
     unsent = null;
+    if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) {
+      notice = null; // of this step: its answer came after its screen was left
+      scheduleMicrotask(notifyListeners);
+    }
     return _nextUnsent();
   }
 
@@ -648,7 +670,6 @@ class Session extends ChangeNotifier {
     final u = _unsent;
     if (u == null) return true;
     if (await queue.keepAside(u.step, label: u.label, of: u.of)) {
-      if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) notice = null; // of this step
       settled(u.step);
       return true;
     }
@@ -800,9 +821,10 @@ class Session extends ChangeNotifier {
           r['needs_recount'] != true;
       return unawaited(foretold ? kept.written(q) : kept.stale(q.doc));
     }
-    if (r['status'] != 'written') return;
-    unawaited(kept.stale(q.of)); // the copy was made while nobody knew that the step is written
-    notice = ('drop_written', null); // the person was told to take the goods back, the server has them moved
+    // the person was told to take the goods back, the server has them moved - or the office settled them (review v23 A1)
+    if (r['status'] != 'written' && r['status'] != 'settled') return;
+    unawaited(kept.stale(q.of)); // the copy was made while nobody knew that
+    notice = (r['status'] == 'written' ? 'drop_written' : 'drop_settled', null);
     notifyListeners();
   }
 

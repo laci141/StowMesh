@@ -436,8 +436,16 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _send(WorkStep step) async {
-    Map<String, dynamic>? r;
     _closing = step.command == 'close_receipt' || step.command == 'cancel_return';
+    try {
+      await _sendStep(step);
+    } finally {
+      if (pending == null) _closing = false; // held back or refused: not on the way any more
+    }
+  }
+
+  Future<void> _sendStep(WorkStep step) async {
+    Map<String, dynamic>? r;
     // closing and cancelling wait until the goods in "Not through" are settled (review v22 A6)
     await guard(() async => r = await runAfterQueue(step, _doc,
         label: switch (step.command) {

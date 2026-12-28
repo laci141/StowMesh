@@ -22,6 +22,7 @@ class LoansScreen extends StatefulWidget {
 class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps {
   List<Map<String, dynamic>>? _rows;
   int? _itemFilter; // a scanned item lent to more people: only its loans
+  String? _returned; // a return written, not said in green yet: the list after it has not come
 
   @override
   void didChangeDependencies() {
@@ -38,19 +39,29 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
       final r = await _get('/v1/loans', {'status': 'open', 'limit': 500});
       if (!mounted) return;
       setState(() => _rows = (r['rows'] as List).cast<Map<String, dynamic>>());
+      if (_returned != null) ok(_returned);
+      _returned = null;
     } catch (e) {
-      fail(e);
+      fail(_returned == null ? e : '$_returned. ${errorText(t, e)}');
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
+  /// Without the list nothing says what is lent: "Retry" reads it.
   @override
-  Future<void> retry() async {}
+  Future<void> retry() async {
+    setState(() => error = null);
+    await _load();
+  }
+
+  @override
+  bool get canReload => _rows == null && !busy;
 
   @override
   void onScan(Scan scan) {
     if (blocked) return;
+    if (_rows == null) return fail(t('err.network')); // a lent item would be called not lent
     _scan(scan.code.trim());
   }
 
@@ -100,8 +111,11 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
     final message = await Navigator.push<String>(context, stowRoute(context, (_) => LoanReturnScreen(loan: loan)));
     if (!mounted) return;
     _itemFilter = null;
+    _returned = message;
     await guard(_load);
-    if (message != null && mounted && error == null) ok(message);
+    if (_returned == null || !mounted) return;
+    // written, only the list did not come: what it shows is from before it
+    setState(() => _rows = null);
   }
 
   @override

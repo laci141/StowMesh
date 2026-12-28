@@ -133,8 +133,18 @@ class _MergeScreenState extends State<MergeScreen> with ScanListener, WorkSteps 
     final doc = '${_order?['erp_doc_no'] ?? ''}';
     final r = await run(step, label: '$doc · ${t('merge.title')}');
     if (r == null || !mounted) return;
-    _order = null;
-    await _load();
+    // written, whatever becomes of the reading after it: a lost one offered the order again and said only "no network"
+    setState(() {
+      _rows = [for (final x in _rows) if (x['order_id'] != step.args['order_id']) x];
+      _order = null;
+    });
+    try {
+      await _load();
+    } on ApiException catch (e) {
+      if (!e.isUnanswered) rethrow;
+      if (mounted) warn('${t('merge.done', {'doc': doc})}. ${t('pick.list_not_loaded')}');
+      return;
+    }
     if (mounted) ok(t('merge.done', {'doc': doc}));
   }
 

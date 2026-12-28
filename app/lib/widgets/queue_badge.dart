@@ -82,6 +82,18 @@ String physicalAction(T t, String command) => t(switch (command) {
       _ => 'offline.act_receive',
     });
 
+/// What the person does with the goods of [q] in "Not through". The office booked the goods of a step it settled where
+/// they lie: put back, they would be where the system does not have them (review v23 A1). [drop] = asked before dropping.
+String goodsAction(T t, QueuedStep q, {bool drop = false}) {
+  final dropped = q.step.command == StepQueue.dropCommand;
+  return switch ((dropped ? q.shown : q.refused)?['code']) {
+    'step_settled' => t('offline.act_settled'),
+    'step_conflict' => t('offline.act_conflict'),
+    _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
+    _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
+  };
+}
+
 /// The list of the queue: the steps the server refused ("Not through") with the reason and what to do with the goods,
 /// each to drop (after a question; the record of the app keeps it) or to send again with a corrected quantity (the
 /// same step id), and how many steps still wait.
@@ -225,12 +237,10 @@ class _Refused extends StatelessWidget {
     // place is counted again (review v20 A21)
     // no answer came: the server may have the step with its first quantity, another one would be refused as a conflict
     // (review v22 A4); after such a refusal the server has the step, the goods are not taken back
-    final conflict = q.refused?['code'] == 'step_conflict';
     final hasQty = q.step.args['qty'] != null &&
         !q.isLocal &&
-        !conflict &&
         q.step.args['mode'] != 'not_found' &&
-        q.refused?['code'] != 'count_conflict';
+        !const {'step_conflict', 'step_settled', 'count_conflict'}.contains(q.refused?['code']);
     return Card(
       color: c.errorContainer,
       child: Padding(
@@ -248,12 +258,7 @@ class _Refused extends StatelessWidget {
               },
               style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(
-              q.isLocal && !dropped
-                  ? t('offline.act_again')
-                  : conflict
-                  ? t('offline.act_conflict')
-                  : physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
+          Text(goodsAction(t, q),
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
@@ -263,8 +268,7 @@ class _Refused extends StatelessWidget {
                 child: OutlinedButton(
                   key: const Key('queue.discard'),
                   onPressed: () async {
-                    final yes = await _ask(context, t('offline.discard_q'),
-                        conflict ? t('offline.act_conflict') : physicalAction(t, q.step.command));
+                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, q, drop: true));
                     if (yes != true) return;
                     uiLog.add('msg', {
                       'level': 'queue_discard',

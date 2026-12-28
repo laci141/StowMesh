@@ -1,0 +1,411 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/pick_order.dart';
+import 'package:stowmesh_scanner/screens/receive.dart';
+import 'package:stowmesh_scanner/screens/receive_free.dart';
+import 'package:stowmesh_scanner/screens/returns.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/steps.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf;
+
+import 'count_offline_test.dart' show waitForQueue;
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+import 'review_v22_queue_test.dart' show start, scan, tap, message, queueOn;
+
+/// Review v23 (A2, A5): the screen is left while its step is on the way and the same work is opened again.
+void main() {
+  Future<(SlowServer, ScanHub, Session)> open(WidgetTester tester, List<String> commands, String tile, [String? doc]) async {
+    forgetReceivingPlace();
+    forgetReturnPlaces();
+    final server = SlowServer()
+      ..offline = queueOn
+      ..askAfterPick = null
+      ..userCommands = commands;
+    final (hub, s) = await start(tester, server);
+    await tap(tester, tile);
+    if (doc != null) await tap(tester, doc);
+    return (server, hub, s);
+  }
+
+  const receive = ['receive', 'correct_receipt', 'close_receipt'];
+
+  Future<void> four(WidgetTester tester, ScanHub hub) async {
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await tester.tap(find.byKey(const Key('recv.confirm')));
+    await settle(tester);
+  }
+
+  Future<void> reopen(WidgetTester tester, String doc) async {
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.byKey(Key(doc)));
+    await settle(tester);
+  }
+
+  testWidgets('W1 the line on the way, the receipt opened again: the person who believes the screen does not receive it twice',
+      (tester) async {
+    final (server, hub, _) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    final gate = server.gate = Completer<void>();
+    await four(tester, hub);
+    await reopen(tester, 'recv.order.7');
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    final shown = tester.widget<CountOf>(find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    if (shown == '0') await four(tester, hub);                // it says nothing was received
+    await tester.pumpAndSettle();
+    expect('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}', startsWith('4'));
+  });
+
+  testWidgets('W2 the answer of the line lost after the receipt was opened again: it waits in the queue and is in the total',
+      (tester) async {
+    final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    final gate = server.gate = Completer<void>();
+    await four(tester, hub);
+    await reopen(tester, 'recv.order.7');
+    server.commandsDown = true;
+    gate.complete();
+    server.gate = null;
+    await settle(tester);
+    expect(s.queue.waiting, 1);
+    final shown = tester.widget<CountOf>(find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    server.commandsDown = false;
+    await s.flushQueue();
+    await tester.pumpAndSettle();
+    expect(shown, '4');
+  });
+
+  for (final again in [false, true]) {
+    testWidgets('W3 a line refused after its receipt was left${again ? ' and opened again' : ''}: the person learns it', (tester) async {
+      final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      final gate = server.gate = Completer<void>();
+      await four(tester, hub);
+      if (again) {
+        await reopen(tester, 'recv.order.7');
+      } else {
+        await tester.binding.handlePopRoute();
+        await settle(tester);
+      }
+      server.refuseNext = ('receive', 'over_receipt', 'Prijaté nad objednané');
+      gate.complete();
+      server.gate = null;
+      await tester.pumpAndSettle();
+      expect(server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received'], anyOf('0', '0.000'));
+      expect(s.queue.refused, hasLength(1), reason: 'notice: ${s.notice}, unsent: ${s.unsent?.step.command}, said: ${message(tester)}');
+    });
+  }
+
+  testWidgets('W4 the move on the way, Move opened again: the goods are not offered a second time', (tester) async {
+    final (server, hub, s) = await open(tester, ['putaway', 'tag_move'], 'menu.putaway');
+    await tap(tester, 'put.row.202');
+    await scan(tester, hub, 'B-05-01');
+    final gate = server.gate = Completer<void>();
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await settle(tester);
+    expect(server.held, ['putaway']);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('menu.putaway')));
+    await settle(tester);
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(server.sent('putaway'), hasLength(1));
+    expect(find.byKey(const Key('put.row.202'), skipOffstage: false), findsNothing, reason: 'said: ${message(tester)}');
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  // ---------------------------------------------------------------- the screen left while its step is on the way
+  Future<(SlowServer, ScanHub, Session)> onTheWay(WidgetTester tester, String tile, String doc, List<String> commands,
+      Future<void> Function(ScanHub hub) work, String command) async {
+    forgetReceivingPlace();
+    forgetReturnPlaces();
+    final server = SlowServer()
+      ..offline = queueOn
+      ..userCommands = commands;
+    final (hub, s) = await start(tester, server);
+    await tap(tester, tile);
+    await tap(tester, doc);
+    final gate = server.gate = Completer<void>();
+    await work(hub);
+    expect(server.held, [command]);
+    await tester.binding.handlePopRoute();                    // back to the list and into the document again
+    await settle(tester);
+    expect(find.byKey(Key(doc)), findsOneWidget);
+    await tester.tap(find.byKey(Key(doc)));
+    await settle(tester);
+    gate.complete();                                          // only now the step comes to the server
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(server.sent(command), hasLength(1));
+    return (server, hub, s);
+  }
+
+  testWidgets('L1 a receipt left and opened again while its line is on the way: the line is in its total', (tester) async {
+    final (server, _, s) = await onTheWay(tester, 'menu.receive', 'recv.order.7', ['receive', 'correct_receipt', 'close_receipt'],
+        (hub) async {
+      await scan(tester, hub, 'rampa');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '4');
+      await tester.tap(find.byKey(const Key('recv.confirm')));
+      await settle(tester);
+    }, 'receive');
+    expect('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}', startsWith('4'));
+    final line = find.byKey(const Key('recv.line.61'));
+    expect(line, findsOneWidget);
+    expect(tester.widget<CountOf>(find.descendant(of: line, matching: find.byType(CountOf))).value, '4',
+        reason: 'said: ${message(tester)}');
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  testWidgets('L2 a return left and opened again while its goods are on the way: they are in its total', (tester) async {
+    final (server, _, s) = await onTheWay(tester, 'menu.returns', 'ret.order.5',
+        ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], (hub) async {
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '2');
+      await tap(tester, 'ret.cond.sellable');
+      await tap(tester, 'ret.reason.WRONG_PART');
+      await tap(tester, 'ret.confirm');
+      hub.add(Scan('RAMPA', ScanSource.device));
+      await settle(tester);
+    }, 'receive_return');
+    final got = server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40);
+    expect('${got['qty_received']}', startsWith('2'));
+    expect(find.textContaining('2 / 2'), findsWidgets, reason: [
+      'said: ${message(tester)}',
+      for (final x in tester.widgetList<Text>(find.byType(Text))) '${x.data}',
+    ].join(' | '));
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  testWidgets('L3 a screen left while its step is on the way, the step written: the home screen does not call it unknown', (tester) async {
+    forgetReceivingPlace();
+    final server = SlowServer()
+      ..offline = queueOn
+      ..userCommands = ['receive', 'correct_receipt', 'close_receipt'];
+    final (hub, s) = await start(tester, server);
+    await tap(tester, 'menu.receive');
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    final gate = server.gate = Completer<void>();
+    await tester.tap(find.byKey(const Key('recv.confirm')));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(server.sent('receive'), hasLength(1));
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  // ---------------------------------------------------------------- the other screens (review v23, part C)
+  Future<void> goneFromOutside(WidgetTester tester, ScanHub hub, Session s) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await settle(tester);
+  }
+
+  Future<void> leaveAndOpen(WidgetTester tester, String tile) async {
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.byKey(Key(tile)).first);
+    await settle(tester);
+  }
+
+  for (final refuse in [false, true]) {
+    final how = refuse ? 'refused: it is in "Not through"' : 'written: it is counted';
+    testWidgets('C1 a count on the way, its place opened again, $how', (tester) async {
+      final (server, hub, s) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
+      server.countCodes = ['8580000000001'];
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '5');
+      final gate = server.gate = Completer<void>();
+      await tester.tap(find.byKey(const Key('count.confirm')));
+      await settle(tester);
+      expect(server.held, ['count_scan']);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      if (find.byKey(const Key('menu.count')).evaluate().isNotEmpty) await tester.tap(find.byKey(const Key('menu.count')));
+      await settle(tester);
+      hub.add(const Scan('A-01-02', ScanSource.device));
+      await settle(tester);
+      if (refuse) server.refuseNext = ('count_scan', 'bad_state', 'Miesto je uzavreté');
+      gate.complete();
+      server.gate = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('count.done.40')), refuse ? findsNothing : findsOneWidget, reason: 'said: ${message(tester)}');
+      expect(s.queue.refused.map((q) => q.refused!['code']), refuse ? ['bad_state'] : isEmpty);
+      expect((s.unsent, s.notice), (null, null));
+    });
+
+    testWidgets('C2 a pick on the way, the order opened again, ${refuse ? how : 'written: not offered again'}', (tester) async {
+      final (server, hub, s) = await open(tester, FakeServer().userCommands, 'menu.pick');
+      server.pickCodes = ['A-01-02', '8580000000001'];
+      await tester.tap(find.text('A-01-02').first);
+      await tester.pumpAndSettle();
+      await scan(tester, hub, '000000000000000123');
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, '8580000000001');
+      final gate = server.gate = Completer<void>();
+      await tester.tap(find.byKey(const Key('pick.confirm')));
+      await settle(tester);
+      expect(server.held, ['pick']);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(PickOrderScreen), findsOneWidget);    // Back waits for the answer, the screen goes only from outside
+      await goneFromOutside(tester, hub, s);
+      await tester.tap(find.byKey(const Key('menu.pick')));
+      await settle(tester);
+      await tester.tap(find.text('A-01-02').first);
+      await settle(tester);
+      if (refuse) server.refuseNext = ('pick', 'task_closed', 'Úloha je už uzavretá');
+      gate.complete();
+      server.gate = null;
+      await tester.pumpAndSettle();
+      expect(server.pickedQty[7], refuse ? null : 2);
+      expect(find.text('Doklad VY-001 je vychystaný'), refuse ? findsNothing : findsWidgets, reason: 'said: ${message(tester)}');
+      expect(s.queue.refused.map((q) => q.refused!['code']), refuse ? ['task_closed'] : isEmpty);
+      expect((s.unsent, s.notice), (null, null));
+    });
+
+    testWidgets('C3 a receipt without a document on the way, its screen left, $how', (tester) async {
+      final (server, hub, s) = await open(tester, ['receive_free'], 'menu.receive_free');
+      await scan(tester, hub, 'B-05-01');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '5');
+      await tap(tester, 'rcf.add');
+      await tap(tester, 'rcf.send');
+      final gate = server.gate = Completer<void>();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await settle(tester);
+      expect(server.held, ['receive_free']);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(ReceiveFreeScreen), findsOneWidget);
+      await goneFromOutside(tester, hub, s);
+      if (refuse) server.refuseNext = ('receive_free', 'bad_state', 'Miesto je zablokované');
+      gate.complete();
+      server.gate = null;
+      await tester.pumpAndSettle();
+      expect(server.sent('receive_free'), hasLength(refuse ? 0 : 1));
+      expect(s.queue.refused.map((q) => q.refused!['code']), refuse ? ['bad_state'] : isEmpty);
+      expect((s.unsent, s.notice), (null, null));
+    });
+
+    testWidgets('C4 a label moved by the series on the way, the series opened again, $how', (tester) async {
+      final (server, hub, s) = await open(tester, ['putaway', 'tag_move'], 'menu.putaway');
+      await tap(tester, 'put.batch');
+      await scan(tester, hub, 'A-01-02');
+      final gate = server.gate = Completer<void>();
+      hub.add(const Scan('TG0000000034', ScanSource.device));
+      await settle(tester);
+      expect(server.held, ['tag_move']);
+      await leaveAndOpen(tester, 'put.batch');
+      if (refuse) server.refuseNext = ('tag_move', 'bad_state', 'Miesto je zablokované');
+      gate.complete();
+      server.gate = null;
+      await tester.pumpAndSettle();
+      expect(server.tagParents['TG0000000034'] == 101, !refuse);
+      expect(s.queue.refused.map((q) => q.refused!['code']), refuse ? ['bad_state'] : isEmpty);
+      expect((s.unsent, s.notice), (null, null));
+      await tester.binding.handlePopRoute();                   // the ramp under it does not offer the moved label
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('put.row.202'), skipOffstage: false), refuse ? findsOneWidget : findsNothing);
+    });
+
+    testWidgets('W5 a line on the way set aside by the next one, ${refuse ? 'refused: "Not through" says why' : 'written: it waits nowhere'}',
+        (tester) async {
+      final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      final gate = server.gate = Completer<void>();
+      await four(tester, hub);
+      server.gate = null;                                      // only the first one is slow
+      await reopen(tester, 'recv.order.7');
+      hub.add(const Scan('8580000000099', ScanSource.device));
+      await settle(tester);
+      await typeOnKeypad(tester, '1');
+      await tester.tap(find.byKey(const Key('recv.confirm')));
+      await settle(tester);
+      expect(s.queue.refused.single.refused!['code'], 'set_aside');
+      if (refuse) server.refuseNext = ('receive', 'over_receipt', 'Prijaté nad objednané');
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(s.queue.refused.map((q) => q.refused!['code']), refuse ? ['over_receipt'] : isEmpty);
+      final shown = tester.widget<CountOf>(find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+      expect(shown, refuse ? '0' : '4');
+      expect((s.unsent, s.notice), (null, null));
+    });
+  }
+
+  testWidgets('C5 the receipt read while its line is on the way, the answer and the network lost: its copy has the line once',
+      (tester) async {
+    final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    await scan(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    server.commandAnswerDelay = const Duration(seconds: 12);   // written at once, the answer is slow
+    await tester.tap(find.byKey(const Key('recv.confirm')));
+    await tester.pump(const Duration(seconds: 1));
+    expect(server.sent('receive'), hasLength(1));
+    server.commandAnswerDelay = Duration.zero;
+    await s.queue.keepAside(WorkStep('receive', {'inbound_line_id': 62, 'qty': '1', 'location_id': 103}));
+    await s.queue.again(s.queue.refused);                      // a step of another screen sent again: the receipt is read
+    unawaited(s.flushQueue());
+    await settle(tester);
+    expect(server.sent('receive'), hasLength(2));
+    server
+      ..answersLost = true
+      ..down = true;
+    await tester.pump(const Duration(seconds: 12));
+    await settle(tester);
+    expect(s.queue.waiting, 1);
+    await reopen(tester, 'recv.order.7');
+    expect(message(tester), contains('v zariadení'));
+    final shown = tester.widget<CountOf>(find.descendant(of: find.byKey(const Key('recv.line.61')), matching: find.byType(CountOf))).value;
+    server
+      ..answersLost = false
+      ..down = false;
+    await waitForQueue(tester);
+    expect(s.queue.length, 0);
+    expect('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}', startsWith('4'));
+    expect(shown, '4');
+  });
+}
+
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// The commands wait on the way until [gate] opens (slow Wi-Fi), the lists answer.
+class SlowServer extends FakeServer {
+  Completer<void>? gate;
+  final held = <String>[];
+
+  @override
+  Future<http.Response> handle(http.Request r) async {
+    final wait = gate;
+    if (wait != null && r.url.path.startsWith('/v1/commands/')) {
+      held.add(r.url.path.split('/').last);
+      await wait.future;
+    }
+    return super.handle(r);
+  }
+}

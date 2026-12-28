@@ -252,8 +252,11 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
 
   /// The run with the stops collected in the queue (not refused) moved from the list to collect onto the cart: the
   /// server has not got them yet, a reload must not offer them a second time (review run 254).
-  Map<String, dynamic> _withQueued(Map<String, dynamic> run) {
-    final waiting = [for (final q in waitingOf(_doc)) if (q.step.command == 'collect_stop') q.step.args];
+  Map<String, dynamic> _withQueued(Map<String, dynamic> run, [WorkStep? written]) {
+    final waiting = [
+      for (final q in waitingOf(_doc)) if (q.step.command == 'collect_stop') q.step.args,
+      if (written?.command == 'collect_stop') written!.args,
+    ];
     if (waiting.isEmpty) return run;
     bool done(Map g) => waiting.any((a) =>
         a['item_id'] == g['item_id'] &&
@@ -288,7 +291,7 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
     if (e.code == 'wrong_parcel') {
       final targets = ((e.data as Map?)?['targets'] as List?) ?? const [];
       setState(() => _targets = [for (final x in targets) x as Map<String, dynamic>]);
-    } else if (e.code == 'expired') {
+    } else if (const {'expired', 'over_pick', 'nothing_here'}.contains(e.code)) { // an order of the run was cancelled meanwhile
       _placeId = null; // the stop got another lot (maybe another place): collect from the new list
       _placeCode = null;
       _group = null;
@@ -309,8 +312,16 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
     _group = null;
     _sortItem = null;
     _targets = const [];
+    // written, whatever becomes of the reading after it: a lost one offered the stop again and said only "no network"
+    if (step.command == 'collect_stop' && _run != null) _run = _withQueued(_run!, step);
+    refusalUnread = true;
     await _load();
-    if (!mounted || error != null) return;
+    if (!mounted) return;
+    if (error != null) {
+      if (refusalUnread && step.command != 'collect_stop') _run = null; // what it shows is from before the step
+      if (refusalUnread && text != null) fail('$text. ${t('err.network')}');
+      return;
+    }
     ok(text);
     if (_stage == CartStage.done) Navigator.pop(context, step.command == 'drop_cart' ? t('cart.dropped') : t('cart.done'));
   }
