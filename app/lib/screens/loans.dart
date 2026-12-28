@@ -27,21 +27,31 @@ class _LoansScreenState extends State<LoansScreen> with ScanListener, WorkSteps 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // a return or a loan whose screen was left before its answer: the list read meanwhile is from before it (v23 A2)
+    watchRefusalsOf((_) => false, () async {
+      await _load();
+      if (mounted && refusalUnread) setState(() => _rows = null);
+    });
     if (_rows == null && !busy) _load();
   }
+
+  int _loads = 0;
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
   Future<void> _load() async {
+    final load = ++_loads;
     startBusy();
     try {
       final r = await _get('/v1/loans', {'status': 'open', 'limit': 500});
-      if (!mounted) return;
+      if (!mounted || load != _loads) return; // a later reading knows more
+      refusalUnread = false;
       setState(() => _rows = (r['rows'] as List).cast<Map<String, dynamic>>());
       if (_returned != null) ok(_returned);
       _returned = null;
     } catch (e) {
+      if (load != _loads) return;
       fail(_returned == null ? e : '$_returned. ${errorText(t, e)}');
     } finally {
       if (mounted) setState(() => busy = false);
@@ -492,6 +502,7 @@ class LoanReturnScreen extends StatefulWidget {
 }
 
 class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, WorkSteps {
+  late Map<String, dynamic> _loan = widget.loan;
   late final _qty = TextEditingController(text: formatQty('${widget.loan['outstanding_qty']}'));
   String _condition = 'sellable';
   List<Map<String, dynamic>>? _reasons; // issue reasons, loaded when "lost" is chosen
@@ -504,14 +515,41 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    watchRefusalsOf((_) => false, () => guard(_readLoan));
+  }
+
+  /// A return of this loan sent before the screen was opened again is written only now (v23 A2): what is left is less.
+  Future<void> _readLoan() async {
+    final r = await withSession(
+        context, (s) => s.api!.get('/v1/loans', token: s.token, query: const {'status': 'open', 'limit': 500}));
+    if (!mounted) return;
+    refusalUnread = false;
+    final before = formatQty('${_loan['outstanding_qty']}');
+    final now = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['loan_id'] == _loan['loan_id']).firstOrNull;
+    final left = formatQty('${now?['outstanding_qty'] ?? 0}');
+    if (left == before) return setState(() => error = null);
+    setState(() => _loan = {..._loan, 'outstanding_qty': left});
+    if (_qty.text == before || now == null) suggestQty(_qty, left);
+    if (now == null) return fail(t('loan.not_lent', {'code': _loan['sku']}));
+    warn('${_loan['sku']} · ${t('loan.outstanding', {'qty': left, 'uom': _loan['uom'] ?? ''})}');
+  }
+
+  @override
+  bool get canReload => refusalUnread && !busy;
+
+  @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _send(step);
+    if (step != null) return _send(step);
+    if (refusalUnread) await guard(_readLoan);
   }
 
   @override
   void onScan(Scan scan) {
     if (blocked || _condition == 'lost') return;
+    if (refusalUnread) return fail(t('err.network')); // what is left is not known
     guard(() => _scanPlace(scan.code.trim().toUpperCase()));
   }
 
@@ -531,11 +569,12 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   }
 
   Future<void> _lose() async {
+    if (refusalUnread) return fail(t('err.network'));
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     final reason = _reason;
     if (reason == null) return fail(t('iss.pick_reason'));
-    final l = widget.loan;
+    final l = _loan;
     final name = '${_reasons?.where((r) => r['code'] == reason).firstOrNull?['name'] ?? reason}';
     final yes = await askYesNo(t('loan.lose_q', {
       'qty': qtyText(q), 'uom': l['uom'] ?? '', 'sku': l['sku'], 'reason': name,
@@ -554,20 +593,20 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     final loc = s.isPlace ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final tag = loc['kind'] == 'tag'; // back into its tag; where the tag lies, the server checks
-    if (tag && loc['tag_item_id'] != widget.loan['item_id']) return fail(t('loan.wrong_tag', {'code': code}));
+    if (tag && loc['tag_item_id'] != _loan['item_id']) return fail(t('loan.wrong_tag', {'code': code}));
     if (_condition == 'damaged' && !tag && loc['kind'] != 'quarantine') {
       return fail(t('ret.need_quarantine', {'code': code}));
     }
     await _send(WorkStep('return_loan', {
-      'loan_id': widget.loan['loan_id'],
+      'loan_id': _loan['loan_id'],
       'qty': qtyText(parseQty(_qty.text)!),
       'location_id': loc['location_id'],
       'condition': _condition,
-    }, item: widget.loan['item_id'] as int?), code);
+    }, item: _loan['item_id'] as int?), code);
   }
 
   Future<void> _send(WorkStep step, [String? place]) async {
-    final l = widget.loan;
+    final l = _loan;
     final r = await run(step, label: '${step.args['qty']} ${l['uom'] ?? ''} · ${l['sku']}${place == null ? '' : ' · $place'}');
     if (r == null || !mounted) return;
     final args = {'qty': step.args['qty'], 'uom': l['uom'] ?? '', 'sku': l['sku']};
@@ -603,7 +642,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l = widget.loan;
+    final l = _loan;
     final damaged = _condition == 'damaged';
     final lost = _condition == 'lost';
     final reasons = _reasons;

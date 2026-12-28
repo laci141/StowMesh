@@ -353,6 +353,72 @@ void main() {
     });
   }
 
+  String lent(WidgetTester tester) => tester
+      .widget<CountOf>(find.descendant(of: find.byKey(const Key('loan.80')), matching: find.byType(CountOf)))
+      .value;
+
+  /// One of the two lent pieces goes back, its step stays on the way and the person presses Back.
+  Future<(SlowServer, ScanHub, Session, Completer<void>)> loanOnTheWay(WidgetTester tester) async {
+    final (server, hub, s) = await open(tester, ['lend', 'return_loan'], 'menu.loans', 'loan.80');
+    await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+    final gate = server.gate = Completer<void>();
+    hub.add(const Scan('A-01-02', ScanSource.device));        // [scan] would wait until the step times out
+    await settle(tester);
+    expect(server.held, ['return_loan']);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byKey(const Key('loan.return_qty')), findsNothing);
+    expect(lent(tester), '2');
+    return (server, hub, s, gate);
+  }
+
+  testWidgets('C6 a loan returned in part, its screen left while the step is on the way: the list shows what is left',
+      (tester) async {
+    final (server, _, s, gate) = await loanOnTheWay(tester);
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(server.sent('return_loan'), hasLength(1));
+    expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
+    expect(lent(tester), '1', reason: 'said: ${message(tester)}');
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  testWidgets('C7 the same, the list read after the step lost: nothing is offered as lent until "Retry" reads it', (tester) async {
+    final (server, _, _, gate) = await loanOnTheWay(tester);
+    server.unreachable.add('/v1/loans');
+    gate.complete();
+    server.gate = null;
+    await settle(tester);
+    expect(server.sent('return_loan'), hasLength(1));
+    expect(find.byKey(const Key('loan.80')), findsNothing, reason: 'said: ${message(tester)}');
+    server.unreachable.clear();
+    await tap(tester, 'work.retry');
+    expect(lent(tester), '1');
+  });
+
+  for (final all in [false, true]) {
+    testWidgets('C8 a loan returned ${all ? 'whole' : 'in part'}, opened again while the step is on the way: it says what is left',
+        (tester) async {
+      final (server, hub, s, gate) = await loanOnTheWay(tester);
+      if (all) server.loans.single['outstanding_qty'] = '1';   // the step on the way returns the last piece
+      await tester.tap(find.byKey(const Key('loan.80')));
+      await settle(tester);
+      expect(lent(tester), '2');
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      expect(server.sent('return_loan'), hasLength(1));
+      expect(lent(tester), all ? '0' : '1', reason: 'said: ${message(tester)}');
+      expect(tester.widget<TextField>(find.byKey(const Key('loan.return_qty'))).controller!.text, all ? '0' : '1');
+      if (all) {
+        await scan(tester, hub, 'A-01-02');
+        expect(server.sent('return_loan'), hasLength(1));
+      }
+      expect((s.unsent, s.notice), (null, null));
+    });
+  }
+
   testWidgets('C5 the receipt read while its line is on the way, the answer and the network lost: its copy has the line once',
       (tester) async {
     final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
