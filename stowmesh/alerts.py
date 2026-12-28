@@ -114,7 +114,7 @@ def erp_not_taken(c, now, hours):
 
 
 def erp_silent(c, now, hours):
-    """The ERP systems whose adapter ran and has not asked for messages for the hours (review v23 F5): with nothing waiting for
+    """The ERP systems whose adapter ran and has not asked for messages for the hours: with nothing waiting for
     the ERP nobody else notices that its documents do not come either. An adapter whose tokens were all revoked was taken
     out of use. [{erp_id, erp_code, since}]"""
     return c.all(f"SELECT e.id AS erp_id, e.code AS erp_code, e.adapter_seen_at AS since FROM {S}.erp_system e "

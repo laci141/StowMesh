@@ -66,7 +66,7 @@ def test_a_copy_of_a_database_ends_the_logins_both_ways(world, left):
     assert authenticate(w.db, token) is None
 
 
-# ------------------------------------------------------------------ private F5: an adapter that stopped
+# ------------------------------------------------------------------ an adapter that stopped
 
 def test_the_office_is_told_of_an_adapter_that_does_not_run(two):  # noqa: F811
     """Nothing waits for the ERP, so no message is late; its documents do not come and nobody else would know."""
