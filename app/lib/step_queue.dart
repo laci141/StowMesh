@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of, this.told = false});
 
   final WorkStep step;
 
@@ -35,6 +35,10 @@ class QueuedStep {
   /// is out of date when the server wrote the step after all (review run 359).
   final String? of;
 
+  /// The person was told something else about its goods than that the office settled the step, so they may have carried
+  /// them back (capability review 419). A record of an older app does not say it: it counts as told.
+  bool told;
+
   /// The step belongs to [d], also one kept apart ('step:…', [StepQueue.keepAside]) that only names its document.
   /// A pick kept before the parts of an order had their own documents ('pick:3') belongs to each of them ('pick:3:B').
   bool isOf(String d) =>
@@ -47,7 +51,7 @@ class QueuedStep {
   /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
   Future<void>? _saving;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of, 'told': told};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -59,7 +63,8 @@ class QueuedStep {
         shown: j['shown'] is Map ? Map<String, Object?>.from(j['shown'] as Map) : null,
         refused: r is Map ? Map<String, Object?>.from(r) : null,
         again: j['again'] == true,
-        of: j['of'] is String ? j['of'] as String : null);
+        of: j['of'] is String ? j['of'] as String : null,
+        told: j['told'] != false);
   }
 }
 
@@ -474,6 +479,16 @@ class StepQueue extends ChangeNotifier {
     }
   }
 
+  /// The server takes `told_settled` of a drop; an older one refuses an unknown field.
+  bool tellsSettled = false;
+
+  /// The person is being told what to do with the goods of [q]: kept unless it is that the office settled it.
+  Future<void> tell(QueuedStep q) async {
+    if (q.told || q.refused?['code'] == 'step_settled' || !_steps.contains(q)) return;
+    q.told = true;
+    await _keep();
+  }
+
   /// Tells the server that a step was dropped (Z108, review v21 A10).
   static const dropCommand = 'drop_refused_step';
 
@@ -496,6 +511,8 @@ class StepQueue extends ChangeNotifier {
               if (e.key == 'issue_lines' || e.key == 'receipt_lines')
                 e.key: [for (final l in e.value as List) _goods((l as Map).cast<String, Object?>())],
           },
+          // nobody took the goods back: the step the office settled is not its work again (capability review 419)
+          if (tellsSettled && !q.told && q.refused?['code'] == 'step_settled') 'told_settled': true,
         }),
         'drop:${s.id}',
         label: q.label,
@@ -524,7 +541,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told);
   }
 
   /// Refused steps go again as they are, in their order and with their ids (review v21 A9): the server was repaired, or
@@ -564,7 +581,7 @@ class StepQueue extends ChangeNotifier {
       'putaway' => 'stock:${step.args['stock_id']}', // sent again, its goods go from the lists of stock (seed 777884)
       _ => 'step:${step.id}',
     };
-    final q = QueuedStep(step, doc, label: label, refused: refused, of: of);
+    final q = QueuedStep(step, doc, label: label, refused: refused, of: of, told: true); // its screen said something already
     _steps.add(q);
     try {
       await _save();
@@ -595,7 +612,7 @@ class StepQueue extends ChangeNotifier {
     for (final q in found) {
       if (q.step.command == dropCommand) {
         _steps[_steps.indexOf(q)] = QueuedStep(q.step, q.doc,
-            label: q.label, shown: {...?q.shown, 'code': 'step_settled'}, refused: q.refused, again: q.again, of: q.of);
+            label: q.label, shown: {...?q.shown, 'code': 'step_settled'}, refused: q.refused, again: q.again, of: q.of, told: q.told);
       } else {
         q.refused = {...?q.refused, 'status': 409, 'code': 'step_settled'}..remove('local');
       }

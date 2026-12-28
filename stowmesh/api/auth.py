@@ -569,7 +569,8 @@ def me(request: Request, who: Principal = Depends(principal)):
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
            "server_commit": getattr(request.app.state, "commit", None),         # review v19 #2 A15
            "installation": installation(request.app.state.db),                  # Z107
-           "step_item": True}           # review v22 A5: a step may say its item (step_item_id); an older server refuses it
+           "step_item": True,           # review v22 A5: a step may say its item (step_item_id); an older server refuses it
+           "told_settled": True}        # so does a drop (told_settled of drop_refused_step, capability review 419)
     if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
         with request.app.state.db.connect() as c:
             out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")

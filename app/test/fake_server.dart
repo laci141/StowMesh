@@ -25,6 +25,7 @@ class FakeServer {
   Map<String, Object?>? appOffer; // GET /v1/app/latest ({version, sha256, size}); null = no update offered
   List<int> apk = utf8.encode('PK new app');
   String? installation; // Z107: the number of the server's installation (null = a server before it)
+  bool toldSettled = true; // capability review 419: a drop may say told_settled (false = an older server)
   bool stepItem = true; // v22 A5: a step may say its item (false = a server before it: an unknown field)
   List<String> userRoles = ['picker'];
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
@@ -1382,6 +1383,7 @@ class FakeServer {
                 'commands': userCommands,
                 'installation': ?installation,
                 if (stepItem) 'step_item': true,
+                if (toldSettled) 'told_settled': true,
                 'user': userId == 5
                     ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
                     : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
@@ -1751,6 +1753,7 @@ class FakeServer {
     final bad = [
       ...wrong(model, b, ''),
       if (!stepItem && b.containsKey('step_item_id')) 'step_item_id: Extra inputs are not permitted',
+      if (!toldSettled && b.containsKey('told_settled')) 'told_settled: Extra inputs are not permitted',
       for (final MapEntry(key: f, value: m) in (model['lines'] as Map<String, dynamic>).entries)
         if (b[f] is List)
           for (final x in b[f] as List)
@@ -1846,8 +1849,8 @@ class FakeServer {
     }
     if (name == 'drop_refused_step') { // Z108: told by the queue, no work of the person
       final id = b['dropped_step'] as String, written = _steps.containsKey(id);
-      if (officeSettled.contains(id)) return _json(200, {'status': 'settled'});
       if (!written) dropped[id] = b;
+      if (officeSettled.contains(id)) return _json(200, {'status': 'settled'});
       return _json(200, {'status': written ? 'written' : 'dropped'});
     }
     if (officeSettled.contains(step)) return _refuse('step_settled', 'Kancelária tento krok už vybavila — znova sa nezapíše');

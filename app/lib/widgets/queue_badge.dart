@@ -248,6 +248,7 @@ class _RefusedState extends State<_Refused> {
     final queue = app.session.queue;
     // dropped already, only the server failed to take that (review run 333): it can but go again
     final dropped = q.step.command == StepQueue.dropCommand;
+    if (widget.asked) unawaited(queue.tell(q)); // the card below says it
     // a colleague counted the place meanwhile (count_conflict): another quantity would be refused the same way, the
     // place is counted again (review v20 A21)
     // no answer came: the server may have the step with its first quantity, another one would be refused as a conflict
@@ -288,6 +289,7 @@ class _RefusedState extends State<_Refused> {
                     if (!context.mounted) return;
                     setState(() => _asking = false);
                     if (!queue.steps.contains(q)) return;
+                    unawaited(queue.tell(q));
                     final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, q, drop: true));
                     if (yes != true) return;
                     uiLog.add('msg', {

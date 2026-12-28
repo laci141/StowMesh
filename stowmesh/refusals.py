@@ -171,10 +171,11 @@ def _warehouse_told(c, user_id, command, out):
     return next(iter(mine)) if len(mine) == 1 else None
 
 
-def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None):
+def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None, told_settled=False):
     """The worker dropped a step on the scanner that the server refused or gave no answer to (Z108): it is never written,
     and the office sees that the worker gave it up, however soon after the scan (late). Returns status "written" when the
-    server has written it after all."""
+    server has written it after all. told_settled: the scanner told the worker nothing about the goods but that the office
+    settled the step, so they did not go back."""
     if not re.fullmatch(r"[a-z_]{1,40}", dropped_command):
         raise DomainError("invalid_value", "The command does not exist")
     scan = None if dropped_time is None else _utc(dropped_time)
@@ -202,8 +203,9 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
     else:
         # also one the office settled before: the goods may go back only now (A1), so it waits for the office again (review
-        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice
-        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, "settled_at": None})
+        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice. One only
+        # cleared from the list of the scanner is no work for the office (capability review 419)
+        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, **({} if told_settled else {"settled_at": None})})
     return {"status": status}
 
 

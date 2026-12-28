@@ -779,6 +779,7 @@ class Session extends ChangeNotifier {
 
   void _applyMe(Map<String, dynamic> me) {
     stepItem = me['step_item'] == true;
+    queue.tellsSettled = me['told_settled'] == true;
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
     _installation = me['installation'] is String ? me['installation'] as String : null;
     roles = {for (final r in me['roles'] as List) r as String};

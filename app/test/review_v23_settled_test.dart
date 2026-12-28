@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/steps.dart';
 
 import 'fake_server.dart';
@@ -149,5 +151,78 @@ void main() {
     expect(card(tester), contains('Kancelária'));
     await tap(tester, 'queue.again');
     expect(s.queue.length, 0);
+  });
+
+  // Capability review 419: the server gives a dropped step back to the office unless the scanner says that the person never
+  // heard anything but "the office settled it, leave the goods" - only then they surely did not carry them back.
+  const pick = {'task_id': 7, 'qty': '3', 'location_id': 101};
+  for (final knows in [true, false]) {
+    testWidgets('S8 settled before the list was opened, server ${knows ? 'knows' : 'does not know'} told_settled', (tester) async {
+      final server = FakeServer()
+        ..toldSettled = knows
+        ..userCommands = ['pick', 'putaway']
+        ..offline = queueOn;
+      final (_, s) = await start(tester, server);
+      server.refuseNext = ('pick', 'bad_state', 'x');
+      await s.queue.add(WorkStep('pick', pick), 'pick:3', label: '3 ks · BRZ-100');
+      await s.flushQueue();
+      await tester.pumpAndSettle();
+      final id = s.queue.refused.single.step.id;
+      server.officeSettled.add(id);
+      await tap(tester, 'queue.badge');
+      expect(card(tester), contains('Kancelária'));
+      await tap(tester, 'queue.discard');
+      await tap(tester, 'queue.discard.yes');
+      expect(s.queue.length, 0);
+      expect(server.dropped[id]!['told_settled'], knows ? true : null);
+      expect(server.badRequests, isEmpty);
+    });
+  }
+
+  testWidgets('S9 the old instruction was shown before the office settled it: the office gets the step back', (tester) async {
+    final (server, s) = await refusedBefore(tester, 'pick', pick);
+    final id = s.queue.refused.single.step.id;
+    await tap(tester, 'queue.badge');
+    expect(card(tester), old);
+    await back(tester);
+    server.officeSettled.add(id);
+    await tap(tester, 'queue.badge');
+    expect(card(tester), contains('Kancelária'));
+    await tap(tester, 'queue.discard');
+    await tap(tester, 'queue.discard.yes');
+    expect(s.queue.length, 0);
+    expect(server.dropped[id]!.containsKey('told_settled'), isFalse);
+  });
+
+  test('S10 what the person was told outlives a restart and sending again; a record of an older app counts as told', () async {
+    final store = MemoryStore();
+    Future<StepQueue> opened() async {
+      final q = StepQueue(store)..tellsSettled = true;
+      await q.open('srv', 5);
+      return q;
+    }
+
+    Future<Map<String, dynamic>> refuse(WorkStep _) async => throw ApiException(409, 'bad_state', 'x', const {}, null);
+    Future<Object?> flagAfterSettling() async {
+      final q = await opened(), id = q.refused.single.step.id;
+      await q.officeSettled({id});
+      await q.discard(q.refused.single);
+      return q.steps.single.step.args['told_settled'];
+    }
+
+    final q = await opened();
+    await q.add(WorkStep('pick', pick), 'pick:3');
+    await q.flush(refuse);
+    final untold = (await store.read(StepQueue.keyOf('srv', 5)))!;
+    await q.tell(q.refused.single);
+    await q.again(q.refused);
+    await q.flush(refuse);
+    expect(await flagAfterSettling(), isNull);
+
+    await store.write(StepQueue.keyOf('srv', 5), untold);
+    expect(await flagAfterSettling(), isTrue);
+
+    await store.write(StepQueue.keyOf('srv', 5), untold.replaceAll('"told":false', '"x":0'));
+    expect(await flagAfterSettling(), isNull);
   });
 }
