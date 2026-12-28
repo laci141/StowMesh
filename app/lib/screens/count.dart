@@ -471,7 +471,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       if (x.tagCode != null) 'tag_code': x.tagCode else 'item_id': x.itemId,
       'mode': mode,
       if (before != null && before.entered && (mode == 'add' || mode == 'set')) 'from_qty': before.counted,
-    }));
+    }, item: x.itemId));
   }
 
   /// Step 1: looked once more and it is not there — 0.
@@ -483,7 +483,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
       'qty': '0',
       if (e.tagCode != null) 'tag_code': e.tagCode else 'item_id': e.itemId,
       'mode': 'not_found',
-    }));
+    }, item: e.itemId));
   }
 
   /// Step 1: not counted now — the stock stays as it is.
@@ -627,7 +627,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   @override
   Future<void> onRejected(ApiException e) async {
     // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
-    if (e.code == 'count_conflict' || e.code == 'not_found') await _load();
+    if (e.code == 'count_conflict' || e.code == 'not_found') await readAfterRefusal(_load);
     if (!mounted) return;
     final data = e.data;
     final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;

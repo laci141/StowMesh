@@ -4,7 +4,8 @@
    "client_time",
    "part_id",
    "send_no",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -22,7 +23,8 @@
    "client_time",
    "erp_code",
    "erp_system_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -40,7 +42,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -60,7 +63,8 @@
    "ok",
    "question",
    "seen_qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -85,6 +89,7 @@
    "note",
    "parcel_id",
    "step_id",
+   "step_item_id",
    "user_id"
   ],
   "lines": {},
@@ -102,6 +107,7 @@
    "client_time",
    "run_id",
    "step_id",
+   "step_item_id",
    "user_id"
   ],
   "lines": {},
@@ -118,7 +124,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -135,7 +142,8 @@
    "batch_id",
    "client_time",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -154,7 +162,8 @@
    "erp_version",
    "order_id",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -173,7 +182,8 @@
    "client_time",
    "parcel_id",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -190,7 +200,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -206,6 +217,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "tag_return_id"
   ],
   "lines": {},
@@ -223,6 +235,7 @@
    "client_time",
    "reason",
    "step_id",
+   "step_item_id",
    "wave_id"
   ],
   "lines": {},
@@ -246,6 +259,7 @@
    "photos",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code",
    "warehouse_id"
   ],
@@ -266,7 +280,8 @@
    "due_on",
    "loan_id",
    "note",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -294,7 +309,8 @@
    "order_id",
    "priority",
    "ship_to",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -313,7 +329,8 @@
    "client_time",
    "item_id",
    "location_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -331,6 +348,7 @@
    "carrier_code",
    "client_time",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -350,7 +368,8 @@
    "client_time",
    "count_id",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -366,7 +385,8 @@
   "fields": [
    "client_time",
    "parcel_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -384,7 +404,8 @@
    "client_time",
    "confirm_discrepancies",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -401,7 +422,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -422,6 +444,7 @@
    "qty",
    "run_id",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -442,6 +465,7 @@
    "categories",
    "client_time",
    "step_id",
+   "step_item_id",
    "version"
   ],
   "lines": {},
@@ -460,6 +484,7 @@
    "qty",
    "reason",
    "step_id",
+   "step_item_id",
    "stock_id"
   ],
   "lines": {},
@@ -478,6 +503,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -500,6 +526,7 @@
    "mode",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -523,6 +550,7 @@
    "location_ids",
    "scope",
    "step_id",
+   "step_item_id",
    "warehouse_id",
    "zone_code"
   ],
@@ -542,6 +570,7 @@
    "erp_system_id",
    "note",
    "step_id",
+   "step_item_id",
    "until",
    "warehouse_id"
   ],
@@ -566,6 +595,7 @@
    "kind",
    "lines",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -588,6 +618,7 @@
    "code",
    "kind",
    "step_id",
+   "step_item_id",
    "warehouse_id",
    "zone_code"
   ],
@@ -609,6 +640,7 @@
    "kind",
    "preview",
    "step_id",
+   "step_item_id",
    "template",
    "warehouse_id",
    "zone_code"
@@ -642,6 +674,7 @@
    "priority",
    "ship_to",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -664,6 +697,7 @@
    "erp_system_id",
    "orig_doc_no",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -681,6 +715,7 @@
    "order_ids",
    "release",
    "step_id",
+   "step_item_id",
    "template_code",
    "warehouse_id"
   ],
@@ -698,7 +733,8 @@
   "fields": [
    "client_time",
    "rule_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -717,6 +753,7 @@
    "start_code",
    "step",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -734,7 +771,8 @@
    "client_time",
    "location_id",
    "run_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -754,7 +792,8 @@
    "dropped_command",
    "dropped_step",
    "dropped_time",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -765,6 +804,7 @@
   "roles": [
    "admin",
    "counter",
+   "lender",
    "office",
    "packer",
    "picker",
@@ -778,7 +818,8 @@
    "count_id",
    "location_id",
    "partial",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -799,7 +840,8 @@
    "counts",
    "mode",
    "parcel_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {
    "counts": {
@@ -834,7 +876,8 @@
    "item_id",
    "location_id",
    "qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -857,6 +900,7 @@
    "name",
    "parent_code",
    "step_id",
+   "step_item_id",
    "template",
    "warehouse_id"
   ],
@@ -879,6 +923,7 @@
    "qty",
    "reason",
    "step_id",
+   "step_item_id",
    "stock_id"
   ],
   "lines": {},
@@ -899,6 +944,7 @@
    "issued_lines",
    "source",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {
@@ -937,6 +983,7 @@
    "model",
    "scope",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -954,7 +1001,8 @@
    "client_time",
    "codes",
    "source",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -977,6 +1025,7 @@
    "reason",
    "recipient",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {
@@ -1010,7 +1059,8 @@
    "barcode",
    "client_time",
    "item_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1028,7 +1078,8 @@
   "fields": [
    "client_time",
    "run_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1051,7 +1102,8 @@
    "name",
    "note",
    "qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1074,7 +1126,8 @@
    "note",
    "qty",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1093,7 +1146,8 @@
    "client_time",
    "item_id",
    "location_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1113,7 +1167,8 @@
    "entry_method",
    "order_id",
    "parcel_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1134,6 +1189,7 @@
    "location_id",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code",
    "task_id"
   ],
@@ -1157,7 +1213,8 @@
    "pick_area",
    "shipment_id",
    "sscc",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1180,6 +1237,7 @@
    "migration_id",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -1198,7 +1256,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1218,6 +1277,7 @@
    "parcel_id",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code",
    "task_id"
   ],
@@ -1238,6 +1298,7 @@
    "client_time",
    "location_id",
    "step_id",
+   "step_item_id",
    "task_id"
   ],
   "lines": {},
@@ -1257,6 +1318,7 @@
    "reason",
    "short_reason",
    "step_id",
+   "step_item_id",
    "task_id"
   ],
   "lines": {},
@@ -1278,6 +1340,7 @@
    "kind",
    "printer_code",
    "step_id",
+   "step_item_id",
    "template_code",
    "warehouse_id"
   ],
@@ -1301,6 +1364,7 @@
    "order_id",
    "printer_code",
    "step_id",
+   "step_item_id",
    "template_code"
   ],
   "lines": {},
@@ -1320,6 +1384,7 @@
    "client_time",
    "count",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -1338,7 +1403,8 @@
   "fields": [
    "client_time",
    "request_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1359,6 +1425,7 @@
    "qty",
    "reason",
    "step_id",
+   "step_item_id",
    "stock_id",
    "tag_code",
    "task_id",
@@ -1387,6 +1454,7 @@
    "location_id",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -1408,6 +1476,7 @@
    "note",
    "receipt_lines",
    "step_id",
+   "step_item_id",
    "supplier",
    "warehouse_id"
   ],
@@ -1452,6 +1521,7 @@
    "qty",
    "reason",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -1479,6 +1549,7 @@
    "note",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code"
   ],
   "lines": {},
@@ -1499,6 +1570,7 @@
    "client_time",
    "limit",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -1516,7 +1588,8 @@
    "client_time",
    "new_goods_id",
    "note",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1535,7 +1608,8 @@
    "part_id",
    "reason",
    "send_no",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1552,7 +1626,8 @@
   "fields": [
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1571,6 +1646,7 @@
    "qty",
    "reason",
    "step_id",
+   "step_item_id",
    "stock_id"
   ],
   "lines": {},
@@ -1588,6 +1664,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "wave_id"
   ],
   "lines": {},
@@ -1605,7 +1682,8 @@
    "client_time",
    "close_open",
    "parcel_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1623,7 +1701,8 @@
    "client_time",
    "order_id",
    "reason",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1643,7 +1722,8 @@
    "kind",
    "location_id",
    "note",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1664,7 +1744,8 @@
    "client_time",
    "job_id",
    "printer_code",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1682,7 +1763,8 @@
    "carrier_code",
    "client_time",
    "order_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1699,7 +1781,8 @@
   "fields": [
    "client_time",
    "part_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1716,6 +1799,7 @@
    "client_time",
    "name",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -1742,6 +1826,7 @@
    "note",
    "sku",
    "step_id",
+   "step_item_id",
    "tag_tracked",
    "uom"
   ],
@@ -1759,7 +1844,8 @@
    "check_id",
    "client_time",
    "note",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1780,7 +1866,8 @@
    "location_id",
    "note",
    "qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1808,6 +1895,7 @@
    "name",
    "sku",
    "step_id",
+   "step_item_id",
    "tag_tracked",
    "uom",
    "volume_l",
@@ -1839,6 +1927,7 @@
    "seq",
    "space_code",
    "step_id",
+   "step_item_id",
    "warehouse_id",
    "zone_code"
   ],
@@ -1862,6 +1951,7 @@
    "name",
    "roles",
    "step_id",
+   "step_item_id",
    "warehouse_ids"
   ],
   "lines": {},
@@ -1882,6 +1972,7 @@
    "days",
    "lead_min",
    "step_id",
+   "step_item_id",
    "times",
    "warehouse_id"
   ],
@@ -1903,7 +1994,8 @@
    "batch_id",
    "categories",
    "client_time",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {
    "categories": {
@@ -1932,7 +2024,8 @@
    "critical",
    "item_id",
    "pack_qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1953,7 +2046,8 @@
    "erp_code",
    "erp_system_id",
    "seq",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -1973,6 +2067,7 @@
    "code",
    "kind",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -1991,7 +2086,8 @@
    "client_time",
    "order_id",
    "priority",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2009,6 +2105,7 @@
    "client_time",
    "parcel_id",
    "step_id",
+   "step_item_id",
    "tracking_no"
   ],
   "lines": {},
@@ -2028,6 +2125,7 @@
    "client_time",
    "pick_area",
    "step_id",
+   "step_item_id",
    "warehouse_id",
    "zone_code"
   ],
@@ -2047,6 +2145,7 @@
    "reason",
    "rules",
    "step_id",
+   "step_item_id",
    "valid_from",
    "warehouse_id"
   ],
@@ -2069,6 +2168,7 @@
    "keep",
    "name",
    "step_id",
+   "step_item_id",
    "value",
    "warehouse_id"
   ],
@@ -2090,6 +2190,7 @@
    "client_time",
    "space_codes",
    "step_id",
+   "step_item_id",
    "user_id",
    "warehouse_id",
    "zone_codes"
@@ -2110,7 +2211,8 @@
    "client_time",
    "note",
    "refused_step_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2128,6 +2230,7 @@
    "client_time",
    "order_id",
    "step_id",
+   "step_item_id",
    "tracking"
   ],
   "lines": {},
@@ -2146,6 +2249,7 @@
    "client_time",
    "shipment_id",
    "step_id",
+   "step_item_id",
    "tracking"
   ],
   "lines": {},
@@ -2166,7 +2270,8 @@
    "parcel_id",
    "qty",
    "run_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2186,7 +2291,8 @@
    "cart_code",
    "client_time",
    "run_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2204,6 +2310,7 @@
    "count_location_id",
    "reason",
    "step_id",
+   "step_item_id",
    "tag_code",
    "to_location_id"
   ],
@@ -2224,6 +2331,7 @@
    "client_time",
    "qty",
    "step_id",
+   "step_item_id",
    "tag_code",
    "to_location_id"
   ],
@@ -2246,6 +2354,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "travel_mode",
    "warehouse_id"
   ],
@@ -2262,7 +2371,8 @@
   "fields": [
    "client_time",
    "run_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2279,7 +2389,8 @@
    "item_id",
    "location_id",
    "migration_id",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2296,7 +2407,8 @@
   "fields": [
    "client_time",
    "code",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2317,7 +2429,8 @@
    "order_id",
    "parcel_id",
    "qty",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2328,6 +2441,7 @@
    "step_id"
   ],
   "roles": [
+   "office",
    "packer",
    "picker",
    "supervisor"
@@ -2337,6 +2451,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "wave_id"
   ],
   "lines": {},
@@ -2361,6 +2476,7 @@
    "max_weight_kg",
    "set_capacity",
    "step_id",
+   "step_item_id",
    "walk_seq",
    "zone_code"
   ],
@@ -2383,6 +2499,7 @@
    "name",
    "note",
    "step_id",
+   "step_item_id",
    "user_id"
   ],
   "lines": {},
@@ -2409,6 +2526,7 @@
    "priority",
    "rules",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -2432,6 +2550,7 @@
    "name",
    "slots",
    "step_id",
+   "step_item_id",
    "travel_mode"
   ],
   "lines": {},
@@ -2452,7 +2571,8 @@
    "client_time",
    "code",
    "name",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2471,7 +2591,8 @@
    "code",
    "name",
    "project_required",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2502,6 +2623,7 @@
    "pack_qty",
    "sku",
    "step_id",
+   "step_item_id",
    "tag_tracked",
    "uom",
    "volume_l",
@@ -2529,6 +2651,7 @@
    "owner_id",
    "sku",
    "step_id",
+   "step_item_id",
    "tag_tracked",
    "uom"
   ],
@@ -2553,6 +2676,7 @@
    "is_active",
    "name",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},
@@ -2576,7 +2700,8 @@
    "external_ref",
    "is_active",
    "name",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2595,7 +2720,8 @@
    "client_time",
    "code",
    "name",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2614,7 +2740,8 @@
    "code",
    "is_active",
    "name",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2633,7 +2760,8 @@
    "code",
    "name",
    "speed_mps",
-   "step_id"
+   "step_id",
+   "step_item_id"
   ],
   "lines": {},
   "required": [
@@ -2660,6 +2788,7 @@
    "name",
    "release_mode",
    "step_id",
+   "step_item_id",
    "times",
    "warehouse_id"
   ],
@@ -2681,6 +2810,7 @@
   "fields": [
    "client_time",
    "step_id",
+   "step_item_id",
    "warehouse_id"
   ],
   "lines": {},

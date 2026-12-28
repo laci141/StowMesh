@@ -6,6 +6,7 @@ import '../api.dart';
 import '../app_scope.dart';
 import '../code_kind.dart';
 import '../scan.dart';
+import '../step_queue.dart';
 import '../steps.dart';
 import '../theme/activity.dart';
 import '../theme/stow_theme.dart';
@@ -43,10 +44,31 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   void didChangeDependencies() {
     super.didChangeDependencies();
     watchRefusalsOf((doc) => doc.startsWith('tag:') || doc.startsWith('stock:'), _listThrough);
+    if (_queue == null) (_queue = App.of(context).session.queue).sentListeners.add(_written);
+  }
+
+  StepQueue? _queue;
+
+  /// The server has a step that ended in "Not through" here after all - its answer was on the way when it was set aside,
+  /// or it was dropped and written before that: the goods are stored, nothing waits any more (review v22 A26).
+  void _written(QueuedStep q, Map<String, dynamic> r) {
+    final id = q.step.command != StepQueue.dropCommand
+        ? q.step.id
+        : (r['status'] == 'written' ? q.step.args['dropped_step'] : null);
+    if (id != null && mounted && _notThrough.any((d) => d.step == id)) setState(() => _back((d) => d.step == id));
+  }
+
+  void _back(bool Function(StoredTag d) which) {
+    final back = [for (final d in _notThrough) if (which(d)) d];
+    _notThrough.removeWhere(back.contains);
+    for (final d in back) {
+      if (d.item || !_done.any((x) => !x.item && x.tag == d.tag)) _done.insert(0, d); // else it was moved again since
+    }
   }
 
   @override
   void dispose() {
+    _queue?.sentListeners.remove(_written);
     _qty.dispose();
     super.dispose();
   }
@@ -58,11 +80,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final refused = {for (final q in steps) if (q.refused != null) q.step.id};
     final waiting = {for (final q in steps) if (q.refused == null) q.step.id};
     setState(() {
-      final back = [for (final d in _notThrough) if (waiting.contains(d.step)) d];
-      _notThrough.removeWhere(back.contains);
-      for (final d in back) {
-        if (d.item || !_done.any((x) => !x.item && x.tag == d.tag)) _done.insert(0, d); // else it was moved again since
-      }
+      _back((d) => waiting.contains(d.step));
       _notThrough.addAll(_done.where((d) => refused.contains(d.step)));
       _done.removeWhere((d) => refused.contains(d.step));
     });
@@ -143,7 +161,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     // review v19 V4: a code corrected by the server (O/0, I/1) moves a whole tag only after the person says it is it
     if (r['corrected_from'] != null) return unawaited(_moveCorrected(loc, found, code, place));
     _pendingTag = loc;
-    await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}));
+    await _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}, item: loc['tag_item_id'] as int?));
   }
 
   /// Asked after the scan step, not under its busy bar.
@@ -180,7 +198,8 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (yes == false) return guard(() => _notTag(typed)); // #2 A2: not that tag — the code as scanned
     if (yes != true) return;
     _pendingTag = loc;
-    await guard(() => _send(WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id})));
+    await guard(() => _send(
+        WorkStep('tag_move', {'tag_code': found, 'to_location_id': place.id}, item: loc['tag_item_id'] as int?)));
   }
 
   /// Neither a place nor a tag: an item code (21.12.: the place once, then only codes) goes to the place, or a
@@ -235,7 +254,8 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     final s = away.first;
     if (s['location_kind'] == 'tag') {
       _pendingTag = {'code': s['location_code'], 'tag_sku': s['sku'], 'tag_item_name': s['item_name']};
-      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id}));
+      return _send(WorkStep('tag_move', {'tag_code': s['location_code'], 'to_location_id': place.id},
+          item: s['item_id'] as int?));
     }
     if ((s['free'] as num) == 1) return _moveRow(s, 1, place);
     _qty.clear();
@@ -263,7 +283,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         'qty': qtyText(q),
         'to_location_id': place.id,
         'entry_method': 'scan',
-      }),
+      }, item: s['item_id'] as int?),
     );
   }
 
@@ -293,7 +313,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (q > max) return fail(t('ts.ret_max', {'max': formatQty('${issued['qty']}'), 'uom': '${issued['uom'] ?? ''}'}));
     _pendingTag = {'code': issued['code'], 'tag_sku': issued['sku'], 'tag_item_name': issued['name']};
     await guard(() => _send(WorkStep('tag_return',
-        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)})));
+        {'tag_code': issued['code'], 'to_location_id': place.id, 'qty': qtyText(q)}, item: issued['item_id'] as int?)));
   }
 
   /// B2: a move without network, or whose answer is lost, goes into the queue of the device with its own id (the same

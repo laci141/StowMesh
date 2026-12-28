@@ -62,13 +62,16 @@ enum Stage { starting, disconnected, loggedOut, loggedIn }
 /// after the idle limit with the reader in a pocket. It is kept and sent again with the same id when the same
 /// person logs in, so the server writes it at most once (review v16 A6).
 class UnsentStep {
-  const UnsentStep(this.step, this.userId, [this.label]);
+  const UnsentStep(this.step, this.userId, [this.label, this.of]);
 
   final WorkStep step;
   final int? userId;
 
   /// What the person did, in words ([QueuedStep.label]).
   final String? label;
+
+  /// Its document ([QueuedStep.of]).
+  final String? of;
 }
 
 /// Who is working on this device: the server, the device token and the logged-in person.
@@ -168,17 +171,33 @@ class Session extends ChangeNotifier {
     final who = u?.userId ?? _unsent?.userId ?? user?.id, server = _home ?? api?.baseUrl;
     _unsent = u;
     if (server == null || who == null) return;
-    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson(), 'label': ?u.label}));
+    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson(), 'label': ?u.label, 'of': ?u.of}));
   }
 
   UnsentStep? _unsent;
+
+  /// The record of the step without an answer was damaged.
+  bool _unsentBroken = false;
 
   static String _unsentKey(String server, int who) => 'unsent|$server|$who';
 
   /// The kept step of this person on this server (none for a broken record). A record of the single step kept before
   /// v18 ('unsent_step') moves to its own person.
   Future<UnsentStep?> _readUnsent(String server, int who) async {
-    var j = await _get(_unsentKey(server, who));
+    final key = _unsentKey(server, who);
+    var j = await _get(key);
+    final raw = await store.read(key);
+    _unsentBroken = raw != null && raw != 'null' && (j is! Map || WorkStep.fromJson(j['step']) == null);
+    if (_unsentBroken) {
+      // put aside as a damaged queue is, and said (review v22 A28)
+      try {
+        await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
+        await _put(key, null);
+      } catch (_) {
+        // the damaged record stays and is said again
+      }
+      return null;
+    }
     if (j is! Map) {
       final old = await _get('unsent_step');
       if (old is Map && old['server'] == api!.baseUrl && old['user_id'] == who) {
@@ -189,7 +208,7 @@ class Session extends ChangeNotifier {
     }
     if (j is! Map) return null;
     final step = WorkStep.fromJson(j['step']);
-    return step == null ? null : UnsentStep(step, who, j['label'] is String ? j['label'] as String : null);
+    return step == null ? null : UnsentStep(step, who, j['label'] is String ? j['label'] as String : null, j['of'] is String ? j['of'] as String : null);
   }
 
   /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
@@ -425,7 +444,7 @@ class Session extends ChangeNotifier {
     await _sendUnsent();
     _nextUnsent();
     await _drafts; // its record is off the device before the login ends
-    if (queue.broken) notice = ('queue_broken', null);
+    if (queue.broken || _unsentBroken) notice = ('queue_broken', null);
     if (notice == null && await _othersKept(_home!, user!.id)) notice = ('unsent_other', null);
     if (notice == null && _othersUnsent.$1 > 0) notice = ('queue_other', null);
     _sayElsewhere();
@@ -439,33 +458,44 @@ class Session extends ChangeNotifier {
   String? _installation;
 
   Future<void> _findHome() async {
-    final url = api!.baseUrl, number = _installation;
+    final url = api!.baseUrl, number = _installation, who = user!.id;
     _home = number == null ? url : 'inst:$number';
+    api!.installation = number;
     if (number == null) return;
-    try {
-      await _write(() => _moveRecords(url, _home!));
-    } catch (_) {
-      _home = url; // the device could not write (full): the steps stay where they are, the next login tries again
-    }
+    final left = <String>{};
+    await _write(() => _moveRecords(url, _home!, left)).catchError((Object _) {});
+    // the device could not write the person's own steps (full): they are worked with where they are, the next login
+    // tries again; those of a colleague that stayed there are not hidden from this person (review v22 A28)
+    if (left.contains('queue|$url|$who') || left.contains('unsent|$url|$who')) _home = url;
   }
 
-  /// The steps kept before the server had its number: under its address.
-  Future<void> _moveRecords(String url, String home) async {
+  /// The steps kept before the server had its number: under its address. [left] = the records that could not be moved; of
+  /// one person both stay together. The list of the records is written before the old ones go: nothing is out of it.
+  Future<void> _moveRecords(String url, String home, Set<String> left) async {
     final keys = await _draftKeys();
-    final old = [for (final k in keys) if (k.startsWith('queue|$url|') || k.startsWith('unsent|$url|')) k];
+    final old = [for (final k in keys) if (k.startsWith('queue|$url|') || k.startsWith('unsent|$url|')) k]..sort();
     if (old.isEmpty) return;
+    left.addAll(old);
+    final copied = <String, String>{};
     for (final k in old) {
-      final kind = k.substring(0, k.indexOf('|')), to = '$kind|$home|${k.substring(k.lastIndexOf('|') + 1)}';
+      final who = k.substring(k.lastIndexOf('|') + 1), kind = k.substring(0, k.indexOf('|')), to = '$kind|$home|$who';
+      if (kind == 'unsent' && left.contains('queue|$url|$who') && !copied.containsKey('queue|$url|$who')) continue;
       final from = await store.read(k), there = await store.read(to);
-      if (from != null) {
-        await store.write(to, there == null ? from : (kind == 'queue' ? StepQueue.joined(from, there) ?? there : there));
-        await store.write(k, null);
+      try {
+        if (from != null) {
+          await store.write(to, there == null ? from : (kind == 'queue' ? StepQueue.joined(from, there) ?? there : there));
+        }
+        copied[k] = to;
+      } catch (_) {
+        copied.remove('queue|$url|$who'); // its copy at the new place has the same ids: joined by the next login
       }
-      keys
-        ..remove(k)
-        ..add(to);
     }
-    await store.write('draft_keys', jsonEncode(keys.toList()));
+    await store.write('draft_keys', jsonEncode({...keys, ...copied.values}.toList()));
+    for (final k in copied.keys) {
+      await store.write(k, null);
+      left.remove(k);
+    }
+    await store.write('draft_keys', jsonEncode({...keys.where((k) => !copied.containsKey(k)), ...copied.values}.toList()));
   }
 
   /// Steps on this device for another server (another installation), of anybody: they wait for it.
@@ -473,7 +503,10 @@ class Session extends ChangeNotifier {
 
   static bool _isStep(String k) => k.startsWith('queue|') || k.startsWith('unsent|');
 
-  bool _isElsewhere(String k) => _isStep(k) && !k.startsWith('queue|$_home|') && !k.startsWith('unsent|$_home|');
+  /// Those still under the address of this server only could not be moved yet ([_moveRecords]).
+  bool _isElsewhere(String k) =>
+      _isStep(k) &&
+      ![_home, api?.baseUrl, 'inst:$_installation'].any((h) => k.startsWith('queue|$h|') || k.startsWith('unsent|$h|'));
 
   void _sayElsewhere() {
     if (notice == null && stepsElsewhere > 0) notice = ('queue_elsewhere', null);
@@ -544,7 +577,7 @@ class Session extends ChangeNotifier {
         notice = ('unsent_unknown', null);
       } else {
         // its record goes only once the queue has it: its lines are nowhere else (review run 355)
-        if (await queue.keepRefused(u.step, e, label: u.label)) settled(u.step);
+        if (await queue.keepRefused(u.step, e, label: u.label, of: u.of)) settled(u.step);
         notice = ('unsent_refused', e);
       }
     }
@@ -604,13 +637,17 @@ class Session extends ChangeNotifier {
     scheduleMicrotask(notifyListeners); // called from dispose: the tree is locked now
   }
 
+  /// The person closed the notice. There is room for one: a step without an answer said before it comes back, with
+  /// "Send again" (review v22 A12).
+  void closeNotice() => notice = _unsent == null ? null : ('unsent_left', null);
+
   /// The person goes on without the answer to the kept step (closes its notice, sends another step): with goods it
   /// waits in "Not through", where it goes again or is dropped and the server told (review run 353). false = the device
   /// could not write it there (full): it stays as it is and the home screen says so (review run 355).
   Future<bool> setUnsentAside() async {
     final u = _unsent;
     if (u == null) return true;
-    if (await queue.keepAside(u.step, label: u.label)) {
+    if (await queue.keepAside(u.step, label: u.label, of: u.of)) {
       if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) notice = null; // of this step
       settled(u.step);
       return true;
@@ -716,7 +753,11 @@ class Session extends ChangeNotifier {
     return true;
   }
 
+  /// The server takes the item of a step (`step_item_id`, review v22 A5); an older one refuses an unknown field.
+  bool stepItem = false;
+
   void _applyMe(Map<String, dynamic> me) {
+    stepItem = me['step_item'] == true;
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
     _installation = me['installation'] is String ? me['installation'] as String : null;
     roles = {for (final r in me['roles'] as List) r as String};
@@ -753,7 +794,10 @@ class Session extends ChangeNotifier {
     if (q.step.command != StepQueue.dropCommand) {
       // sent again from "Not through": a step kept apart does not say its document, and of a move the ramp may get a
       // row the copy does not foretell (review run 359)
-      final foretold = !q.doc.startsWith('step:') && !(q.again && KeptDocs.takes('list:putaway', q.doc));
+      // nor does it know that the server wants an item counted again (review v22 A24)
+      final foretold = !q.doc.startsWith('step:') &&
+          !(q.again && KeptDocs.takes('list:putaway', q.doc)) &&
+          r['needs_recount'] != true;
       return unawaited(foretold ? kept.written(q) : kept.stale(q.doc));
     }
     if (r['status'] != 'written') return;
@@ -798,7 +842,7 @@ class Session extends ChangeNotifier {
     await _drafts;
     await _readOthersQueue(_home!, user!.id);
     await queue.open(_home!, user!.id);
-    if (queue.broken) notice = ('queue_broken', null);
+    if (queue.broken || _unsentBroken) notice = ('queue_broken', null);
     kept.open(_home!, user!.id);
     unawaited(flushQueue());
     codes.open(_home!);
@@ -821,6 +865,7 @@ class Session extends ChangeNotifier {
   Future<void> _dropSession() async {
     queue.close(); // kept on the device for the next login of the same person
     kept.close();
+    api?.installation = null; // the device token may log in to any server
     _sessionToken = null;
     user = null;
     roles = {};

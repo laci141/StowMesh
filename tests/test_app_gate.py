@@ -46,7 +46,7 @@ def test_the_gate_runs_every_simulator_and_each_exists():
     files = [f for _, f in app_gate.SIMULATORS]
     assert files == ["test/operator_monkey_test.dart", "test/count_monkey_test.dart", "test/receive_monkey_test.dart",
                      "test/receive_free_monkey_test.dart", "test/tag_store_monkey_test.dart",
-                     "test/putaway_monkey_test.dart"]
+                     "test/putaway_monkey_test.dart", "test/returns_monkey_test.dart"]
     # a new simulator not in the gate would ship with only the full suite's default runs on the phone
     assert sorted(files) == sorted(f"test/{p.name}" for p in (ROOT / "app" / "test").glob("*_monkey_test.dart"))
     for f in files:

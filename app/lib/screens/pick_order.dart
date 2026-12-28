@@ -206,7 +206,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       // a typed "0" + Enter is a slip on the keypad as easily as an answer: it asks like "Not found" (simulator
       // seed 228); the NOTHING HERE button after "−" stays without a question (V-M2)
       case PadKind.enter when _stage == PickStage.qty:
-        _zero ? _short() : _confirm();
+        _zero ? _short() : _pressConfirm();
       case PadKind.escape when _stage == PickStage.qty && _tagCode == null:
         setState(() => _stage = PickStage.item);
       case PadKind.escape when _stage == PickStage.qty || _stage == PickStage.item:
@@ -227,9 +227,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       setState(() {
         _qty.text = formatQty('$rest');
         _qtyTyped = false;
+        qtyReplaced(_qty);
       });
     } else if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
-      await _load(); // expired: the task got another place; over_pick: the task changed meanwhile
+      await readAfterRefusal(_load); // expired: the task got another place; over_pick: the task changed meanwhile
     } else if (_placeRefused.contains(e.code) && _stage == PickStage.qty && mounted) {
       final row = _current, place = _tagCode ?? _scannedPlace;
       setState(_resetPlace); // the error stays; the picker scans the place again
@@ -550,14 +551,24 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           _ when _foretold(step) => await runQueued(step, _doc, label: _label(step)),
           // a new parcel closes the open one (close_open): the picks still waiting for it go first (gate seed 775444)
           'pick' || 'pick_short' || 'close_parcel' || 'open_parcel' || 'reopen_parcel' =>
-            await runAfterQueue(step, _doc, label: _rowOf(step) == null ? null : _label(step)),
+            await runAfterQueue(step, _doc, label: _rowOf(step) == null ? null : _label(step), openParcels: _openParcels),
           _ => await run(step),
         });
     if (r != null && mounted) await _after(step, r!);
   }
 
+  /// Every open parcel of the order: a new label closes them all, also one opened at the cart or the merge place.
+  Future<Set<int>> _openParcels() async {
+    final r = await withSession(context, (s) => s.api!.get('/v1/outbound-orders/${widget.orderId}', token: s.token));
+    return {
+      for (final p in (r['parcels'] as List? ?? const []).cast<Map<String, dynamic>>())
+        if (p['status'] == 'open' && p['shipment_id'] == null) p['parcel_id'] as int, // a common one stays open
+    };
+  }
+
   /// B2 offline: the steps of this order in the queue of the device.
-  String get _doc => 'pick:${widget.orderId}';
+  /// Each part of a split order on its own: another list, another copy on the device (review v22 A27).
+  String get _doc => 'pick:${widget.orderId}${(widget.pickArea ?? '').isEmpty ? '' : ':${widget.pickArea}'}';
 
   /// Design 20, 4.1: a pick at the very place of the task, no more than the task takes there, "later" and "not
   /// found" are foretold (the row shrinks or goes); a pick from another place or a tag needs the server (what lies
@@ -604,6 +615,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// "−" went down to 0: the box or tag at the place is empty (V-M2).
   bool get _zero => num.tryParse(_qty.text.replaceAll(',', '.')) == 0;
 
+  Future<void> _pressConfirm() async {
+    if (!pressMeantOld(_qty)) await _confirm();
+  }
+
   Future<void> _confirm() async {
     final row = _current!;
     if (_zero) {
@@ -616,7 +631,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           'location_id': row.locationId,
           'reason': 'not_found',
           if (why.isNotEmpty) 'short_reason': why,
-        }),
+        }, item: row.itemId == 0 ? null : row.itemId),
       );
       return;
     }
@@ -654,7 +669,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       'parcel_id': _parcelId,
       if (_tagCode != null) 'tag_code': _tagCode else 'location_id': _locationId,
       'entry_method': _manual ? 'manual' : 'scan',
-    });
+    }, item: row.itemId == 0 ? null : row.itemId);
     await _send(step);
   }
 
@@ -748,7 +763,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         'location_id': row.locationId,
         'reason': 'not_found',
         if (why.isNotEmpty) 'short_reason': why,
-      }),
+      }, item: row.itemId == 0 ? null : row.itemId),
     );
   }
 
@@ -838,7 +853,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       return;
     }
     _putOff.add(row.taskId);
-    await _sendQuiet(WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId}));
+    await _sendQuiet(WorkStep('pick_later', {'task_id': row.taskId, 'location_id': row.locationId},
+        item: row.itemId == 0 ? null : row.itemId));
   }
 
   /// "Later" and "Not found" say nothing themselves: a red refusal shown before them (e.g. of a pick tapped just
@@ -884,7 +900,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     if (!mounted) return;
     // the pick is written whatever became of the answer to its question: never offer it again (#241, seed 7117 —
     // the answer lost, then the reload lost, and the same task was picked a second time)
-    if (row != null) setState(() => _applyLocally(step, row));
+    // read again while it was on the way: the list may hold it already, and another row is the current one
+    final mine = isRead(step) ? null : step.args['task_id'] == null ? row : _rowOf(step);
+    if (row != null) setState(() => mine == null ? _resetPlace() : _applyLocally(step, mine));
     if (pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     ok(text, _stage == PickStage.done ? Cue.done : Cue.ok); // the last place: the "done" sound (V-Z3)
     if (r['queued'] == true) return; // kept in the queue: the list changed here, the server has not got it yet
@@ -1093,7 +1111,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                   )
                 : FilledButton.icon(
                     key: const Key('pick.confirm'),
-                    onPressed: blocked ? null : _confirm,
+                    onPressed: blocked ? null : _pressConfirm,
                     icon: const Icon(Icons.check),
                     label: Text(
                       t('pick.confirm_qty', {'qty': _qty.text, 'uom': row.uom}),

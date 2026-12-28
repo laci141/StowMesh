@@ -50,6 +50,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pick.close_parcel')));
     await tester.pumpAndSettle();
     expect(server.sent('close_parcel'), isEmpty);                 // the pick goes first
+    expect(find.textContaining('počkaj na sieť'), findsOneWidget);
     expect(find.byKey(const Key('pick.close_parcel')), findsOneWidget);
 
     server.down = false;
@@ -107,6 +108,94 @@ void main() {
     await tester.pumpAndSettle();
     expect((again.queue.length, server.picks), (0, 1));
     expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+  });
+
+  // review run 386: a new label (or a closed parcel opened again) closes the open parcel of the order too
+  group('a pick from a tag without an answer keeps its parcel open:', () {
+    const first = '000000000000000123', second = '000000000000000130';
+
+    /// The pick into [first] gets no answer, the app is started again and the order opened.
+    Future<(FakeServer, ScanHub, Session)> unanswered(WidgetTester tester, {bool closeNotice = false, bool closedBefore = false}) async {
+      final (server, hub, session) = await openOffline(tester);
+      if (closedBefore) {
+        server.parcels[second] = {'parcel_id': 90, 'sscc': second, 'outbound_order_id': 3, 'status': 'closed', 'units': 1};
+      }
+      await scan(tester, hub, first);
+      await scan(tester, hub, 'TG0000000026');
+      server.loseNextRequest = true;
+      await tester.tap(find.byKey(const Key('pick.confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      session.queue.close();
+      final again = newSession(server, session.store as MemoryStore), hub2 = ScanHub();
+      addTearDown(hub2.dispose);
+      await tester.pumpWidget(const SizedBox());
+      await again.start();
+      await tester.pumpWidget(StowmeshApp(session: again, scanner: hub2));
+      await tester.pumpAndSettle();
+      expect(again.unsent?.of, 'pick:3');
+      if (closeNotice) {
+        await tester.tap(find.byKey(const Key('home.notice_close')));
+        await tester.pumpAndSettle();
+        expect(again.queue.refused, hasLength(1));
+      }
+      await tester.tap(find.byKey(const Key('menu.pick')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A-01-02'));
+      await tester.pumpAndSettle();
+      return (server, hub2, again);
+    }
+
+    Future<void> scanAndSayYes(WidgetTester tester, ScanHub hub, String code) async {
+      await scan(tester, hub, code);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> sendAgain(WidgetTester tester, FakeServer server, Session session) async {
+      await session.queue.again(session.queue.refused);
+      await session.flushQueue();
+      await tester.pumpAndSettle();
+      expect((session.queue.length, server.picks, server.refused), (0, 1, 0));
+    }
+
+    for (final closeNotice in [false, true]) {
+      testWidgets('a new label, the notice ${closeNotice ? 'closed' : 'still open'}', (tester) async {
+        final (server, hub, session) = await unanswered(tester, closeNotice: closeNotice);
+        await scanAndSayYes(tester, hub, second);
+        expect(server.sent('open_parcel'), hasLength(1));
+        expect(server.parcels[first]!['status'], 'open');
+        expect(find.byKey(const Key('work.error')), findsOneWidget);
+        // the network is fine, waiting for it would never help (picker seed 836807)
+        expect(find.textContaining('otvor Neprešlo'), findsOneWidget);
+        expect(find.textContaining('počkaj na sieť'), findsNothing);
+        await sendAgain(tester, server, session);
+      });
+
+      testWidgets('another parcel opened again, the notice ${closeNotice ? 'closed' : 'still open'}', (tester) async {
+        final (server, hub, session) = await unanswered(tester, closeNotice: closeNotice, closedBefore: true);
+        await scanAndSayYes(tester, hub, second);
+        expect(server.sent('reopen_parcel'), isEmpty);
+        expect(server.parcels[first]!['status'], 'open');
+        expect(find.byKey(const Key('work.error')), findsOneWidget);
+        await sendAgain(tester, server, session);
+      });
+
+      testWidgets('its own parcel, closed meanwhile, can be opened again for it, the notice '
+          '${closeNotice ? 'closed' : 'still open'}', (tester) async {
+        final (server, hub, session) = await unanswered(tester, closeNotice: closeNotice);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        server.parcels[first]!['status'] = 'closed'; // e.g. by the office
+        await tester.tap(find.text('A-01-02'));
+        await tester.pumpAndSettle();
+        await scanAndSayYes(tester, hub, first);
+        expect(server.sent('reopen_parcel'), hasLength(1));
+        expect(server.parcels[first]!['status'], 'open');
+        await sendAgain(tester, server, session);
+      });
+    }
   });
 
   // operator monkey with outages, seed 578270: the request came to the server after the order was read again

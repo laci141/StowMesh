@@ -3,7 +3,7 @@
 {% block title %}{{ o.erp_doc_no }} · {{ app_name }}{% endblock %}
 {% block crumb %}{{ _("Order {no}", no=o.erp_doc_no) }}{% endblock %}
 {% block content %}
-{{ ui.header(_("Order {no}", no=o.erp_doc_no), (_("Manual order") if o.local_doc else _("Order from ERP {erp} — ERP changes and cancels it", erp=o.erp_code)), None, ('/web/orders', _("Orders"))) }}
+{{ ui.header(_("Order {no}", no=o.erp_doc_no), (_("Manual order") if o.local_doc else (_("Order from ERP {erp} — the warehouse cancels it", erp=o.erp_code) if o.cancel_source == 'wms' else _("Order from ERP {erp} — ERP changes and cancels it", erp=o.erp_code))), None, ('/web/orders', _("Orders"))) }}
 {{ ui.done(done) }}
 {{ ui.errors([error] if error else []) }}
 
@@ -53,7 +53,16 @@
         <div id="parcel-{{ p.id }}" class="mb-2 rounded-md border border-border p-2 text-sm">
             <div class="flex justify-between gap-2"><span class="font-mono text-xs">{{ p.sscc }}</span><span class="badge {{ 'badge-primary' if p.status == 'open' else ('bg-rose-50 text-rose-700' if p.status == 'cancelled' else 'badge-success') }}">{{ parcel_status.get(p.status, p.status) }}</span></div>
             {% if p.order_part_id %}<div class="text-xs text-text-mute">{{ _("part:") }} {{ _("area {area}", area=p.part_area) if p.part_area else _("main area") }} — {{ p.part_picker or '?' }}</div>{% endif %}
-            {% for sku, uom, q in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>{% else %}<div class="text-xs text-text-mute">{{ _("empty") }}</div>{% endfor %}
+            {% for sku, uom, q, item_id in p.content %}<div class="text-xs">{{ sku }} — {{ q|num }} {{ uom or '' }}</div>
+            {% if can_unpick and p.status in ('open', 'closed') %}
+            <form method="post" class="mt-1 mb-1 flex gap-2">
+                {{ ui.step_fields(csrf, step) }}
+                <input type="hidden" name="action" value="unpick"><input type="hidden" name="parcel_id" value="{{ p.id }}"><input type="hidden" name="item_id" value="{{ item_id }}">
+                <input name="qty" class="input w-20" required value="{{ q|num }}" aria-label="{{ _("Quantity") }}">
+                <input name="place" class="input" maxlength="40" required placeholder="{{ _("Back to the place") }}">
+                <button type="submit" class="btn btn-md btn-secondary">{{ _("Put back") }}</button>
+            </form>
+            {% endif %}{% else %}<div class="text-xs text-text-mute">{{ _("empty") }}</div>{% endfor %}
             <div class="text-xs text-text-mute">{{ _("opened {at}", at=p.created_at|when(tz)) }}{% if p.closed_at %} · {{ _("closed {at}", at=p.closed_at|when(tz)) }}{% endif %}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}</div>
             {% set pc = checks.get(p.id, []) %}
             {% for k in pc %}

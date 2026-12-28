@@ -47,6 +47,7 @@ SIMULATORS = (
     ("receiving without a document", "test/receive_free_monkey_test.dart"),
     ("storing tags", "test/tag_store_monkey_test.dart"),
     ("putaway", "test/putaway_monkey_test.dart"),
+    ("returns", "test/returns_monkey_test.dart"),
 )
 # sample field trial sessions (app/test/field_sessions/README.md): run on the phone in the full suite, here also on Zebra
 FIELD_SESSIONS = "test/field_sessions"

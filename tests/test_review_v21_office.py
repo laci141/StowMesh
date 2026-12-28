@@ -106,7 +106,8 @@ def test_messages_put_off_for_more_than_a_day_are_told(world):
             c.execute(f"UPDATE {S}.outbox_message SET next_attempt_at = {outbox.NOW[c.dialect]}")
         assert outbox.defer(w.db, w.erp, outbox.fetch(w.db, w.erp)["messages"], 3600)["deferred"]
         with w.db.begin() as c:
-            c.execute(f"UPDATE {S}.outbox_message SET created_at = {outbox.LATER[c.dialect]}", {"sec": -hours * 3600})
+            t = outbox.LATER[c.dialect]
+            c.execute(f"UPDATE {S}.outbox_message SET created_at = {t}, put_off_at = {t}", {"sec": -hours * 3600})
         with w.db.connect() as c:
             keys = [k.split(":")[0] for kind, k, _ in alerts.due(c, w.wh, now) if kind == "erp"]
             assert alerts.erp_waiting(c, now, 2) == []             # the adapter itself runs

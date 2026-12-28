@@ -86,22 +86,31 @@ PUT_OFF_H = 24                      # a message the adapter puts off is told abo
 def erp_waiting(c, now, hours, warehouses=None, put_off=False):
     """The ERP systems whose adapter does not take messages: [{erp_id, erp_code, n, since}]. A message counts when it is
     due longer than the hours and no older one of its document holds it; one the adapter put off is not due.
-    put_off = the other ones: taken and put off again and again for more than PUT_OFF_H - the ERP does not process them
-    and no attempt is counted, so they never become dead (review v21 A11)."""
+    put_off = the other ones: taken and put off again and again for more than PUT_OFF_H since the first time - the ERP does
+    not process them and no attempt is counted, so they never become dead (review v21 A11). A message the adapter takes
+    only now, after a weekend switched off, is not one of them (review v22 A14)."""
     p = {"t": now - timedelta(hours=hours)}
-    when = "m.created_at < %(t)s AND m.next_attempt_at < %(t)s"
+    since, when = "m.created_at", "m.created_at < %(t)s AND m.next_attempt_at < %(t)s"
     if put_off:
         p["o"] = now - timedelta(hours=PUT_OFF_H)
-        when = "m.created_at < %(o)s AND m.next_attempt_at >= %(t)s"
+        since, when = "m.put_off_at", "m.put_off_at < %(o)s AND m.next_attempt_at >= %(t)s"
     mine = "" if warehouses is None else f" AND ({MESSAGE_WAREHOUSE}) IN ({in_list('wh', sorted(warehouses), p)})"
     return c.all(f"""
-SELECT e.id AS erp_id, e.code AS erp_code, COUNT(*) AS n, MIN(m.created_at) AS since
+SELECT e.id AS erp_id, e.code AS erp_code, COUNT(*) AS n, MIN({since}) AS since
   FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
  WHERE m.status IN ('pending', 'sent') AND {when}{mine}
    AND NOT EXISTS (SELECT 1 FROM {S}.outbox_message x WHERE x.erp_system_id = m.erp_system_id
                      AND x.aggregate_kind = m.aggregate_kind AND x.aggregate_id = m.aggregate_id
                      AND x.seq < m.seq AND x.status IN {OPEN})
  GROUP BY e.id, e.code ORDER BY e.id""", p)
+
+
+def erp_not_taken(c, now, hours):
+    """The ERP systems with documents their adapter cannot take over (outbox.report_waiting), the oldest longer than the
+    hours: [{erp_id, erp_code, n, since, note}]. They have no warehouse yet, so every warehouse is told."""
+    return c.all(f"SELECT id AS erp_id, code AS erp_code, waiting_docs AS n, waiting_since AS since, waiting_note AS note "
+                 f"FROM {S}.erp_system WHERE waiting_docs > 0 AND waiting_since < %(t)s ORDER BY id",
+                 {"t": now - timedelta(hours=hours)})
 
 
 def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2):
@@ -118,6 +127,11 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
                 key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
                 if key not in known:
                     out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {_aware(r.since):%d.%m. %H:%M}"))
+        for r in erp_not_taken(c, now, erp_hours):
+            key = f"erp_not_taken:{r.erp_id}:{now:%Y-%m-%d}"
+            if key not in known:
+                out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {_aware(r.since):%d.%m. %H:%M} "
+                                        f"{r.note or ''}".rstrip()))
         for r in fresh(c.all(f"""
 SELECT m.id, m.message_type, m.status, m.last_error, e.code AS erp_code, o.erp_doc_no
   FROM {S}.outbox_message m JOIN {S}.erp_system e ON e.id = m.erp_system_id
@@ -147,11 +161,11 @@ SELECT n.id, n.qty, n.created_at, i.sku, n.barcode, loc.code AS location_code
                                                           f" @ {r.location_code or '—'} ({_aware(r.created_at):%d.%m. %H:%M})"))
     if "refused" in events:                                        # Z104
         for r in fresh(c.all(f"""
-SELECT r.id, r.command, r.code, r.client_time, d.code AS device, u.display_name
+SELECT r.id, r.command, r.code, r.client_time, r.refused_at, d.code AS device, u.display_name
   FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
  WHERE r.late = %(final)s AND r.warehouse_id = %(w)s AND {WAITING}
  ORDER BY r.id""", {"w": wh, "final": True}), "refused"):
-            out.append(("refused", f"refused:{r.id}", f"{_aware(r.client_time):%d.%m. %H:%M} {r.display_name or ''} "
+            out.append(("refused", f"refused:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} {r.display_name or ''} "
                                                       f"({r.device}): {r.command} [{r.code}]"))
     return out
 

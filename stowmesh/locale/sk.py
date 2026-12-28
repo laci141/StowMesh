@@ -2533,4 +2533,24 @@ MESSAGES = {
         'čaká tu odmietnutý krok',
     'Steps of the scanners the server refused wait at these places: {places}. The goods may lie elsewhere — settle them on the page Not through first.':
         'Na týchto miestach čakajú kroky čítačiek, ktoré server odmietol: {places}. Tovar môže ležať inde — najprv ich vybav na stránke Neprešlo.',
+    'The step was done with other goods than its record says now (the database was restored from a backup?) — check where the goods are and do it again':
+        'Krok bol urobený s iným tovarom, než hovorí jeho záznam teraz (databáza bola obnovená zo zálohy?) — over, kde tovar je, a urob krok znova',
+    'The server works with another database now — sign in again':
+        'Server teraz pracuje s inou databázou — prihlás sa znova',
+    'Documents of the ERP that do not get into the warehouse':
+        'Doklady z ERP, ktoré sa nedostanú do skladu',
+    '{n} documents wait, the oldest since {t}':
+        'čaká {n} dokladov, najstarší od {t}',
+    'Nothing came of this receipt. Closed, it goes back to the ERP with nothing received; what comes later needs a new document.':
+        'Z tejto príjemky nič neprišlo. Uzavretím sa vráti do ERP s nulovým príjmom; na to, čo príde neskôr, treba nový doklad.',
+    'The goods are back on the place.':
+        'Tovar je späť na mieste.',
+    'Write the quantity.':
+        'Napíš množstvo.',
+    'Order from ERP {erp} — the warehouse cancels it':
+        'Objednávka z ERP {erp} — ruší ju sklad',
+    'Back to the place':
+        'Späť na miesto',
+    'Message {id} is another one now — the database was restored from a backup':
+        'Správa {id} je teraz iná — databáza bola obnovená zo zálohy',
 }

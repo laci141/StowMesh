@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/pick_list.dart' show PickListScreen;
 import 'package:stowmesh_scanner/screens/pick_order.dart' show PickOrderScreen;
@@ -16,7 +17,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
-import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton;
+import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -53,6 +54,7 @@ const _regressionSeeds = <int>[
   739732, 739832, // 18.12.2026: a confirm while the reasons of "not found" loaded: the question of that pick got lost
   739983, // 18.12.2026: Back on a done order asked "close the parcel?" and the next Enter closed it
   405309, // 22.12.2026: "Close parcel" tapped again while the lost closing waited for Retry sent a new closing
+  768457, // 27.12.2026 (Zebra): Confirm pressed on after a refused 5 wrote the 2 the server offered instead
 ];
 
 /// Seeds of the run with Wi-Fi outages that once found a fault; they run with outages in every gate.
@@ -66,6 +68,19 @@ const _outageRegressionSeeds = <int>[
   85, // 24.12.2026: with a colleague: fails when the screen does not load the order again after a refused step
   578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
+  395677, // 27.12.2026: the simulator blamed on a scan under a question the replan of a step the queue wrote meanwhile
+];
+
+/// Seeds of the runs with a step the server does not answer that once found a fault.
+const _silentRegressionSeeds = <int>[
+  133, 142, 971317, 971367, 971373, 971391, 971395, 1500378, // 26.12.2026: a task done again after its step was set aside, then both sent
+  481983, // 27.12.2026: the simulator stopped on two steps in "Not through", each with its own button
+];
+
+/// … and with another label meanwhile.
+const _labelRegressionSeeds = <int>[
+  768403, // 27.12.2026: two readings of the screen held the queue at once and the step sent again was never sent
+  836807, // 27.12.2026: closing refused for a pick without an answer said "wait for the network" though it was in "Not through"
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -119,7 +134,8 @@ final _moves = <String, int>{};
 var _movesTotal = 0;
 
 class _Run {
-  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false})
+  _Run(this.tester, this.server, this.hub, this.seed, {this.session, this.outages = false, this.colleague = false, this.silent = false,
+      this.labels = false})
     : rnd = Random(seed) {
     if (outages) session!.queue.addListener(_noteQueued);
   }
@@ -128,12 +144,22 @@ class _Run {
   final bool outages;
   final Session? session;
 
+  /// The server gives no answer to one pick while it answers the others (review v22 C4).
+  final bool silent;
+
+  /// Back on the order the person takes another label than that of its open parcel (review run 386).
+  final bool labels;
+  static var labelsWhileUnsettled = 0; // ... while a pick of the order had no answer, over all runs
+  static final used = <String, int>{}; // what the person did with the steps in "Not through", over all runs
+
   /// Steps that were in the queue of the device: the queue writes them later, without a word on the screen.
   final queued = <String>{};
   final notThrough = <String>{}; // steps the device listed as "Not through"
+  final aside = <String>{}; // … without an answer: the task is offered again, and the step may be sent again later
   void _noteQueued() {
     queued.addAll([for (final q in session!.queue.steps) q.step.id]);
     for (final q in session!.queue.refused) {
+      if (q.isLocal) aside.add(q.step.id);
       // the refusal tells the device that its list is old: from now on the screen has to know what he picked
       if (notThrough.add(q.step.id)) taken.update(q.step.args['task_id'] as int? ?? 0, (_) => -1, ifAbsent: () => -1);
     }
@@ -208,7 +234,7 @@ class _Run {
   bool enabled(String key) {
     final f = find.byKey(Key(key));
     if (f.evaluate().isEmpty) return false;
-    final w = tester.widget(f);
+    final w = tester.widget(f.first); // "Not through" may hold more steps
     return w is ButtonStyleButton ? w.onPressed != null : true;
   }
 
@@ -276,12 +302,13 @@ class _Run {
   /// Not while a step waits for Retry, the screen works or a question is open.
   void checkPicks() {
     if (!outages || !onOrder || busy || has('work.retry') || has('ask.yes') || !has('pick.qty_to_pick')) return;
+    if (writtenUnknown(server, session!)) return;
     final task = const {'BRZ-100': 7, 'FIL-200': 8}[sku];
     if (task == null || stale(task)) return;
     final row = server.pickRows.where((x) => x['task_id'] == task).firstOrNull;
     num left = row == null ? 0 : num.parse('${row['qty_to_pick']}');
     for (final q in session!.queue.steps) {
-      if (q.doc != 'pick:3' || q.refused != null || q.step.args['task_id'] != task ||
+      if (!q.isOf('pick:3') || q.refused != null || q.step.args['task_id'] != task ||
           server.acceptedSteps.contains(q.step.id)) {
         continue;
       }
@@ -299,9 +326,13 @@ class _Run {
     }
   }
 
+  Future<bool> _notThrough({bool careful = false}) =>
+      useNotThrough(tester, session!, rnd, used, has, tap, settle, careful: careful);
+
   /// "Not through" holds back the order: the person reads it and drops the steps; the steps it held back go then.
   Future<bool> resolveRefused() async {
     if (!outages || session!.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    if (silent) return _notThrough(careful: true);
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
@@ -334,7 +365,7 @@ class _Run {
     if (!enabled(key)) return;
     log.add('tap $key');
     await scrollToQueueButton(tester, key);
-    await tester.tap(find.byKey(Key(key)), warnIfMissed: false);
+    await tester.tap(find.byKey(Key(key)).first, warnIfMissed: false); // "Not through" may hold more steps
     await settle();
   }
 
@@ -370,8 +401,12 @@ class _Run {
     await scan(rnd.nextBool() ? 'A-01-02' : _barcode[sku] ?? '8580000000001');
     if (!has('ask.yes')) violation = 'a scan closed the question';
     // B2: the queue of the device writes the steps it kept when the Wi-Fi is back — not the scan's (seeds 482434,
-    // 482572)
-    final own = [for (final c in server.commands.skip(before)) if (!kept.contains(c['step_id'])) c];
+    // 482572); a replan has an id of its own and belongs to the step that waits for it: a step of the scan would be
+    // here itself (seed 395677)
+    final own = [
+      for (final c in server.commands.skip(before))
+        if (!kept.contains(c['step_id']) && c['command'] != 'process_replan') c,
+    ];
     if (own.isNotEmpty) violation = 'a scan while asked sent $own';
   }
 
@@ -459,7 +494,8 @@ class _Run {
   }
 
   /// Picks sent since [before] (a step sent again — Retry, replan — is one pick), not the steps the queue of the
-  /// device [kept] before and writes now that the Wi-Fi is back (B2).
+  /// device [kept] before and writes now that the Wi-Fi is back (B2). A pick after a refused one counts too: the
+  /// presses meant the refused quantity, not the one offered in its place (seed 768457).
   int _picksSince(int before, Set<String> kept) => {
     for (final c in server.commands.skip(before))
       if (c['command'] == 'pick' && !kept.contains(c['step_id'])) c['step_id'],
@@ -681,8 +717,46 @@ class _Run {
       (2, impatient),
       (2, overlap),
       ...outageMoves(),
+      if (silent) ...[
+        ...silentMoves(server, session!, rnd, log, () async {
+          await tester.pump(const Duration(seconds: 45));
+          await settle();
+        }),
+        if (session!.queue.refused.isNotEmpty || session!.queue.stuck != null) (6, () => _notThrough()),
+      ],
       if (colleague) (session!.queue.waiting > 0 ? 8 : 2, colleaguePicks),
+      if (labels && (p == 'Naskenuj artikel' || askedPlace != null)) (12, otherLabel),
     ];
+  }
+
+  /// A pick out of a tag gets no answer, the app is started again and the person takes a new label (or that of a closed
+  /// parcel) instead of the open one: "yes, that one is full".
+  Future<void> otherLabel() async {
+    await scan(sku == 'FIL-200' ? 'TG0000000034' : 'TG0000000026');
+    if (!enabled('pick.confirm')) return;
+    server.loseNextRequest = true;
+    await tap('pick.confirm');
+    server.loseNextRequest = false;
+    if (session!.unsent?.step.command != 'pick') return;
+    log.add('the app is started again');
+    leftOrder = true;
+    server.loseNextGet = null; // the list of orders loads
+    await tester.pumpWidget(const SizedBox()); // the screen itself does not let the person leave now
+    await tester.pumpWidget(StowmeshApp(session: session!, scanner: hub));
+    await settle();
+    if (rnd.nextBool()) await tap('home.notice_close');
+    await tap('menu.pick');
+    await reopen();
+    if (!prompt.startsWith('Pokračuj do balíka ')) return;
+    final apart = [?session!.unsent?.step, for (final q in session!.queue.refused) if (q.doc.startsWith('step:')) q.step];
+    if (apart.any((x) => x.command == 'pick')) labelsWhileUnsettled++;
+    final closed = [
+      for (final p in server.parcels.values)
+        if (p['outbound_order_id'] == 3 && p['status'] == 'closed') p['sscc'] as String,
+    ];
+    await scan(closed.isNotEmpty && rnd.nextBool() ? closed[rnd.nextInt(closed.length)] : nextSscc());
+    await tester.pump(const Duration(seconds: 1));
+    if (has('ask.yes')) await tap('ask.yes');
   }
 
   /// One random mistake (or a correct move — careless people also do things right).
@@ -755,6 +829,9 @@ class _Run {
           return false;
         }
         await tap(has('pick.close_parcel') ? 'pick.close_parcel' : 'pick.to_list');
+        // a pick left without an answer on the screen before, its notice still open: closing puts it into "Not through"
+        // and says so - it goes again from there, then the parcel is closed (seed 836807)
+        if (onOrder && outages && session!.queue.refused.isNotEmpty && find.textContaining('otvor Neprešlo').evaluate().isNotEmpty) continue;
         if (onOrder) {
           log.add('?? the document screen stays after closing');
           return false;
@@ -784,11 +861,18 @@ class _Run {
     // ignore: avoid_print
     // #241: nothing is sent into a closed task or parcel — every retry repeats its step, and nobody else closes the
     // order here, so such a refusal means the screen offered again what was already written (seed 7117)
-    // (with a colleague: only a task he picked may be closed under the step)
+    // (with a colleague: only a task he picked may be closed under the step; a step without an answer set aside: the
+    // person does the task again and sends that one too - one of the two is written, the other refused)
     final taskOf = {for (final c in server.commands) c['step_id']: c['task_id']};
+    final twice = {
+      for (final c in server.commands)
+        if (aside.contains(c['step_id'])) c['task_id'],
+    };
     final closedRefusals = [
       for (final MapEntry(key: step, value: code) in server.refusedSteps.entries)
-        if (code == 'bad_parcel' || code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step])) '$code ${taskOf[step]}',
+        if (code == 'bad_parcel' ||
+            code == 'task_closed' && !server.colleaguePicked.containsKey(taskOf[step]) && !twice.contains(taskOf[step]))
+          '$code ${taskOf[step]}',
     ];
     expect(closedRefusals, isEmpty, reason: 'a step sent into a closed task or parcel\n$report');
     final accepted = <String, Map<String, dynamic>>{
@@ -1061,6 +1145,14 @@ void main() {
       ' | other: ${[for (final e in _moves.entries)
         if (!_buckets.contains(e.key)) '${e.key} ${e.value}'].join(', ')}',
     );
+    // ignore: avoid_print
+    if (env['MONKEY_STATS'] == '1') print('picks without an answer: ${_Run.used}, another label meanwhile: ${_Run.labelsWhileUnsettled}');
+    if (count >= 200) {
+      for (final k in ['queue.set_aside', 'queue.again', 'queue.discard']) {
+        expect(_Run.used[k] ?? 0, greaterThanOrEqualTo(5), reason: 'the simulator hardly used $k: ${_Run.used}');
+      }
+      expect(_Run.labelsWhileUnsettled, greaterThanOrEqualTo(5), reason: 'hardly another label while a pick had no answer');
+    }
     if (count < 100) return; // a few seeds say little about the shares
     for (final b in _buckets) {
       expect(
@@ -1074,8 +1166,8 @@ void main() {
   _flowMatrix(zebra);
 
   // B2 offline: [outages] = the queue of the device is on and the Wi-Fi goes away and comes back
-  void careless(int seed, {bool outages = false, bool colleague = false}) {
-    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}, seed $seed'
+  void careless(int seed, {bool outages = false, bool colleague = false, bool silent = false, bool labels = false}) {
+    testWidgets('careless picker${outages ? ' with Wi-Fi outages' : ''}${colleague ? ' and a colleague' : ''}${silent ? ' and a step without an answer' : ''}${labels ? ' and another label' : ''}, seed $seed'
         '${zebra ? ' (Zebra)' : ''}',
         (tester) async {
       if (zebra) useZebraScreen(tester, fontScale: 1.15);
@@ -1092,7 +1184,8 @@ void main() {
       }
       hub.startKeyboard();
       addTearDown(hub.dispose);
-      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague);
+      final run = _Run(tester, server, hub, seed, session: session, outages: outages, colleague: colleague, silent: silent, labels: labels);
+      server.silentCommands = {'pick', 'pick_short', 'pick_later'};
       await run.startAt(run.rnd.nextInt(4));
 
       for (var i = 0; i < (outages ? 40 : steps); i++) {
@@ -1114,6 +1207,8 @@ void main() {
         }
       }
       server
+        ..silenceNext = null
+        ..silentSteps.clear()
         ..loseNextAnswer = false
         ..loseNextGet = null
         ..failNext = null
@@ -1156,5 +1251,11 @@ void main() {
   for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._outageRegressionSeeds}) {
     careless(seed, outages: true);
     careless(seed, outages: true, colleague: true);
+  }
+  for (final seed in {...seeds.take(max(1, count ~/ 2)), ..._silentRegressionSeeds}) {
+    careless(seed, outages: true, silent: true);
+  }
+  for (final seed in {...seeds.take(max(1, count ~/ 4)), ..._labelRegressionSeeds}) {
+    careless(seed, outages: true, silent: true, labels: true);
   }
 }

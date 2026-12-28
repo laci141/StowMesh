@@ -380,11 +380,15 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   /// Keypad: a smaller quantity and Enter = confirm (review v16 A2).
   @override
   void onKey(PadKey key) {
-    if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _confirm);
+    if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _pressConfirm);
   }
 
   /// One call per scan: the server says what the code is (review v19 H1, M7).
   Future<Scanned> _scan(String code, String context) => scanHere(_get, code, context: context);
+
+  Future<void> _pressConfirm() async {
+    if (!pressMeantOld(_qty)) await _confirm();
+  }
 
   Future<void> _confirm() async {
     if (_rowOld && !await _rowRead()) return;
@@ -401,13 +405,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
         'tag_code': ?_newTag,
         if (_newTag != null && _adopt) 'adopt': true,
         'entry_method': _manual ? 'manual' : 'scan',
-      }),
+      }, item: row.itemId),
     );
   }
 
   Future<void> _moveTag() async {
     if (_rowOld && !await _rowRead()) return;
-    await _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}));
+    await _send(WorkStep('tag_move', {'tag_code': _sourceTag, 'to_location_id': _targetId}, item: _row!.itemId));
   }
 
   /// The lists did not read back after a change in the queue: what is left is read before it is moved, never guessed.
@@ -549,13 +553,13 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       setState(() {
         if (_placeId != null) {
           _clearRow();
-          _placeRows = _less(_placeRows, [step]);
+          _placeRows = _less(_placeRows, [if (!isRead(step)) step]);
           _stage = PutStage.item;
           if (_placeRows.isEmpty) _toSource();
         } else {
           _toSource();
         }
-        if (_ramp != null) _ramp = _less(_ramp!, [step]);
+        if (_ramp != null) _ramp = _less(_ramp!, [if (!isRead(step)) step]);
       });
       if (_ramp == null) {
         // the ramp has not loaded yet (a tag or a place was scanned without it): not read is not empty — it is read now,
@@ -593,6 +597,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     try {
       await _reload();
       await _follow(offer: true);
+      if (mounted && _row != null) qtyReplaced(_qty);
     } on ApiException {
       _stale = true; // the lists were not read: "Retry" reads them
       _rowOld = _row != null;
@@ -778,7 +783,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
       primary: row != null && _stage == PutStage.qty
           ? FilledButton.icon(
               key: const Key('put.confirm'),
-              onPressed: blocked ? null : _confirm,
+              onPressed: blocked ? null : _pressConfirm,
               icon: const Icon(Icons.check),
               label: ListenableBuilder(
                 listenable: _qty,

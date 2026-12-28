@@ -30,6 +30,7 @@ import logging
 import os
 import secrets
 
+from ..core import S
 from ..db import Database
 from . import auth
 
@@ -68,6 +69,10 @@ def main():
     sv.add_argument("device_code")
     sv.add_argument("login")
     sv.add_argument("--erp", help="code of the ERP system (erp_system.code) — required for an ERP adapter")
+    es = sub.add_parser("erp", help="settings of an ERP system")
+    es.add_argument("code", help="erp_system.code")
+    es.add_argument("--cancel", required=True, choices=("erp", "wms"), help="who cancels its orders: the ERP by a message "
+                    "(erp), or the office in Stowmesh and the ERP is told (wms)")
     u = sub.add_parser("user", help="creates or changes a user (the first administrator of a new installation too)")
     u.add_argument("login")
     u.add_argument("--name", required=True)
@@ -85,8 +90,9 @@ def main():
     r.add_argument("code")
     sub.add_parser("upgrade", help="an existing database: everything this version of the code needs (all the upgrade-* "
                    "commands below at once); run it after every installation of newer code, repeating changes nothing")
-    sub.add_parser("new-installation", help="a copy of a database (e.g. a trial made from the live one): gives it its own "
-                   "number, so the scanners do not send it the steps scanned for the original; run it before the first login")
+    sub.add_parser("new-installation", help="a copy of a database (e.g. a trial made from the live one) or one restored from "
+                   "a backup: gives it its own number and ends every login, so the scanners do not send it the steps scanned "
+                   "for the original; run it before the server starts")
     sub.add_parser("upgrade-roles", help="an existing database: adds user roles from today's schema")
     sub.add_parser("upgrade-web", help="an existing database: app_user.email and sso_pass for the web (docs/web-sso.md), "
                    "user_warehouse (B3.4), notice_sent and the notify_* settings (B3.9), the profile of a "
@@ -162,8 +168,13 @@ def main():
             from ..schema_state import upgrade_all
             done = upgrade_all(db)
             print(f"added: {', '.join(done)}" if done else "the database is up to date")
+        elif a.cmd == "erp":
+            with db.begin() as c:
+                if not c.execute(f"UPDATE {S}.erp_system SET cancel_source = %(v)s WHERE code = %(c)s", {"v": a.cancel, "c": a.code}):
+                    raise SystemExit(f"ERP system {a.code} does not exist")
+            print(f"{a.code}: orders are cancelled by the {'ERP' if a.cancel == 'erp' else 'warehouse'}")
         elif a.cmd == "new-installation":
-            print(f"installation: {auth.new_installation(db)}")
+            print(f"installation: {auth.new_installation(db)} (everybody signs in again)")
         elif a.cmd == "upgrade-roles":
             from ..ddl import upgrade_roles
             added = upgrade_roles(db)

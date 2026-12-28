@@ -362,6 +362,9 @@ void main() {
     expect(isNewerVersion('0.2.0+1', '0.1.9+40'), isTrue);
     expect(isNewerVersion(appVersion, appVersion), isFalse);
     expect(isNewerVersion('0.1.0+8', '0.1.0+9'), isFalse);
+    // 0.2.0+50 is on devices and does not know the number of the installation (docs/deployment.md, Backup): this app
+    // must be offered to them and told apart from them
+    expect(isNewerVersion(appVersion, '0.2.0+50'), isTrue);
   });
 
   testWidgets('a running app: ⋮ → Check for updates asks the server again (pilot 17.12.)',

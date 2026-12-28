@@ -181,6 +181,10 @@ def test_batch_collects_stop_sum_for_all_orders_of_run(world):
         r = w.do("sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o1], qty=2)
         assert (_num(r["order_left"]), r["order_status"]) == (0, "picking")
         _err("over_pick", w.do, "sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o2], qty=4)
+        # review v22 run 392: a run let go takes no goods from its cart, so the scanner settles them before leave_run
+        w.do("leave_run", run_id=run_id)
+        _err("bad_state", w.do, "sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o2], qty=3)
+        w.do("assign_run", w.boss_ctx, run_id=run_id, user_id=w.worker)
         assert w.do("sort_item", run_id=run_id, item_id=b1, parcel_id=parcels[o2], qty=3)["order_status"] == "picked"
         assert w.do("sort_item", run_id=run_id, item_id=b2, parcel_id=parcels[o1])["order_status"] == "picked"
         w.do("sort_item", run_id=run_id, item_id=b2, parcel_id=parcels[o3])

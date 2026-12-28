@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart';
@@ -584,4 +585,55 @@ void flowMatrix<T extends Operator>({
       });
     }
   }
+}
+
+/// A step the server gives no answer to while it answers the others (review v21 A7, v22 C4): the moves of a careless person
+/// about it - the server falls silent, half a minute passes and the step goes to "Not through", the server is repaired.
+List<(int, Future<void> Function())> silentMoves(FakeServer server, Session session, Random rnd, List<String> log,
+        Future<void> Function() wait) =>
+    [
+      if (server.silentSteps.isNotEmpty && session.queue.waiting > 0)
+        (8, () async {
+          log.add('time passes (45 s)');
+          await wait();
+        }),
+      if (server.silenceNext == null)
+        (6, () async {
+          server.silenceNext = rnd.nextInt(3) == 0;
+          log.add('the server will not answer the next step${server.silenceNext! ? ', but writes it' : ''}');
+        }),
+      if (server.silentSteps.isNotEmpty)
+        (1, () async {
+          log.add('the server is repaired');
+          server.silentSteps.clear();
+        }),
+    ];
+
+/// The server has a step the device still keeps as not through (or tells only now that it was dropped): the screen cannot
+/// know of it until it goes again or its document is read.
+bool writtenUnknown(FakeServer server, Session session) => session.queue.steps.any((q) =>
+    (q.refused != null && server.acceptedSteps.contains(q.step.id)) || server.acceptedSteps.contains(q.step.args['dropped_step']));
+
+/// "Not through" opened by its badge: one of the offered things done with one step (or with all). [careful]: one
+/// after another, what got no answer goes again, what the server refused is dropped. false = nothing is there.
+Future<bool> useNotThrough(WidgetTester tester, Session session, Random rnd, Map<String, int> used, bool Function(String key) has,
+    Future<void> Function(String key) tap, Future<void> Function() settle, {bool careful = false}) async {
+  if (!has('queue.badge') || has('ask.yes') || (session.queue.refused.isEmpty && session.queue.stuck == null)) return false;
+  await tap('queue.badge');
+  final offered = [for (final k in ['queue.set_aside', 'queue.again', 'queue.again_all', 'queue.discard']) if (has(k)) k];
+  if (offered.isNotEmpty) {
+    final again = has('queue.again_all') ? 'queue.again_all' : 'queue.again';
+    final what = !careful
+        ? offered[rnd.nextInt(offered.length)]
+        : (session.queue.refused.firstOrNull?.isLocal ?? false ? again : 'queue.discard');
+    if (!careful) used.update(what, (n) => n + 1, ifAbsent: () => 1);
+    if (has(what)) {
+      await tester.ensureVisible(find.byKey(Key(what)).first);
+      await tap(what);
+      if (what == 'queue.discard') await tap('queue.discard.yes');
+    }
+  }
+  await tester.binding.handlePopRoute();
+  await settle();
+  return true;
 }

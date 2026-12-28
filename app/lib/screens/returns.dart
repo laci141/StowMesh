@@ -43,7 +43,10 @@ class _ReturnsListScreenState extends State<ReturnsListScreen> with WorkSteps {
             'limit': 200,
           }));
       if (!mounted) return;
-      setState(() => _rows = (r['rows'] as List).cast<Map<String, dynamic>>());
+      setState(() {
+        if (_rows == null) error = null; // of the reading that did not come
+        _rows = (r['rows'] as List).cast<Map<String, dynamic>>();
+      });
     } catch (e) {
       fail(e);
     } finally {
@@ -54,8 +57,13 @@ class _ReturnsListScreenState extends State<ReturnsListScreen> with WorkSteps {
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step != null) await _create(step);
+    if (step != null) return _create(step);
+    if (canReload) await _load();
   }
+
+  /// The list did not come: "Retry" loads it again (returns simulator, seed 12).
+  @override
+  bool get canReload => _rows == null && !busy;
 
   Future<void> _new() async {
     _orig.clear();
@@ -113,10 +121,11 @@ class _ReturnsListScreenState extends State<ReturnsListScreen> with WorkSteps {
 
   Future<void> _open(int id, String docNo) async {
     setState(() => error = null);
-    final message = await Navigator.push<String>(
+    final message = await Navigator.push<Object>(
         context, stowRoute(context, (_) => ReturnOrderScreen(orderId: id, docNo: docNo)));
     if (!mounted) return;
-    if (message != null) ok(message);
+    if (message is String) ok(message);
+    if (message is GoneMeanwhile) warn(message.text);
     await guard(_load);
   }
 
@@ -207,44 +216,94 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   String? _reason;
   String? _condition; // chosen anew for every scanned item, like the reason
   DateTime? _bestBefore; // expiry date from the package of the returned goods
-  ({int stockId, String qty, String sku, String uom})? _last;
+  ({int stockId, Object? lineId, int? itemId, String qty, String sku, String uom})? _last;
+  bool _closing = false; // "close" or "cancel" is on the way: its answer takes the screen back to the list
   List<dynamic>? _differences;
   final _qty = TextEditingController();
+  final _list = ScrollController();
+
+  /// The form of the scanned item is at the top: after a reason tapped lower on a small reader the next item opened with
+  /// its quantity and condition out of sight (returns simulator on the Zebra, seed 5011).
+  void _toTop() {
+    if (_list.hasClients) _list.jumpTo(0);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    watchRefusals('return:${widget.orderId}', _load); // goods sent again from "Not through" are in its totals
+    watchRefusals(_doc, _load); // goods sent again from "Not through" are in its totals
     if (_lines == null && !busy) _load();
   }
 
   @override
   void dispose() {
     _qty.dispose();
+    _list.dispose();
     super.dispose();
   }
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, Object?> query = const {}]) =>
       withSession(context, (s) => s.api!.get(path, token: s.token, query: query));
 
-  Future<void> _load() async {
+  /// The steps of this return in the queue of the device: kept apart after a lost answer, they wait in "Not through".
+  String get _doc => 'return:${widget.orderId}';
+
+  /// The lines with the goods sent again and waiting for the network: received here, not offered a second time (review
+  /// v22 A6).
+  List<Map<String, dynamic>> _withWaiting(List<Map<String, dynamic>> lines) {
+    final out = [...lines];
+    for (final q in waitingOf(_doc)) {
+      final a = q.step.args;
+      if (q.step.command != 'receive_return') continue;
+      var i = out.indexWhere((l) =>
+          l['item_id'] == a['item_id'] && l['return_condition'] == a['condition'] && l['return_reason'] == a['reason']);
+      if (i < 0) i = out.indexWhere((l) => l['item_id'] == a['item_id'] && l['return_reason'] == null);
+      final line = i < 0
+          ? {'line_id': 'queued.${q.step.id}', 'item_id': a['item_id'], 'qty_received': '0', 'qty_expected': '0',
+              'sku': (q.label ?? '').split(' · ').elementAtOrNull(1) ?? '${a['item_id']}'}
+          : out[i];
+      final now = {
+        ...line,
+        'return_condition': a['condition'],
+        'return_reason': a['reason'],
+        'qty_received': qtyText((num.tryParse('${line['qty_received']}') ?? 0) + (num.tryParse('${a['qty']}') ?? 0)),
+      };
+      i < 0 ? out.add(now) : out[i] = now;
+    }
+    return out;
+  }
+
+  /// [quiet]: the screen already has what the server wrote ([_told]), a reading that does not come is no error.
+  Future<void> _load({bool quiet = false}) async {
     startBusy();
     try {
-      final o = await _get('/v1/inbound-orders/${widget.orderId}');
+      final o = await settled(_doc, () => _get('/v1/inbound-orders/${widget.orderId}'));
+      if (!mounted) return;
+      if (o['status'] != 'expected' && o['status'] != 'receiving') {
+        // closed or cancelled meanwhile: everything would be refused — back to the list (as receiving, simulator S05)
+        if (!_closing) _leave(GoneMeanwhile(t('ret.order_gone', {'no': widget.docNo})));
+        return;
+      }
       final reasons = _reasons.isEmpty ? await _get('/v1/return-reasons') : null;
       if (!mounted) return;
       setState(() {
-        _lines = (o['lines'] as List).cast<Map<String, dynamic>>();
+        _lines = _withWaiting((o['lines'] as List).cast<Map<String, dynamic>>());
         _head = o;
         refusalUnread = false;
+        if (error == _lost) error = null; // said by a reading before this one
+        _lost = null;
         if (reasons != null) _reasons = (reasons['rows'] as List).cast<Map<String, dynamic>>();
       });
     } catch (e) {
+      if (quiet) return;
       fail(e);
+      if (mounted) _lost = error;
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  String? _lost; // the error of the last reading that did not come
 
   String _reasonName(String? code) =>
       '${_reasons.where((r) => r['code'] == code).firstOrNull?['name'] ?? code ?? ''}';
@@ -272,6 +331,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     _bestBefore = s.bestBefore; // from the GS1 code of the package (#2 A11), the person may change it
     _qty.clear();
     _stage = RetStage.details;
+    _toTop();
     ok();
   }
 
@@ -291,11 +351,13 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
   }
 
   Future<void> _confirm() async {
+    if (parseQty(_qty.text) == null || _condition == null) _toTop(); // what is missing is there
     if (parseQty(_qty.text) == null) return fail(t('pick.bad_qty'));
     if (_condition == null) return fail(t('ret.pick_condition'));
     if (_reason == null) return fail(t('ret.pick_reason'));
     if (_places[_condition] == null) {
       setState(() => _stage = RetStage.place);
+      _toTop();
       return ok();
     }
     await _receive();
@@ -315,7 +377,13 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     final last = _last!;
     final yes = await askYesNo(t('recv.undo_q', {'qty': last.qty, 'uom': last.uom, 'sku': last.sku}));
     if (yes != true || !mounted) return;
-    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'}));
+    await _send(WorkStep('correct_receipt', {'stock_id': last.stockId, 'qty': last.qty, 'reason': 'scan_error'},
+        item: last.itemId));
+  }
+
+  /// Back to the list with [result] — once: a reload that finds the return closed and the answer to "close" can both come.
+  void _leave(Object result) {
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, result);
   }
 
   Future<void> _close({bool confirmed = false}) async {
@@ -323,6 +391,9 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     final diff = _differences;
     if (diff == null || !mounted) return;
     _differences = null;
+    // a line made by the last receipt has no number yet when the reading after it was lost
+    if (_lines?.any((l) => l['line_no'] == null) ?? false) await _load(quiet: true);
+    if (!mounted) return;
     final byNo = {for (final l in _lines ?? const <Map<String, dynamic>>[]) l['line_no']: l};
     final yes = await askYesNo(t('recv.diff_q'),
         detail: receiptDiffText(t, diff, (no) => '${byNo[no]?['sku'] ?? no}'));
@@ -343,11 +414,32 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
       _differences = (e.data as Map)['lines'] as List?;
       error = null; // the question explains it
     }
+    if (!e.isUnanswered) _closing = false; // a refused close is not on the way any more
+    if (e.code == 'bad_state') await _load(quiet: true); // a return closed meanwhile goes back to the list
+  }
+
+  /// The server wrote the step: its line takes the new total from the answer and the person is told, whatever becomes of
+  /// the reading after it — a lost one looked as if nothing was received (returns simulator, as S03 of receiving).
+  Future<void> _told(String text, Object? lineId, Object? total, [Map<String, dynamic> made = const {}]) async {
+    setState(() {
+      final lines = [...?_lines];
+      final i = lines.indexWhere((l) => l['line_id'] == lineId);
+      final now = {if (i >= 0) ...lines[i], ...made, 'line_id': lineId, 'qty_received': '$total'};
+      i < 0 ? lines.add(now) : lines[i] = now;
+      _lines = lines;
+      _head = {..._head, 'status': 'receiving'};
+      _item = null;
+      _stage = RetStage.item;
+    });
+    await _load(quiet: true);
+    if (mounted) ok(text);
   }
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
-    await guard(() async => r = await run(step,
+    _closing = step.command == 'close_receipt' || step.command == 'cancel_return';
+    // closing and cancelling wait until the goods in "Not through" are settled (review v22 A6)
+    await guard(() async => r = await runAfterQueue(step, _doc,
         label: switch (step.command) {
           'receive_return' =>
             '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? ''} · ${widget.docNo}',
@@ -359,30 +451,31 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     final res = r!;
     switch (step.command) {
       case 'close_receipt':
-        Navigator.pop(context, t('ret.closed', {'no': widget.docNo}));
+        _leave(t('ret.closed', {'no': widget.docNo}));
         return;
       case 'cancel_return':
-        Navigator.pop(context, t('ret.cancelled', {'no': widget.docNo}));
+        _leave(t('ret.cancelled', {'no': widget.docNo}));
         return;
       case 'receive_return':
         final item = _item!;
         final qty = '${step.args['qty']}';
-        _last = (stockId: res['stock_id'] as int, qty: qty, sku: '${item['sku']}', uom: '${item['uom']}');
+        _last = (
+          stockId: res['stock_id'] as int, lineId: res['line_id'], itemId: item['item_id'] as int?,
+          qty: qty, sku: '${item['sku']}', uom: '${item['uom']}',
+        );
         final text = t('ret.received', {
           'qty': qty, 'uom': item['uom'], 'sku': item['sku'],
           'cond': t('ret.cond.$_condition'), 'reason': _reasonName(_reason),
           'place': _places[_condition]!.code,
         });
-        setState(() {
-          _item = null;
-          _stage = RetStage.item;
+        await _told(text, res['line_id'], res['qty_received'], {
+          'item_id': item['item_id'], 'sku': item['sku'], 'item_name': item['name'], 'uom': item['uom'],
+          'return_condition': step.args['condition'], 'return_reason': step.args['reason'],
         });
-        await guard(_load);
-        if (mounted && error == null) ok(text);
       case 'correct_receipt':
+        final lineId = _last?.lineId;
         _last = null;
-        await guard(_load);
-        if (mounted && error == null) ok(t('recv.undone'));
+        await _told(t('recv.undone'), lineId, res['qty_received']);
     }
   }
 
@@ -450,6 +543,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
       messages: messages(theme),
       scanBar: _scanBar(),
       body: ListView(
+        controller: _list,
         padding: const EdgeInsets.all(StowSizes.screenPadding),
         children: [
           if (_reasons.isEmpty && _lines != null)
@@ -559,10 +653,17 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
         head,
         const SizedBox(height: 10),
         Row(children: [
-          QtyHero(formatQty(_qty.text.replaceAll(',', '.')), uom, size: 40),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: QtyHero(formatQty(_qty.text.replaceAll(',', '.')), uom, size: 40),
+            ),
+          ),
           const SizedBox(width: 12),
           if (_condition == 'damaged') const Flexible(child: SizedBox(height: 52, child: DamagedPill(expand: true))),
-          if (_condition != 'damaged') Text(t('ret.cond.sellable'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          if (_condition != 'damaged')
+            Flexible(child: Text(t('ret.cond.sellable'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
         ]),
         const SizedBox(height: 6),
         Text(_reasonName(_reason), style: const TextStyle(fontSize: 17)),

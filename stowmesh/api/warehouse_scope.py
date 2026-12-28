@@ -51,7 +51,7 @@ INBOUND_MODULES = {"receipt", "returns"}
 TAG_CODES = {("undo_tag_adoption", "code"), ("print_labels", "codes")}
 
 
-def _target(module, name):
+def target(module, name):
     if name == "order_id" and module in INBOUND_MODULES:
         return _INBOUND
     return TARGET.get(name)
@@ -82,7 +82,7 @@ def check_command(db, who, name, fn, kw):
                     _refuse(name, f"{key}={foreign}")
                 continue
             tag = key == "tag_code" or ((name, key) in TAG_CODES and kw.get("kind") in (None, "tag"))
-            sql = TARGET["tag_code"] if tag else _target(module, key)
+            sql = TARGET["tag_code"] if tag else target(module, key)
             if sql is None:
                 continue
             for v in (value if isinstance(value, list) else [value]):
@@ -99,7 +99,7 @@ def warehouse_of(db, who, fn, kw):
         if kw.get("warehouse_id") in whs:
             return kw["warehouse_id"]
         for key, value in kw.items():
-            sql = _target(module, key)
+            sql = target(module, key)
             if sql is None or value is None or isinstance(value, list):
                 continue
             wh = c.scalar(sql, {"v": normalize_code(value) if key == "tag_code" else value})

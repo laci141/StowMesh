@@ -82,6 +82,6 @@ def test_a_settled_step_and_a_step_of_somebody_else(closed):
     assert _drop(w, w.boris, other).status_code == 404
     assert _settle(w.ac_anna, _row(w, step).id, "ručne").status_code == 303
     assert _drop(w, w.anna, step).json()["status"] == "settled"
-    assert _row(w, step).dropped_at is None
+    assert _row(w, step).dropped_at is not None and _tr(w, step) is None      # told, but the office is done with it
     for bad in ("DROP TABLE", "x" * 41):
         assert _drop(w, w.anna, str(uuid.uuid4()), command=bad).json()["error"] == "invalid_value"

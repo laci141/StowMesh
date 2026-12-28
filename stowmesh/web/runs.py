@@ -45,7 +45,9 @@ SELECT r.id, r.method, r.status, r.part_no, r.priority, r.started_at, r.last_see
 SELECT u.id, u.display_name FROM {S}.app_user u
  WHERE u.is_active = %(a)s AND EXISTS (SELECT 1 FROM {S}.user_role ur WHERE ur.user_id = u.id
                                        AND ur.role IN ('picker', 'supervisor'))
- ORDER BY u.display_name""", {"a": True})
+   AND (NOT EXISTS (SELECT 1 FROM {S}.user_warehouse x WHERE x.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM {S}.user_warehouse x WHERE x.user_id = u.id AND x.warehouse_id = %(w)s))
+ ORDER BY u.display_name""", {"a": True, "w": wh})
         tz = zone_of(whs, wh)
     limit = now - timedelta(minutes=idle)
     stale = {r.id for r in runs if r.status != "open" and (_aware(r.last_seen_at) or now) < limit}

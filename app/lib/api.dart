@@ -79,6 +79,10 @@ class ApiClient {
   /// "steps;seconds": how many steps wait on the device and how old the oldest one is, told with each call so the
   /// office sees them (Z102); null = not known (nobody logged in).
   String? Function()? queueReport;
+
+  /// The installation whose data the screens and the queue hold (Z107): a server with another one refuses the call before
+  /// it writes anything (review v22 A9); null = nobody logged in, or a server before it.
+  String? installation;
   final http.Client _http;
 
   static String normalizeBaseUrl(String url) {
@@ -166,6 +170,7 @@ class ApiClient {
         'Accept-Language': ?apiLanguage,
         'User-Agent': appUserAgent,
         'X-Stowmesh-Queue': ?queueReport?.call(),
+        'X-Stowmesh-Installation': ?installation,
       };
 
   /// Every call goes to the record of the app use ([uiLog]) with its time and result.

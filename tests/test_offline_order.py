@@ -2,6 +2,7 @@
 What they do happens at once, their steps reach the server late and in any mixture of the two queues. At the end the
 stock is what really lies there, or the place and item are on a list somebody works off: an open check, an open round or
 a refused step. After that work the stock is right everywhere."""
+import os
 import random
 import time
 import uuid
@@ -298,6 +299,241 @@ class Crew(Floor):
                 self.seen["confirmed"] += 1
         except DomainError as e:
             assert e.code == "nothing_to_batch", "\n".join(self.log)
+
+
+class Office(Crew):
+    """Review v22: a refused step ends in one of two more ways. Its worker drops it and puts the goods back or leaves them, or
+    the office settles it and books the move by hand (or has the places counted). Only a step still waiting for the
+    office is on a list; one that ended is not."""
+
+    def __init__(self, w, seed, shared):
+        super().__init__(w, f"{seed}O", shared)
+        self.open, self.bad_counts = {}, {}                     # time of the scan -> [touched, kw, the goods are at the target]
+        self.ended = {"dropped": 0, "settled": 0}
+
+    def sent(self, d, ctx, command, touched, kw, code=None):
+        if code in ("step_settled", "step_dropped") or command == "drop_refused_step":
+            assert command != "drop_refused_step" or code is None, code
+            return
+        super().sent(d, ctx, command, touched, kw, code)
+        t = ctx.client_time
+        if command in counting.COMMANDS:
+            for k in touched:
+                if code:
+                    self.bad_counts[k] = t
+                elif command == "finish_location":
+                    self.bad_counts.pop(k, None)
+        elif code is None:
+            self.open.pop(t, None)
+        elif command == "putaway":
+            self.open.setdefault(t, [touched, self.right.get(t, kw), True])
+
+    def listed(self):
+        self.refused = dict(self.bad_counts)
+        for t, (touched, *_) in self.open.items():
+            self.refused |= {k: max(t, self.refused.get(k, t)) for k in touched}
+        return super().listed()
+
+    def between(self, d):
+        super().between(d)
+        if self.redo[d] and self.hand.random() < 0.15:
+            t, command, touched, kw = self.redo[d].pop(self.hand.randrange(len(self.redo[d])))
+            if command == "putaway" and t in self.open:
+                (p, item), to = next(k for k, v in self.row.items() if v == kw["stock_id"]), kw["to_location_id"]
+                if self.hand.random() < 0.6 and self.real[to, item] >= kw["qty"]:
+                    self.real[to, item] -= kw["qty"]
+                    self.real[p, item] += kw["qty"]
+                    self.open[t][2] = False
+                self.scan(d, "drop_refused_step", touched, dropped_step=self.ids[t], dropped_command="putaway",
+                          dropped_time=t, dropped_args={**kw, "qty": str(kw["qty"])})
+                self.ended["dropped"] += 1
+                if self.online[d]:
+                    self.send(d, len(self.queue[d]))
+        if self.open and self.hand.random() < 0.15:
+            self.settle(self.hand.choice(sorted(self.open)))
+
+    def settle(self, t):
+        w, (touched, kw, moved) = self.w, self.open[t]
+        with w.db.connect() as c:
+            row = c.one(f"SELECT id, settled_at FROM {S}.refused_step WHERE client_step_id = %(s)s", {"s": self.ids[t]})
+        if row is None or row.settled_at is not None:
+            return
+        try:
+            w.do("settle_refused_step", w.boss_ctx, refused_step_id=row.id, note="by hand")
+        except DomainError as e:
+            assert e.code == "bad_state", e
+            return
+        self.log.append(f"office settles {kw} moved={moved}")
+        self.ended["settled"] += 1
+        self.redo = [[x for x in r if x[0] != t] for r in self.redo]
+        del self.open[t]
+        if not moved:
+            return
+        try:
+            run(w.db, Ctx(user_id=w.boss), "putaway", **kw)
+        except DomainError:                                     # nothing to book it from
+            for p, item in sorted(touched):
+                try:
+                    w.do("create_count", warehouse_id=w.wh, location_ids=[p], scope="item", item_id=item)
+                except DomainError:
+                    pass
+
+
+class Unanswered(Crew):
+    """Review v22 C4: steps without an answer - written or never sent - wait in Not through, are sent again late or dropped with
+    the goods taken back; issues of several lines. A refused step that is over (written later, dropped) is no excuse."""
+
+    def __init__(self, w, seed, shared):
+        super().__init__(w, f"{seed}X", shared)
+        self.luck = random.Random(f"{seed} drop")
+        self.lost = {}                  # time of the scan -> "never" | "written": the worker got no answer
+        self.open = {}                  # refused or lost steps still open: time -> place x item not checked since
+        self.gone = set()               # dropped
+        self.seen |= {"dropped": 0, "drop_written": 0, "lost": 0, "issue": 0}
+        w.set("issue_unannounced", "1")
+        with w.db.connect() as c:
+            self.reason = c.scalar(f"SELECT MIN(code) FROM {S}.issue_reason")
+        if self.reason is None:
+            w.do("upsert_issue_reason", w.boss_ctx, code="ROZBITE", name="Rozbite")
+            self.reason = "ROZBITE"
+        with w.db.begin() as c:
+            for role in ("picker", "receiver", "counter", "supervisor", "office"):
+                for u in (w.worker, w.boss):
+                    if not c.scalar(f"SELECT COUNT(*) FROM {S}.user_role WHERE user_id = %(u)s AND role = %(r)s", {"u": u, "r": role}):
+                        c.execute(f"INSERT INTO {S}.user_role (user_id, role) VALUES (%(u)s, %(r)s)", {"u": u, "r": role})
+
+    # ---- what people do
+    def move(self, d):
+        if self.luck.random() < 0.15:
+            return self.issue(d)
+        super().move(d)
+
+    def issue(self, d):
+        have = [k for k, q in self.real.items() if q > 0]
+        keys = self.luck.sample(have, min(2, len(have)))
+        lines = [dict(location_id=p, item_id=i, qty=self.luck.randint(1, min(2, self.real[p, i]))) for p, i in keys]
+        super().scan(d, "issue_stock", set(keys), warehouse_id=self.w.wh, reason=self.reason, issue_lines=lines)
+        for ln in lines:
+            self.real[ln["location_id"], ln["item_id"]] -= ln["qty"]
+        self.seen["issue"] += 1
+
+    def back(self, d, command, kw):
+        """The worker takes the goods of a dropped step back; False = they are not where the step put them any more."""
+        if command == "putaway":
+            row = next(k for k, r in self.row.items() if r == kw["stock_id"])
+            to, q = (kw["to_location_id"], row[1]), kw["qty"]
+            if self.real[to] < q:
+                return False
+            self.real[to] -= q
+            self.real[row] += q
+        elif command == "issue_stock":
+            for ln in kw["issue_lines"]:
+                self.real[ln["location_id"], ln["item_id"]] += ln["qty"]
+        else:
+            return False
+        return True
+
+    def send(self, d, n):
+        """Some steps get no answer: never sent, or written with the answer lost. Both wait in Not through."""
+        for _ in range(min(n, len(self.queue[d]))):
+            t, command, touched, kw = self.queue[d][0]
+            if command in ("putaway", "issue_stock") and t not in self.lost and t not in self.asked and self.luck.random() < 0.15:
+                how = self.lost[t] = self.luck.choice(["never", "written"])
+                self.seen["lost"] += 1
+                if how == "never":
+                    self.queue[d].pop(0)
+                    self.log.append(f"   {d} NO ANSWER, not sent {command} {kw}")
+                    self.open[t] = set(touched)
+                    self.redo[d].append((t, command, touched, self.right.get(t, kw)))
+                    continue
+            super().send(d, 1)
+            if self.lost.get(t) == "written" and t not in self.open and t not in self.gone:
+                self.log.append(f"   {d} the answer of {command} was lost")
+                self.redo[d].append((t, command, touched, kw))
+
+    def sent(self, d, ctx, command, touched, kw, code=None):
+        t = ctx.client_time
+        if code is None:
+            self.open.pop(t, None)
+        elif command not in counting.COMMANDS:
+            self.open[t] = set(touched)
+        super().sent(d, ctx, command, touched, kw, code)
+        if command == "finish_location" and code is None:
+            for t0, left in self.open.items():
+                if t0 < t:
+                    left -= touched
+
+    def between(self, d):
+        if self.redo[d] and self.luck.random() < 0.15:
+            t, command, touched, kw = self.redo[d][0]
+            if command in ("putaway", "issue_stock"):
+                self.redo[d].pop(0)
+                self.drop(d, t, command, touched, kw)
+        super().between(d)
+
+    def drop(self, d, t, command, touched, kw):
+        written = self.lost.get(t) == "written" and t not in self.open
+        if not written and not self.back(d, command, kw):
+            self.redo[d].append((t, command, touched, kw))
+            return
+        now = self.now()
+        ctx = self.ctx(d, now)
+        ctx = Ctx(user_id=ctx.user_id, device_id=ctx.device_id, session_id=ctx.session_id, client_step_id=uuid.uuid4(), client_time=now)
+        r = run(self.w.db, ctx, "drop_refused_step", dropped_step=self.ids.setdefault(t, uuid.uuid4()), dropped_command=command,
+                dropped_time=t, dropped_args=kw)
+        self.log.append(f"   {d} DROPPED {command} {kw}: {r['status']}")
+        assert r["status"] == ("written" if written else "dropped"), "\n".join(self.log)
+        self.seen["drop_written" if written else "dropped"] += 1
+        if not written:
+            self.open.pop(t, None)
+            self.gone.add(t)
+            waits = {(k, i) for k, i in touched if any(x[0] > t and (x[2] != self.devices[d] or x[1] > t) for x in self.finished.get((k, i), ()))}
+            assert waits <= self.asked_now(), f"counted while away: {waits}\n" + "\n".join(self.log)
+
+    def asked_now(self):
+        with self.w.db.connect() as c:
+            rows = c.all(f"SELECT location_id, item_id FROM {S}.stock_check WHERE status = 'open' UNION "
+                         f"SELECT location_id, item_id FROM {S}.count_location WHERE status IN ('pending', 'counting')")
+        return {(r.location_id, r.item_id) for r in rows}
+
+    def listed(self):
+        out = self.asked_now()
+        for left in self.open.values():
+            out |= left
+        return out & set(self.real)
+
+    def settle(self):
+        """The office deals with what is left: every open step goes again, what is refused is counted."""
+        for d in (0, 1):
+            for t, command, touched, kw in self.redo[d]:
+                self.queue[d].append((t, command, touched, kw))
+            self.redo[d] = []
+            while self.queue[d]:
+                self.send(d, 1)
+
+
+# OFFLINE_SEEDS=n: more beginnings before a release
+@pytest.mark.parametrize("seed, shared", [(s, x) for s in range(1, int(os.environ.get("OFFLINE_SEEDS", 3)) + 1) for x in (True, False)])
+def test_dropped_and_settled_steps(world, monkeypatch, seed, shared):
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    f = Office(world, seed, shared)
+    for _ in range(PARTS):
+        f.work(STEPS)
+        lost, story = f.wrong() - f.listed(), "\n".join(f.log[-150:])
+        assert not lost, f"nobody knows of {lost} {f.ended}\n{story}"
+    assert f.ended["dropped"] and f.ended["settled"]
+
+
+@pytest.mark.parametrize("seed, shared", [(s, x) for s in range(1, int(os.environ.get("OFFLINE_SEEDS", 3)) + 1) for x in (True, False)])
+def test_steps_without_an_answer(world, monkeypatch, seed, shared):
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    f = Unanswered(world, seed, shared)
+    for _ in range(PARTS):
+        f.work(STEPS)
+        story = "\n".join(f.log[-150:])
+        assert f.wrong() <= f.listed(), f"nobody knows of {f.wrong() - f.listed()}\n{story}"
+        assert f.tags() == f.tag_at, story
+    assert f.seen["lost"] and f.seen["dropped"] and f.seen["issue"]
 
 
 @pytest.mark.parametrize("seed, shared", [(1, True), (2, True), (3, True), (1, False), (2, False), (3, False)])

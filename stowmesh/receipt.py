@@ -6,6 +6,7 @@ from datetime import timedelta
 from .core import (S, D, NOW, DomainError, DBNOW, Msg, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
                    locked, move, new_status, no_erp, one, parse_tag, quantity, receipt_place, refuse_waiting_tag, require_role,
                    set_status, setting, take_stock, update)
+from .db import Row
 
 CONDITIONS = ("sellable", "damaged")
 
@@ -380,9 +381,14 @@ def resend_receipt_part(c, ctx, *, part_id):
 
 
 def close_receipt(c, ctx, *, order_id, confirm_discrepancies=False):
-    """Closing a receipt: sends the last part and receipt.closed with the differences; the differences must be confirmed."""
+    """Closing a receipt: sends the last part and receipt.closed with the differences; the differences must be confirmed.
+    One where nothing came (the truck did not arrive) is closed by the office or the supervisor: the ERP gets receipt.closed
+    with zeros and has its document back (v21)."""
     order = lock(c, "inbound_order", order_id, Msg("Receipt"))
-    if order.status not in ("receiving", "received"):
+    untouched = order.status == "expected" and order.origin != "wms"
+    if untouched:
+        require_role(c, ctx, "office", "supervisor")
+    elif order.status not in ("receiving", "received"):
         raise DomainError("bad_state", "Receipt {doc} is {status}", doc=order.erp_doc_no, status=order.status)
     lines = c.all(f"SELECT * FROM {S}.inbound_line WHERE order_id = %(o)s ORDER BY line_no", {"o": order.id})
     diff = _discrepancies(order, lines)
@@ -393,6 +399,9 @@ def close_receipt(c, ctx, *, order_id, confirm_discrepancies=False):
     rows = locked(c, "receipt_part", "order_id = %(o)s AND status = 'open'", {"o": order.id})
     if rows:
         _queue_part(c, ctx, order, rows[0].id)
+    if untouched:
+        set_status(c, ctx, "inbound_order", order.id, "expected", "receiving")
+        order = Row(order, status="receiving")
     set_status(c, ctx, "inbound_order", order.id, order.status, "received")
     set_status(c, ctx, "inbound_order", order.id, "received", "closed",
                extra={"discrepancies_confirmed_by": ctx.user_id, "discrepancies_confirmed_at": DBNOW}

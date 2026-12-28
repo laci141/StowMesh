@@ -169,7 +169,13 @@ def test_the_installation_has_its_number_and_a_copy_gets_another(two):
     w = two
     mine = get(w, w.anna, "/v1/auth/me").json()["installation"]
     assert uuid.UUID(mine) and get(w, w.anna, "/v1/auth/me").json()["installation"] == mine
+    def named(number):                                      # what the scanner says with each call
+        return w.api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {w.anna}", "X-Stowmesh-Installation": number})
+    assert named(mine.upper()).status_code == 200
+    r = named(str(uuid.uuid4()))                            # the session was copied with the database (review v22 A9)
+    assert (r.status_code, r.json()["error"]) == (401, "other_installation")
     other = new_installation(w.db)
-    assert other != mine and get(w, w.anna, "/v1/auth/me").json()["installation"] == other
+    assert get(w, w.anna, "/v1/auth/me").status_code == 401                  # review v22 A9: the logins of the original end
+    assert other != mine and get(w, _login(w, "RC-NEW"), "/v1/auth/me").json()["installation"] == other
     with pytest.raises(Exception), w.db.begin() as c:
         c.execute(f"INSERT INTO {S}.installation (id, installation) VALUES (2, %(n)s)", {"n": uuid.uuid4()})

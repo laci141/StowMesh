@@ -1,11 +1,12 @@
 """Cycle counting (4.10, 4.12): authorisation instead of approval (Z1), the difference goes to stock at once (Z5),
 rounds with their own identity (Z4), a snapshot and content version with every entry (Z3, Z33), add/correct (Z18),
 a recount on a movement between entries (Z20), scope location/item (Z19), surplus threshold (Z21), tags (Z32)."""
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_replan, add_stock, effective, find_tag,
-                   has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, parse_tag,
+                   has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, own_places, parse_tag,
                    QTY_MAX, SUM_MAX, normalize_code, quantity, require_role, set_status, setting, signal, snapshot,
                    take_stock, update, Msg)
 from .differences import UNSENT, release_waiting
@@ -121,6 +122,14 @@ def _moved_since_scan(c, ctx, location_id, item_id):
     if c.scalar(f"SELECT COUNT(*) FROM {S}.new_goods WHERE status = 'waiting' AND item_id = %(i)s AND location_id = %(l)s "
                 "AND created_at > %(t)s AND created_by <> %(u)s", p):
         return True
+    # review v22 A2: a step of someone else scanned before the count and refused, dropped or settled after it - its goods
+    # were off the place although nothing was booked, or they are back only now. An own one only when it was dropped after
+    # the count (found by the generator): the person counted the goods where the step had put them and took them back then
+    for r in c.all(f"SELECT user_id, client_time, args, step_lines FROM {S}.refused_step WHERE (refused_at > %(t)s "
+                   "OR dropped_at > %(t)s OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
+                   "AND (device_id <> %(d)s OR user_id <> %(u)s OR dropped_at > %(t)s)", p):
+        if (location_id, item_id) in own_places(c, r.user_id, goods_of(c, kept_args(r)), r.client_time):
+            return True
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement m LEFT JOIN {S}.client_command k "
                          "ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id "
                          "WHERE m.item_id = %(i)s AND m.occurred_at > %(t)s "
@@ -194,6 +203,15 @@ SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
                 _open_check(c, ctx, r.warehouse_id, eff, item, r.id)
 
 
+def hold_rounds(c, goods):
+    """Review v22 A31: a late step takes the open rounds of its places before the stock, in the order of finish_location -
+    late_moves looks at them only after the step has the stock, and the two would wait for each other."""
+    p = {}
+    if goods:
+        locked(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in goods}), p)}) "
+                                    "AND status IN ('pending', 'counting')", p, "id")
+
+
 def _asked(c, ctx, wh, location_id, item_id):
     """Whether this step, refused before, already asked for a new count of the item on the place: its signal tells."""
     return ctx.client_step_id is not None and bool(c.scalar(
@@ -203,8 +221,21 @@ def _asked(c, ctx, wh, location_id, item_id):
         {"w": wh, "t": ctx.scanned, "st": ctx.client_step_id, "i": item_id, "l": location_id}))
 
 
+def row_id(v):
+    """The number of a row among the kept arguments of a step (Z104: those of another version of the app may not fit)."""
+    if isinstance(v, str) and v.isascii() and v.isdigit() and len(v) < 19:
+        v = int(v)
+    return v if type(v) is int and 0 < v < 2 ** 63 else None
+
+
+def kept_args(row):
+    """The arguments of a refused_step with its lines (a row of an older version has them, shortened, among args)."""
+    return {**json.loads(row.args), **json.loads(row.step_lines or "{}")}
+
+
 def goods_of(c, kw):
     """Places × items the arguments of a step speak of; each line of an issue or a receipt on its own."""
+    kw = {k: row_id(v) if k.endswith("_id") else v for k, v in kw.items()}
     places, items = {kw.get("location_id"), kw.get("to_location_id")}, {kw.get("item_id")}
     if kw.get("stock_id"):
         for r in c.all(f"SELECT location_id, item_id FROM {S}.stock WHERE id = %(i)s", {"i": kw["stock_id"]}):
@@ -215,7 +246,7 @@ def goods_of(c, kw):
                        "WHERE a.task_id = %(i)s", {"i": kw["task_id"]}):
             places.add(r.location_id)
             items.add(r.item_id)
-    if kw.get("tag_code"):
+    if kw.get("tag_code") and isinstance(kw["tag_code"], str):
         for r in c.all(f"SELECT id, parent_id, tag_item_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
                        {"t": normalize_code(kw["tag_code"])}):
             places |= {r.id, r.parent_id}
@@ -225,8 +256,10 @@ def goods_of(c, kw):
     if kw.get("loan_id"):
         items |= set(c.column(f"SELECT item_id FROM {S}.loan WHERE id = %(i)s", {"i": kw["loan_id"]}))
     out = {(p, i) for p in places for i in items if p and i}
-    for line in [*(kw.get("issue_lines") or ()), *(kw.get("receipt_lines") or ())]:
-        out |= goods_of(c, line)
+    for lines in (kw.get("issue_lines"), kw.get("receipt_lines")):
+        for line in lines if isinstance(lines, (list, tuple)) else ():
+            if isinstance(line, dict):
+                out |= goods_of(c, line)
     return out
 
 

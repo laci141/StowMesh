@@ -5,6 +5,7 @@ The zone is given by its code; if the warehouse does not have it, it is created 
 given when it is the only one in the system. Several locations at once (create_locations) from a list of codes or a
 rack layout — all or nothing.
 """
+import json
 import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -324,7 +325,8 @@ def check_manages(c, admin_id, user_id):
         raise DomainError("forbidden", "This person also works in a warehouse you do not manage")
 
 
-def _set_warehouses(c, uid, warehouse_ids):
+def _set_warehouses(c, uid, warehouse_ids, acting_user_id=None, created=False):
+    """The change is kept in event_log: steps the person scanned before it may still wait on a scanner (own_places)."""
     want = sorted(set(warehouse_ids))
     p = {}
     known = set(c.column(f"SELECT id FROM {S}.warehouse WHERE id IN ({in_list('w', want, p)})", p)) if want else set()
@@ -338,6 +340,9 @@ def _set_warehouses(c, uid, warehouse_ids):
         c.execute(f"DELETE FROM {S}.user_warehouse WHERE user_id = %(u)s AND warehouse_id IN ({in_list('w', gone, p)})", p)
     for w in sorted(set(want) - have):
         insert(c, "user_warehouse", dict(user_id=uid, warehouse_id=w), returning=False)
+    if have != set(want) and not created:
+        insert(c, "event_log", dict(event_type="user_warehouses", user_id=uid,
+                                    payload=json.dumps({"from": sorted(have), "to": want, "by": acting_user_id})), returning=False)
     return want
 
 
@@ -374,7 +379,7 @@ def put_user(c, *, login, name, roles, is_active=True, acting_user_id=None, ware
         c.execute(f"DELETE FROM {S}.user_role WHERE user_id = %(u)s AND role IN ({in_list('r', gone, p)})", p)
     for r in sorted(set(want) - have):
         insert(c, "user_role", dict(user_id=uid, role=r), returning=False)
-    whs = _set_warehouses(c, uid, warehouse_ids) if warehouse_ids is not None else user_warehouses(c, uid)
+    whs = _set_warehouses(c, uid, warehouse_ids, acting_user_id, created) if warehouse_ids is not None else user_warehouses(c, uid)
     if not is_active:
         _end_sessions(c, uid)
     return {"user_id": uid, "login": login, "created": created, "roles": want, "is_active": bool(is_active),

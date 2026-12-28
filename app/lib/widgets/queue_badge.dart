@@ -77,7 +77,7 @@ class QueueBadge extends StatelessWidget {
 /// What the person does with the goods of a refused step (design 20, table 4.1).
 String physicalAction(T t, String command) => t(switch (command) {
       'count_scan' || 'finish_location' => 'offline.act_count',
-      'pick' || 'pick_later' || 'collect_stop' || 'sort_item' || 'pick_short' || 'issue_stock' || 'lend' => 'offline.act_pick',
+      'pick' || 'pick_later' || 'collect_stop' || 'sort_item' || 'merge_order' || 'pick_short' || 'issue_stock' || 'lend' => 'offline.act_pick',
       'putaway' || 'tag_move' => 'offline.act_move',
       _ => 'offline.act_receive',
     });
@@ -223,7 +223,12 @@ class _Refused extends StatelessWidget {
     final dropped = q.step.command == StepQueue.dropCommand;
     // a colleague counted the place meanwhile (count_conflict): another quantity would be refused the same way, the
     // place is counted again (review v20 A21)
+    // no answer came: the server may have the step with its first quantity, another one would be refused as a conflict
+    // (review v22 A4); after such a refusal the server has the step, the goods are not taken back
+    final conflict = q.refused?['code'] == 'step_conflict';
     final hasQty = q.step.args['qty'] != null &&
+        !q.isLocal &&
+        !conflict &&
         q.step.args['mode'] != 'not_found' &&
         q.refused?['code'] != 'count_conflict';
     return Card(
@@ -246,6 +251,8 @@ class _Refused extends StatelessWidget {
           Text(
               q.isLocal && !dropped
                   ? t('offline.act_again')
+                  : conflict
+                  ? t('offline.act_conflict')
                   : physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
@@ -256,7 +263,8 @@ class _Refused extends StatelessWidget {
                 child: OutlinedButton(
                   key: const Key('queue.discard'),
                   onPressed: () async {
-                    final yes = await _ask(context, t('offline.discard_q'), physicalAction(t, q.step.command));
+                    final yes = await _ask(context, t('offline.discard_q'),
+                        conflict ? t('offline.act_conflict') : physicalAction(t, q.step.command));
                     if (yes != true) return;
                     uiLog.add('msg', {
                       'level': 'queue_discard',

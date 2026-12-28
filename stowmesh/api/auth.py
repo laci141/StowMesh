@@ -115,9 +115,14 @@ def installation(db):
 
 
 def new_installation(db):
-    """A copy of a database gets its own number: the steps scanned for the original do not go to it, nor the other way."""
+    """A copy or a restored database gets its own number: the steps scanned for the original do not go to it, nor the other
+    way. Every login ends too (review v22 A9): a session is in the copy as well, and a scanner still signed in would send
+    its queue without asking whose database it is."""
     number = uuid.uuid4()
     with db.begin() as c:
+        now = NOW[c.dialect]
+        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id IS NOT NULL AND revoked_at IS NULL")
+        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE ended_at IS NULL")
         if not c.execute(f"UPDATE {S}.installation SET installation = %(n)s, created_at = {NOW[c.dialect]}", {"n": number}):
             insert(c, "installation", dict(id=1, installation=number), returning=False)
     return str(number)
@@ -210,10 +215,11 @@ class Principal:
     lang: str | None = None           # language of the user (messages of the server are written in it)
     warehouses: frozenset | None = None   # B3.4: the warehouses the user works in, None = every warehouse
     queue_steps: int | None = None        # Z102: the steps waiting on the device as last written
+    installation: str | None = None       # Z107
 
-    def ctx(self, step_id, client_time=None):
+    def ctx(self, step_id, client_time=None, item_id=None):
         return Ctx(user_id=self.user_id, device_id=self.device_id, session_id=self.session_id,
-                   client_step_id=step_id, client_time=client_time)
+                   client_step_id=step_id, client_time=client_time, item_id=item_id)
 
 
 IDLE_EXTEND = {   # M15: a session token is valid idle minutes from the last request, at most hours from the login
@@ -241,7 +247,8 @@ def authenticate(db, token, idle_minutes=0, session_hours=24):
     idle_minutes > 0: a session token without a request for longer than idle_minutes expires (M15, shared scanners)."""
     with db.connect() as c:
         t = c.one(f"""
-SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.queue_steps
+SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.queue_steps,
+       (SELECT n.installation FROM {S}.installation n WHERE n.id = 1) AS installation
   FROM {S}.api_token t
   LEFT JOIN {S}.device d ON d.id = t.device_id
   LEFT JOIN {S}.app_user u ON u.id = t.user_id
@@ -257,9 +264,11 @@ SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.qu
         whs = warehouse_scope.allowed(c, t.user_id)                  # in the same connection: no second one per request
     if idle_minutes > 0 and t.session_id is not None:
         _touch_session(db, t.id, idle_minutes, session_hours)
-    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs, t.queue_steps)
+    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs, t.queue_steps,
+                     None if t.installation is None else str(t.installation).lower())
 
 
+INSTALLATION_HEADER = "X-Stowmesh-Installation"    # whose data the screens and the queue of the scanner hold
 QUEUE_HEADER = "X-Stowmesh-Queue"      # "steps;seconds": how many steps wait on the device and how old the oldest one is
 QUEUE_EVERY_S = 10                    # a queue being sent changes with each step: written at most this often
 _queue_written = {}
@@ -295,8 +304,12 @@ def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depe
     who = authenticate(st.db, cred.credentials, st.idle_minutes, st.session_hours)
     if who is None:
         raise ApiError(401, "invalid_token", "Invalid or expired token")
-    request.state.who = who
     request.state.lang = who.lang
+    told = request.headers.get(INSTALLATION_HEADER)
+    if told and who.installation and told.lower() != who.installation:
+        # review v22 A9: another database answers at this address and the session is in it too (a copy)
+        raise ApiError(401, "other_installation", "The server works with another database now — sign in again")
+    request.state.who = who
     _note_queue(request, who)
     _asked_warehouse(request, who)
     return who
@@ -543,7 +556,8 @@ def me(request: Request, who: Principal = Depends(principal)):
            "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
            "server_commit": getattr(request.app.state, "commit", None),         # review v19 #2 A15
-           "installation": installation(request.app.state.db)}                  # Z107
+           "installation": installation(request.app.state.db),                  # Z107
+           "step_item": True}           # review v22 A5: a step may say its item (step_item_id); an older server refuses it
     if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
         with request.app.state.db.connect() as c:
             out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")

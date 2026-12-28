@@ -135,6 +135,22 @@ void main() {
     expect(find.byKey(const Key('work.retry')), findsNothing);
   });
 
+  testWidgets('a refused count, the place read after it lost: the reason stays, "Retry" reads the place (review run 394)',
+      (tester) async {
+    final (server, hub, _) = await openCounting(tester);
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server
+      ..refuseNext = ('count_scan', 'count_conflict', 'Medzitým zadal niekto iný')
+      ..loseNextGet = '/v1/work/count/';
+    await count(tester, '5', 'count.confirm');
+    expect(server.loseNextGet, isNull);
+    expect(message(tester), 'Medzitým zadal niekto iný');
+    await tap(tester, 'work.retry');
+    expect(find.byKey(const Key('work.message')), findsNothing);
+    expect(find.byKey(const Key('work.retry')), findsNothing);
+  });
+
   // review run 260: a restart while the Wi-Fi is down (Android killed the app) — the person goes on counting from
   // what the device kept; a device left alone past the idle limit asks for the login; a session the server ended
   // in the meantime goes to the login when the network is back, and the counts wait for the same person

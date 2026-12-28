@@ -63,6 +63,7 @@ wave_tick
 
 [lender]
 change_loan
+drop_refused_step
 lend
 return_loan
 upsert_borrower
@@ -133,6 +134,7 @@ set_pick_rules
 set_setting
 settle_refused_step
 undo_tag_adoption
+unpick
 unrelease_wave
 upsert_borrower
 upsert_carrier

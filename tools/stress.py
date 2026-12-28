@@ -56,9 +56,9 @@ _orig_attempt = domain._attempt
 _orig_acquire = Database._acquire
 
 
-def _attempt(db, ctx, command, fn, fp, kw):
+def _attempt(db, ctx, command, *args, **kw):
     try:
-        return _orig_attempt(db, ctx, command, fn, fp, kw)
+        return _orig_attempt(db, ctx, command, *args, **kw)
     except Retry:
         _stats()["retry"][f"{command}:Retry"] += 1
         raise

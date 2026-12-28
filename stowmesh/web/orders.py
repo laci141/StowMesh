@@ -26,7 +26,7 @@ from ..api.commands import ROLES
 from ..api.documents import OUTBOUND, OUTBOUND_FROM
 from ..api.reads import LIMIT, TOP
 from ..api.work import _customers
-from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan
+from ..core import LOCAL_DOCS, S, DomainError, barcode_candidates, in_list, normalize_code, raw_scan, scanned_code
 from ..db import Row
 from ..i18n import Msg, tr
 from ..api.errors import ApiError
@@ -60,7 +60,7 @@ VIEWS = {"active": Msg("Work in progress"), "pool": Msg("For a wave (allocated w
 PRIORITIES = {20: Msg("Low"), 50: Msg("Normal"), 80: Msg("High")}
 DONE = {   # message after a successful step (?done=…) — fixed texts, not text from the address
     "created": Msg("The order is created."), "allocated": Msg("Allocated."),
-    "cancelled": Msg("The order is cancelled."), "wave": Msg("The wave is built."),
+    "cancelled": Msg("The order is cancelled."), "returned": Msg("The goods are back on the place."), "wave": Msg("The wave is built."),
     "released": Msg("The wave is released — pickers see it on the scanner."),
     "unreleased": Msg("The wave is taken back, its orders are allocated again."),
     "wave_cancelled": Msg("The wave is cancelled."),
@@ -239,7 +239,7 @@ async def orders_allocate(request: Request):
 
 def _order(c, order_id):
     head = c.one(f"""
-SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc, w.wave_no,
+SELECT {OUTBOUND}, e.code AS erp_code, CASE WHEN {LOCAL_DOCS} THEN 1 ELSE 0 END AS local_doc, e.cancel_source, w.wave_no,
        pu.display_name AS priority_set_name
   {OUTBOUND_FROM} JOIN {S}.erp_system e ON e.id = o.erp_system_id LEFT JOIN {S}.wave w ON w.id = o.wave_id
   LEFT JOIN {S}.app_user pu ON pu.id = o.priority_set_by
@@ -268,7 +268,7 @@ def _trail(c, order_id, lines):
     parcel = picked into it minus returned from it, so it stays visible after shipping too."""
     p = {"o": order_id}
     moves = c.all(f"""
-SELECT m.id, m.occurred_at, m.kind, m.outbound_line_id, m.qty, i.sku, i.uom, lf.id AS from_id, lf.code AS from_code,
+SELECT m.id, m.occurred_at, m.kind, m.outbound_line_id, m.qty, m.item_id, i.sku, i.uom, lf.id AS from_id, lf.code AS from_code,
        lt.code AS to_code, m.to_parcel_id, m.from_parcel_id, u.display_name, m.entry_method
   FROM {S}.stock_movement m JOIN {S}.outbound_line l ON l.id = m.outbound_line_id
   JOIN {S}.item i ON i.id = m.item_id
@@ -310,9 +310,9 @@ SELECT s.id, s.occurred_at, s.kind, s.location_id, loc.code AS location_code, i.
             taken.setdefault(m.outbound_line_id, []).append(m)
         box = m.to_parcel_id if m.kind == "pick" else m.from_parcel_id
         if box is not None:
-            k = (m.sku, m.uom)
+            k = (m.sku, m.uom, m.item_id)
             content.setdefault(box, {})[k] = content.get(box, {}).get(k, 0) + sign * m.qty
-    out_parcels = [Row(x, content=[(sku, uom, q) for (sku, uom), q in content.get(x.id, {}).items() if q > 0])
+    out_parcels = [Row(x, content=[(sku, uom, q, item) for (sku, uom, item), q in content.get(x.id, {}).items() if q > 0])
                    for x in parcels]
 
     def box(pid):
@@ -363,6 +363,30 @@ def _utc(v):
     return v if v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
 
 
+def _here_cancelled(head):
+    """An order the warehouse may cancel: its own, or of an ERP whose orders the warehouse cancels (erp_system.cancel_source) -
+    those also after picking, then the goods go back from the parcels."""
+    if head.local_doc:
+        return head.status in ("new", "allocated", "short", "released", "picking")
+    return head.cancel_source == "wms" and head.status in ("new", "allocated", "short", "released", "picking", "picked", "packed")
+
+
+def _unpick(request, me, order_id, step, form):
+    """Goods of a cancelled order from a parcel back to a place: (result, error)."""
+    code = scanned_code(form.get("place") or "")
+    try:
+        qty = Decimal(re.sub(r"\s", "", form.get("qty") or "").replace(",", "."))
+    except InvalidOperation:
+        return None, Msg("Write the quantity.")
+    with request.app.state.db.connect() as c:
+        loc = c.scalar(f"SELECT l.id FROM {S}.location l JOIN {S}.outbound_order o ON o.warehouse_id = l.warehouse_id "
+                       "WHERE o.id = %(o)s AND l.code = %(c)s", {"o": order_id, "c": code})
+    if loc is None:
+        return None, Msg("Location {code} does not exist", code=code or "—")
+    return do(request, me, "unpick", step, parcel_id=_int(form.get("parcel_id")), item_id=_int(form.get("item_id")), qty=qty,
+              location_id=loc, order_id=order_id, entry_method="manual")
+
+
 def _order_page(request, me, order_id, status=200, error=None, step=None):
     with request.app.state.db.connect() as c:
         head, lines = _order(c, order_id)
@@ -379,8 +403,8 @@ def _order_page(request, me, order_id, status=200, error=None, step=None):
                   taken=taken, parcels=parcels, events=events, parcel_status=PARCEL_STATUS, parts=order_parts,
                   step=step or str(uuid.uuid4()), done=DONE.get(request.query_params.get("done")),
                   can_allocate=can(me, "allocate") and head.status in ("new", "short", "allocated"),
-                  can_cancel=(can(me, "cancel_order") and bool(head.local_doc)
-                              and head.status in ("new", "allocated", "short", "released", "picking")),
+                  can_cancel=can(me, "cancel_order") and _here_cancelled(head),
+                  can_unpick=can(me, "unpick") and head.status == "cancel_pending",
                   can_priority=can(me, "set_order_priority") and head.status in PRIORITY_OPEN,
                   priorities=PRIORITIES, checks=checks, checkers=checkers, check_status=CHECK_STATUS,
                   can_check=can(me, "assign_parcel_check"), can_resolve=can(me, "resolve_parcel_check"))
@@ -409,12 +433,14 @@ async def order_action(request: Request, order_id: int):
         if action == "cancel":
             with request.app.state.db.connect() as c:
                 head, _ = _order(c, order_id)
-            if head is None or not head.local_doc:                # an order from ERP is cancelled by ERP
+            if head is None or not _here_cancelled(head):         # an order from ERP is cancelled by ERP
                 return (None, Msg("An order from ERP is cancelled by ERP.")), None
             reason = (form.get("reason") or "").strip()[:500]
             if not reason:
                 return (None, Msg("Write the reason of the cancellation.")), None
             return do(request, me, "cancel_order", step, order_id=order_id, reason=reason), "cancelled"
+        if action == "unpick":
+            return _unpick(request, me, order_id, step, form), "returned"
         if action == "priority":
             priority = _int(form.get("priority"))
             if priority not in PRIORITIES:

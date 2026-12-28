@@ -288,6 +288,7 @@ void main() {
     final step = server.sent('tag_move').single;
     expect(step, containsPair('tag_code', 'TG0000000034'));
     expect(step, containsPair('to_location_id', 101));
+    expect(step['step_item_id'], 41);                                      // review v22 A5
     expect(server.sent('putaway'), isEmpty);
     expect(message(tester), 'Nálepka TG0000000034 presunutá na A-01-02');
     expect(find.byKey(const Key('put.row.202')), findsNothing);             // left the ramp
@@ -341,10 +342,15 @@ void main() {
       await scan(tester, hub, '8580000000001');
       await scan(tester, hub, 'A-01-02');
       server.colleagueTakes(201, 7, 'NEZARADENE');
-      await tester.tap(find.byKey(const Key('put.confirm')));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 6; i++) {      // pressed on: all the presses meant the 10 (review run 394)
+        await tester.tap(find.byKey(const Key('put.confirm')), warnIfMissed: false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(server.acceptedSteps, isEmpty);
       expect(find.byKey(const Key('work.error')), findsOneWidget);
       expect(tester.widget<TextField>(find.byKey(const Key('put.qty'))).controller!.text, '3');
+      await tester.pump(const Duration(milliseconds: 1100));
       await tester.tap(find.byKey(const Key('put.confirm')));
       await tester.pumpAndSettle();
       expect(message(tester), 'Presunuté 3 ks na A-01-02');

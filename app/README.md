@@ -10,6 +10,8 @@ Works on rugged scanners and on ordinary phones. Every scan goes through one inp
   with Enter; it is taken even when no field has focus, and also while the quantity field has focus (a fast run of
   keys ending with Enter is a scan, keys typed by hand go into the field).
 - **Camera:** the camera button on every scan screen (ML Kit barcode reader through `mobile_scanner`, works offline).
+  The usage statistics ML Kit sends to Google are switched off in `AndroidManifest.xml`, and so is the download of
+  an emoji font through Google Play services on start.
 - **By hand:** the keyboard button; a typed item code is reported to the server as manual entry.
 
 ## Picking
@@ -87,6 +89,9 @@ host — only for demo and test builds.
 The APK can be installed directly (no app store needed), e.g. through the device management of the scanners.
 
 ### Release gate
+
+Before the gate raise the version in `pubspec.yaml` and `lib/version.dart` above the one on the devices: an app is
+offered only a higher version, so an APK with the same number never reaches them.
 
 An APK for warehouse workers is built only through the gate, from the repository root:
 

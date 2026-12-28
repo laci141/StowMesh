@@ -35,6 +35,11 @@ class QueuedStep {
   /// is out of date when the server wrote the step after all (review run 359).
   final String? of;
 
+  /// The step belongs to [d], also one kept apart ('step:…', [StepQueue.keepAside]) that only names its document.
+  /// A pick kept before the parts of an order had their own documents ('pick:3') belongs to each of them ('pick:3:B').
+  bool isOf(String d) =>
+      doc == d || (of == d && step.command != StepQueue.dropCommand) || (doc.startsWith('pick:') && d.startsWith('$doc:'));
+
   /// In "Not through" without a refusal of the server: it gave no answer to this step, failed on it, or the person set
   /// it aside (review v21 A7). The server has no record of it, so it still counts among the unsent ones.
   bool get isLocal => refused?['local'] == true;
@@ -253,8 +258,8 @@ class StepQueue extends ChangeNotifier {
         _steps.addAll(_whole(raw));
       }
       if (broken) {
-        await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
         try {
+          await store.write('broken_$key|${_clock().millisecondsSinceEpoch}', raw);
           await _save(); // put aside once: the next login reads the steps that could be read
         } catch (_) {
           // the damaged record stays and is read again
@@ -339,7 +344,11 @@ class StepQueue extends ChangeNotifier {
 
   /// Sends what can be sent now; returns when the queue is through, the network is gone or the person logged out.
   /// Without an answer it starts again by itself after a growing pause (1 s … 30 s).
-  Future<void> flush(StepSender send) => _flushing ??= _flush(send).whenComplete(() => _flushing = null);
+  /// While a reading holds the queue ([hold]) nothing starts and the next try stays planned: of two readings the first to
+  /// end cancelled it, the second joined that sending already over, and the step waited for good (gate seed 768403).
+  Future<void> flush(StepSender send) => _flushing == null && _held > 0
+      ? Future.value()
+      : _flushing ??= _flush(send).whenComplete(() => _flushing = null);
 
   Future<void> _flush(StepSender send) async {
     _retry?.cancel();
@@ -463,6 +472,7 @@ class StepQueue extends ChangeNotifier {
           'dropped_command': s.command,
           'dropped_time': s.at.toIso8601String(),
           'dropped_args': {
+            'item_id': ?s.item,
             ..._goods(s.args),
             for (final e in s.args.entries)
               if (e.key == 'issue_lines' || e.key == 'receipt_lines')
@@ -471,7 +481,7 @@ class StepQueue extends ChangeNotifier {
         }),
         'drop:${s.id}',
         label: q.label,
-        of: q.of ?? q.doc);
+        of: q.doc);
     await _keep();
     notifyListeners();
   }
@@ -495,7 +505,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of);
   }
 
   /// Refused steps go again as they are, in their order and with their ids (review v21 A9): the server was repaired, or
@@ -512,13 +522,13 @@ class StepQueue extends ChangeNotifier {
   /// lines is closed, so it waits in "Not through" as the steps of the queue do. Only a step with goods, also a whole
   /// tag moved (review run 350): a move of stock in the document the queue gives it, so a later one does not overtake it.
   /// false = the device could not write it (review run 355): the caller keeps the record of the step.
-  Future<bool> keepRefused(WorkStep step, ApiException e, {String? label}) =>
-      _keepApart(step, label, {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang});
+  Future<bool> keepRefused(WorkStep step, ApiException e, {String? label, String? of}) =>
+      _keepApart(step, label, of, {'status': e.status, 'code': e.code, 'message': e.message, 'lang': e.lang});
 
   /// A step kept apart the person goes on without: as [setAside] (review run 353).
-  Future<bool> keepAside(WorkStep step, {String? label}) => _keepApart(step, label, {'code': 'set_aside', 'local': true});
+  Future<bool> keepAside(WorkStep step, {String? label, String? of}) => _keepApart(step, label, of, {'code': 'set_aside', 'local': true});
 
-  Future<bool> _keepApart(WorkStep step, String? label, Map<String, Object?> refused) async {
+  Future<bool> _keepApart(WorkStep step, String? label, String? of, Map<String, Object?> refused) async {
     if (!step.hasGoods || _steps.any((q) => q.step.id == step.id)) return true;
     if (_key == null) return false;
     final doc = switch (step.command) {
@@ -526,7 +536,7 @@ class StepQueue extends ChangeNotifier {
       'putaway' => 'stock:${step.args['stock_id']}', // sent again, its goods go from the lists of stock (seed 777884)
       _ => 'step:${step.id}',
     };
-    final q = QueuedStep(step, doc, label: label, refused: refused);
+    final q = QueuedStep(step, doc, label: label, refused: refused, of: of);
     _steps.add(q);
     try {
       await _save();

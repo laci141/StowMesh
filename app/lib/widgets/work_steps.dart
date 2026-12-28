@@ -85,6 +85,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (_onQueue != null) _watched?.removeListener(_onQueue!);
     _watched?.sentListeners.remove(_onSent);
     _keptRetry?.cancel();
+    _replacedPause?.cancel();
     busyInputs.dispose();
     super.dispose();
   }
@@ -115,6 +116,28 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   void suggestQty(TextEditingController qty, String text) {
     qty.text = text;
     _keypadWrote[qty] = null;
+  }
+
+  Timer? _replacedPause;
+  String? _replacedBy;
+
+  /// The server refused the quantity and [qty] now offers another one: a press of Confirm on its way still meant the old
+  /// one ([pressMeantOld]).
+  void qtyReplaced(TextEditingController qty) {
+    _replacedBy = qty.text;
+    _replacedPause?.cancel();
+    _replacedPause = Timer(const Duration(seconds: 1), () {});
+  }
+
+  /// Confirm pressed again and again on slow Wi-Fi: the presses after the refusal would write the offered quantity the
+  /// person has not read (picker seed 768457, review run 394). It is taken after a pause without a press, or at once
+  /// when the person typed another quantity.
+  bool pressMeantOld(TextEditingController qty) {
+    if (!(_replacedPause?.isActive ?? false) || qty.text != _replacedBy) return false;
+    qtyReplaced(qty);
+    uiLog.add('msg', {'level': 'busy_input', 'what': 'early'});
+    Sounds.cue(Cue.error);
+    return true;
   }
 
   void fail(Object e) {
@@ -165,10 +188,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
   /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
-  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown}) async {
+  /// [of]: its document, when it needs the server ([runAfterQueue]).
+  Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown, String? of}) async {
     pending = step;
     final session = _session = App.of(context).session;
-    final mine = UnsentStep(step, session.user?.id, label);
+    final mine = UnsentStep(step, session.user?.id, label, doc ?? of);
     for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
       _behind = mine; // left on another screen: this step takes its place only once it is kept
       if (!await session.setUnsentAside()) {
@@ -248,15 +272,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// would be added to a document that holds it already (review run 361).
   Future<R> settled<R>(String? doc, Future<R> Function() load) async {
     final session = App.of(context).session, queue = session.queue;
-    bool mine(QueuedStep q) => doc == null || q.doc == doc;
-    if (!queue.steps.any(mine)) return load();
+    bool mine(QueuedStep q) => doc == null || q.isOf(doc);
+    final going = pending?.id; // sent directly, its answer on the way: the document may hold it already
+    if (going == null && !queue.steps.any(mine)) return load();
     await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
     try {
       return await queue.hold(() async {
         /// Some more of the waiting steps are written.
         Future<bool> ask() async {
           final before = _written.length;
-          final ids = [for (final q in queue.steps) if (mine(q) && !_written.contains(q.step.id)) q.step.id];
+          final ids = [
+            if (going != null && !_written.contains(going)) going,
+            for (final q in queue.steps) if (mine(q) && !_written.contains(q.step.id)) q.step.id,
+          ];
           for (var k = 0; k < ids.length && mounted; k += 100) { // a longer address is refused by a proxy (v20 A26)
             final part = ids.skip(k).take(100).toList();
             try {
@@ -314,7 +342,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _keptRetry = null;
       final included = {
         for (final q in session.queue.steps)
-          if (KeptDocs.takes(doc, q.doc) && _written.contains(q.step.id)) q.step.id
+          if ((KeptDocs.takes(doc, q.doc) || q.isOf(doc)) && _written.contains(q.step.id)) q.step.id,
+        if (pending case final p? when _written.contains(p.id)) p.id,
       };
       unawaited(session.kept.keep(doc, r, included: included, warehouseId: session.scanWarehouseId));
       return r;
@@ -373,10 +402,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// screen does not foretell what it changed; the next load keeps a new one).
   void _keptWritten(Session session, WorkStep step, String? doc, String? label, Map<String, Object?>? shown) {
     final kept = _keptDoc;
-    if (kept == null) return;
-    unawaited(doc != null && KeptDocs.takes(kept, doc)
-        ? session.kept.written(QueuedStep(step, doc, label: label, shown: shown))
-        : session.kept.drop(kept));
+    // also from a screen without a copy of its own: the ramp kept by another one loses the tag moved here (v22 A13)
+    if (doc != null) unawaited(session.kept.written(QueuedStep(step, doc, label: label, shown: shown)));
+    if (kept != null && (doc == null || !KeptDocs.takes(kept, doc))) unawaited(session.kept.drop(kept));
   }
 
   StepQueue? _watched;
@@ -390,6 +418,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// the screen may still show the refused step as done, so [canReload] keeps "Retry" until a load comes (review run 343).
   bool refusalUnread = false;
 
+  /// The document read again after a refusal shown now ([onRejected]). When that reading is lost, the person still reads
+  /// why the step was refused, not the network error over it, and "Retry" reads the document (review run 394).
+  Future<void> readAfterRefusal(Future<void> Function() load) async {
+    final why = error;
+    refusalUnread = true;
+    await load();
+    if (mounted && refusalUnread) setState(() => error = why);
+  }
+
   /// B2 offline: a step of [doc] kept in the queue that the server refuses (e.g. the tag holds another item) was
   /// foretold on the screen — the screen loads its document again ([reload], the refused step is not in the totals
   /// any more) and says so in red; the step waits in "Not through" with what to do (receive monkey with outages).
@@ -401,7 +438,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   void watchRefusalsOf(bool Function(String doc) mine, Future<void> Function() reload) {
     if (_watched != null) return;
     final queue = _watched = App.of(context).session.queue;
-    final seen = {for (final q in queue.refused) if (mine(q.doc)) q.step.id};
+    bool here(QueuedStep q) => mine(q.doc) || (q.of != null && q.isOf(q.of!) && mine(q.of!));
+    final seen = {for (final q in queue.refused) if (here(q)) q.step.id};
     // only a step that waited was foretold: one left on another screen goes to "Not through" at once ([run]), nothing
     // here changes and the step sent now keeps its own word
     final waited = {for (final q in queue.steps) if (q.refused == null) q.step.id};
@@ -422,10 +460,10 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (again.isNotEmpty && mounted) {
         _afterRefusal = refusalUnread = true;
         reload().whenComplete(() => _afterRefusal = false).then((_) {
-          if (mounted && error != null && error == said && !queue.refused.any((q) => mine(q.doc))) setState(() => error = null);
+          if (mounted && error != null && error == said && !queue.refused.any(here)) setState(() => error = null);
         });
       }
-      final fresh = [for (final q in queue.refused) if (mine(q.doc) && seen.add(q.step.id) && waited.contains(q.step.id)) q];
+      final fresh = [for (final q in queue.refused) if (here(q) && seen.add(q.step.id) && waited.contains(q.step.id)) q];
       if (fresh.isEmpty || !mounted) return;
       _afterRefusal = refusalUnread = true;
       reload().whenComplete(() => _afterRefusal = false).then((_) {
@@ -437,6 +475,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Steps of the queue the server has written though their answer has not come (review run 256): not added again.
   final _written = <String>{};
 
+  /// [step] is in what the screen loaded: it is not taken off (or added) here a second time.
+  bool isRead(WorkStep step) => _written.contains(step.id);
+
   /// The steps of [doc] (null = of every document) still waiting in the queue (not refused, not written by the
   /// server), in their order — on a copy kept on the device first the steps the server wrote after it ([loadDoc]).
   Iterable<QueuedStep> waitingOf(String? doc) {
@@ -447,7 +488,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     return [
       ...after,
       ...App.of(context).session.queue.steps.where((q) =>
-          (doc == null || q.doc == doc) && q.refused == null && !_written.contains(q.step.id) && !ids.contains(q.step.id)),
+          (doc == null || q.isOf(doc)) && q.refused == null && !_written.contains(q.step.id) && !ids.contains(q.step.id)),
     ];
   }
 
@@ -456,15 +497,53 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   /// A step that never goes offline (e.g. finishing a document) after steps of its document kept in the queue: they
   /// go first; while they wait for the network (or the server refused one) the step is not sent.
-  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc, {String? label}) async {
+  /// A document is not closed before a step kept apart from its queue either ([StepQueue.keepAside]), nor before one
+  /// still kept outside it ([Session.unsent]) - also in a warehouse that keeps no steps without network: "Not through"
+  /// sends them there too.
+  /// Nor is a parcel closed before goods put into it under another document: from a cart (the run), at the merge place, or
+  /// picked in a run and closed from the list of the parts (review run 389). [openParcels]: the open parcels of the order,
+  /// asked only when such a step waits and [step] closes whatever parcel is open (close_open) - there may be more of them
+  /// than the screen knows.
+  /// Nor is a run let go (leave_run, review run 392): the server refuses the goods of its cart sent again, and offers the next picker what lies in the parcel already.
+  /// [also]: the other documents its goods are kept under (the orders of its slots).
+  Future<Map<String, dynamic>?> runAfterQueue(WorkStep step, String doc,
+      {String? label, Future<Set<int>> Function()? openParcels, Iterable<String> also = const []}) async {
     final session = App.of(context).session;
-    if (session.queue.hasDoc(doc)) await session.flushQueue();
+    // a new label, or a closed parcel opened again, closes the open parcel of the order (close_open, review run 386)
+    final closes = const {'close_receipt', 'close_parcel', 'finish_location', 'cancel_return', 'leave_run'}.contains(step.command) ||
+        step.args['close_open'] == true;
+    // the goods waiting for the very parcel opened again do not stop it: they can be settled only once it is open
+    bool forIt(QueuedStep q) => step.command == 'reopen_parcel' && q.step.args['parcel_id'] == step.args['parcel_id'];
+    // a step without an answer left on another screen, its notice still open, is not in the queue yet (review run 383)
+    for (var u = session.unsent; closes && u != null && u.step.id != step.id; u = session.unsent) {
+      if (!await session.setUnsentAside()) {
+        fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+        return null;
+      }
+      if (!mounted) return null;
+    }
+    // close_open closes only the parcel of the same part of the order: a pick of another part does not wait for it
+    bool otherPart(QueuedStep q) {
+      final d = q.of ?? q.doc;
+      return step.command != 'close_parcel' && d != doc && [d, doc].every((x) => x.startsWith('pick:') && x.split(':').length == 3);
+    }
+    bool elsewhere(QueuedStep q) => q.step.args['parcel_id'] is int && !q.isOf(doc) && !forIt(q) && !otherPart(q);
+    final closing = {
+      if (step.command == 'close_parcel') step.args['parcel_id'],
+      if (step.args['close_open'] == true && openParcels != null && session.queue.steps.any(elsewhere)) ...await openParcels(),
+    };
     if (!mounted) return null;
-    if (session.queue.hasDoc(doc)) {
-      fail(t('offline.doc_waits', {'n': session.queue.steps.where((q) => q.doc == doc).length}));
+    bool holds(QueuedStep q) => (q.isOf(doc) && !forIt(q)) || also.any(q.isOf) || (elsewhere(q) && closing.contains(q.step.args['parcel_id']));
+    List<QueuedStep> left() => [for (final q in session.queue.steps) if (closes ? holds(q) : q.doc == doc) q];
+    if (left().isNotEmpty) await session.flushQueue();
+    if (!mounted) return null;
+    final still = left();
+    if (still.isNotEmpty) {
+      // a step in "Not through" waits for the person, not for the network (picker seed 836807)
+      fail(t(still.any((q) => q.refused != null) ? 'offline.doc_refused' : 'offline.doc_waits', {'n': still.length}));
       return null;
     }
-    return run(step, label: label);
+    return run(step, label: label, of: doc);
   }
 
   /// Called after the server refused a step (e.g. reload when the task is already closed).

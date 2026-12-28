@@ -98,7 +98,7 @@ Future<(FakeServer, ScanHub, Session)> _open(WidgetTester tester, {bool check = 
 class _Counter extends Operator {
   _Counter(super.tester, super.server, super.hub, super.seed, this.session, {this.check = false, this.outages = false,
       this.colleague = false}) {
-    if (outages) session.queue.addListener(_noteQueued);
+    session.queue.addListener(_noteQueued); // a step without an answer also without the queue (run 383)
   }
 
   final bool check; // counting with a check (Z81)
@@ -287,7 +287,7 @@ class _Counter extends Operator {
 
   /// "Not through" holds back the place: the person reads it and drops the steps; the steps it held back go then.
   Future<bool> resolveRefused() async {
-    if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
+    if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     await tap('queue.badge');
     for (var k = 0; k < 5 && has('queue.discard'); k++) {
       await tap('queue.discard');
@@ -565,7 +565,9 @@ class _Counter extends Operator {
     final told = has('work.retry') || text.contains(': $total') || text.contains('sa medzitým pohol') ||
         // Z81: a check count or "not found" (no total), or the next step of the check right after it
         text.contains('kontrolný počet zadaný') || text.contains('nenašiel som') || text.startsWith('Počet nesedí') ||
-        text.startsWith('Nespočítané artikle');
+        text.startsWith('Nespočítané artikle') ||
+        // "not found" goes on to finish the place, and an older step of it has no answer (run 383, seed 385285)
+        text.startsWith('Kroky tohto dokladu');
     if (!told) violation = 'the server wrote an entry (total $total), the screen says "${banner ?? '-'}"';
   }
 
@@ -708,10 +710,8 @@ void main() {
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       run.checkWritten();
-      if (outages) {
-        expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
-            reason: 'steps left in the queue\n${run.report}');
-      }
+      expect(session.queue.steps.map((q) => '${q.step.command} ${q.refused}'), isEmpty,
+          reason: 'steps left in the queue\n${run.report}');
       run.table.met(seed, run.knownMet);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });

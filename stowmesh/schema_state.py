@@ -1,7 +1,7 @@
 """Is the database at the version of this code? (review v20 A11, A27)
 
 The schema file of the database (design/schema.*.sql) is compared with what the database has: columns, values allowed by
-the constraints "column IN (...)" and state transitions - what the code needs to run. missing() names what lacks;
+the constraints "column IN (...)", indexes and state transitions - what the code needs to run. missing() names what lacks;
 `serve` then refuses to start and GET /v1/health answers 503. upgrade_all() runs every upgrade of ddl.py and complete()
 adds what is still missing, constraints and indexes too - MariaDB commits every ALTER at once, so an interrupted upgrade
 leaves a part of it.
@@ -95,7 +95,7 @@ def _moves(c):
 
 def missing(db):
     """What the database lacks for this code: names for the log, [] = up to date."""
-    _, tables, _, moves = read_schema(db.dialect)
+    _, tables, indexes, moves = read_schema(db.dialect)
     out = []
     with db.connect() as c:
         have = _columns(c)
@@ -109,6 +109,8 @@ def missing(db):
                 m = _IN.fullmatch(body)
                 if m and checks.get(k):              # SQL Server hides the text from a user without VIEW DEFINITION
                     out += [f"{k}: {v}" for v in re.findall(r"'([^']*)'", m.group(1)) if f"'{v}'" not in checks[k]]
+        there = set(c.column(INDEXES[db.dialect]))           # without them the server runs, but slowly (review v22 A18)
+        out += [name for name, t in indexes.items() if t in have and name not in there]
         if "status_transition" in have:
             out += [f"{e}: {f} -> {t}" for e, f, t in sorted(moves - _moves(c))]
     return out

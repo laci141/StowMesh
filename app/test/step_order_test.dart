@@ -130,7 +130,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('home.notice_close')));
       await tester.pumpAndSettle();
-      expect((s.notice, s.unsent?.step.id), (null, left));
+      // its own one comes back with "Send again" (review v22 A12)
+      expect((s.notice?.$1, s.unsent?.step.id), (left == null ? null : 'unsent_left', left));
     }
     expect(s.queue.refused.single.step.id, step.id); // its own notice closed: it waits in "Not through"
   });

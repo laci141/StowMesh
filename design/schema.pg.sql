@@ -245,8 +245,15 @@ CREATE TABLE stowmesh.erp_system (
     adapter VARCHAR(40) NOT NULL,
     owner_id SMALLINT NOT NULL,
     doc_source VARCHAR(10) DEFAULT 'erp' NOT NULL,
+    -- who cancels an order of this system: the ERP by a message, or the warehouse (the office), and the ERP is told
+    cancel_source VARCHAR(10) DEFAULT 'erp' NOT NULL,
+    -- documents the adapter cannot take over from the ERP, as it last said (POST /v1/inbox/waiting)
+    waiting_docs INTEGER,
+    waiting_since TIMESTAMP WITH TIME ZONE,
+    waiting_note VARCHAR(500),
     CONSTRAINT erp_system_pkey PRIMARY KEY (id),
     CONSTRAINT erp_system_doc_source_check CHECK (doc_source IN ('erp', 'wms')),
+    CONSTRAINT erp_system_cancel_source_check CHECK (cancel_source IN ('erp', 'wms')),
     CONSTRAINT erp_system_id_owner_id_key UNIQUE (id, owner_id),
     CONSTRAINT erp_system_code_key UNIQUE (code),
     CONSTRAINT erp_system_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES stowmesh.owner (id)
@@ -651,6 +658,7 @@ CREATE TABLE stowmesh.refused_step (
     warehouse_id SMALLINT,
     command VARCHAR(40) NOT NULL,
     args VARCHAR(4000) NOT NULL,
+    step_lines TEXT,
     code VARCHAR(40) NOT NULL,
     message VARCHAR(4000) NOT NULL,
     client_time TIMESTAMP WITH TIME ZONE,
@@ -673,6 +681,10 @@ CREATE TABLE stowmesh.refused_step (
 CREATE INDEX refused_step_time ON stowmesh.refused_step (refused_at);
 
 CREATE INDEX refused_step_step ON stowmesh.refused_step (client_step_id);
+
+CREATE INDEX refused_step_waiting ON stowmesh.refused_step (settled_at, late);
+
+CREATE INDEX refused_step_dropped ON stowmesh.refused_step (dropped_at);
 
 CREATE TABLE stowmesh.status_history (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
@@ -863,6 +875,8 @@ CREATE TABLE stowmesh.outbox_message (
     attempts INTEGER DEFAULT '0' NOT NULL CONSTRAINT outbox_message_attempts_check CHECK (attempts >= 0),
     lease_token VARCHAR(32),
     handed_at TIMESTAMP WITH TIME ZONE,
+    -- the adapter put it off for the first time: the ERP does not process it since
+    put_off_at TIMESTAMP WITH TIME ZONE,
     next_attempt_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     last_error VARCHAR(2000),
     resolved_by INTEGER,
@@ -1603,7 +1617,8 @@ CREATE INDEX count_location_place ON stowmesh.count_location (location_id, statu
 
 CREATE INDEX count_location_doc ON stowmesh.count_location (count_id);
 
-CREATE INDEX count_location_parent ON stowmesh.count_location (parent_id) WHERE parent_id IS NOT NULL;
+-- with the status: SQL Server otherwise may read, and lock, every place being counted (review v22 A16)
+CREATE INDEX count_location_tags ON stowmesh.count_location (parent_id, status) WHERE parent_id IS NOT NULL;
 
 -- Z18, Z20, Z33: current total of the item in the round; snapshot (quantity and content version) of the last entry.
 -- Z81: check_qty = check count of a count that did not match (blind); outcome skipped = skipped in a partial

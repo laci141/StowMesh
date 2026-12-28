@@ -34,6 +34,7 @@ void main() {
     await tap(tester, 'count.not_found.TG0000000026');
     final nf = server.sent('count_scan').last;
     expect((nf['mode'], nf['qty'], nf['tag_code']), ('not_found', '0', 'TG0000000026'));
+    expect(nf['step_item_id'], isNotNull);                                  // review v22 A5
 
     // decided: finishing goes on by itself and stops at the total that does not match (5, the system has 3)
     expect(server.sent('finish_location'), hasLength(1));

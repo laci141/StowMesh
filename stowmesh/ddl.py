@@ -86,6 +86,12 @@ HAS_TABLE = {
     MS: "SELECT COUNT(*) FROM sys.tables WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s)",
     MY: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %(t)s",
 }
+HAS_INDEX = {
+    PG: "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'stowmesh' AND tablename = %(t)s AND indexname = %(i)s",
+    MS: "SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID('stowmesh.' + %(t)s) AND name = %(i)s",
+    MY: "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = %(t)s "
+        "AND index_name = %(i)s",
+}
 HAS_ROLE = "SELECT COUNT(*) FROM pg_roles WHERE rolname = %(r)s"
 
 
@@ -125,11 +131,29 @@ def upgrade_web(db):
             c.execute(_statement(text, "CREATE TABLE stowmesh.refused_step"))
             c.execute(_statement(text, "CREATE INDEX refused_step_time"))
             done.append("refused_step")
+        elif c.scalar(HAS_COLUMN[db.dialect], {"t": "refused_step", "c": "dropped_at"}) and c.execute(
+                "UPDATE stowmesh.refused_step SET late = %(y)s WHERE dropped_at IS NOT NULL AND late = %(n)s",
+                {"y": True, "n": False}):                                                           # review v22 A8
+            done.append("refused_step.late")
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "refused_step", "c": "step_lines"}):          # Z115
+            col = re.search(r"\n    step_lines ([^\n]*?),?\r?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.refused_step ADD step_lines {col}")
+            done.append("refused_step.step_lines")
         if not c.scalar(HAS_TABLE[db.dialect], {"t": "installation"}):                              # Z107
             c.execute(_statement(text, "CREATE TABLE stowmesh.installation"))
             done.append("installation")
         if not c.scalar("SELECT COUNT(*) FROM stowmesh.installation"):
             c.execute(_statement(text, "INSERT INTO stowmesh.installation"))
+        if not c.scalar(HAS_COLUMN[db.dialect], {"t": "outbox_message", "c": "put_off_at"}):        # review v22 A14
+            col = re.search(r"\n    put_off_at ([^\n]*?),?\r?\n", text).group(1)
+            c.execute(f"ALTER TABLE stowmesh.outbox_message ADD put_off_at {col}")
+            done.append("outbox_message.put_off_at")
+        if not c.scalar(HAS_INDEX[db.dialect], {"t": "count_location", "i": "count_location_tags"}):    # review v22 A16
+            c.execute(_statement(text, "CREATE INDEX count_location_tags"))
+            done.append("count_location_tags")
+        if c.scalar(HAS_INDEX[db.dialect], {"t": "count_location", "i": "count_location_parent"}):
+            c.execute("DROP INDEX stowmesh.count_location_parent" if db.dialect == PG
+                      else "DROP INDEX count_location_parent ON stowmesh.count_location")
         capacity = []                                                               # B1 variant 4: capacity
         for col, typ in (("max_qty", "NUMERIC(12, 3)"), ("max_volume_l", "NUMERIC(10, 3)"),
                          ("max_weight_kg", "NUMERIC(10, 3)")):
