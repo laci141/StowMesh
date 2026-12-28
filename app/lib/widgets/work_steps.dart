@@ -257,7 +257,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       session.settled(step);
       error = null; // e.g. the network error before "Retry"
       _keptWritten(session, step, doc, label, shown);
-      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of);
+      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of, inCopy: doc != null);
       return r;
     } on ApiException catch (e) {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
@@ -266,7 +266,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         session.settled(step);
         error = null;
         session.queue.online = false;
-        if (!mounted) session.queue.wroteAway(step, queued, of: doc);
+        if (!mounted) session.queue.wroteAway(step, queued, of: doc, inCopy: true);
         unawaited(session.flushQueue());
         return queued;
       }
@@ -294,14 +294,25 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
   Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
     final session = App.of(context).session, queue = session.queue;
-    if ((!queue.online || queue.hasNext || queue.hasDoc(doc)) && await queue.add(step, doc, label: label, shown: shown)) {
-      if (pending == step) {
-        pending = null; // "Retry" of a step that went into the queue meanwhile
-        session.settled(step);
+    if (!queue.online || queue.hasNext || queue.hasDoc(doc)) {
+      // the copy on the device does not hold a step still on the way from a screen left (capability review 426)
+      final before = pending;
+      pending = step; // left while the server is asked, it is kept as in [run]
+      _session = session;
+      _behind = UnsentStep(step, session.user?.id, label, doc);
+      heldBack = null;
+      if (await _doneBefore(session, step, doc) || !mounted) return null;
+      pending = before;
+      _behind = null;
+      if (await queue.add(step, doc, label: label, shown: shown)) {
+        if (pending == step) {
+          pending = null; // "Retry" of a step that went into the queue meanwhile
+          session.settled(step);
+        }
+        error = null;
+        unawaited(session.flushQueue());
+        return queued;
       }
-      error = null;
-      unawaited(session.flushQueue());
-      return queued;
     }
     if (!mounted) return null;
     return run(step, doc: doc, label: label, shown: shown);
@@ -378,6 +389,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       refusalUnread = false;
       return r;
     }
+    // a step of a screen left still on the way: nobody knows whether the answer holds it, the copy from before it does
+    // not and takes it once it is written (capability review 426)
+    final away = session.unsent, unsure = away != null && away.of == doc && away.step.id != pending?.id && session.onTheWay.contains(away.step.id);
     try {
       final r = await settled(doc, load);
       refusalUnread = false;
@@ -391,7 +405,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
           if ((KeptDocs.takes(doc, q.doc) || q.isOf(doc)) && _written.contains(q.step.id)) q.step.id,
         if (pending case final p? when _written.contains(p.id)) p.id,
       };
-      unawaited(session.kept.keep(doc, r, included: included, warehouseId: session.scanWarehouseId));
+      if (!unsure) unawaited(session.kept.keep(doc, r, included: included, warehouseId: session.scanWarehouseId));
       return r;
     } on ApiException catch (e) {
       // the copy only opens a document the screen has not got (a restart while the network is down), a reload lost
@@ -496,8 +510,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     queue.sentListeners.add(_onSent = (q, r) {
       final droppedLate = q.step.command == StepQueue.dropCommand && r['status'] == 'written';
       if (!mounted || !(q.doc.startsWith('step:') || droppedLate || (q.again && mine(q.doc)))) return;
-      refusalUnread = true; // a lost reading keeps "Retry"
-      reload();
+      _afterRefusal = refusalUnread = true; // a lost reading shows the copy, which has the step, or keeps "Retry"
+      reload().whenComplete(() => _afterRefusal = false);
     });
     String? said;
     queue.addListener(_onQueue = () {

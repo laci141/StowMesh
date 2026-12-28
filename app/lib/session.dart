@@ -816,6 +816,7 @@ class Session extends ChangeNotifier {
     ..sentListeners.add(_sent);
 
   void _sent(QueuedStep q, Map<String, dynamic> r) {
+    if (q.inCopy && r['needs_recount'] != true) return;
     if (q.step.command != StepQueue.dropCommand) {
       // sent again from "Not through": a step kept apart does not say its document, and of a move the ramp may get a
       // row the copy does not foretell (review run 359)

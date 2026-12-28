@@ -10,7 +10,7 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of, this.told = false});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of, this.told = false, this.inCopy = false});
 
   final WorkStep step;
 
@@ -38,6 +38,10 @@ class QueuedStep {
   /// The person was told something else about its goods than that the office settled the step, so they may have carried
   /// them back (capability review 419). A record of an older app does not say it: it counts as told.
   bool told;
+
+  /// Only said to the listeners ([StepQueue.wroteAway]): the copy of its document on the device has the step, or the
+  /// queue holds it, so the copy stays right (capability review 426).
+  final bool inCopy;
 
   /// The step belongs to [d], also one kept apart ('step:…', [StepQueue.keepAside]) that only names its document.
   /// A pick kept before the parts of an order had their own documents ('pick:3') belongs to each of them ('pick:3:B').
@@ -436,7 +440,7 @@ class StepQueue extends ChangeNotifier {
 
   /// The server wrote a step sent directly (or it went into the queue) whose screen was left meanwhile: a screen open on
   /// its goods reads them again, and set aside before its answer came it waits no more (review v23 A2).
-  void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of}) {
+  void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of, bool inCopy = false}) {
     final n = _steps.length;
     if (result['queued'] != true) _steps.removeWhere((q) => q.step.id == step.id);
     if (_steps.length != n) {
@@ -444,7 +448,7 @@ class StepQueue extends ChangeNotifier {
       notifyListeners();
     }
     for (final f in [...sentListeners]) {
-      f(QueuedStep(step, 'step:${step.id}', of: of), result);
+      f(QueuedStep(step, 'step:${step.id}', of: of, inCopy: inCopy), result);
     }
   }
 

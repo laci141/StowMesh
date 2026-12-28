@@ -565,6 +565,100 @@ void main() {
     });
   }
 
+  // ------------------------------- opened again from the copy on the device, the step on the way (capability review 426)
+  String received(WidgetTester tester, int line) => tester
+      .widget<CountOf>(find.descendant(of: find.byKey(Key('recv.line.$line')), matching: find.byType(CountOf)))
+      .value;
+
+  /// Four pieces stay on the way, the person presses Back and the receipt opens from its copy: the reading is lost.
+  Future<(SlowServer, ScanHub, Session, Completer<void>)> copyOnTheWay(WidgetTester tester) async {
+    final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    final gate = server.gate = Completer<void>();
+    await four(tester, hub);
+    expect(server.held, ['receive']);
+    server.gate = null;                                        // only the first one is slow
+    server.unreachable.add('/v1/inbound-orders/7');
+    await reopen(tester, 'recv.order.7');
+    expect(message(tester), contains('v zariadení'));
+    expect(received(tester, 61), '0');
+    return (server, hub, s, gate);
+  }
+
+  for (final (end, lost, readable) in [('written', false, true), ('written, the readings still lost', false, false), ('its answer lost', true, true)]) {
+    testWidgets('C14 a receipt opened from its copy, its line on the way and then $end: the same goods are received once',
+        (tester) async {
+      final (server, hub, s, gate) = await copyOnTheWay(tester);
+      await four(tester, hub);
+      final said = message(tester);
+      if (readable) server.unreachable.clear();
+      server.answersLost = lost;
+      gate.complete();
+      await settle(tester);
+      server.answersLost = false;
+      await waitForQueue(tester);
+      await settle(tester);
+      expect('${server.inboundLines.firstWhere((l) => l['line_id'] == 61)['qty_received']}', startsWith('4'), reason: 'said: $said');
+      expect(received(tester, 61), '4', reason: 'said: ${message(tester)}');
+      server.unreachable.clear();
+      await tester.pumpAndSettle();
+      expect({for (final c in server.sent('receive')) c['step_id']}, hasLength(1));
+      expect(received(tester, 61), '4');
+      expect(said, startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+      expect((s.unsent, s.notice), (null, null));
+    });
+  }
+
+  for (final before in [false, true]) {
+    testWidgets('C16 the receipt read again while its line is on the way${before ? ' and written already' : ''}, the reading after its answer lost: the line is in the total once',
+        (tester) async {
+      final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
+      await scan(tester, hub, 'rampa');
+      final gate = Completer<void>();
+      if (before) {
+        server.commandAnswerDelay = const Duration(seconds: 8); // written at once, the answer is slow
+      } else {
+        server.gate = gate;
+      }
+      await four(tester, hub);
+      server
+        ..commandAnswerDelay = Duration.zero
+        ..gate = null;
+      await reopen(tester, 'recv.order.7');
+      expect(received(tester, 61), before ? '4' : '0');
+      server.unreachable.add('/v1/inbound-orders/7');
+      gate.complete();
+      await tester.pump(const Duration(seconds: 8));
+      await settle(tester);
+      expect(s.unsent, null);
+      expect(received(tester, 61), '4', reason: 'said: ${message(tester)}');
+      server.unreachable.clear();
+      await waitForQueue(tester);
+      expect(received(tester, 61), '4');
+      expect(server.sent('receive'), hasLength(1));
+    });
+  }
+
+  testWidgets('C15 a receipt opened from its copy, its line on the way: other goods go on into the queue', (tester) async {
+    final (server, hub, s, gate) = await copyOnTheWay(tester);
+    server.commandsDown = true;
+    hub.add(const Scan('8580000000099', ScanSource.device));
+    await settle(tester);
+    await typeOnKeypad(tester, '1');
+    await tester.tap(find.byKey(const Key('recv.confirm')));
+    await settle(tester);
+    expect(s.queue.waiting, 1, reason: 'said: ${message(tester)}');
+    expect(received(tester, 62), '1');
+    server
+      ..commandsDown = false
+      ..unreachable.clear();
+    gate.complete();
+    await waitForQueue(tester);
+    await tester.pumpAndSettle();
+    expect(server.sent('receive'), hasLength(2));
+    expect((received(tester, 61), received(tester, 62)), ('4', '1'));
+  });
+
   testWidgets('C5 the receipt read while its line is on the way, the answer and the network lost: its copy has the line once',
       (tester) async {
     final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
