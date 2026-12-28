@@ -179,6 +179,10 @@ class Session extends ChangeNotifier {
   /// The ids of the steps sent now, their answers not here yet ([runStep]).
   final onTheWay = <String>{};
 
+  /// Goods not on a receipt written after its screen was left, by the document: the receipt has no line that would show
+  /// them, so it says so when it is open, before the same goods are taken again (capability review 427).
+  final writtenAway = <String, List<({int? itemId, String label, String text})>>{};
+
   /// The record of the step without an answer was damaged.
   bool _unsentBroken = false;
 

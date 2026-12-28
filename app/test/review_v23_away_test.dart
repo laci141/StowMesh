@@ -659,6 +659,121 @@ void main() {
     expect((received(tester, 61), received(tester, 62)), ('4', '1'));
   });
 
+  // ------------------------------- goods not on the receipt: it has no line that would show them (capability review 427)
+  Future<void> chooseOff(WidgetTester tester, ScanHub hub) async {
+    hub.add(const Scan('8580000000099', ScanSource.device));
+    await settle(tester);
+    if (find.byKey(const Key('ask.yes')).evaluate().isEmpty) return;
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await settle(tester);
+  }
+
+  Future<void> twoOff(WidgetTester tester, ScanHub hub) async {
+    await chooseOff(tester, hub);
+    if (find.byKey(const Key('recv.confirm')).evaluate().isEmpty) return;
+    await typeOnKeypad(tester, '2');
+    await tester.tap(find.byKey(const Key('recv.confirm')));
+    await settle(tester);
+  }
+
+  /// Two pieces the receipt does not have stay on the way and the person presses Back.
+  Future<(SlowServer, ScanHub, Session, Completer<void>)> offOnTheWay(WidgetTester tester) async {
+    final (server, hub, s) = await open(tester, [...receive, 'receive_unexpected'], 'menu.receive');
+    server.inboundLines.removeWhere((l) => l['line_id'] == 62);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'rampa');
+    final gate = server.gate = Completer<void>();
+    await twoOff(tester, hub);
+    expect(server.held, ['receive_unexpected']);
+    server.gate = null;                                        // only the first one is slow
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    return (server, hub, s, gate);
+  }
+
+  Future<void> openAgain(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('recv.order.7')));
+    await settle(tester);
+  }
+
+  void once(SlowServer server, Session s) {
+    expect(server.newGoods, hasLength(1));
+    expect({for (final c in server.sent('receive_unexpected')) c['step_id']}, hasLength(1));
+    expect((s.unsent, s.notice, s.queue.length), (null, null, 0));
+  }
+
+  const wrote = '2 × FIL-200 zapísané mimo príjemky';
+
+  testWidgets('C17 goods not on the receipt on the way, entered again: held back, then the person learns they are written', (tester) async {
+    final (server, hub, s, gate) = await offOnTheWay(tester);
+    await openAgain(tester);
+    await twoOff(tester, hub);
+    expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+    gate.complete();
+    await settle(tester);
+    expect(message(tester), startsWith(wrote));
+    expect(find.byKey(const Key('recv.confirm')), findsNothing); // the same goods are not offered for one more press
+    once(server, s);
+  });
+
+  for (final listed in [true, false]) {
+    testWidgets('C18 goods not on the receipt written ${listed ? 'before' : 'after'} the receipt was opened again: it says so', (tester) async {
+      final (server, _, s, gate) = await offOnTheWay(tester);
+      if (!listed) await openAgain(tester);
+      gate.complete();
+      await settle(tester);
+      if (listed) await openAgain(tester);
+      expect(message(tester), startsWith(wrote));
+      once(server, s);
+    });
+  }
+
+  testWidgets('C19 written while the question about the same goods is open: they are not chosen, the person reads why', (tester) async {
+    final (server, hub, s, gate) = await offOnTheWay(tester);
+    await openAgain(tester);
+    hub.add(const Scan('8580000000099', ScanSource.device));
+    await settle(tester);
+    gate.complete();
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await settle(tester);
+    expect(find.byKey(const Key('recv.confirm')), findsNothing);
+    expect(message(tester), startsWith(wrote));
+    once(server, s);
+  });
+
+  testWidgets('C20 written, the reading after it lost: the same goods confirmed are held back', (tester) async {
+    final (server, hub, s, gate) = await offOnTheWay(tester);
+    await openAgain(tester);
+    await chooseOff(tester, hub);
+    await typeOnKeypad(tester, '2');
+    server.unreachable.add('/v1/inbound-orders/7');
+    gate.complete();
+    await tester.pump();
+    await tester.pump();
+    if (find.byKey(const Key('recv.confirm')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('recv.confirm')), warnIfMissed: false);
+    }
+    await settle(tester);
+    server.unreachable.clear();
+    once(server, s);
+    if (find.byKey(const Key('work.retry')).evaluate().isNotEmpty) await tap(tester, 'work.retry');
+    await twoOff(tester, hub);                                 // told: now it is on purpose
+    expect(server.newGoods, hasLength(2));
+  });
+
+  testWidgets('C21 goods not on the receipt, the answer lost: entered again they are held back once', (tester) async {
+    final (server, hub, s, gate) = await offOnTheWay(tester);
+    await openAgain(tester);
+    server.answersLost = true;
+    gate.complete();
+    await settle(tester);
+    server.answersLost = false;
+    await twoOff(tester, hub);
+    expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel: 2 '));
+    once(server, s);
+  });
+
   testWidgets('C5 the receipt read while its line is on the way, the answer and the network lost: its copy has the line once',
       (tester) async {
     final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');
