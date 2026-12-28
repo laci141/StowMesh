@@ -1040,6 +1040,7 @@ const Map<String, String> ro = {
   'offline.doc_refused': 'Pași ai acestui document nu au trecut ({n}) — deschide Nu a trecut (numărul roșu de sus) și rezolvă-i',
   'offline.queue_first': 'Întâi trebuie să treacă pașii mai vechi de pe dispozitiv ({n}) — așteaptă rețeaua și încearcă din nou',
   'offline.older_first': 'Netrimis. Întâi trebuie să treacă un pas mai vechi fără răspuns: {label}. Încearcă din nou sau trimite pasul mai vechi de pe ecranul principal',
+  'offline.older_written': 'Netrimis. Un pas mai vechi a trecut deja: {label}. Verifică ce a mai rămas',
   'home.queue_other': 'Pe dispozitiv așteaptă pașii altei persoane — se trimit când se autentifică ea',
   'home.queue_broken': 'Pașii salvați fără rețea nu au putut fi citiți — spune-i șefului ce ai făcut ultima dată',
   'home.queue_elsewhere': 'Pe dispozitiv au rămas pași pentru alt server ({n}) — se trimit când se conectează la el. Spune-i șefului',

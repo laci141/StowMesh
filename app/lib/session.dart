@@ -176,6 +176,9 @@ class Session extends ChangeNotifier {
 
   UnsentStep? _unsent;
 
+  /// The ids of the steps sent now, their answers not here yet ([runStep]).
+  final onTheWay = <String>{};
+
   /// The record of the step without an answer was damaged.
   bool _unsentBroken = false;
 

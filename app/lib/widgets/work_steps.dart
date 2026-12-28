@@ -184,6 +184,39 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
   }
 
+  /// What the person was told when their step was not sent, because an older one already did it ([_doneBefore]).
+  String? heldBack;
+
+  /// The person left a screen before the answer to its step and does the same goods of [of] again (capability review
+  /// 425): what the screen shows may be from before that step. So the server is asked about it first. Written, still on
+  /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before.
+  Future<bool> _doneBefore(Session session, WorkStep step, String of) async {
+    final goods = step.goodsKey, queue = session.queue, ask = queue.ask;
+    if (goods == null || ask == null) return false;
+    bool same(WorkStep s) => s.id != step.id && s.goodsKey == goods && !isRead(s);
+    final older = [
+      if (session.unsent case final u? when u.of == of && same(u.step)) (step: u.step, label: u.label),
+      for (final q in queue.steps) if (q.isLocal && q.isOf(of) && same(q.step)) (step: q.step, label: q.label),
+    ];
+    for (final o in older) {
+      final state = session.onTheWay.contains(o.step.id) ? null : await ask(o.step);
+      if (!mounted) return true; // kept since the screen was left
+      if (state?.written == false) continue;
+      pending = null;
+      _behind = null;
+      final label = (o.label ?? o.step.command).split('\n').first;
+      if (state == null) {
+        fail(t('offline.older_first', {'label': label}));
+      } else {
+        session.settled(o.step);
+        fail(heldBack = t('offline.older_written', {'label': label}));
+        queue.wroteAway(o.step, state.result ?? const {}, of: of); // this screen reads what is left, too
+      }
+      return true;
+    }
+    return false;
+  }
+
   /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
@@ -193,6 +226,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     pending = step;
     final session = _session = App.of(context).session;
     final mine = UnsentStep(step, session.user?.id, label, doc ?? of);
+    heldBack = null;
+    if (doc ?? of case final d?) {
+      _behind = mine;
+      if (await _doneBefore(session, step, d) || !mounted) return null;
+      _behind = null;
+    }
     for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
       _behind = mine; // left on another screen: this step takes its place only once it is kept
       if (!await session.setUnsentAside()) {
@@ -241,6 +280,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
         unawaited(session.kept.drop(_keptDoc!));
       }
+      // written or not: a screen open on its goods reads them again (capability review 425)
+      if (e.isUnanswered && !mounted) session.queue.wroteAway(step, queued, of: doc ?? of);
       fail(e);
       if (mounted) await onRejected(e);
       return null;

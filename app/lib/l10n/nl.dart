@@ -1023,6 +1023,7 @@ const Map<String, String> nl = {
   'offline.doc_refused': 'Stappen van dit document zijn niet door ({n}) — open Niet door (het rode getal bovenaan) en handel ze af',
   'offline.queue_first': 'Eerst moeten oudere stappen van dit apparaat door ({n}) — wacht op het netwerk en probeer opnieuw',
   'offline.older_first': 'Niet verstuurd. Eerst moet een oudere stap zonder antwoord door: {label}. Probeer opnieuw, of verstuur de oudere stap vanaf het startscherm',
+  'offline.older_written': 'Niet verstuurd. Een oudere stap is al doorgekomen: {label}. Controleer wat er nog over is',
   'home.queue_other': 'Op dit apparaat wachten stappen van iemand anders — ze worden verzonden zodra die persoon zich aanmeldt',
   'home.queue_broken': 'De zonder netwerk bewaarde stappen konden niet worden gelezen — zeg je leidinggevende wat je het laatst deed',
   'home.queue_elsewhere': 'Op dit apparaat staan nog stappen voor een andere server ({n}) — ze worden verzonden zodra het daarmee verbindt. Zeg het je leidinggevende',

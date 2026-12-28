@@ -1023,6 +1023,7 @@ const Map<String, String> de = {
   'offline.doc_refused': 'Schritte dieses Belegs sind nicht durch ({n}) — öffne Nicht durch (rote Zahl oben) und kläre sie',
   'offline.queue_first': 'Zuerst müssen ältere Schritte dieses Geräts durch ({n}) — warte auf das Netz und versuch es erneut',
   'offline.older_first': 'Nicht gesendet. Zuerst muss ein älterer Schritt ohne Antwort durch: {label}. Versuch es erneut oder sende den älteren Schritt vom Startbildschirm',
+  'offline.older_written': 'Nicht gesendet. Ein älterer Schritt ist schon durch: {label}. Prüfe, was noch übrig ist',
   'home.queue_other': 'Auf diesem Gerät warten Schritte einer anderen Person — sie werden nach deren Anmeldung gesendet',
   'home.queue_broken': 'Die ohne Netz gespeicherten Schritte waren nicht lesbar — sag deinem Vorgesetzten, was du zuletzt gemacht hast',
   'home.queue_elsewhere': 'Auf diesem Gerät sind Schritte für einen anderen Server geblieben ({n}) — sie werden gesendet, sobald es sich mit ihm verbindet. Sag es deinem Vorgesetzten',

@@ -1040,6 +1040,7 @@ const Map<String, String> cs = {
   'offline.doc_refused': 'Kroky tohoto dokladu neprošly ({n}) — otevři Neprošlo (červené číslo nahoře) a dořeš je',
   'offline.queue_first': 'Nejdřív musí projít starší kroky ze čtečky ({n}) — počkej na síť a zkus to znovu',
   'offline.older_first': 'Neodesláno. Nejdřív musí projít starší krok bez odpovědi: {label}. Zkus to znovu, nebo pošli starší krok z úvodní obrazovky',
+  'offline.older_written': 'Neodesláno. Starší krok už prošel: {label}. Zkontroluj, co ještě zbývá',
   'home.queue_other': 'Ve čtečce čekají kroky jiného člověka — odešlou se, až se přihlásí',
   'home.queue_broken': 'Uložené kroky bez sítě se nepodařilo přečíst — řekni vedoucímu, co jsi naposledy dělal',
   'home.queue_elsewhere': 'Ve čtečce zůstaly kroky pro jiný server ({n}) — odešlou se, až se čtečka připojí k němu. Řekni to vedoucímu',

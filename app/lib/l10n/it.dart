@@ -1023,6 +1023,7 @@ const Map<String, String> it = {
   'offline.doc_refused': 'Alcuni passi di questo documento non sono passati ({n}) — apri Non passato (il numero rosso in alto) e risolvili',
   'offline.queue_first': 'Prima devono passare i passi più vecchi del dispositivo ({n}) — aspetta la rete e riprova',
   'offline.older_first': 'Non inviato. Prima deve passare un passo più vecchio senza risposta: {label}. Riprova, o invia il passo più vecchio dalla schermata iniziale',
+  'offline.older_written': 'Non inviato. Un passo più vecchio è già passato: {label}. Controlla cosa resta',
   'home.queue_other': 'Sul dispositivo ci sono passi di un’altra persona in attesa — partono quando accede',
   'home.queue_broken': 'I passi salvati senza rete non si sono potuti leggere — di’ al responsabile che cosa hai fatto per ultimo',
   'home.queue_elsewhere': 'Sul dispositivo sono rimasti passi per un altro server ({n}) — partono quando si collega a quello. Dillo al responsabile',

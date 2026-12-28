@@ -1057,6 +1057,7 @@ const Map<String, String> pl = {
   'offline.doc_refused': 'Kroki tego dokumentu nie przeszły ({n}) — otwórz Nie przeszło (czerwona liczba u góry) i załatw je',
   'offline.queue_first': 'Najpierw muszą przejść starsze kroki z urządzenia ({n}) — poczekaj na sieć i spróbuj ponownie',
   'offline.older_first': 'Nie wysłano. Najpierw musi przejść starszy krok bez odpowiedzi: {label}. Spróbuj ponownie albo wyślij starszy krok z ekranu głównego',
+  'offline.older_written': 'Nie wysłano. Starszy krok już przeszedł: {label}. Sprawdź, co jeszcze zostało',
   'home.queue_other': 'W urządzeniu czekają kroki innej osoby — zostaną wysłane, gdy się zaloguje',
   'home.queue_broken': 'Nie udało się odczytać kroków zapisanych bez sieci — powiedz kierownikowi, co ostatnio robiłeś',
   'home.queue_elsewhere': 'W urządzeniu zostały kroki dla innego serwera ({n}) — zostaną wysłane, gdy się z nim połączy. Powiedz kierownikowi',

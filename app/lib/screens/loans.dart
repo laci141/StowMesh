@@ -385,7 +385,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
     final label = '${step.args['qty']} ${_item!['uom'] ?? ''} · ${_item!['sku']} · ${_place!.code} · ${_who!.name}';
-    await guard(() async => r = await run(step, label: label));
+    await guard(() async => r = await run(step, label: label, of: 'lend:${_who!.ident}'));
     if (r == null || !mounted) return;
     final item = _item!;
     final who = _who!;
@@ -529,9 +529,11 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     final before = formatQty('${_loan['outstanding_qty']}');
     final now = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['loan_id'] == _loan['loan_id']).firstOrNull;
     final left = formatQty('${now?['outstanding_qty'] ?? 0}');
-    if (left == before) return setState(() => error = null);
+    final held = error != null && error == heldBack; // why the last return was not sent stays
+    if (left == before) return held ? null : setState(() => error = null);
     setState(() => _loan = {..._loan, 'outstanding_qty': left});
     if (_qty.text == before || now == null) suggestQty(_qty, left);
+    if (held) return;
     if (now == null) return fail(t('loan.not_lent', {'code': _loan['sku']}));
     warn('${_loan['sku']} · ${t('loan.outstanding', {'qty': left, 'uom': _loan['uom'] ?? ''})}');
   }
@@ -607,7 +609,8 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
 
   Future<void> _send(WorkStep step, [String? place]) async {
     final l = _loan;
-    final r = await run(step, label: '${step.args['qty']} ${l['uom'] ?? ''} · ${l['sku']}${place == null ? '' : ' · $place'}');
+    final r = await run(step,
+        label: '${step.args['qty']} ${l['uom'] ?? ''} · ${l['sku']}${place == null ? '' : ' · $place'}', of: 'loan:${l['loan_id']}');
     if (r == null || !mounted) return;
     final args = {'qty': step.args['qty'], 'uom': l['uom'] ?? '', 'sku': l['sku']};
     Navigator.pop(

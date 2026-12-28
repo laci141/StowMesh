@@ -419,6 +419,147 @@ void main() {
     });
   }
 
+  // ------------------------------------------- the screen left, the answer lost for good (capability review 425)
+  Future<void> returnOne(WidgetTester tester, ScanHub hub) async {
+    if (find.byKey(const Key('loan.80')).evaluate().isEmpty || lent(tester) != '2') return; // the person sees it is back
+    if (find.byKey(const Key('loan.return_qty')).evaluate().isEmpty) {
+      await tester.tap(find.byKey(const Key('loan.80')));
+      await settle(tester);
+    }
+    if (find.byKey(const Key('loan.return_qty')).evaluate().isEmpty) return;
+    await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+    hub.add(const Scan('A-01-02', ScanSource.device));
+    await settle(tester);
+  }
+
+  for (final again in [false, true]) {
+    testWidgets('C9 a loan returned in part, its screen left${again ? ' and opened again' : ''}, the answer lost: one piece goes back once',
+        (tester) async {
+      final (server, hub, _, gate) = await loanOnTheWay(tester);
+      if (again) {
+        await tester.tap(find.byKey(const Key('loan.80')));
+        await settle(tester);
+      }
+      server.answersLost = true;
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      server.answersLost = false;
+      expect(server.sent('return_loan'), hasLength(1));
+      expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
+      await returnOne(tester, hub);
+      await tester.pumpAndSettle();
+      expect(server.sent('return_loan'), hasLength(1), reason: 'said: ${message(tester)}');
+      expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
+    });
+  }
+
+  for (final arrives in [true, false]) {
+    testWidgets('C10 the return lost on the way ${arrives ? 'comes to the server after the list was read' : 'never comes'}: one piece goes back once',
+        (tester) async {
+      final (server, hub, s, gate) = await loanOnTheWay(tester);
+      server
+        ..nextCommandLate = true
+        ..lateHeld = true;
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      expect(server.sent('return_loan'), isEmpty);
+      expect(lent(tester), '2');
+      if (arrives) await server.lateArrives();
+      await returnOne(tester, hub);
+      final said = message(tester);
+      await tester.pumpAndSettle();
+      expect(num.parse('${server.loans.single['outstanding_qty']}'), 1, reason: 'said: $said');
+      expect(lent(tester), '1');
+      if (arrives) expect(said, startsWith('Neodoslané. Starší krok už prešiel: 1 '));
+      expect(s.queue.refused.map((q) => q.refused!['code']), arrives ? isEmpty : ['set_aside']);
+      expect(s.unsent, null);
+    });
+  }
+
+  testWidgets('C11 the return still on the way, the same piece returned again: it is not sent before the first one is known',
+      (tester) async {
+    final (server, hub, s, gate) = await loanOnTheWay(tester);
+    await returnOne(tester, hub);
+    expect(server.held, ['return_loan']);
+    expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(server.sent('return_loan'), hasLength(1));
+    expect(lent(tester), '1');
+    expect((s.unsent, s.notice), (null, null));
+  });
+
+  testWidgets('C12 the answer lost and the server does not say whether it has the return: the next one is not sent', (tester) async {
+    final (server, hub, _, gate) = await loanOnTheWay(tester);
+    server
+      ..answersLost = true
+      ..unreachable.addAll(['/v1/sync/steps', '/v1/loans']);
+    gate.complete();
+    server.gate = null;
+    await settle(tester);
+    server
+      ..answersLost = false
+      ..unreachable.remove('/v1/loans');
+    expect(find.byKey(const Key('loan.80')), findsNothing);   // the reading after it is lost too: nothing is offered
+    await tap(tester, 'work.retry');
+    expect(lent(tester), '1');
+    await tester.tap(find.byKey(const Key('loan.80')));
+    await settle(tester);
+    hub.add(const Scan('A-01-02', ScanSource.device));
+    await settle(tester);
+    expect(server.sent('return_loan'), hasLength(1));
+    expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+  });
+
+  for (final late in [false, true]) {
+    testWidgets('L4 the goods of a customer return on the way, opened again, the answer lost${late ? ', written after the reading' : ''}: they are received once',
+        (tester) async {
+      final (server, hub, _) = await open(tester, ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'],
+          'menu.returns', 'ret.order.5');
+      Future<void> one() async {
+        hub.add(const Scan('8580000000001', ScanSource.device));
+        await settle(tester);
+        await typeOnKeypad(tester, '1');
+        for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART', 'ret.confirm']) {
+          await tester.ensureVisible(find.byKey(Key(k)));
+          await tester.tap(find.byKey(Key(k)));
+          await settle(tester);
+        }
+      }
+
+      await one();
+      final gate = server.gate = Completer<void>();
+      hub.add(const Scan('RAMPA', ScanSource.device));
+      await settle(tester);
+      expect(server.held, ['receive_return']);
+      await reopen(tester, 'ret.order.5');
+      server
+        ..answersLost = !late
+        ..nextCommandLate = late
+        ..lateHeld = late;
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      server.answersLost = false;
+      if (late) {
+        expect(find.textContaining('1 / 2'), findsNothing);
+        await server.lateArrives();
+        await one();                                          // the screen says nothing was received
+        expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel: 1 '));
+      }
+      await settle(tester);
+      expect(server.sent('receive_return'), hasLength(1));
+      expect('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}', startsWith('1'));
+      expect(find.textContaining('1 / 2', skipOffstage: false), findsWidgets, reason: [
+        'said: ${message(tester)}',
+        for (final x in tester.widgetList<Text>(find.byType(Text))) '${x.data}',
+      ].join(' | '));
+    });
+  }
+
   testWidgets('C5 the receipt read while its line is on the way, the answer and the network lost: its copy has the line once',
       (tester) async {
     final (server, hub, s) = await open(tester, receive, 'menu.receive', 'recv.order.7');

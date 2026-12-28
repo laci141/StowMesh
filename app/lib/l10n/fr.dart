@@ -1023,6 +1023,7 @@ const Map<String, String> fr = {
   'offline.doc_refused': 'Des étapes de ce document ne sont pas passées ({n}) — ouvre Pas passé (le chiffre rouge en haut) et règle-les',
   'offline.queue_first': 'Les étapes plus anciennes de l’appareil doivent passer d’abord ({n}) — attends le réseau et réessaie',
   'offline.older_first': 'Non envoyé. Une étape plus ancienne sans réponse doit passer d’abord : {label}. Réessaie, ou envoie l’ancienne étape depuis l’écran d’accueil',
+  'offline.older_written': 'Non envoyé. Une étape plus ancienne est déjà passée : {label}. Vérifie ce qu’il reste',
   'home.queue_other': 'Des étapes d’une autre personne attendent sur l’appareil — elles partiront quand elle se connectera',
   'home.queue_broken': 'Les étapes gardées sans réseau n’ont pas pu être lues — dis à ton responsable ce que tu as fait en dernier',
   'home.queue_elsewhere': 'Des étapes pour un autre serveur sont restées sur l’appareil ({n}) — elles partiront quand il s’y connectera. Dis-le à ton responsable',
