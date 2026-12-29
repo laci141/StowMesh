@@ -54,6 +54,7 @@ const _outageRegressionSeeds = <int>[
 const _silentRegressionSeeds = <int>[
   194, 5020, 5337, 5414, 971838, // 26.12.2026: the simulator took a receipt written without an answer for the last one the person knows of
   243321, // 29.12.2026: a take back of the careless receiver, sent again from "Not through" by the careful one, counted as lost pieces
+  33373, // 29.12.2026: a receipt set aside while it was on the way and written was missing in the copy of the receipt
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).

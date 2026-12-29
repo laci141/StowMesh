@@ -484,6 +484,7 @@ class StepQueue extends ChangeNotifier {
   /// The server has the step.
   void _through(QueuedStep q, Map<String, dynamic> result) {
     _steps.remove(q);
+    q.refused = null; // set aside by the person while it was on the way: written, not in "Not through" (receive monkey, seed 33373)
     online = true;
     waitsForLogin = false;
     _failures = 0;
