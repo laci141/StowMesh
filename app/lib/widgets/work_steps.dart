@@ -129,11 +129,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     _replacedPause = Timer(const Duration(seconds: 1), () {});
   }
 
+  /// The other quantity is offered since a moment ([qtyReplaced]): the person has not read why yet.
+  bool get justReplaced => _replacedPause?.isActive ?? false;
+
   /// Confirm pressed again and again on slow Wi-Fi: the presses after the refusal would write the offered quantity the
   /// person has not read (picker seed 768457, review run 394). It is taken after a pause without a press, or at once
   /// when the person typed another quantity.
   bool pressMeantOld(TextEditingController qty) {
-    if (!(_replacedPause?.isActive ?? false) || qty.text != _replacedBy) return false;
+    if (!justReplaced || qty.text != _replacedBy) return false;
     qtyReplaced(qty);
     uiLog.add('msg', {'level': 'busy_input', 'what': 'early'});
     Sounds.cue(Cue.error);

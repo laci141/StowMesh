@@ -227,6 +227,9 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       setState(() {
         _qty.text = formatQty('$rest');
         _qtyTyped = false;
+        // a colleague took some: the item scanned again offers what is left, not the refused quantity (seed 474540)
+        final row = _current;
+        if (row != null && num.parse('$rest') < (num.tryParse(row.qty) ?? 0)) _rows![0] = row.withQty(_qty.text);
         qtyReplaced(_qty);
       });
     } else if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
@@ -495,6 +498,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       fail(t('pick.label_at_item', {'sku': _current!.sku}));
       return;
     }
+    final why = justReplaced ? error : null; // the same item scanned before the refusal was read: it stays
     await guard(() async {
       final s = await _scan(code, 'item');
       if (!mounted) return;
@@ -535,6 +539,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       _manual = manual;
       _toQty(row);
       ok(text);
+      if (why != null && text == null) setState(() => error = why);
     });
   }
 
@@ -944,23 +949,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       }
     }
     if (left > 0.0005) {
-      _rows![i] = PickRow(
-        taskId: row.taskId,
-        orderId: row.orderId,
-        docNo: row.docNo,
-        sku: row.sku,
-        itemName: row.itemName,
-        uom: row.uom,
-        placeCode: row.placeCode,
-        locationCode: row.locationCode,
-        qty: qtyText(left),
-        later: row.later,
-        itemId: row.itemId,
-        locationId: row.locationId,
-        packQty: row.packQty,
-        critical: row.critical,
-        lineNote: row.lineNote,
-      );
+      _rows![i] = row.withQty(qtyText(left));
     } else {
       _rows!.removeAt(i);
     }

@@ -69,6 +69,7 @@ const _outageRegressionSeeds = <int>[
   578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
   395677, // 27.12.2026: the simulator blamed on a scan under a question the replan of a step the queue wrote meanwhile
+  474540, // 29.12.2026: with a colleague: the item scanned again after a refused 2 offered the 2 again, not the 1 left
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
