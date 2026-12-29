@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -12,14 +11,18 @@ import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf, QtyHero;
 import 'review_helpers.dart' show typeOnKeypad;
 import 'review_v22_queue_test.dart' show start, queueOn;
 import 'review_v23_away_test.dart' show SlowServer;
+import 'sim_operator.dart' show SimEnv;
+import 'zebra_screen.dart';
 
 /// Review v24: a storekeeper who does not wait. He leaves the document at any moment - also with a step on the way -
 /// and opens it again, the network answers slowly, late or not at all, the reading after a step is lost, the reader is
 /// switched off. He believes the screen: what it does not count, he enters again; what it counts, he does not.
 /// At the end, with the network back and "Not through" settled as the cards say, the system has what lies on the floor.
-/// SEEDS=from:to MONKEY_LOG=1 flutter test test/review_v24_away_monkey_test.dart
-final range = (Platform.environment['SEEDS'] ?? '1:12').split(':').map(int.parse).toList();
-final loud = Platform.environment['MONKEY_LOG'] == '1';
+/// Each seed runs one of the six cases (receiving, returns, putaway; with and without the queue of the device).
+/// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra).
+///
+/// Always all six cases: 19 = putaway with the queue booked 10 pieces for 8 on 8f1cc84 (review v24 A6, A10).
+const _regressionSeeds = {19};
 
 enum Job { receive, returns, putaway }
 
@@ -278,29 +281,38 @@ class Storekeeper {
 }
 
 void main() {
-  for (final job in Job.values) {
-    for (final copies in [true, false]) {
-      testWidgets('${job.name}, ${copies ? 'with' : 'without'} the queue of the device, seeds $range', (tester) async {
-        final bad = <String>[];
-        for (var seed = range[0]; seed <= range[1]; seed++) {
-          forgetReceivingPlace();
-          forgetReturnPlaces();
-          final server = SlowServer()
-            ..offline = copies ? queueOn : const {'max_steps': 0, 'max_hours': 8}
-            ..askAfterPick = null
-            ..userCommands = const ['receive', 'correct_receipt', 'close_receipt', 'receive_return', 'create_return', 'cancel_return', 'putaway', 'tag_move'];
-          final store = MemoryStore();
-          final (hub, s) = await start(tester, server, store);
-          final man = Storekeeper(tester, server, hub, s, store, Random(seed), job);
-          await man.work();
-          await man.finish();
-          if (loud) debugPrint('SEED $seed\n${man.log.join('\n')}');
-          if (man.booked != man.floor) bad.add('seed $seed: on the floor ${man.floor}, booked ${man.booked}');
-          await tester.pumpWidget(const SizedBox());
-          await man.wait(1000);
-        }
-        expect(bad, isEmpty, reason: bad.join('\n'));
-      });
+  final env = SimEnv(const []);
+  if (env.zebra) setUpAll(loadRealFonts);
+
+  void away(int seed, Job job, bool copies) {
+    testWidgets('leaves at once: ${job.name}, ${copies ? 'with' : 'without'} the queue of the device, seed $seed'
+        '${env.zebra ? ' (Zebra)' : ''}', (tester) async {
+      if (env.zebra) useZebraScreen(tester, fontScale: 1.15);
+      forgetReceivingPlace();
+      forgetReturnPlaces();
+      final server = SlowServer()
+        ..offline = copies ? queueOn : const {'max_steps': 0, 'max_hours': 8}
+        ..askAfterPick = null
+        ..userCommands = const ['receive', 'correct_receipt', 'close_receipt', 'receive_return', 'create_return', 'cancel_return', 'putaway', 'tag_move'];
+      final store = MemoryStore();
+      final (hub, s) = await start(tester, server, store);
+      final man = Storekeeper(tester, server, hub, s, store, Random(seed), job);
+      await man.work();
+      await man.finish();
+      expect(man.booked, man.floor, reason: 'on the floor ${man.floor}, booked ${man.booked}\n${man.log.join('\n')}');
+      await tester.pumpWidget(const SizedBox());
+      await man.wait(1000);
+    });
+  }
+
+  final cases = [for (final job in Job.values) for (final copies in [true, false]) (job, copies)];
+  for (final seed in env.seeds.difference(_regressionSeeds)) {
+    final (job, copies) = cases[seed % cases.length];
+    away(seed, job, copies);
+  }
+  for (final seed in _regressionSeeds) {
+    for (final (job, copies) in cases) {
+      away(seed, job, copies);
     }
   }
 }

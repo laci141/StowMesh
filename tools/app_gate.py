@@ -12,7 +12,7 @@ every action of the field-test records has a step in a model session (tools/sess
 records are, STOWMESH_FIELD_RECORDS) → flutter analyze → the full app test suite (incl. operator error scenarios, scanner layout and sample field trial
 sessions) → the app against a real server on a fresh database (tests/test_app_live.py: receipt, Move, FULL — the
 fake server of the app tests cannot hide a difference) → the sample sessions again on the Zebra screen → operator error
-simulators (picking, count, receiving, receiving without a document) with MONKEY_SEEDS runs (default 1000) on the
+simulators (SIMULATORS below) with MONKEY_SEEDS runs (default 1000) on the
 phone and again on Zebra, seeds shifted by commit → the app/ tree is still clean (tests must not change pubspec.lock) →
 flutter build apk --release with STOWMESH_COMMIT. The APK is built only from a clean app/ tree so that the app version
 matches the commit. Only an APK that passes --verify is uploaded to the device (server): its SHA-256 is in
@@ -48,6 +48,7 @@ SIMULATORS = (
     ("storing tags", "test/tag_store_monkey_test.dart"),
     ("putaway", "test/putaway_monkey_test.dart"),
     ("returns", "test/returns_monkey_test.dart"),
+    ("leaving the screen at once", "test/review_v24_away_monkey_test.dart"),
 )
 # sample field trial sessions (app/test/field_sessions/README.md): run on the phone in the full suite, here also on Zebra
 FIELD_SESSIONS = "test/field_sessions"
