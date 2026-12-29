@@ -256,6 +256,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   bool _check = false; // the warehouse counts with a check (Z81)
   late CountStage _stage = widget.placeScanned ? CountStage.item : CountStage.place;
   _Target? _target;
+  num? _seen; // the total of the target the person saw when choosing it (null = not entered)
+  String? _late; // an older step of the target written since then
   bool _checking = false; // the target is counted once more (mode check)
   bool _deciding = false; // step 1: not entered items, each "not found" or "skip for now"
   final _skipped = <String>{};
@@ -311,8 +313,12 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   /// Not when a later count of the same entry still waits in the queue: the screen shows that one, and its own
   /// answer tells (gate 0a84849, seed 28681: "not found" after it was shown "to count" while the server had 0).
   void _sentLater(QueuedStep q, Map<String, dynamic> res) {
-    if (!mounted || q.doc != _doc || res['needs_recount'] != true) return;
+    if (!mounted || !q.isOf(_doc)) return;
     String keyOf(WorkStep s) => countKey(s.args['tag_code'] as String?, s.args['item_id'] as int?);
+    if (_target case final x? when q.step.command == 'count_scan' && keyOf(q.step) == x.key) {
+      _late = q.label ?? '${formatQty('${q.step.args['qty']}')} ${x.uom} · ${x.sku} · ${row.locationCode}';
+    }
+    if (q.doc != _doc || res['needs_recount'] != true) return;
     if (_queue!.steps.any((p) => p.doc == _doc && p.refused == null && p.step.command == 'count_scan' &&
         p.step.args['qty'] != null && keyOf(p.step) == keyOf(q.step))) {
       return;
@@ -368,6 +374,11 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
 
   CountEntry? _entryOf(_Target x) =>
       _entries?.where((e) => e.tagCode == x.tagCode && (x.tagCode != null || e.itemId == x.itemId)).firstOrNull;
+
+  num? _countedOf(_Target x) {
+    final e = _entryOf(x);
+    return e != null && e.entered ? num.parse(e.counted ?? '0') : null;
+  }
 
   bool _inCheck(String key) => _toCheck?.any((i) => countKey(i['tag_code'] as String?, i['item_id'] as int?) == key) ?? false;
 
@@ -442,6 +453,8 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
   void _select(_Target x) {
     if (row.sku != null && x.tagCode == null && x.sku != row.sku) return fail(t('count.out_of_scope', {'sku': row.sku}));
     _target = x;
+    _seen = _countedOf(x);
+    _late = null;
     final before = _entryOf(x);
     _checking = _inCheck(x.key) && before != null && before.entered && !before.needsRecount;
     _qty.clear(); // blind: never prefilled
@@ -462,6 +475,13 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     final q = parseQty(_qty.text, zero: true);
     if (q == null) return fail(t('count.bad_qty'));
     final before = _entryOf(x);
+    if ((mode == 'add' || mode == 'set') && _countedOf(x) != _seen) {
+      // the total changed under the typed quantity, e.g. by the same pieces entered before the place was left: they
+      // would be added twice (capability review 448); chosen again, the person sees the new total first
+      final late = _late?.split('\n').first;
+      _cancel();
+      return fail(late == null ? t('err.count_conflict') : t('offline.older_written', {'label': late}));
+    }
     final qty = qtyText(q);
     _what = x.sku;
     await _send(WorkStep('count_scan', {
@@ -512,6 +532,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
         : '${formatQty('${step.args['qty']}')} ${x?.uom ?? ''} · $_what · ${row.locationCode}';
     await guard(() async =>
         r = _foretold(step) ? await runQueued(step, _doc, label: label, shown: _shown) : await runAfterQueue(step, _doc, label: label));
+    if (r == null && heldBack != null && mounted) _cancel(); // an older step did it: "Add" again would count it twice
     if (r == null || !mounted) return;
     final res = r!;
     if (step.command == 'finish_location') return _finished(res);
@@ -629,6 +650,7 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
     if (e.code == 'count_conflict' || e.code == 'not_found') await readAfterRefusal(_load);
     if (!mounted) return;
+    if (_target case final x?) _seen = _countedOf(x); // told by the refusal
     final data = e.data;
     final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;
     // the reload failed: its error stays shown, not a question about entries the screen does not have

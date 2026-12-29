@@ -353,6 +353,66 @@ void main() {
     });
   }
 
+  /// Five are counted, three more are added and stay on the way; the place is opened again (capability review 448).
+  for (final how in ['on the way', 'its answer lost', 'written while the same three are typed']) {
+    testWidgets('C22 pieces added to a count, the place left and opened again, the first addition $how: they are added once', (tester) async {
+      final (server, hub, s) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
+      server.countCodes = ['8580000000001'];
+      Set<Object?> ids() => {for (final c in server.sent('count_scan')) c['step_id']};
+      Future<void> three() async {
+        hub.add(const Scan('8580000000001', ScanSource.device));
+        await settle(tester);
+        await typeOnKeypad(tester, '3');
+      }
+
+      Future<void> add() async {
+        if (find.byKey(const Key('count.add')).evaluate().isEmpty) return;
+        await tester.tap(find.byKey(const Key('count.add')));
+        await settle(tester);
+      }
+
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '5');
+      await tap(tester, 'count.confirm');
+      expect(ids(), hasLength(1));
+      await three();
+      final gate = server.gate = Completer<void>();
+      await add();
+      expect(server.held, ['count_scan']);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      if (find.byKey(const Key('menu.count')).evaluate().isNotEmpty) await tester.tap(find.byKey(const Key('menu.count')));
+      await settle(tester);
+      hub.add(const Scan('A-01-02', ScanSource.device));
+      await settle(tester);
+      await three();                                           // the person still sees 5
+      if (how == 'on the way') {
+        await add();
+        expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+      }
+      server.answersLost = how == 'its answer lost';
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      server.answersLost = false;
+      await waitForQueue(tester);
+      await tester.pumpAndSettle();
+      final said = message(tester);
+      await add();                                             // one more press, nothing scanned or typed
+      await tester.pumpAndSettle();
+      expect(ids(), hasLength(2), reason: 'said: $said');
+      if (how != 'on the way') expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel: 3 '));
+      expect(find.byKey(const Key('count.add')), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('count.done.40')), matching: find.textContaining('8 ')), findsOneWidget);
+      expect((s.unsent, s.notice), (null, null));
+      await three();                                           // really three more: chosen again, the new total is seen
+      await add();
+      await tester.pumpAndSettle();
+      expect(ids(), hasLength(3));
+    });
+  }
+
   String lent(WidgetTester tester) => tester
       .widget<CountOf>(find.descendant(of: find.byKey(const Key('loan.80')), matching: find.byType(CountOf)))
       .value;
