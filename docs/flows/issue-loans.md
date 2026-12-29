@@ -95,6 +95,10 @@ stateDiagram-v2
     [*] --> scr_return : a loan tapped or scanned
     scr_return --> scr_return : whole, damaged or lost (loan.cond.#42;), the reason of the loss (loan.reason.#42;)
     scr_return --> scr_loans : scan the place it goes back to (damaged into quarantine)
+    state "Held back by an older step: return N once more?" as ask_again
+    scr_return --> ask_again : scan the place after a return held back
+    ask_again --> scr_loans : yes
+    ask_again --> scr_return : no
     state "Lost N, issue with the reason? (loan.lose_q)" as ask_lose
     scr_return --> ask_lose : LOST (loan.lose)
     ask_lose --> scr_loans : yes

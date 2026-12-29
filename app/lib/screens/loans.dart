@@ -526,6 +526,10 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   List<Map<String, dynamic>>? _reasons; // issue reasons, loaded when "lost" is chosen
   String? _reason;
 
+  /// Why the last return was held back (an older step may be this work, capability review 446): the typed quantity stays,
+  /// so the next one asks with these words.
+  String? _held;
+
   @override
   void dispose() {
     _qty.dispose();
@@ -598,13 +602,14 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     final name = '${_reasons?.where((r) => r['code'] == reason).firstOrNull?['name'] ?? reason}';
     final yes = await askYesNo(t('loan.lose_q', {
       'qty': qtyText(q), 'uom': l['uom'] ?? '', 'sku': l['sku'], 'reason': name,
-    }));
+    }), careful: _held != null, detail: _held);
     if (yes != true || !mounted) return;
     await _send(WorkStep('lose_loan', {'loan_id': l['loan_id'], 'qty': qtyText(q), 'reason': reason}, item: l['item_id'] as int?));
   }
 
   Future<void> _scanPlace(String code) async {
-    if (parseQty(_qty.text) == null) return fail(t('pick.bad_qty'));
+    final q = parseQty(_qty.text);
+    if (q == null) return fail(t('pick.bad_qty'));
     final s = await scanHere(
       (p, q) => withSession(context, (s) => s.api!.get(p, token: s.token, query: q)),
       code,
@@ -617,9 +622,14 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     if (_condition == 'damaged' && !tag && loc['kind'] != 'quarantine') {
       return fail(t('ret.need_quarantine', {'code': code}));
     }
+    if (_held case final held?) {
+      final yes = await askYesNo('${t('loan.return_title')}: ${qtyText(q)} ${_loan['uom'] ?? ''} · ${_loan['sku']} · $code?',
+          careful: true, detail: held);
+      if (yes != true || !mounted) return;
+    }
     await _send(WorkStep('return_loan', {
       'loan_id': _loan['loan_id'],
-      'qty': qtyText(parseQty(_qty.text)!),
+      'qty': qtyText(q),
       'location_id': loc['location_id'],
       'condition': _condition,
     }, item: _loan['item_id'] as int?), code);
@@ -629,6 +639,7 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
     final l = _loan;
     final r = await run(step,
         label: '${step.args['qty']} ${l['uom'] ?? ''} · ${l['sku']}${place == null ? '' : ' · $place'}', of: 'loan:${l['loan_id']}');
+    if (r == null) _held = heldBack ?? _held;
     if (r == null || !mounted) return;
     final args = {'qty': step.args['qty'], 'uom': l['uom'] ?? '', 'sku': l['sku']};
     Navigator.pop(

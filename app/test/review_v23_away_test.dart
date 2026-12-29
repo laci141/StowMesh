@@ -454,6 +454,26 @@ void main() {
     });
   }
 
+  /// Held back, the typed quantity stays: the place scanned once more must not return a second piece without a question
+  /// that names the older step (capability review 446); really one more piece goes after "Yes".
+  Future<void> onceMore(WidgetTester tester, SlowServer server, ScanHub hub) async {
+    Set<Object?> ids() => {for (final c in server.sent('return_loan')) c['step_id']};
+    expect(find.byKey(const Key('loan.return_qty')), findsOneWidget);
+    for (final yes in [false, true]) {
+      hub.add(const Scan('A-01-02', ScanSource.device));
+      await settle(tester);
+      expect(ids(), hasLength(1), reason: 'the place scanned again');
+      expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
+      expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, startsWith('Neodoslané.'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(Key(yes ? 'ask.yes' : 'ask.no')));
+      await settle(tester);
+    }
+    await tester.pumpAndSettle();
+    expect(ids(), hasLength(2));
+    expect(server.loans, isEmpty);                           // both pieces are back, the loan is closed
+  }
+
   for (final arrives in [true, false]) {
     testWidgets('C10 the return lost on the way ${arrives ? 'comes to the server after the list was read' : 'never comes'}: one piece goes back once',
         (tester) async {
@@ -475,6 +495,7 @@ void main() {
       if (arrives) expect(said, startsWith('Neodoslané. Starší krok už prešiel: 1 '));
       expect(s.queue.refused.map((q) => q.refused!['code']), arrives ? isEmpty : ['set_aside']);
       expect(s.unsent, null);
+      if (arrives) await onceMore(tester, server, hub);
     });
   }
 
@@ -490,6 +511,50 @@ void main() {
     expect(server.sent('return_loan'), hasLength(1));
     expect(lent(tester), '1');
     expect((s.unsent, s.notice), (null, null));
+    await onceMore(tester, server, hub);
+  });
+
+  testWidgets('C14 a loss written off, its screen left, the answer late: the same piece written off again asks with the older step',
+      (tester) async {
+    final (server, _, _) = await open(tester, ['lend', 'return_loan', 'lose_loan'], 'menu.loans', 'loan.80');
+    Set<Object?> ids() => {for (final c in server.sent('lose_loan')) c['step_id']};
+    Future<void> press(String key) async {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.tap(find.byKey(Key(key)));
+      await settle(tester);
+    }
+
+    Future<void> lose() async {
+      await press('loan.lose');
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> one() async {
+      await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+      await press('loan.cond.lost');
+      await press('loan.reason.DAMAGED');
+      await lose();
+      expect(find.byKey(const Key('ask.detail')), findsNothing);
+      await press('ask.yes');
+    }
+
+    final gate = server.gate = Completer<void>();
+    await one();
+    expect(server.held, ['lose_loan']);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await press('loan.80');
+    await one();
+    expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(ids(), hasLength(1));
+    await lose();
+    expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, startsWith('Neodoslané.'));
+    await press('ask.no');
+    expect(ids(), hasLength(1));
+    expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
   });
 
   test('C13 a whole tag moved elsewhere after a move without an answer is not the same work again, a quantity is', () {
