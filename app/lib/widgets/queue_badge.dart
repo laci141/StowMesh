@@ -86,12 +86,12 @@ String physicalAction(T t, String command) => t(switch (command) {
 
 /// What the person does with the goods of [q] in "Not through". The office booked the goods of a step it settled where
 /// they lie: put back, they would be where the system does not have them (review v23 A1). [drop] = asked before dropping.
-String goodsAction(T t, QueuedStep q, {bool drop = false}) {
+String goodsAction(T t, StepQueue queue, QueuedStep q, {bool drop = false}) {
   final dropped = q.step.command == StepQueue.dropCommand;
   return switch ((dropped ? q.shown : q.refused)?['code']) {
     'step_settled' => t('offline.act_settled'),
     'step_conflict' => t('offline.act_conflict'),
-    _ when q.repeated && q.isLocal && !dropped => t('offline.act_repeated'),
+    _ when q.isLocal && !dropped && queue.isRepeated(q) => t('offline.act_repeated'),
     _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
     _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
   };
@@ -113,7 +113,7 @@ Future<void> showQueue(BuildContext context) {
       listenable: Listenable.merge([queue, asked]),
       builder: (ctx, _) {
         final refused = queue.refused, stuck = queue.stuck;
-        final unanswered = [for (final q in refused) if (q.isLocal && !q.repeated) q]; // each repeated one after a look
+        final unanswered = [for (final q in refused) if (q.isLocal && !queue.isRepeated(q)) q]; // each repeated one after a look
         final cs = Theme.of(ctx).colorScheme;
         final c = ctx.stowColors;
         return SafeArea(
@@ -275,7 +275,7 @@ class _RefusedState extends State<_Refused> {
               },
               style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(widget.asked ? goodsAction(t, q) : '…',
+          Text(widget.asked ? goodsAction(t, queue, q) : '…',
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
@@ -291,7 +291,7 @@ class _RefusedState extends State<_Refused> {
                     setState(() => _asking = false);
                     if (!queue.steps.contains(q)) return;
                     unawaited(queue.tell(q));
-                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, q, drop: true));
+                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, queue, q, drop: true));
                     if (yes != true) return;
                     uiLog.add('msg', {
                       'level': 'queue_discard',

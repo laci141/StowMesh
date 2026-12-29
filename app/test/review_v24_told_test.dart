@@ -158,18 +158,21 @@ void main() {
     expect(server.sent('pick'), isEmpty);
   });
 
-  test('T5 the same goods entered again: "send all" leaves the older step out, also after a restart; a refused one does not count', () async {
+  test('T5 the same goods entered again: known also after a restart; a refused one does not count', () async {
     final server = FakeServer()..offline = queueOn;
     final store = MemoryStore();
     var s = await login(server, store);
     await s.queue.keepAside(pick(), label: '1 ks', of: 'pick:3');
     final id = s.queue.refused.single.step.id;
-    expect(s.queue.repeat({id, 'other'}), {id});
+    s.queue.repeat({id, 'other'}, 'later');
+    expect(s.queue.isRepeated(s.queue.refused.single), true);
     await Future<void>.delayed(Duration.zero);
     s = await login(server, store);
-    expect(s.queue.refused.single.repeated, true);
-    expect(s.queue.repeat({id}, on: false), {id});
-    expect(s.queue.refused.single.repeated, false);
+    expect(s.queue.isRepeated(s.queue.refused.single), true);
+    s.queue.notRepeated('another');
+    expect(s.queue.isRepeated(s.queue.refused.single), true);
+    s.queue.notRepeated('later');
+    expect(s.queue.isRepeated(s.queue.refused.single), false);
   });
 
   const inst = 'inst:11111111-1111-4111-8111-111111111111';

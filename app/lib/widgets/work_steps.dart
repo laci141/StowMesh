@@ -206,6 +206,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before. One the
   /// office settled by hand (review v24 A7) = true once: it then waits in "Not through" and asks nothing more.
   Future<bool> _doneBefore(Session session, WorkStep step, String of) async {
+    _lost = {};
     final goods = step.goodsKey, queue = session.queue, ask = queue.ask;
     // a step that is a document of its own (an issue, a receipt without a document, new goods): the older one of the same
     // command with any of its goods may be this work entered again
@@ -220,7 +221,6 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       for (final q in queue.steps)
         if (q.isLocal && ((q.isOf(of) && same(q.step)) || again(q.step, q.of ?? q.doc))) (step: q.step, label: q.label),
     ];
-    _lost = {};
     for (final o in older) {
       final state = session.onTheWay.contains(o.step.id) ? null : await ask(o.step);
       if (!mounted) return true; // kept since the screen was left
@@ -267,6 +267,8 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _behind = mine;
       if (await _doneBefore(session, step, d) || !mounted) return null;
       _behind = null;
+    } else {
+      _lost = {}; // of the step before
     }
     for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
       _behind = mine; // left on another screen: this step takes its place only once it is kept
@@ -278,7 +280,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
     _behind = null;
     session.unsent = mine;
-    final again = _lost.isEmpty ? const <String>{} : session.queue.repeat(_lost);
+    session.queue.repeat(_lost, step.id);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
@@ -308,10 +310,10 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         return queued;
       }
       if (!e.isUnanswered) {
-        if (again.isNotEmpty) session.queue.repeat(again, on: false); // these goods were not written a second time
         pending = null;
         if (e.status != 401) { // refused; 401 = logged out, the step waits for the login
           // its screen was left: nobody reads the refusal there, the goods in hand wait in "Not through"
+          if (mounted && StepQueue.notWritten(e.code)) session.queue.notRepeated(step.id); // these goods were not written a second time
           if (mounted || await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) session.settled(step);
         }
       } else if (_keptDoc != null) {
@@ -353,7 +355,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       pending = before;
       _behind = null;
       if (await queue.add(step, doc, label: label, shown: shown)) {
-        if (_lost.isNotEmpty) queue.repeat(_lost);
+        queue.repeat(_lost, step.id);
         if (pending == step) {
           pending = null; // "Retry" of a step that went into the queue meanwhile
           session.settled(step);

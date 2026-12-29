@@ -10,7 +10,8 @@ import 'steps.dart';
 /// A step in the queue of the device: the step itself (its id and the time of the scan stay), the key of its
 /// document and, after the server refused it, why.
 class QueuedStep {
-  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of, this.told = false, this.repeated = false, this.inCopy = false});
+  QueuedStep(this.step, this.doc, {this.label, this.shown, this.refused, this.again = false, this.of, this.told = false, Set<String>? repeatedBy, this.inCopy = false})
+      : repeatedBy = repeatedBy ?? {};
 
   final WorkStep step;
 
@@ -39,9 +40,9 @@ class QueuedStep {
   /// them back (capability review 419). A record of an older app does not say it: it counts as told.
   bool told;
 
-  /// The person entered the same goods again after this step got lost on its way (review v24 A3): sent again it would
-  /// write them twice, so "Not through" asks to look at the document first.
-  bool repeated;
+  /// The later steps with which the person entered the same goods again after this one got lost on its way (review v24
+  /// A3), see [StepQueue.isRepeated].
+  final Set<String> repeatedBy;
 
   /// Only said to the listeners ([StepQueue.wroteAway]): the copy of its document on the device has the step, or the
   /// queue holds it, so the copy stays right (capability review 426).
@@ -59,7 +60,7 @@ class QueuedStep {
   /// Its record is being written to the device; the queue sends it only after that (review v20 A4).
   Future<void>? _saving;
 
-  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of, 'told': told, if (repeated) 'repeated': true};
+  Map<String, Object?> toJson() => {'step': step.toJson(), 'doc': doc, if (label != null) 'label': label, if (shown != null) 'shown': shown, if (refused != null) 'refused': refused, if (again) 'again': true, if (of != null) 'of': of, 'told': told, if (repeatedBy.isNotEmpty) 'repeated_by': [...repeatedBy]};
 
   static QueuedStep? fromJson(Object? j) {
     if (j is! Map || j['doc'] is! String) return null;
@@ -73,7 +74,7 @@ class QueuedStep {
         again: j['again'] == true,
         of: j['of'] is String ? j['of'] as String : null,
         told: j['told'] != false,
-        repeated: j['repeated'] == true);
+        repeatedBy: {if (j['repeated_by'] case final List l) for (final id in l) '$id'});
   }
 }
 
@@ -532,6 +533,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
+    if (q.refused != null && !q.isLocal && notWritten(q.refused?['code'])) notRepeated(q.step.id);
     final s = q.step;
     _steps[i] = QueuedStep(
         WorkStep(dropCommand, {
@@ -575,21 +577,40 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told, repeated: q.repeated);
+    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told, repeatedBy: q.repeatedBy);
   }
 
-  /// The goods of the steps [ids] are being entered again ([on]), or that was refused; returns those it changed.
-  Set<String> repeat(Set<String> ids, {bool on = true}) {
-    final found = [for (final q in _steps) if (ids.contains(q.step.id) && q.repeated != on) q];
-    for (final q in found) {
-      q.repeated = on;
+  /// The goods of the steps [ids] are being entered again with the step [by].
+  void repeat(Set<String> ids, String by) {
+    var changed = false;
+    for (final q in _steps) {
+      if (ids.contains(q.step.id) && q.repeatedBy.add(by)) changed = true;
     }
-    if (found.isNotEmpty) {
-      unawaited(_keep());
-      notifyListeners();
-    }
-    return {for (final q in found) q.step.id};
+    if (!changed) return;
+    unawaited(_keep());
+    notifyListeners();
   }
+
+  /// The step [by] is refused and gone for good: it entered nothing again.
+  void notRepeated(String by) {
+    var changed = false;
+    for (final q in _steps) {
+      if (q.repeatedBy.remove(by)) changed = true;
+    }
+    if (!changed) return;
+    unawaited(_keep());
+    notifyListeners();
+  }
+
+  /// A refusal with [code] says that the goods of the step are not written: not one the office booked by hand, nor one
+  /// the server has with other data.
+  static bool notWritten(Object? code) => code != 'step_settled' && code != 'step_conflict';
+
+  /// The goods of [q] were entered again: sent again it would write them twice, so "Not through" asks to look at the
+  /// document first. Not while the server refuses the later step (capability review 470): sent again from "Not through"
+  /// and written, it counts.
+  bool isRepeated(QueuedStep q) => q.repeatedBy
+      .any((id) => !_steps.any((x) => x.step.id == id && x.refused != null && !x.isLocal && notWritten(x.refused?['code'])));
 
   /// The server keeps refusing that a step was dropped (the person lost the right, review v24 A19): its first refusal is
   /// not the last one, the person may leave it to the office. The step itself was never written.

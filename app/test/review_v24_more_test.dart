@@ -224,6 +224,99 @@ void main() {
     });
   }
 
+  // capability review 470: "entered again" holds only while the new step is not refused, whatever is done after it
+  const again = 'Ten istý tovar si potom zapísal znova.';
+
+  /// What "Not through" says of the step [id].
+  Future<String> card(WidgetTester tester, String id) async {
+    await press(tester, 'queue.badge');
+    return tester.widget<Text>(find.descendant(
+        of: find.byKey(ValueKey('queue.refused.$id')), matching: find.byKey(const Key('queue.refused.action')))).data!;
+  }
+
+  /// [work] lost on its way and the reader switched off; started again, its step is still kept.
+  Future<(SlowServer, ScanHub, Session, String)> lostStep(WidgetTester tester, List<String> commands, List<String> tiles,
+      Future<void> Function(WidgetTester, ScanHub) work, {bool network = true}) async {
+    forgetReceivingPlace();
+    final server = SlowServer()
+      ..offline = queueOn
+      ..userCommands = commands;
+    final store = MemoryStore();
+    final (hub, s) = await start(tester, server, store);
+    for (final k in tiles) {
+      await press(tester, k);
+    }
+    server.gate = Completer<void>();                         // never opens: the request does not come to the server
+    await work(tester, hub);
+    expect(server.held, [commands.first], reason: 'said: ${message(tester)}');
+    final off = MemoryStore()..values.addAll(store.values);
+    await tester.pumpWidget(const SizedBox());
+    s.queue.close();
+    await tester.pump(const Duration(minutes: 1));
+    server
+      ..gate = null
+      ..down = !network;
+    forgetReceivingPlace();
+    final (hub2, s2) = await start(tester, server, off);
+    server.down = false;
+    for (final k in tiles) {
+      await press(tester, k);
+    }
+    return (server, hub2, s2, s2.unsent!.step.id);
+  }
+
+  for (final then in ['mark_full', 'tag_move']) {
+    testWidgets('B8 a move lost, entered again and refused, then $then: "Not through" does not say it was entered again', (tester) async {
+      final (server, hub, s, old) = await lostStep(tester, moves, ['menu.putaway'], moveFour);
+      server.refuseNext = ('putaway', 'location_blocked', 'Miesto je zablokované');
+      await moveFour(tester, hub);
+      expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+      expect(s.queue.refused.single.step.id, old);
+      await press(tester, 'put.cancel');
+      if (then == 'mark_full') {
+        await press(tester, 'put.row.201');
+        await press(tester, 'put.full');
+      } else {
+        await say(tester, hub, 'TG0000000034');
+        await say(tester, hub, 'B-05-01');
+        await press(tester, 'put.whole_tag');
+      }
+      await tester.pumpAndSettle();
+      expect(server.sent(then), hasLength(1), reason: 'said: ${message(tester)}');
+      expect(ramp(server), 10);                              // nothing of the goods was moved
+      expect(await card(tester, old), isNot(startsWith(again)));
+    });
+  }
+
+  testWidgets('B8 a move lost, entered again without an answer, "Retry" refused: it was not entered again', (tester) async {
+    final (server, hub, s, old) = await lostStep(tester, moves, ['menu.putaway'], moveFour);
+    s.queue.maxSteps = 0;                                    // the queue is full: the step waits for "Retry"
+    server.loseNextRequest = true;
+    await moveFour(tester, hub);
+    server.down = false;
+    expect(has('work.retry'), true, reason: 'said: ${message(tester)}');
+    server.refuseNext = ('putaway', 'location_blocked', 'Miesto je zablokované');
+    await press(tester, 'work.retry');
+    expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+    expect(ramp(server), 10);
+    expect(await card(tester, old), isNot(startsWith(again)));
+  });
+
+  testWidgets('B8 a line lost, entered again into the queue and refused there: not entered again until it goes through', (tester) async {
+    final (server, hub, s, old) = await lostStep(tester, ['receive'], ['menu.receive', 'recv.order.7'], four, network: false);
+    server.refuseNext = ('receive', 'location_blocked', 'Miesto je zablokované');
+    await four(tester, hub);
+    await tester.pumpAndSettle();
+    expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+    expect(s.queue.refused, hasLength(2));
+    expect(await card(tester, old), isNot(startsWith(again)));
+    await s.queue.again([s.queue.refused.singleWhere((q) => q.step.id != old)]); // the office unblocked the place
+    await s.flushQueue();
+    await tester.pumpAndSettle();
+    expect(server.sent('receive'), hasLength(1));
+    expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data, startsWith(again));
+  });
+
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it
   testWidgets('B5 "Retry" of a step sent without an answer, the network still down: it stays pending', (tester) async {
     final (server, hub, s) = await open(tester,
