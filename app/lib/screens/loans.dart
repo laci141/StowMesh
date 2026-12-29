@@ -378,10 +378,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     final before = said?.where((g) => g.itemId == _item!['item_id']).firstOrNull;
     if (before != null) {
       said!.remove(before);
-      setState(() {
-        _item = null;
-        _stage = _place!.tag ? LendStage.place : LendStage.item;
-      });
+      _chooseAgain();
       return fail(t('offline.older_written', {'label': before.label}));
     }
     await _send(WorkStep('lend', {
@@ -393,6 +390,11 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     }));
   }
 
+  void _chooseAgain() => setState(() {
+        _item = null;
+        _stage = _place!.tag ? LendStage.place : LendStage.item;
+      });
+
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
     final session = App.of(context).session;
@@ -401,6 +403,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     if (r != null && !mounted) {
       (session.writtenAway['lend:${_who!.ident}'] ??= []).add((itemId: step.args['item_id'] as int?, label: label, text: ''));
     }
+    if (r == null && heldBack != null && mounted) _chooseAgain(); // an older step did it: Confirm again would lend it twice
     if (r == null || !mounted) return;
     final item = _item!;
     final who = _who!;

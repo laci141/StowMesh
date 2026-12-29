@@ -169,4 +169,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(server.sent('lend').length - before, 1, reason: 'said: $said, then: ${message(tester)}, ${s.notice}');
   });
+
+  // the answer never came: the older loan is found written at the first Confirm, a second press must not lend again
+  testWidgets('a loan whose answer was lost, its screen left and the same entered again: Confirm twice lends once', (tester) async {
+    final (server, hub, s) = await open(tester, ['lend', 'return_loan'], 'menu.loans');
+    Set<Object?> steps() => {for (final b in server.sent('lend')) b['step_id']};
+    Future<void> lend() async {
+      await press(tester, 'loan.lend');
+      await say(tester, hub, 'OS-42');
+      await say(tester, hub, 'A-01-02');
+      await say(tester, hub, '8580000000001');
+      await press(tester, 'loan.confirm');
+    }
+
+    server.loseNextAnswer = true;
+    await lend();
+    expect(s.unsent?.step.command, 'lend', reason: 'said: ${message(tester)}');
+    await leave(tester);
+    await lend();
+    final said = message(tester);
+    expect(said, startsWith('Neodoslané'));
+    expect(steps().length, 1);
+    if (has('loan.confirm')) await press(tester, 'loan.confirm');
+    await tester.pumpAndSettle();
+    expect(steps().length, 1, reason: 'said: $said, then: ${message(tester)}');
+  });
+
+  // the same in Batch move: a counted row of the ramp stayed with its quantity after it was held back, or was read before
+  // the older move was written
+  for (final early in [true, false]) {
+    testWidgets('pieces moved in a batch, the screen left before the answer and the same entered again, '
+        '${early ? 'written before MOVE' : 'MOVE pressed twice'}: moved once', (tester) async {
+      final (server, hub, _) = await open(tester, ['putaway', 'tag_move'], 'menu.putaway');
+      server.moveToPlaces = true;
+      Set<Object?> steps() => {for (final b in server.sent('putaway')) b['step_id']};
+      Future<void> count() async {
+        await press(tester, 'put.batch');
+        await say(tester, hub, 'A-01-02');
+        await say(tester, hub, '8580000000001');
+        await tester.enterText(find.byKey(const Key('ts.row_qty')), '4');
+        await tester.pump();
+      }
+
+      final gate = server.gate = Completer<void>();
+      await count();
+      await press(tester, 'ts.move');
+      expect(server.held, ['putaway'], reason: 'said: ${message(tester)}');
+      server.gate = null;
+      await leave(tester);
+      await count();
+      if (!early) await press(tester, 'ts.move');
+      final first = message(tester);
+      gate.complete();
+      await settle(tester);
+      final said = early ? message(tester) : first;
+      if (has('ts.move')) await press(tester, 'ts.move');
+      await tester.pumpAndSettle();
+      expect(steps().length, 1, reason: 'said: $said, then: ${message(tester)}');
+      expect(said, startsWith('Neodoslané'));
+    });
+  }
 }

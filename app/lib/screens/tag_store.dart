@@ -56,6 +56,13 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         ? q.step.id
         : (r['status'] == 'written' ? q.step.args['dropped_step'] : null);
     if (id != null && mounted && _notThrough.any((d) => d.step == id)) setState(() => _back((d) => d.step == id));
+    // the screen was left before the answer to its move, the counted row was read before that move: scanned again
+    final row = _row, a = q.step.args;
+    if (mounted && !busy && row != null && q.doc.startsWith('step:') && q.step.command == 'putaway' && a['stock_id'] == row['stock_id']) {
+      setState(() => _row = null);
+      fail(t(r['queued'] == true ? 'offline.older_first' : 'offline.older_written',
+          {'label': '${formatQty('${a['qty']}')} ${row['uom'] ?? ''} · ${row['sku']}'}));
+    }
   }
 
   void _back(bool Function(StoredTag d) which) {
@@ -339,6 +346,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       _ => await run(step, label: '${formatQty('${a['qty']}')} ${_issued?['uom'] ?? ''} · ${a['tag_code']} → $to'),
     };
     final loc = _pendingTag;
+    if (r == null && heldBack != null && mounted) setState(() => _row = null); // an older step did it: scanned again from what is left
     if (r == null || loc == null || !mounted) return;
     _pendingTag = null;
     if (step.command == 'putaway') {
