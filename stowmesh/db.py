@@ -38,7 +38,7 @@ from pymssql import _mssql
 PG, MS, MY = "postgresql", "mssql", "mariadb"
 
 log = logging.getLogger("stowmesh.sql")
-if os.environ.get("STOWMESH_SQL_LOG"):
+if os.environ.get("STOWMESH_SQL_LOG") == "1":
     _h = logging.StreamHandler(sys.stderr)
     _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
     log.addHandler(_h)
