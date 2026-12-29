@@ -477,6 +477,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
     if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
     if (r != null && mounted) await _after(step, row, queued: r!['queued'] == true);
+    if (r == null && heldBack != null && mounted) setState(_toSource); // an older step did it: chosen again from what is left
   }
 
   /// B2 offline: the steps of one stock row (or one tag) in the queue of the device.
@@ -643,7 +644,10 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     final untouched = _qty.text == _row!.qty;
     _row = now;
     _rowOld = false;
-    if (offer ?? untouched) suggestQty(_qty, now.qty);
+    if (!(offer ?? untouched)) return;
+    final grew = (num.tryParse(now.qty) ?? 0) > (num.tryParse(_qty.text) ?? 0);
+    suggestQty(_qty, now.qty);
+    if (grew) qtyReplaced(_qty); // a press on its way meant the smaller quantity shown before
   }
 
   /// The row taken, for the simulator.

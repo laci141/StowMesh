@@ -328,7 +328,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     final label = linesLabel(t, [for (final l in _lines) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
     await guard(() async => r = foretold
         ? await runQueued(step, 'free:${step.id}', label: label)
-        : await run(step, label: label));
+        : await run(step, label: label, of: 'free:${step.id}'));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {

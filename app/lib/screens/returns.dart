@@ -455,6 +455,12 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
             '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}',
           _ => null,
         }));
+    if (r == null && heldBack != null && mounted) {
+      setState(() {
+        _item = null;
+        _stage = RetStage.item;
+      });
+    }
     if (r == null || !mounted) return;
     final res = r!;
     switch (step.command) {

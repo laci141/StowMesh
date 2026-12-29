@@ -1,0 +1,172 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/receive.dart';
+import 'package:stowmesh_scanner/screens/returns.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf;
+
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+import 'review_v22_queue_test.dart' show start, message, queueOn;
+import 'review_v23_away_test.dart' show SlowServer, settle;
+
+/// Review v24, area 3: the screen is left while its step is on the way and the same work is opened again.
+Future<void> say(WidgetTester tester, ScanHub hub, String code) async {
+  hub.add(Scan(code, ScanSource.device));
+  await settle(tester);
+}
+
+Future<void> press(WidgetTester tester, String k) async {
+  await tester.ensureVisible(find.byKey(Key(k)).first);
+  await tester.pump();
+  await tester.tap(find.byKey(Key(k)).first, warnIfMissed: false);
+  await settle(tester);
+}
+
+bool has(String k) => find.byKey(Key(k)).evaluate().isNotEmpty;
+
+Future<void> leave(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await settle(tester);
+}
+
+Future<void> openAgain(WidgetTester tester, String doc) async {
+  await leave(tester);
+  await press(tester, doc);
+}
+
+String count(WidgetTester tester, String row) => tester
+    .widget<CountOf>(find.descendant(of: find.byKey(Key(row)), matching: find.byType(CountOf)))
+    .value;
+
+Future<(SlowServer, ScanHub, Session)> open(WidgetTester tester, List<String> commands, String tile,
+    {String? doc, Map<String, int>? offline = queueOn}) async {
+  forgetReceivingPlace();
+  forgetReturnPlaces();
+  final server = SlowServer()
+    ..offline = offline
+    ..askAfterPick = null
+    ..userCommands = commands;
+  final (hub, s) = await start(tester, server);
+  await press(tester, tile);
+  if (doc != null) await press(tester, doc);
+  return (server, hub, s);
+}
+
+num got(FakeServer server, int line) => num.parse('${server.inboundLines.firstWhere((l) => l['line_id'] == line)['qty_received']}');
+
+void main() {
+  const receive = ['receive', 'correct_receipt', 'close_receipt'];
+  const returns = ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'];
+
+  Future<void> four(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await press(tester, 'recv.confirm');
+  }
+
+  // A1: the answer comes, the reading after it is lost and the device has no copy (a warehouse without the queue, or
+  // the copy went with a step nothing foretells): the receipt still says 0 and takes the same goods again
+  for (final how in ['a warehouse without the queue', 'the copy dropped by a take back']) {
+    testWidgets('A1 a line written after its receipt was opened again, the reading lost, $how: received once', (tester) async {
+      final (server, hub, s) = await open(tester, receive, 'menu.receive',
+          doc: 'recv.order.7', offline: how.startsWith('a ware') ? const {'max_steps': 0, 'max_hours': 8} : queueOn);
+      await say(tester, hub, 'rampa');
+      if (!how.startsWith('a ware')) {
+        await four(tester, hub);
+        await press(tester, 'recv.undo');
+        await press(tester, 'ask.yes');
+        expect(got(server, 61), 0);
+      }
+      final gate = server.gate = Completer<void>();
+      await four(tester, hub);
+      server.gate = null;
+      await openAgain(tester, 'recv.order.7');
+      server.unreachable.add('/v1/inbound-orders/7');
+      gate.complete();
+      await settle(tester);
+      server.unreachable.clear();                              // one lost answer, the network is fine again
+      final said = message(tester), shown = count(tester, 'recv.line.61');
+      if (num.parse(shown) == 0) await four(tester, hub);      // the screen says nothing was received
+      await tester.pumpAndSettle();
+      expect(got(server, 61), 4, reason: 'shown: $shown, said: $said, then: ${message(tester)}');
+      expect(s.unsent, null);
+    });
+  }
+
+  Future<void> oneBack(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART', 'ret.confirm']) {
+      await press(tester, k);
+    }
+  }
+
+  testWidgets('A2 goods of a return written after it was opened again, the reading lost: received once', (tester) async {
+    final (server, hub, s) = await open(tester, returns, 'menu.returns', doc: 'ret.order.5');
+    await oneBack(tester, hub);
+    final gate = server.gate = Completer<void>();
+    await say(tester, hub, 'RAMPA');
+    expect(server.held, ['receive_return']);
+    server.gate = null;
+    await openAgain(tester, 'ret.order.5');
+    server.unreachable.add('/v1/inbound-orders/5');
+    gate.complete();
+    await settle(tester);
+    server.unreachable.clear();
+    final said = message(tester);
+    if (find.textContaining('1 / 2', skipOffstage: false).evaluate().isEmpty) await oneBack(tester, hub);
+    await tester.pumpAndSettle();
+    expect(num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'), 1,
+        reason: 'said: $said, then: ${message(tester)}');
+    expect(s.unsent, null);
+  });
+
+  // A3: held back once, the quantity stays in the field: one more press of Confirm (a glove, slow Wi-Fi) sends it
+  testWidgets('A3 the same line held back, Confirm pressed again without a new scan: received once', (tester) async {
+    final (server, hub, _) = await open(tester, receive, 'menu.receive', doc: 'recv.order.7');
+    await say(tester, hub, 'rampa');
+    final gate = server.gate = Completer<void>();
+    await four(tester, hub);
+    server.gate = null;
+    await openAgain(tester, 'recv.order.7');
+    await four(tester, hub);                                   // the receipt says 0: entered again, held back
+    expect(message(tester), startsWith('Neodoslané'));
+    gate.complete();
+    await tester.pump(const Duration(milliseconds: 300));
+    final shown = count(tester, 'recv.line.61');
+    if (has('recv.confirm')) await press(tester, 'recv.confirm');
+    await tester.pumpAndSettle();
+    expect(got(server, 61), 4, reason: 'shown: $shown, said: ${message(tester)}');
+  });
+
+  // A4: lent and left; the lending screen opened again has nothing that shows the loan of the screen left
+  testWidgets('A4 a loan written after its screen was left and opened again: the person learns it, one piece is lent once', (tester) async {
+    final (server, hub, s) = await open(tester, ['lend', 'return_loan'], 'menu.loans');
+    final before = server.sent('lend').length;
+    Future<void> lend() async {
+      if (!has('loan.lend')) return;
+      await press(tester, 'loan.lend');
+      await say(tester, hub, 'OS-42');
+      await say(tester, hub, 'A-01-02');
+      await say(tester, hub, '8580000000001');
+    }
+
+    await lend();
+    final gate = server.gate = Completer<void>();
+    await press(tester, 'loan.confirm');
+    expect(server.held, ['lend'], reason: 'said: ${message(tester)}');
+    server.gate = null;
+    await leave(tester);
+    await lend();
+    gate.complete();
+    await settle(tester);
+    final said = message(tester);
+    if (said == null || !said.contains('BRZ')) await press(tester, 'loan.confirm');
+    await tester.pumpAndSettle();
+    expect(server.sent('lend').length - before, 1, reason: 'said: $said, then: ${message(tester)}, ${s.notice}');
+  });
+}

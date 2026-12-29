@@ -1,0 +1,212 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/step_queue.dart';
+import 'package:stowmesh_scanner/steps.dart';
+
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+import 'review_v22_queue_test.dart' show message, queueOn;
+import 'review_v23_away_test.dart' show settle;
+import 'review_v24_away_test.dart' show say, press, open, openAgain;
+
+/// Review v24, areas 2, 4 and 5: what the scanner says of the goods, told_settled, the lines collected before an update.
+const url = 'http://10.0.0.5:8080';
+
+/// A device that cannot write some of its records (full).
+class FullStore extends MemoryStore {
+  bool Function(String key, String? value) full = (_, _) => false;
+
+  @override
+  Future<void> write(String key, String? value) async {
+    if (value != null && full(key, value)) throw StateError('No space left on device');
+    return super.write(key, value);
+  }
+}
+
+Future<Session> login(FakeServer server, Store store, {String who = 'jano'}) async {
+  final s = newSession(server, store);
+  await s.start();
+  if (s.stage == Stage.disconnected) await s.connect(url, deviceToken);
+  if (s.stage != Stage.loggedIn) await s.login(who, '1234');
+  return s;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  WorkStep pick() => WorkStep('pick', {'task_id': 7, 'qty': '1', 'location_id': 101});
+
+  /// The step waited in the queue and the server refused it.
+  Future<QueuedStep> refused(FakeServer server, Session s) async {
+    await s.queue.add(pick(), 'pick:3', label: '1 ks');
+    server.refuseNext = ('pick', 'over_pick', 'Viac, ako treba');
+    await s.flushQueue();
+    return s.queue.refused.single;
+  }
+
+  testWidgets('T1 the instruction shown, the device full, restarted, settled by the office: the drop does not say told_settled', (tester) async {
+    final server = FakeServer()..offline = queueOn;
+    final store = FullStore();
+    var s = await login(server, store);
+    await refused(server, s);
+    final hub = ScanHub();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    store.full = (k, _) => k.startsWith('queue|');
+    await press(tester, 'queue.badge');
+    expect(find.text('Vráť tovar na miesto, odkiaľ si ho vzal.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    store.full = (_, _) => false;
+    s = await login(server, store);
+    server.officeSettled.add(s.queue.refused.single.step.id);
+    await s.askSettled();
+    await s.queue.discard(s.queue.refused.single);
+    await s.flushQueue();
+    expect(server.dropped.values.single['told_settled'], isNull);
+  }, skip: true); // open: goal B of review v24
+
+  test('T2 the instruction shown while the steps could not be moved to the number of the installation: it stays told', () async {
+    const inst = '11111111-1111-4111-8111-111111111111';
+    final server = FakeServer()..offline = queueOn;           // a server before the number
+    final store = FullStore();
+    var s = await login(server, store);
+    final q = await refused(server, s);
+    s.unsent = UnsentStep(WorkStep('return_loan', {'loan_id': 80, 'qty': '1', 'location_id': 101}), 5);
+    await s.logout();
+    server.installation = inst;                                // the server was updated, the device is nearly full
+    store.full = (k, _) => k.startsWith('unsent|inst:');
+    server.commandsDown = true;
+    await s.login('jano', '1234');
+    expect(s.queue.refused.single.told, false);
+    await s.queue.tell(s.queue.refused.single);                // the list "Not through" is shown
+    await s.logout();
+    store.full = (_, _) => false;
+    await s.login('jano', '1234');
+    expect(s.queue.refused.singleWhere((x) => x.step.id == q.step.id).told, true);
+  });
+
+  testWidgets('T3 a return lost on the way, entered again: what "Not through" says of the older step does not receive it twice', (tester) async {
+    final (server, hub, s) = await open(tester,
+        ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], 'menu.returns', doc: 'ret.order.5');
+    Future<void> one() async {
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '1');
+      for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART', 'ret.confirm']) {
+        await press(tester, k);
+      }
+    }
+
+    await one();
+    server.loseNextRequest = true;                             // Wi-Fi: the request never comes to the server
+    await say(tester, hub, 'RAMPA');
+    await openAgain(tester, 'ret.order.5');
+    expect(find.textContaining('1 / 2', skipOffstage: false), findsNothing);
+    await one();                                               // the screen says nothing was received
+    expect(find.textContaining('1 / 2', skipOffstage: false), findsWidgets);
+    await press(tester, 'queue.badge');
+    final says = tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data!;
+    if (says.contains('pošli krok znova')) await press(tester, 'queue.again');
+    await tester.pumpAndSettle();
+    expect(num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'), 1,
+        reason: 'the card said: $says; ${message(tester)}, ${s.queue.length}');
+  }, skip: true); // open: goal B of review v24
+
+  test('T4 a drop the server keeps refusing: the person has a way out of "Not through"', () async {
+    final server = FakeServer()..offline = queueOn;
+    final s = await login(server, MemoryStore());
+    final q = await refused(server, s);
+    server.failNext = (403, '{"error": "forbidden", "message": "x"}');
+    await s.queue.discard(q);
+    await s.flushQueue();
+    for (var i = 0; i < 5; i++) {
+      server.failNext = (403, '{"error": "forbidden", "message": "x"}');
+      await s.queue.again(s.queue.refused);
+      await s.flushQueue();
+    }
+    expect(s.queue.refused, hasLength(1));                     // documents the state: it never ends by itself
+    expect(server.sent('pick'), isEmpty);
+  });
+
+  const inst = 'inst:11111111-1111-4111-8111-111111111111';
+  Map<String, Object?> lines(int n) => {
+        'lines': [for (var i = 0; i < n; i++) {'item_id': 500 + i, 'sku': 'X$i', 'qty': '1'}]
+      };
+
+  test('U1 the lines of the older app, the device full at the first login: they are offered, not hidden', () async {
+    final server = FakeServer()
+      ..installation = inst.substring(5)
+      ..offline = queueOn;
+    final store = FullStore();
+    final s = newSession(server, store);
+    await s.start();
+    await s.connect(url, deviceToken);
+    store.values.addAll({'draft|$url|5|receive_free': jsonEncode(lines(12)), 'draft_keys': jsonEncode(['draft|$url|5|receive_free'])});
+    store.full = (k, _) => k.startsWith('draft|inst:');
+    await s.login('jano', '1234');
+    expect((await s.readDraft('receive_free'))?['lines'], hasLength(12), reason: 'kept: ${store.values.keys.where((k) => k.startsWith('draft|'))}');
+  });
+
+  test('U2 the lines of the older app hidden by a full device, new ones begun: the older ones are not lost', () async {
+    final server = FakeServer()
+      ..installation = inst.substring(5)
+      ..offline = queueOn;
+    final store = FullStore();
+    final s = newSession(server, store);
+    await s.start();
+    await s.connect(url, deviceToken);
+    store.values.addAll({'draft|$url|5|receive_free': jsonEncode(lines(12)), 'draft_keys': jsonEncode(['draft|$url|5|receive_free'])});
+    store.full = (k, _) => k.startsWith('draft|inst:');
+    await s.login('jano', '1234');
+    store.full = (_, _) => false;                              // some place again
+    await s.saveDraft('receive_free', lines(1));
+    await s.logout();
+    await s.login('jano', '1234');
+    expect(store.values.values.where((v) => v.contains('X11')), isNotEmpty, reason: 'kept: ${store.values.keys}');
+  });
+
+  test('U3 lines collected while the server was put back to a version without its number: the newer ones win', () async {
+    final server = FakeServer()
+      ..installation = inst.substring(5)
+      ..offline = queueOn;
+    final store = MemoryStore();
+    final s = await login(server, store);
+    await s.saveDraft('receive_free', lines(1));
+    await s.logout();
+    server.installation = null;                                // the older server for a day
+    await s.login('jano', '1234');
+    await s.saveDraft('receive_free', lines(12));
+    await s.logout();
+    server.installation = inst.substring(5);
+    await s.login('jano', '1234');
+    expect(store.values.values.where((v) => v.contains('X11')), isNotEmpty, reason: 'kept: ${store.values.keys}');
+  });
+
+  testWidgets('G1 a step refused, its answer lost, settled by the office: the same goods are not booked a second time without a word', (tester) async {
+    final (server, hub, s) = await open(tester,
+        ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], 'menu.returns', doc: 'ret.order.5');
+    Future<void> one() async {
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '1');
+      for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART', 'ret.confirm']) {
+        await press(tester, k);
+      }
+    }
+
+    await one();
+    server
+      ..refuseNext = ('receive_return', 'location_blocked', 'Miesto je zablokované')
+      ..answersLost = true;                                    // refused, the refusal never comes to the reader
+    await say(tester, hub, 'RAMPA');
+    server.answersLost = false;
+    server.officeSettled.add(s.unsent!.step.id);               // the office booked the piece by hand
+    await openAgain(tester, 'ret.order.5');
+    await one();
+    await settle(tester);
+    expect(server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received'], '0.000', reason: 'said: ${message(tester)}');
+  }, skip: true); // open: goal B of review v24
+}

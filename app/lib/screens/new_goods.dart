@@ -199,6 +199,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
   }
 
   Future<void> _save() async {
+    if (pressMeantOld(_qty)) return;
     final item = _item;
     if (item == null && _photos.isEmpty && !_sameWaiting) return fail(t('ng.photo_needed'));
     if (item != null && _place == null) return fail(t('ng.place_needed'));
@@ -236,7 +237,8 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     final label = '${formatQty('${step.args['qty']}')} ${_item?['uom'] ?? ''} · ${_item?['sku'] ?? _barcode ?? ''} · ${_place?.code ?? ''}';
     await guard(() async => r = foretold
         ? await runQueued(step, 'unexpected:${step.id}', label: label)
-        : await run(step, label: label));
+        : await run(step, label: label, of: '${step.command == 'receive_unexpected' ? 'unexpected' : 'new_goods'}:${step.id}'));
+    if (r == null && heldBack != null && mounted) qtyReplaced(_qty); // a press on its way has not read why it was not saved
     if (r == null || !mounted) return;
     final res = r!;
     final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};

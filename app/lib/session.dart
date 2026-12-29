@@ -343,19 +343,34 @@ class Session extends ChangeNotifier {
     return server == null || who == null ? null : 'draft|$server|$who|$screen';
   }
 
+  /// Where the lines kept before the server had its number still are ([_moveDrafts]).
+  String _oldDraftKey(String screen) => 'draft|${api?.baseUrl}|${user?.id}|$screen';
+  final _draftFrom = <String, String>{};
+
   Future<void> _drafts = Future.value(); // writes one after another: the list of keys is read and written
 
   Future<Map<String, dynamic>?> readDraft(String screen) async {
     final k = _draftKey(screen);
     if (k == null) return null;
-    final j = await _get(k);
-    return j is Map<String, dynamic> ? j : null;
+    for (final from in [k, _oldDraftKey(screen)]) { // what could not be moved yet is offered where it is
+      final j = await _get(from);
+      if (j is! Map<String, dynamic>) continue;
+      _draftFrom[screen] = from;
+      return j;
+    }
+    return null;
   }
 
   /// [draft] null = nothing kept any more (sent, or dropped by the person).
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
     final k = _draftKey(screen);
-    return k == null ? Future.value() : _put(k, draft).catchError((Object _) {}); // a full device: only on the screen
+    if (k == null) return Future.value();
+    final from = _draftFrom[screen] == _oldDraftKey(screen) ? _draftFrom[screen] : null;
+    return _put(k, draft).then((_) async {
+      if (from == null || from == k) return;
+      await _put(from, null); // read from there: its lines are in this one
+      _draftFrom.remove(screen);
+    }).catchError((Object _) {}); // a full device: only on the screen
   }
 
   /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
@@ -485,7 +500,8 @@ class Session extends ChangeNotifier {
     final keys = await _draftKeys();
     for (final k in [...keys.where((k) => k.startsWith('draft|$url|'))]) {
       final to = 'draft|$home|${k.substring('draft|$url|'.length)}';
-      if (!keys.contains(to)) await store.write(to, await store.read(k));
+      if (keys.contains(to)) continue; // both have lines (an older server for a while): the other is offered after it
+      await store.write(to, await store.read(k));
       keys.add(to);
       await store.write('draft_keys', jsonEncode(keys.toList()));
       await store.write(k, null);
@@ -501,7 +517,7 @@ class Session extends ChangeNotifier {
     final old = [for (final k in keys) if (k.startsWith('queue|$url|') || k.startsWith('unsent|$url|')) k]..sort();
     if (old.isEmpty) return;
     left.addAll(old);
-    final copied = <String, String>{};
+    final copied = <String, String>{}, before = <String, String?>{};
     for (final k in old) {
       final who = k.substring(k.lastIndexOf('|') + 1), kind = k.substring(0, k.indexOf('|')), to = '$kind|$home|$who';
       if (kind == 'unsent' && left.contains('queue|$url|$who') && !copied.containsKey('queue|$url|$who')) continue;
@@ -511,8 +527,12 @@ class Session extends ChangeNotifier {
           await store.write(to, there == null ? from : (kind == 'queue' ? StepQueue.joined(from, there) ?? there : there));
         }
         copied[k] = to;
+        before[k] = there;
       } catch (_) {
-        copied.remove('queue|$url|$who'); // its copy at the new place has the same ids: joined by the next login
+        // the queue is worked with where it was: its copy at the new place would come back from before that work
+        // (a step dropped since, an instruction shown since)
+        final q = 'queue|$url|$who';
+        if (copied.remove(q) != null) await store.write('queue|$home|$who', before[q]);
       }
     }
     await store.write('draft_keys', jsonEncode({...keys, ...copied.values}.toList()));

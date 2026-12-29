@@ -373,6 +373,17 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     final who = _who!;
+    // lent before this screen was left, its answer came after: said once, before the same thing is lent again
+    final said = App.of(context).session.writtenAway['lend:${who.ident}'];
+    final before = said?.where((g) => g.itemId == _item!['item_id']).firstOrNull;
+    if (before != null) {
+      said!.remove(before);
+      setState(() {
+        _item = null;
+        _stage = _place!.tag ? LendStage.place : LendStage.item;
+      });
+      return fail(t('offline.older_written', {'label': before.label}));
+    }
     await _send(WorkStep('lend', {
       'location_id': _place!.id,
       'item_id': _item!['item_id'],
@@ -384,8 +395,12 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
+    final session = App.of(context).session;
     final label = '${step.args['qty']} ${_item!['uom'] ?? ''} · ${_item!['sku']} · ${_place!.code} · ${_who!.name}';
     await guard(() async => r = await run(step, label: label, of: 'lend:${_who!.ident}'));
+    if (r != null && !mounted) {
+      (session.writtenAway['lend:${_who!.ident}'] ??= []).add((itemId: step.args['item_id'] as int?, label: label, text: ''));
+    }
     if (r == null || !mounted) return;
     final item = _item!;
     final who = _who!;

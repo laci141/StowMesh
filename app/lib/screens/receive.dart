@@ -540,7 +540,17 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           'close_receipt' => await runAfterQueue(step, _doc),
           _ => await run(step, label: label, of: _doc),
         });
-    if (r == null) return;
+    if (r == null) {
+      // an older step did it already: one more press of Confirm would do it twice, the goods are scanned again
+      if (heldBack != null && mounted && _stage == RecvStage.qty) {
+        setState(() {
+          _line = null;
+          _tag = null;
+          _stage = RecvStage.item;
+        });
+      }
+      return;
+    }
     final res = r!;
     if (!mounted) {
       if (step.command == 'receive_unexpected') {

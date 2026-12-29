@@ -1,0 +1,193 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+
+import 'package:stowmesh_scanner/widgets/stow_ui.dart' show QtyHero;
+import 'package:stowmesh_scanner/widgets/work_steps.dart' show qtyText;
+
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+import 'review_v22_queue_test.dart' show start, message, queueOn;
+import 'review_v23_away_test.dart' show SlowServer, settle;
+import 'review_v24_away_test.dart' show say, press, has, leave, open, openAgain;
+
+/// Review v24, area 3: moves, steps of many lines, a step sent twice without an answer, a restart.
+num ramp(FakeServer s) => num.parse('${s.stock.firstWhere((x) => x['stock_id'] == 201)['qty']}');
+
+/// What the ramp offers of the row 201.
+String row201(WidgetTester tester) => find.byKey(const Key('put.row.201')).evaluate().isEmpty
+    ? 'gone'
+    : qtyText(num.parse(tester
+        .widget<QtyHero>(find.descendant(of: find.byKey(const Key('put.row.201')), matching: find.byType(QtyHero)))
+        .qty));
+
+void main() {
+  const moves = ['putaway', 'tag_move', 'mark_full'];
+
+  Future<void> moveFour(WidgetTester tester, ScanHub scanner) async {
+    await press(tester, 'put.row.201');
+    await say(tester, scanner, 'B-05-01');
+    await typeOnKeypad(tester, '4');
+    await press(tester, 'put.confirm');
+  }
+
+  for (final lost in [false, true]) {
+    testWidgets('B1 a move written at once, its answer slow, Move opened again${lost ? ', the reading after it lost' : ''}: the ramp keeps what is left',
+        (tester) async {
+      final (server, hub, s) = await open(tester, moves, 'menu.putaway');
+      expect(row201(tester), '10');
+      server.commandAnswerDelay = const Duration(seconds: 8);  // written, the answer is slow
+      await moveFour(tester, hub);
+      server.commandAnswerDelay = Duration.zero;
+      expect(ramp(server), 6);
+      await openAgain(tester, 'menu.putaway');
+      expect(row201(tester), '6');
+      if (lost) server.unreachable.addAll(['/v1/work/putaway', '/v1/work/putaway-carts']);
+      await tester.pump(const Duration(seconds: 8));
+      await settle(tester);
+      expect(s.unsent, null);
+      expect(row201(tester), '6', reason: 'said: ${message(tester)}');
+      if (!lost) {
+        server.down = true;                                    // later without the network: the copy of the device
+        await openAgain(tester, 'menu.putaway');
+        expect(row201(tester), '6', reason: 'said: ${message(tester)}');
+      }
+    });
+  }
+
+  testWidgets('B2 a move written after Move was opened again, the reading lost, no copy: moved once', (tester) async {
+    final (server, hub, _) = await open(tester, moves, 'menu.putaway', offline: const {'max_steps': 0, 'max_hours': 8});
+    final gate = server.gate = Completer<void>();
+    await moveFour(tester, hub);
+    server.gate = null;
+    await openAgain(tester, 'menu.putaway');
+    server.unreachable.addAll(['/v1/work/putaway', '/v1/work/putaway-carts']);
+    gate.complete();
+    await settle(tester);
+    server.unreachable.clear();
+    final shown = row201(tester), said = message(tester);
+    if (shown == '10') await moveFour(tester, hub);
+    await tester.pumpAndSettle();
+    expect(ramp(server), 6, reason: 'shown: $shown, said: $said');
+  });
+
+  testWidgets('B3 a move held back, Confirm pressed again: moved once', (tester) async {
+    final (server, hub, _) = await open(tester, moves, 'menu.putaway');
+    final gate = server.gate = Completer<void>();
+    await moveFour(tester, hub);
+    server.gate = null;
+    await openAgain(tester, 'menu.putaway');
+    await moveFour(tester, hub);
+    expect(message(tester), startsWith('Neodoslané'));
+    gate.complete();
+    await tester.pump(const Duration(milliseconds: 300));
+    if (has('put.confirm')) await press(tester, 'put.confirm');
+    await tester.pumpAndSettle();
+    expect(ramp(server), 6, reason: 'said: ${message(tester)}');
+  });
+
+  // a step that names its goods in lines has no key of its goods: nothing asks about the older one
+  Future<void> free(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'B-05-01');
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '5');
+    await press(tester, 'rcf.add');
+    await press(tester, 'rcf.send');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'ask.yes');
+  }
+
+  Future<void> issue(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'B-05-01');
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await press(tester, 'iss.add');
+    final reason = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('iss.reason.'));
+    await tester.ensureVisible(reason.first);
+    await tester.tap(reason.first);
+    await settle(tester);
+    await press(tester, 'iss.send');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'ask.yes');
+  }
+
+  for (final (command, tile, work) in [('receive_free', 'menu.receive_free', free), ('issue_stock', 'menu.issue', issue)]) {
+    testWidgets('B4 $command written, the reader switched off before its answer, entered again: written once', (tester) async {
+      final server = SlowServer()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = MemoryStore();
+      final (hub, _) = await start(tester, server, store);
+      await press(tester, tile);
+      server.commandAnswerDelay = const Duration(seconds: 6);
+      await work(tester, hub);
+      expect(server.sent(command), hasLength(1), reason: 'said: ${message(tester)}');
+      final off = MemoryStore()..values.addAll(store.values);  // what is on the device when it goes off
+      await tester.pumpWidget(const SizedBox());               // the battery
+      server.commandAnswerDelay = Duration.zero;
+      await tester.pump(const Duration(seconds: 7));
+      final (hub2, s2) = await start(tester, server, off);
+      expect(s2.unsent?.step.command, command);
+      await press(tester, tile);
+      await work(tester, hub2);
+      final said = message(tester);
+      await tester.pumpAndSettle();
+      expect({for (final c in server.sent(command)) c['step_id']}, hasLength(1),
+          reason: 'said: $said; not through: ${s2.queue.refused.map((q) => q.refused)}');
+    });
+  }
+
+  // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it
+  testWidgets('B5 "Retry" of a step sent without an answer, the network still down: it stays pending', (tester) async {
+    final (server, hub, s) = await open(tester,
+        ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], 'menu.returns', doc: 'ret.order.5');
+    Future<void> one() async {
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '1');
+      for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART', 'ret.confirm']) {
+        await press(tester, k);
+      }
+    }
+
+    server.loseNextRequest = true;                             // the first never comes to the server
+    await one();
+    await say(tester, hub, 'RAMPA');
+    expect(s.unsent, isNotNull);
+    await openAgain(tester, 'ret.order.5');
+    server.down = false;
+    // known not to be written: the second goes, and is lost too
+    server.commandsDown = true;
+    await one();
+    final second = s.unsent!.step.id;
+    expect(s.queue.refused, hasLength(1));
+    server.down = true;
+    await press(tester, 'work.retry');
+    final said = message(tester);
+    expect(has('work.retry'), true, reason: 'said: $said');
+    await leave(tester);
+    expect(s.unsent?.step.id, second);
+    expect(s.notice?.$1, 'unsent_left', reason: 'said: $said');
+  });
+
+  testWidgets('B6 an older move refused while a quantity is being confirmed: the press does not move what was not read', (tester) async {
+    final (server, hub, s) = await open(tester, moves, 'menu.putaway');
+    server.commandsDown = true;
+    await moveFour(tester, hub);                               // waits in the queue: the ramp says 6
+    expect(row201(tester), '6');
+    await press(tester, 'put.row.201');
+    await say(tester, hub, 'B-05-01');
+    await typeOnKeypad(tester, '6');                           // the six he has in hand
+    server
+      ..commandsDown = false
+      ..refuseNext = ('putaway', 'location_blocked', 'Miesto je zablokované');
+    await s.flushQueue();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('put.confirm')), warnIfMissed: false);
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(message(tester), isNot(contains('10 ks')), reason: 'typed 6, the ramp has ${ramp(server)}');
+  });
+}
