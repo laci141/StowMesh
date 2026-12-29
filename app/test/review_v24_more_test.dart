@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/receive.dart' show forgetReceivingPlace;
 import 'package:stowmesh_scanner/session.dart';
 
 import 'package:stowmesh_scanner/widgets/stow_ui.dart' show QtyHero;
@@ -163,6 +164,63 @@ void main() {
       await press(tester, 'ask.yes');
       await tester.pumpAndSettle();
       expect({for (final c in server.sent(command)) c['step_id']}, hasLength(2));
+    });
+  }
+
+  // capability review 462: started without network, the reader puts the new step into the queue at once; the older one is
+  // still kept outside it (Session.unsent) and has to be told apart there too
+  Future<void> four(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'rampa');
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+    await press(tester, 'recv.confirm');
+  }
+
+  for (final (command, tiles, work) in [
+    ('receive_free', ['menu.receive_free'], free),
+    ('receive', ['menu.receive', 'recv.order.7'], four),
+  ]) {
+    testWidgets('B7 $command lost, the reader switched off and started without network, entered again: what it says does not write it twice',
+        (tester) async {
+      forgetReceivingPlace();
+      final server = SlowServer()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = MemoryStore();
+      final (hub, s) = await start(tester, server, store);
+      Future<void> openWork() async {
+        for (final k in tiles) {
+          await press(tester, k);
+        }
+      }
+
+      await openWork();
+      server.gate = Completer<void>();                         // never opens: the request does not come to the server
+      await work(tester, hub);
+      expect(server.held, [command], reason: 'said: ${message(tester)}');
+      final off = MemoryStore()..values.addAll(store.values);  // what is on the device when it goes off
+      await tester.pumpWidget(const SizedBox());               // the battery
+      s.queue.close();                                         // it sends nothing any more
+      await tester.pump(const Duration(minutes: 1));
+      server
+        ..gate = null
+        ..down = true;
+      forgetReceivingPlace();
+      final (hub2, s2) = await start(tester, server, off);
+      final old = s2.unsent!.step.id;
+      expect(s2.queue.online, false);
+      server.down = false;                                     // Wi-Fi is back
+      await openWork();
+      await work(tester, hub2);
+      final said = message(tester);
+      await tester.pumpAndSettle();
+      expect(server.sent(command), hasLength(1), reason: 'said: $said');
+      expect(server.sent(command).single['step_id'], isNot(old));
+      expect(s2.unsent, null, reason: 'the home screen would offer to send it again without a word');
+      expect(s2.queue.refused.single.step.id, old);
+      await press(tester, 'queue.badge');
+      expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data, startsWith('Ten istý tovar si potom zapísal znova.'));
+      expect(has('queue.again_all'), false);
     });
   }
 

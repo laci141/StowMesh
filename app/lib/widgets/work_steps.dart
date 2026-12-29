@@ -341,6 +341,15 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _behind = UnsentStep(step, session.user?.id, label, doc);
       heldBack = null;
       if (await _doneBefore(session, step, doc) || !mounted) return null;
+      // the older one is still kept outside the queue (started without network): there it would be offered again
+      // without a word about these goods (capability review 462)
+      if (session.unsent case final u? when _lost.contains(u.step.id)) {
+        if (!await session.setUnsentAside()) {
+          fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+          return null; // "Retry" tries it again
+        }
+        if (!mounted) return null; // the session has it since the screen was left
+      }
       pending = before;
       _behind = null;
       if (await queue.add(step, doc, label: label, shown: shown)) {
