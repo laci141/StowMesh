@@ -40,10 +40,10 @@ def _settle(w, body, note="by hand"):
     w.do("settle_refused_step", w.boss_ctx, refused_step_id=rid, note=note)
 
 
-def _drop_it(w, client, h, body):
+def _drop_it(w, client, h, body, **more):
     r = client.post("/v1/commands/drop_refused_step", headers=h, json={
         "step_id": str(uuid.uuid4()), "client_time": _now(w).isoformat(), "dropped_step": body["step_id"],
-        "dropped_command": "putaway", "dropped_time": body["client_time"]})
+        "dropped_command": "putaway", "dropped_time": body["client_time"], **more})
     assert r.status_code == 200, r.text
     return r.json()["status"]
 
@@ -94,6 +94,34 @@ def test_a_drop_that_comes_after_the_office_settled_the_step(world):
     assert (_checks(w, a, w.y), _in_batch(w, a)) == (1, 0)
     _count(w, a, w.y, 10)
     assert _drop_it(w, client, h, body) == "settled" and _checks(w, a, w.y) == 0
+
+
+def test_a_count_after_the_settling_holds_when_the_step_is_only_cleared(world):
+    """Capability review 420: the worker was only told that the office settled the step, so no goods go back."""
+    w = world
+    a, b, st = _places(w, "C")
+    client, h, body = _refused_move(w, st, b, 3)
+    _settle(w, body)
+    _count(w, a, w.y, 7)
+    for _ in range(2):
+        assert _drop_it(w, client, h, body, told_settled=True) == "settled"
+        assert (_checks(w, a, w.y), _in_batch(w, a)) == (0, 1)
+
+
+def test_a_late_count_after_the_settling_holds_when_the_step_is_only_cleared(world, monkeypatch):
+    """The same with a count that waited in the queue of a colleague until the step was cleared."""
+    w = world
+    monkeypatch.setattr(counting, "LATE_S", 0)
+    a, b, st = _places(w, "CLEARED")
+    with w.db.begin() as c:
+        dev = insert(c, "device", dict(code="RF-L22CLEARED", kind="scanner"))
+    cid = w.do("create_count", w.boss_ctx, warehouse_id=w.wh, location_ids=[a])["count_id"]
+    client, h, body = _refused_move(w, st, b, 3)
+    _settle(w, body)
+    counted = _now(w)
+    assert _drop_it(w, client, h, body, told_settled=True) == "settled"
+    late = Ctx(user_id=w.boss, device_id=dev, client_step_id=uuid.uuid4(), client_time=counted)
+    assert not run(w.db, late, "count_scan", count_id=cid, location_id=a, item_id=w.y, qty=10)["needs_recount"]
 
 
 # ------------------------------------------------------------------ A2: a count from the queue after the end of a step

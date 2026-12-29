@@ -43,6 +43,9 @@ if os.environ.get("STOWMESH_SQL_LOG"):
     _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
     log.addHandler(_h)
     log.setLevel(logging.INFO)
+    log.propagate = False
+else:                           # a program that logs at INFO (serve) gets no statements unless asked
+    log.setLevel(logging.WARNING)
 
 psycopg2.extras.register_uuid()
 

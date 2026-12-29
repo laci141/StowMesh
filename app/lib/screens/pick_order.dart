@@ -934,6 +934,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     final left = step.command == 'pick_short'
         ? 0
         : (num.tryParse(row.qty) ?? 0) - (num.tryParse('${step.args['qty']}') ?? 0);
+    if (left < -0.0005) {
+      // more lots at the place, a row for each: the pick goes on over the next one ([_most])
+      final next = _rows!.indexWhere((x) => x != row && x.taskId == row.taskId && x.locationCode == row.locationCode);
+      if (next >= 0) {
+        final other = _rows![next];
+        _rows!.removeAt(i);
+        return _applyLocally(step.withArgs({...step.args, 'qty': qtyText(-left)}), other);
+      }
+    }
     if (left > 0.0005) {
       _rows![i] = PickRow(
         taskId: row.taskId,

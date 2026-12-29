@@ -22,6 +22,7 @@
    "session_id": "number",
    "step_item": "bool",
    "tag_patterns": [],
+   "told_settled": "bool",
    "ui_events": "bool",
    "user": {
     "display_name": "string",

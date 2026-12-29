@@ -26,7 +26,8 @@ COMMAND = {"receive": Msg("Receiving"), "receive_return": Msg("Return"), "receiv
            "pick": Msg("Pick"), "collect_stop": Msg("Pick on a cart"), "pick_short": Msg("Not found"),
            "move_allocated": Msg("Move"), "unpick": Msg("Pick taken back"), "sort_item": Msg("Sorting into parcels"),
            "count_scan": Msg("Count"), "finish_location": Msg("Place counted"), "tag_return": Msg("Put back on stock"),
-           "correct_receipt": Msg("Correction of a receipt"), "lend": Msg("Loan"), "return_loan": Msg("Return of a loan")}
+           "correct_receipt": Msg("Correction of a receipt"), "lend": Msg("Loan"), "return_loan": Msg("Return of a loan"),
+           "issue_stock": Msg("Issue without a document"), "receive_free": Msg("Receiving without a document")}
 # what the arguments of a step name: argument -> (columns, tables, key)
 NAMES = {
     "inbound_line_id": ("l.id, o.warehouse_id, i.sku, i.name AS item_name, l.erp_item_code, o.id AS receipt_id, o.erp_doc_no AS doc",
@@ -48,7 +49,7 @@ def _named(c, me, rows):
     work in (a scan of a foreign place is refused for that)."""
     found = {}
     for key, (cols, tables, pk) in NAMES.items():
-        ids = sorted({r["args"][key] for r in rows if isinstance(r["args"].get(key), int)})
+        ids = sorted({row_id(r["args"].get(key)) for r in rows} - {None})
         p = {}
         if ids:
             found[key] = {x.id: x for x in c.all(f"SELECT {cols} FROM {S}.{tables.format(S=S)} "
@@ -57,7 +58,7 @@ def _named(c, me, rows):
     for r in rows:
         r["what"] = {}
         for key, by_id in found.items():
-            r["what"].update({k: v for k, v in (by_id.get(r["args"].get(key)) or {}).items() if k not in ("id", "warehouse_id") and v is not None})
+            r["what"].update({k: v for k, v in (by_id.get(row_id(r["args"].get(key))) or {}).items() if k not in ("id", "warehouse_id") and v is not None})
     return rows
 
 
@@ -80,11 +81,11 @@ def _later(c, found):
     for r in found:
         r["later"] = []
     for key, tables in LATER.items():
-        mine = [r for r in open_ if isinstance(r["args"].get(key), int)]
+        mine = [r for r in open_ if row_id(r["args"].get(key))]
         if not mine:
             continue
         p = {"since": min(_utc(r.client_time or r.refused_at) for r in mine)}
-        ids = in_list("i", sorted({r["args"][key] for r in mine}), p)
+        ids = in_list("i", sorted({row_id(r["args"][key]) for r in mine}), p)
         by = {}
         for m in c.all(f"SELECT k.id AS k_id, m.qty, m.occurred_at, u.display_name FROM {tables.format(S=S)} "
                        f"JOIN {S}.app_user u ON u.id = m.user_id WHERE k.id IN ({ids}) AND m.occurred_at > %(since)s "
@@ -92,8 +93,13 @@ def _later(c, found):
             by.setdefault(m.k_id, []).append(m)
         for r in mine:
             since = _utc(r.client_time or r.refused_at)
-            r["later"] += [m for m in by.get(r["args"][key], ()) if _utc(m.occurred_at) > since]
+            r["later"] += [m for m in by.get(row_id(r["args"][key]), ()) if _utc(m.occurred_at) > since]
     return found
+
+
+def _lines(args):
+    """The lines of an issue or a receipt without a document."""
+    return [x for k in LINES if isinstance(args.get(k), list) for x in args[k] if isinstance(x, dict)]
 
 
 def rows(c, me, view="waiting", wh=None, limit=ROWS_MAX):
@@ -102,13 +108,18 @@ def rows(c, me, view="waiting", wh=None, limit=ROWS_MAX):
     if cond := wh_where(me, "r.warehouse_id", wh, p):
         where += f" AND {cond}"
     out = c.all(f"""
-SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.code, r.message, r.client_time, r.refused_at, r.tries, r.late,
+SELECT {TOP[c.dialect]} r.id, r.command, r.args, r.step_lines, r.code, r.message, r.client_time, r.refused_at, r.tries, r.late,
        r.dropped_at, r.settled_at, r.note, d.code AS device, u.display_name, s.display_name AS settled_name,
        CASE WHEN {WAITING} THEN 1 ELSE 0 END AS waiting
   FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
   LEFT JOIN {S}.app_user s ON s.id = r.settled_by
  WHERE {where} ORDER BY r.id DESC {LIMIT[c.dialect]}""", p)
-    return _later(c, _named(c, me, [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message))) for r in out]))
+    found = [Row(r, args=json.loads(r.args), reason=from_json(json.loads(r.message)),
+                 lines=[{"args": x} for x in _lines(kept_args(r))]) for r in out]
+    lines = [x for r in found for x in r.lines]
+    for i in range(0, len(lines), CHUNK):
+        _named(c, me, lines[i:i + CHUNK])
+    return _later(c, _named(c, me, found))
 
 
 # what the arguments of a step name -> the places of its goods
@@ -131,7 +142,7 @@ def places_of(c, me, wh):
     for row in c.all(f"SELECT r.args, r.step_lines FROM {S}.refused_step r WHERE r.late = %(final)s AND {WAITING}"
                      + (f" AND {cond}" if cond else ""), p):
         args = kept_args(row)
-        for part in [args, *(x for k in LINES for x in args.get(k) or () if isinstance(x, dict))]:
+        for part in [args, *_lines(args)]:
             for k in ("location_id", "to_location_id", "stock_id", "task_id"):
                 named["location_id" if k == "to_location_id" else k].add(row_id(part.get(k)))
             if isinstance(part.get("tag_code"), str):

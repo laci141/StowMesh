@@ -216,6 +216,7 @@ class Principal:
     warehouses: frozenset | None = None   # B3.4: the warehouses the user works in, None = every warehouse
     queue_steps: int | None = None        # Z102: the steps waiting on the device as last written
     installation: str | None = None       # Z107
+    app_version: str | None = None        # the version of the app as last written with the device
 
     def ctx(self, step_id, client_time=None, item_id=None):
         return Ctx(user_id=self.user_id, device_id=self.device_id, session_id=self.session_id,
@@ -247,7 +248,7 @@ def authenticate(db, token, idle_minutes=0, session_hours=24):
     idle_minutes > 0: a session token without a request for longer than idle_minutes expires (M15, shared scanners)."""
     with db.connect() as c:
         t = c.one(f"""
-SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.queue_steps,
+SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.queue_steps, d.app_version,
        (SELECT n.installation FROM {S}.installation n WHERE n.id = 1) AS installation
   FROM {S}.api_token t
   LEFT JOIN {S}.device d ON d.id = t.device_id
@@ -265,7 +266,7 @@ SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id, u.lang, d.qu
     if idle_minutes > 0 and t.session_id is not None:
         _touch_session(db, t.id, idle_minutes, session_hours)
     return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id, t.lang, whs, t.queue_steps,
-                     None if t.installation is None else str(t.installation).lower())
+                     None if t.installation is None else str(t.installation).lower(), t.app_version)
 
 
 INSTALLATION_HEADER = "X-Stowmesh-Installation"    # whose data the screens and the queue of the scanner hold
@@ -293,6 +294,16 @@ def _note_queue(request, who):
             "queue_since": datetime.now(timezone.utc) - timedelta(seconds=age) if steps else None})
 
 
+def _note_app(request, who):
+    """The version of the app on the device (User-Agent), written when it changes: before a restore the office must know
+    which scanners have an old one (docs/deployment.md, review v23 A15)."""
+    m = re.match(r"Stowmesh/(\S{1,40})(?:\s|$)", request.headers.get("user-agent", ""))
+    if m is None or who.device_id is None or m.group(1) == who.app_version:
+        return
+    with request.app.state.db.begin() as c:
+        update(c, "device", who.device_id, {"app_version": m.group(1)})
+
+
 _bearer = HTTPBearer(auto_error=False)
 
 
@@ -311,6 +322,7 @@ def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depe
         raise ApiError(401, "other_installation", "The server works with another database now — sign in again")
     request.state.who = who
     _note_queue(request, who)
+    _note_app(request, who)
     _asked_warehouse(request, who)
     return who
 
@@ -557,7 +569,8 @@ def me(request: Request, who: Principal = Depends(principal)):
            "ui_events": bool(getattr(request.app.state, "ui_events", False)),   # the app records its controls
            "server_commit": getattr(request.app.state, "commit", None),         # review v19 #2 A15
            "installation": installation(request.app.state.db),                  # Z107
-           "step_item": True}           # review v22 A5: a step may say its item (step_item_id); an older server refuses it
+           "step_item": True,           # review v22 A5: a step may say its item (step_item_id); an older server refuses it
+           "told_settled": True}        # so does a drop (told_settled of drop_refused_step, capability review 419)
     if who.erp_system_id is not None:           # an ERP adapter checks its map of warehouses before it starts
         with request.app.state.db.connect() as c:
             out["warehouses"] = c.column(f"SELECT code FROM {S}.warehouse ORDER BY code")

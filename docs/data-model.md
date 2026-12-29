@@ -250,6 +250,8 @@ parcel**
 Write lock: PostgreSQL `SELECT … FOR NO KEY UPDATE`, SQL Server `SELECT … FROM t WITH (UPDLOCK, ROWLOCK)`. Without
 the hint SQL Server with `READ_COMMITTED_SNAPSHOT` would only read a snapshot and lock nothing. Locking a set of rows
 reads them, locks them by id and checks that the set did not change; otherwise the transaction is retried.
+SQL Server and MariaDB lock every row they read and read a small table whole in spite of an index, so the rows of counts,
+checks and refused steps are found without a lock there and then locked one by one by id (`core.locked_each`).
 
 The `pick` command, as sent to PostgreSQL (SQL Server differs only in the lock syntax):
 

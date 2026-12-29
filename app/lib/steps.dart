@@ -38,6 +38,16 @@ class WorkStep {
   /// It says what happened to goods (also a whole tag moved, or an order merged into a parcel), not only to a document.
   bool get hasGoods => command == 'merge_order' || args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
 
+  /// The row of the server or the item its quantity is counted on: a later step of the same document with the same one
+  /// may be this work done again (capability review 425). A whole tag moved again only goes elsewhere: null.
+  String? get goodsKey {
+    if (args['qty'] == null) return null;
+    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id']) {
+      if (args[k] != null) return '$k:${args[k]}';
+    }
+    return null;
+  }
+
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};
 
   /// Kept on the device for a step whose result is not known (review v17 V5): the same id after a restart.
@@ -56,6 +66,15 @@ class WorkStep {
 /// and sends the same step again.
 /// The whole step goes under the person who started it, also when a colleague logs in meanwhile (review v21).
 Future<Map<String, dynamic>> runStep(Session s, WorkStep step, {int maxReplans = 3}) async {
+  s.onTheWay.add(step.id);
+  try {
+    return await _runStep(s, step, maxReplans);
+  } finally {
+    s.onTheWay.remove(step.id);
+  }
+}
+
+Future<Map<String, dynamic>> _runStep(Session s, WorkStep step, int maxReplans) async {
   final api = s.api!, token = s.token;
   for (var round = 0;; round++) {
     final r = await api.post('/v1/commands/${step.command}',

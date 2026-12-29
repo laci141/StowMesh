@@ -41,7 +41,7 @@ def _server(request):
 
 def _page(request, me, status=200, errors=None, form=None, issued=None):
     with request.app.state.db.connect() as c:
-        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, d.queue_steps, d.queue_since, (SELECT COUNT(*) FROM {S}.api_token t "
+        rows = c.all(f"SELECT d.id, d.code, d.kind, d.last_seen, d.queue_steps, d.queue_since, d.app_version, (SELECT COUNT(*) FROM {S}.api_token t "
                      "WHERE t.device_id = d.id AND t.revoked_at IS NULL AND t.user_id IS NULL) AS tokens, "
                      f"{NEWEST_CODE} AS newest_code FROM {S}.device d WHERE NOT ({WEB_LOGIN}) "
                      "ORDER BY CASE WHEN d.kind = 'scanner' THEN 0 ELSE 1 END, d.kind, d.code")

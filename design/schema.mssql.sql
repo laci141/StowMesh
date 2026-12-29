@@ -165,6 +165,7 @@ CREATE TABLE stowmesh.device (
     last_seen DATETIMEOFFSET NULL,
     queue_steps INTEGER NULL,
     queue_since DATETIMEOFFSET NULL,
+    app_version NVARCHAR(40) NULL,
     CONSTRAINT device_pkey PRIMARY KEY (id),
     CONSTRAINT device_code_key UNIQUE (code)
 )
@@ -263,6 +264,8 @@ CREATE TABLE stowmesh.erp_system (
     waiting_docs INTEGER NULL,
     waiting_since DATETIMEOFFSET NULL,
     waiting_note NVARCHAR(500) NULL,
+    -- when its adapter last asked for messages (POST /v1/outbox/fetch)
+    adapter_seen_at DATETIMEOFFSET NULL,
     CONSTRAINT erp_system_pkey PRIMARY KEY (id),
     CONSTRAINT erp_system_doc_source_check CHECK (doc_source IN ('erp', 'wms')),
     CONSTRAINT erp_system_cancel_source_check CHECK (cancel_source IN ('erp', 'wms')),
@@ -939,6 +942,10 @@ CREATE TABLE stowmesh.outbox_message (
 GO
 
 CREATE INDEX outbox_due ON stowmesh.outbox_message (message_type, next_attempt_at) WHERE status IN ('pending', 'sent')
+GO
+
+-- review v23 A18: what the ERP did not take, on the board and in the e-mails; the queue keeps every message ever sent
+CREATE INDEX outbox_failed ON stowmesh.outbox_message (status, id) WHERE status IN ('rejected', 'dead')
 GO
 
 -- K6: a repeated send has its own key (send number), ERP deduplicates by it

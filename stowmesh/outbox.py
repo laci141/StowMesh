@@ -252,6 +252,13 @@ def _part_of(c, erp_system_id, message_id):
     return lock(c, "receipt_part", _load(m.payload)["part_id"], Msg("Receipt part"))
 
 
+def adapter_seen(db, erp_system_id):
+    """The adapter asked for messages: it runs (alerts.erp_silent). Written at most once a minute."""
+    with db.begin() as c:
+        c.execute(f"UPDATE {S}.erp_system SET adapter_seen_at = {NOW[c.dialect]} WHERE id = %(e)s AND (adapter_seen_at IS NULL "
+                  f"OR adapter_seen_at < {LATER[c.dialect]})", {"e": erp_system_id, "sec": -60})
+
+
 def report_waiting(db, erp_system_id, count, since=None, note=None):
     """Documents the adapter cannot take over from the ERP (a wrong setting, an answer it does not understand): the ERP has
     them as sent and Stowmesh does not know of them, so the office learns it only from here (alerts.erp_not_taken). Each

@@ -7,6 +7,7 @@ import '../app_scope.dart';
 import '../code_kind.dart';
 import '../scan.dart';
 import '../steps.dart';
+import '../strings.dart';
 import '../widgets/scan_bar.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/stow_ui.dart';
@@ -250,6 +251,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           if (_stage == RecvStage.place) _stage = RecvStage.item;
         }
       });
+      if (pending == null) _sayAway(); // else once the step on the way is done
       return true;
     } catch (e) {
       if (!quiet) fail(e);
@@ -257,6 +259,24 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  int? _saidAway; // the item of the last [_sayAway]
+
+  /// Goods not on the receipt sent from this receipt before it was left are written ([Session.writtenAway]). The same
+  /// item chosen meanwhile is let go: it is scanned again only by a person who has read this. [after]: what is said now.
+  void _sayAway([String? after]) {
+    final said = App.of(context).session.writtenAway.remove(_doc);
+    if (said == null) return;
+    for (final g in said) {
+      _saidAway = g.itemId;
+      if (_line?.unexpected == true && _line!.itemId == g.itemId) {
+        _line = null;
+        _tag = null;
+        _stage = RecvStage.item;
+      }
+    }
+    warn([?after, for (final g in said) g.text].join('\n'));
   }
 
   /// The lines did not load (a lost answer when the receipt opened): only "Retry" makes sense (simulator S02).
@@ -385,8 +405,9 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   }
 
   Future<void> _askUnexpected(Map<String, dynamic> item) async {
+    _saidAway = null;
     final yes = await askYesNo(t('recv.unexpected_q', {'sku': item['sku'], 'name': item['name'] ?? ''}));
-    if (yes != true || !mounted) return;
+    if (yes != true || !mounted || _saidAway == item['item_id']) return; // written under the question: read it first
     _select(RecvLine.unexpected(item));
     setState(() {});
   }
@@ -419,6 +440,11 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
     if (l.unexpected) {
+      final before = App.of(context).session.writtenAway[_doc]?.where((g) => g.itemId == l.itemId).firstOrNull;
+      if (before != null) { // written now, the receipt is still being read
+        _sayAway();
+        return fail(t('offline.older_written', {'label': before.label}));
+      }
       return _send(
         WorkStep('receive_unexpected', {
           'item_id': l.itemId,
@@ -501,6 +527,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
 
   Future<void> _send(WorkStep step) async {
     Map<String, dynamic>? r;
+    final session = App.of(context).session, words = t; // also for an answer that comes after the screen was left
     // design 20, 4.1: a line received is foretold (its new total); adopting a new tag code, an undo (it needs the
     // stock row the server answered) and closing need the server — they go after the queue of the receipt
     final foretold = step.command == 'receive' && step.args['adopt'] != true;
@@ -511,10 +538,16 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           'correct_receipt' => await runAfterQueue(step, _doc,
               label: '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}'),
           'close_receipt' => await runAfterQueue(step, _doc),
-          _ => await run(step, label: label),
+          _ => await run(step, label: label, of: _doc),
         });
-    if (r == null || !mounted) return;
+    if (r == null) return;
     final res = r!;
+    if (!mounted) {
+      if (step.command == 'receive_unexpected') {
+        (session.writtenAway[_doc] ??= []).add((itemId: _line?.itemId, label: label, text: _unexpectedDone(words, step, res)));
+      }
+      return;
+    }
     final kept = res['queued'] == true;
     switch (step.command) {
       case 'close_receipt':
@@ -543,17 +576,17 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         }
         await _reloadThen(text, l.id, total);
       case 'receive_unexpected':
-        final l = _line!;
-        final args = {'qty': '${step.args['qty']}', 'sku': l.sku, 'place': _rampCode};
-        await _reloadThen(res['status'] == 'waiting'
-            ? t('ng.unexpected_waiting', args)
-            : t('ng.unexpected_received', {...args, 'no': res['receipt_no']}), null, null);
+        await _reloadThen(_unexpectedDone(words, step, res), null, null);
       case 'correct_receipt':
         final lineId = _last?.lineId;
         _last = null;
         await _reloadThen(t('recv.undone'), lineId, num.tryParse('${res['qty_received']}'));
     }
   }
+
+  String _unexpectedDone(T t, WorkStep step, Map<String, dynamic> res) => t(
+      res['status'] == 'waiting' ? 'ng.unexpected_waiting' : 'ng.unexpected_received',
+      {'qty': '${step.args['qty']}', 'sku': _line?.sku, 'place': _rampCode, 'no': res['receipt_no']});
 
   /// The step is written: its line takes the new total from the answer, the receipt is not loaded again — a truck
   /// of 1 500 lines would come over LTE after every scan (pilot test 20.12.); "Refresh" loads what colleagues received.
@@ -569,6 +602,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       }
     });
     ok(text);
+    _sayAway(text);
   }
 
   /// Lines still to receive first (in line order), then the received ones, then those that cannot be received.

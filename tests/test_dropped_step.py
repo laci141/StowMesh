@@ -2,7 +2,9 @@
 and what was written later for the same goods, so it does not book them by hand a second time."""
 import re
 import uuid
+from datetime import datetime, timezone
 
+from stowmesh import alerts
 from tests.test_refused_steps import _ago, _late_receive, _row, _settle, closed  # noqa: F401
 from tests.test_step_identity import _commands, _line, _login
 from tests.test_user_warehouse import two  # noqa: F401
@@ -82,6 +84,58 @@ def test_a_settled_step_and_a_step_of_somebody_else(closed):
     assert _drop(w, w.boris, other).status_code == 404
     assert _settle(w.ac_anna, _row(w, step).id, "ručne").status_code == 303
     assert _drop(w, w.anna, step).json()["status"] == "settled"
-    assert _row(w, step).dropped_at is not None and _tr(w, step) is None      # told, but the office is done with it
+    assert _row(w, step).dropped_at is not None and "ručne" in _tr(w, step)    # the office looks at it again (v23 B1)
     for bad in ("DROP TABLE", "x" * 41):
         assert _drop(w, w.anna, str(uuid.uuid4()), command=bad).json()["error"] == "invalid_value"
+
+
+def _mailed(w, known=()):
+    with w.db.connect() as c:
+        return {k for _, k, _ in alerts.due(c, w.wh, datetime.now(timezone.utc), ("refused",), known=known, limit=None)}
+
+
+def test_a_step_dropped_after_the_office_settled_it_waits_for_the_office_again(closed):
+    """Review v23 B1: the worker may have taken the goods back by the old instruction, only the office can put it right. It
+    sees its own note, is mailed once more, and the drop told again does not bring back what it settled the second time."""
+    w = closed
+    step = str(uuid.uuid4())
+    assert w.api.cmd("receive", w.anna, step_id=step, client_time=_ago(hours=1), inbound_line_id=w.line_a, qty=1,
+                     location_id=999999).status_code in (404, 409)
+    rid, before = _row(w, step).id, w.stock(w.dock, w.x)[0]
+    known = _mailed(w)
+    assert f"refused:{rid}" in known and "pred zahodením" not in _tr(w, step)
+    assert _settle(w.ac_anna, rid, "zapísané rukou").status_code == 303 and _tr(w, step) is None
+
+    assert _drop(w, w.anna, step).json()["status"] == "settled"
+    tr = _tr(w, step)
+    for text in ("Zahodený na čítačke", "pred zahodením: zapísané rukou (Anna z A)", "Vybaviť"):
+        assert text in tr, (text, tr)
+    assert _tr(w, step, "settled") is None
+    assert _mailed(w, known) == {f"refused_again:{rid}"}
+
+    assert _settle(w.ac_anna, rid, "tovar je späť").status_code == 303
+    assert _drop(w, w.anna, step).json()["status"] == "settled"
+    assert _tr(w, step) is None and "tovar je späť" in _tr(w, step, "settled")
+    r = _late_receive(w, step=step)[1]                                          # still never written
+    assert (r.json()["error"], w.stock(w.dock, w.x)[0]) == ("step_settled", before)
+
+
+def test_a_settled_step_only_cleared_from_the_scanner_stays_settled(closed):
+    """Capability review 419: the scanner never told the worker to take the goods back, only that the office has settled the
+    step (told_settled). Clearing it from the list is no work for the office. Before the settling the word changes nothing."""
+    w = closed
+    steps = [str(uuid.uuid4()) for _ in range(3)]
+    for step in steps:
+        assert w.api.cmd("receive", w.anna, step_id=step, client_time=_ago(hours=1), inbound_line_id=w.line_a, qty=1,
+                         location_id=999999).status_code in (404, 409)
+    known, (cleared, moved, open_) = _mailed(w), steps
+    for step in (cleared, moved):
+        assert _settle(w.ac_anna, _row(w, step).id, "zapísané rukou").status_code == 303
+
+    for _ in range(2):                                                          # told twice
+        assert _drop(w, w.anna, cleared, told_settled=True).json()["status"] == "settled"
+    assert _row(w, cleared).dropped_at is None and _tr(w, cleared) is None
+    assert "zapísané rukou" in _tr(w, cleared, "settled")
+    assert _drop(w, w.anna, moved).json()["status"] == "settled" and "Vybaviť" in _tr(w, moved)
+    assert _drop(w, w.anna, open_, told_settled=True).json()["status"] == "dropped" and "Vybaviť" in _tr(w, open_)
+    assert _mailed(w, known) == {f"refused_again:{_row(w, moved).id}"}

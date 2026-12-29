@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .core import (PICKABLE, S, D, DBNOW, DomainError, Replan, Signal, add_replan, add_stock, effective, find_tag,
-                   has_role, in_list, insert, location, lock, lock_stock, locked, move, new_status, one, own_places, parse_tag,
+                   has_role, in_list, insert, location, lock, lock_stock, locked, locked_each, move, new_status, one, own_places, parse_tag,
                    QTY_MAX, SUM_MAX, normalize_code, quantity, require_role, set_status, setting, signal, snapshot,
                    take_stock, update, Msg)
 from .differences import UNSENT, release_waiting
@@ -125,10 +125,13 @@ def _moved_since_scan(c, ctx, location_id, item_id):
     # review v22 A2: a step of someone else scanned before the count and refused, dropped or settled after it - its goods
     # were off the place although nothing was booked, or they are back only now. An own one only when it was dropped after
     # the count (found by the generator): the person counted the goods where the step had put them and took them back then
-    for r in c.all(f"SELECT user_id, client_time, args, step_lines FROM {S}.refused_step WHERE (refused_at > %(t)s "
-                   "OR dropped_at > %(t)s OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
-                   "AND (device_id <> %(d)s OR user_id <> %(u)s OR dropped_at > %(t)s)", p):
-        if (location_id, item_id) in own_places(c, r.user_id, goods_of(c, kept_args(r)), r.client_time):
+    steps = c.all(f"SELECT user_id, client_time, args, step_lines FROM {S}.refused_step WHERE (refused_at > %(t)s "
+                  "OR dropped_at > %(t)s OR settled_at > %(t)s) AND (client_time IS NULL OR client_time <= %(t)s) "
+                  "AND (device_id <> %(d)s OR user_id <> %(u)s OR dropped_at > %(t)s)", p)
+    here = (location_id, item_id)
+    for who, since in {(r.user_id, r.client_time) for r, goods in zip(steps, goods_of_each(c, [kept_args(r) for r in steps]))
+                       if here in goods}:
+        if own_places(c, who, {here}, since):
             return True
     return bool(c.scalar(f"SELECT COUNT(*) FROM {S}.stock_movement m LEFT JOIN {S}.client_command k "
                          "ON k.step_scope = m.device_id AND k.client_step_id = m.client_step_id "
@@ -139,8 +142,8 @@ def _moved_since_scan(c, ctx, location_id, item_id):
 def _open_check(c, ctx, wh, location_id, item_id, count_location_id):
     """An open check of the item on the place (once): the office gives it a round (count_checks). Its differences
     leave a batch in progress. One opened for a tag becomes one of the loose goods: a tag may leave with its reason."""
-    rows = locked(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open' "   # one just being
-                                    "AND reason = 'incomplete_count'", {"l": location_id, "i": item_id})   # closed is over
+    rows = locked_each(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open' "   # one just being
+                                         "AND reason = 'incomplete_count'", {"l": location_id, "i": item_id})   # closed is over
     if not rows:
         insert(c, "stock_check", dict(warehouse_id=wh, location_id=location_id, item_id=item_id,
                                       reason="incomplete_count", opened_by=ctx.user_id,
@@ -176,8 +179,8 @@ def late_moves(c, ctx, moved, refused=False):
     if not moved or ctx.device_id is None or ctx.scanned is None:
         return
     pairs, p = set(moved) | _under_new_tags(c, ctx, moved), {}
-    locked(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in pairs}), p)}) "
-                                "AND status IN ('pending', 'counting')", p, "id")
+    locked_each(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in pairs}), p)}) "
+                                     "AND status IN ('pending', 'counting')", p)
     for loc, item in sorted(pairs):
         rows = c.all(f"""
 SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
@@ -208,8 +211,8 @@ def hold_rounds(c, goods):
     late_moves looks at them only after the step has the stock, and the two would wait for each other."""
     p = {}
     if goods:
-        locked(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in goods}), p)}) "
-                                    "AND status IN ('pending', 'counting')", p, "id")
+        locked_each(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in goods}), p)}) "
+                                         "AND status IN ('pending', 'counting')", p)
 
 
 def _asked(c, ctx, wh, location_id, item_id):
@@ -233,33 +236,49 @@ def kept_args(row):
     return {**json.loads(row.args), **json.loads(row.step_lines or "{}")}
 
 
+CHUNK = 1000                    # SQL Server: at most 2 100 parameters in a statement
+# what an argument of a step names -> its places and items
+_GOODS = {
+    "stock_id": "SELECT id AS k, location_id, item_id FROM {S}.stock WHERE id",
+    "task_id": "SELECT a.task_id AS k, s.location_id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+               "WHERE a.task_id",
+    "tag_code": "SELECT code AS k, id AS location_id, parent_id, tag_item_id AS item_id FROM {S}.location WHERE kind = 'tag' "
+                "AND code",
+    "inbound_line_id": "SELECT id AS k, item_id FROM {S}.inbound_line WHERE id",
+    "loan_id": "SELECT id AS k, item_id FROM {S}.loan WHERE id",
+}
+
+
 def goods_of(c, kw):
     """Places × items the arguments of a step speak of; each line of an issue or a receipt on its own."""
-    kw = {k: row_id(v) if k.endswith("_id") else v for k, v in kw.items()}
-    places, items = {kw.get("location_id"), kw.get("to_location_id")}, {kw.get("item_id")}
-    if kw.get("stock_id"):
-        for r in c.all(f"SELECT location_id, item_id FROM {S}.stock WHERE id = %(i)s", {"i": kw["stock_id"]}):
-            places.add(r.location_id)
-            items.add(r.item_id)
-    if kw.get("task_id"):
-        for r in c.all(f"SELECT s.location_id, a.item_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
-                       "WHERE a.task_id = %(i)s", {"i": kw["task_id"]}):
-            places.add(r.location_id)
-            items.add(r.item_id)
-    if kw.get("tag_code") and isinstance(kw["tag_code"], str):
-        for r in c.all(f"SELECT id, parent_id, tag_item_id FROM {S}.location WHERE code = %(t)s AND kind = 'tag'",
-                       {"t": normalize_code(kw["tag_code"])}):
-            places |= {r.id, r.parent_id}
-            items.add(r.tag_item_id)
-    if kw.get("inbound_line_id"):
-        items |= set(c.column(f"SELECT item_id FROM {S}.inbound_line WHERE id = %(i)s", {"i": kw["inbound_line_id"]}))
-    if kw.get("loan_id"):
-        items |= set(c.column(f"SELECT item_id FROM {S}.loan WHERE id = %(i)s", {"i": kw["loan_id"]}))
-    out = {(p, i) for p in places for i in items if p and i}
-    for lines in (kw.get("issue_lines"), kw.get("receipt_lines")):
-        for line in lines if isinstance(lines, (list, tuple)) else ():
-            if isinstance(line, dict):
-                out |= goods_of(c, line)
+    return goods_of_each(c, [kw])[0]
+
+
+def goods_of_each(c, steps):
+    """goods_of of every step (its arguments); the number of statements does not grow with the number of steps (review v23
+    A4: hundreds of refused steps come back at once when the network does)."""
+    parts = []                                      # (the step, the arguments of it or of one of its lines)
+    todo = list(enumerate(steps))
+    while todo:
+        n, kw = todo.pop()
+        parts.append((n, {k: row_id(v) if k.endswith("_id") else v for k, v in kw.items()}))
+        todo += [(n, line) for lines in (kw.get("issue_lines"), kw.get("receipt_lines"))
+                 if isinstance(lines, (list, tuple)) for line in lines if isinstance(line, dict)]
+    for _, kw in parts:
+        kw["tag_code"] = normalize_code(kw["tag_code"]) if isinstance(kw.get("tag_code"), str) else None
+    named = {}
+    for k, sql in _GOODS.items():
+        ids = sorted({kw[k] for _, kw in parts if kw.get(k)})
+        for i in range(0, len(ids), CHUNK):
+            p = {}
+            for r in c.all(f"{sql.format(S=S)} IN ({in_list('v', ids[i:i + CHUNK], p)})", p):
+                named.setdefault((k, r.k), []).append(r)
+    out = [set() for _ in steps]
+    for n, kw in parts:
+        rows = [r for k in _GOODS if kw.get(k) for r in named.get((k, kw[k]), ())]
+        places = {kw.get("location_id"), kw.get("to_location_id")} | {r.get(x) for r in rows for x in ("location_id", "parent_id")}
+        items = {kw.get("item_id")} | {r.item_id for r in rows}
+        out[n] |= {(x, i) for x in places for i in items if x and i}
     return out
 
 
@@ -298,7 +317,7 @@ SELECT s.location_id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_i
 
 
 def _ensure_entry(c, clid, item_id):
-    rows = locked(c, "count_entry", "count_location_id = %(c)s AND item_id = %(i)s", {"c": clid, "i": item_id})
+    rows = locked_each(c, "count_entry", "count_location_id = %(c)s AND item_id = %(i)s", {"c": clid, "i": item_id})
     if rows:
         return rows[0]
     eid = insert(c, "count_entry", dict(count_location_id=clid, item_id=item_id))
@@ -355,8 +374,8 @@ def _start(c, ctx, doc, row):
 
 
 def _parent_row(c, count_id, location_id):
-    rows = locked(c, "count_location", "count_id = %(c)s AND location_id = %(l)s AND parent_id IS NULL "
-                                       "AND status IN ('pending', 'counting')", {"c": count_id, "l": location_id})
+    rows = locked_each(c, "count_location", "count_id = %(c)s AND location_id = %(l)s AND parent_id IS NULL "
+                                            "AND status IN ('pending', 'counting')", {"c": count_id, "l": location_id})
     if not rows:
         raise DomainError("not_found", "Location {loc} has no open round in count {count}", loc=location_id,
                           count=count_id)
@@ -576,8 +595,8 @@ def _apply(c, ctx, doc, cl, e, counted, rows, hold_surplus, seen):
                                            held_qty=held, deferred_qty=deferred, user_id=ctx.user_id))
         signal(c, ctx, doc.warehouse_id, eff.effective_id, e.item_id, "count_difference", note=str(delta),
                count_location_id=cl.id)
-    for sc in locked(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open'",
-                     {"l": eff.effective_id, "i": e.item_id}):
+    for sc in locked_each(c, "stock_check", "location_id = %(l)s AND item_id = %(i)s AND status = 'open'",
+                          {"l": eff.effective_id, "i": e.item_id}):
         if sc.reason == "incomplete_count" and any((x, e.item_id) not in seen for x in _to_count(c, sc)):
             continue
         update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": cl.id,
@@ -644,7 +663,7 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
     _other_counter(c, ctx, row)
     parent = _start(c, ctx, doc, row)
     doc = lock(c, "count_doc", count_id, Msg("Stock count"))
-    children = locked(c, "count_location", "parent_id = %(p)s AND status = 'counting'", {"p": parent.id}, "id")
+    children = locked_each(c, "count_location", "parent_id = %(p)s AND status = 'counting'", {"p": parent.id})
     rounds = [parent] + children
     p = {}
     locs = [cl.location_id for cl in rounds]
@@ -719,8 +738,8 @@ def finish_location(c, ctx, *, count_id, location_id, partial=False):
         if cl.parent_id is not None:
             set_status(c, ctx, "count_location", cl.id, "counting", status, extra={"done_at": DBNOW})
     listed = {e.item_id for cl in live for e in entries[cl.id]}
-    for sc in locked(c, "stock_check", "location_id = %(l)s AND status = 'open' AND reason = 'incomplete_count'",
-                     {"l": parent.location_id}, "id"):      # its goods left the place and nothing waits: no round would list
+    for sc in locked_each(c, "stock_check", "location_id = %(l)s AND status = 'open' AND reason = 'incomplete_count'",
+                          {"l": parent.location_id}):      # its goods left the place and nothing waits: no round would list
         if sc.item_id not in listed and parent.item_id in (None, sc.item_id) and not _to_count(c, sc):      # them again
             update(c, "stock_check", sc.id, {"status": "closed", "closed_at": DBNOW, "count_location_id": parent.id,
                                              "result": "superseded"})
@@ -760,7 +779,7 @@ def close_count(c, ctx, *, count_id, reason):
     doc = lock(c, "count_doc", count_id, Msg("Stock count"))
     if doc.status not in ("planned", "counting"):
         raise DomainError("bad_state", "Count {id} is {status}", id=count_id, status=doc.status)
-    rows = locked(c, "count_location", "count_id = %(c)s AND status IN ('pending', 'counting')", {"c": count_id}, "id")
+    rows = locked_each(c, "count_location", "count_id = %(c)s AND status IN ('pending', 'counting')", {"c": count_id})
     for r in sorted(rows, key=lambda r: (r.parent_id is None, r.id)):     # the tags of a place before the place
         set_status(c, ctx, "count_location", r.id, r.status, "cancelled", reason)
     done = c.scalar(f"SELECT COUNT(*) FROM {S}.count_location WHERE count_id = %(c)s AND parent_id IS NULL "

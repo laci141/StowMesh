@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
@@ -82,6 +84,18 @@ String physicalAction(T t, String command) => t(switch (command) {
       _ => 'offline.act_receive',
     });
 
+/// What the person does with the goods of [q] in "Not through". The office booked the goods of a step it settled where
+/// they lie: put back, they would be where the system does not have them (review v23 A1). [drop] = asked before dropping.
+String goodsAction(T t, QueuedStep q, {bool drop = false}) {
+  final dropped = q.step.command == StepQueue.dropCommand;
+  return switch ((dropped ? q.shown : q.refused)?['code']) {
+    'step_settled' => t('offline.act_settled'),
+    'step_conflict' => t('offline.act_conflict'),
+    _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
+    _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
+  };
+}
+
 /// The list of the queue: the steps the server refused ("Not through") with the reason and what to do with the goods,
 /// each to drop (after a question; the record of the app keeps it) or to send again with a corrected quantity (the
 /// same step id), and how many steps still wait.
@@ -89,11 +103,13 @@ Future<void> showQueue(BuildContext context) {
   final app = App.of(context);
   final queue = app.session.queue;
   final t = app.t;
+  final asked = ValueNotifier(false); // until then the goods may be settled by the office already
+  unawaited(app.session.askSettled().whenComplete(() => asked.value = true));
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     builder: (ctx) => ListenableBuilder(
-      listenable: queue,
+      listenable: Listenable.merge([queue, asked]),
       builder: (ctx, _) {
         final refused = queue.refused, stuck = queue.stuck;
         final unanswered = [for (final q in refused) if (q.isLocal) q];
@@ -137,7 +153,7 @@ Future<void> showQueue(BuildContext context) {
                           onPressed: () => _again(app.session, unanswered),
                           child: Text(t('offline.again_all', {'n': unanswered.length}))),
                     ),
-                  for (final q in refused) _Refused(q, key: ValueKey('queue.refused.${q.step.id}')),
+                  for (final q in refused) _Refused(q, asked: asked.value, key: ValueKey('queue.refused.${q.step.id}')),
                 ]),
               ),
               Padding(
@@ -208,29 +224,39 @@ class _Stuck extends StatelessWidget {
   }
 }
 
-class _Refused extends StatelessWidget {
-  const _Refused(this.q, {super.key});
+class _Refused extends StatefulWidget {
+  const _Refused(this.q, {required this.asked, super.key});
 
   final QueuedStep q;
 
+  /// The server said whether the office settled the step, or gave no answer.
+  final bool asked;
+
+  @override
+  State<_Refused> createState() => _RefusedState();
+}
+
+class _RefusedState extends State<_Refused> {
+  bool _asking = false;
+
   @override
   Widget build(BuildContext context) {
+    final q = widget.q;
     final app = App.of(context);
     final t = app.t;
     final c = context.stowColors;
     final queue = app.session.queue;
     // dropped already, only the server failed to take that (review run 333): it can but go again
     final dropped = q.step.command == StepQueue.dropCommand;
+    if (widget.asked) unawaited(queue.tell(q)); // the card below says it
     // a colleague counted the place meanwhile (count_conflict): another quantity would be refused the same way, the
     // place is counted again (review v20 A21)
     // no answer came: the server may have the step with its first quantity, another one would be refused as a conflict
     // (review v22 A4); after such a refusal the server has the step, the goods are not taken back
-    final conflict = q.refused?['code'] == 'step_conflict';
     final hasQty = q.step.args['qty'] != null &&
         !q.isLocal &&
-        !conflict &&
         q.step.args['mode'] != 'not_found' &&
-        q.refused?['code'] != 'count_conflict';
+        !const {'step_conflict', 'step_settled', 'count_conflict'}.contains(q.refused?['code']);
     return Card(
       color: c.errorContainer,
       child: Padding(
@@ -248,12 +274,7 @@ class _Refused extends StatelessWidget {
               },
               style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(
-              q.isLocal && !dropped
-                  ? t('offline.act_again')
-                  : conflict
-                  ? t('offline.act_conflict')
-                  : physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
+          Text(widget.asked ? goodsAction(t, q) : '…',
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
@@ -262,9 +283,14 @@ class _Refused extends StatelessWidget {
               Expanded(
                 child: OutlinedButton(
                   key: const Key('queue.discard'),
-                  onPressed: () async {
-                    final yes = await _ask(context, t('offline.discard_q'),
-                        conflict ? t('offline.act_conflict') : physicalAction(t, q.step.command));
+                  onPressed: _asking ? null : () async {
+                    setState(() => _asking = true);
+                    await app.session.askSettled(); // the list may be open for long
+                    if (!context.mounted) return;
+                    setState(() => _asking = false);
+                    if (!queue.steps.contains(q)) return;
+                    unawaited(queue.tell(q));
+                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, q, drop: true));
                     if (yes != true) return;
                     uiLog.add('msg', {
                       'level': 'queue_discard',

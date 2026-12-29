@@ -852,6 +852,8 @@ MESSAGES = {
     "{signal}: {sku} at {place}": "{signal}: {sku} na {place}",
     "Order {id} does not exist.": "Výdajka {id} neexistuje.",
     "An order from ERP is cancelled by ERP.": "Výdajku z ERP ruší ERP.",
+    "The order is already handed over, it was not cancelled.": "Výdajka je už odovzdaná, nezrušila sa.",
+    "The order is picked already, it is not cancelled here.": "Výdajka je už vychystaná, tu sa nezruší.",
     "Write the reason of the cancellation.": "Napíšte dôvod zrušenia.",
     "Choose the priority.": "Vyberte prioritu.",
     "Choose the kind of the check.": "Vyberte režim kontroly.",
@@ -1573,6 +1575,7 @@ MESSAGES = {
     "Places done": "Miesta hotové",
     "Started": "Začal",
     "Last seen": "Naposledy",
+    "App version": "Verzia aplikácie",
     "The wave has no orders.": "Vo vlne nie sú výdajky.",
     "Wave {no}": "Vlna {no}",
     "Cancelled: {r}": "Zrušená: {r}",
@@ -1758,6 +1761,7 @@ MESSAGES = {
         "Blokácia poškodenej vrátky",
     "Hold code of damaged goods from a return.":
         "Kód blokácie poškodeného tovaru z vrátky.",
+    "Receiving without a document": "Príjem bez dokladu",
     "Issue without a document":
         "Výdaj bez dokladu",
     "The supervisor and the office may issue goods without a document from the ERP.":
@@ -2479,6 +2483,10 @@ MESSAGES = {
         'Nezapísané kroky čítačiek poslané dlho po skene (stránka Neprešlo)',
     'The ERP adapter does not take messages':
         'Adaptér ERP nepreberá správy',
+    'The ERP adapter does not run':
+        'Adaptér ERP nebeží',
+    'last heard from {t}; no documents come from the ERP and none go to it':
+        'naposledy sa ozval {t}; doklady z ERP neprichádzajú a do ERP neodchádzajú',
     'The ERP already took the closed receipt {doc} — the rest needs a new document from the ERP':
         'ERP už prevzalo uzavretý príjem {doc} — zvyšok potrebuje nový doklad z ERP',
     'The office already settled this step — it is not written again':
@@ -2511,6 +2519,8 @@ MESSAGES = {
         'Čaká {n} správ, najstaršia od {t}',
     'Dropped on the scanner {t} — it will not be written':
         'Zahodený na čítačke {t} — už sa nezapíše',
+    'The office settled it before the drop: {note} ({name})':
+        'Kancelária ho vybavila ešte pred zahodením: {note} ({name})',
     'Written later for the same goods:':
         'Neskôr zapísané pre ten istý tovar:',
     'and {n} more':

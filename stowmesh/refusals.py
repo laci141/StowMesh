@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import timezone
 
 from . import counting
-from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, normalize_code, own_places, require_role, update
+from .core import DBNOW, NOW, S, DomainError, insert, lock, locked, locked_each, normalize_code, own_places, require_role, update
 from .db import DatabaseError, IntegrityError
 from .i18n import Msg, to_json
 
@@ -76,8 +76,8 @@ def keep(db, ctx, command, kw, code, msg, warehouse_id):
 
 def _keep(db, ctx, command, kw, code, msg, warehouse_id):
     with db.begin() as c:
-        row = next(iter(locked(c, "refused_step", "client_step_id = %(s)s AND (device_id = %(d)s OR user_id = %(u)s)",
-                               {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
+        row = next(iter(locked_each(c, "refused_step", "client_step_id = %(s)s AND (device_id = %(d)s OR user_id = %(u)s)",
+                                    {"s": ctx.client_step_id, "d": ctx.device_id, "u": ctx.user_id})), None)
         now = _utc(c.scalar(f"SELECT {NOW[c.dialect]}" + (" AS now_" if c.dialect != "mssql" else "")))
         scan = _utc(ctx.client_time)
         what = {"command": command, "args": _args(kw), "step_lines": _lines(kw), "code": code,
@@ -171,20 +171,25 @@ def _warehouse_told(c, user_id, command, out):
     return next(iter(mine)) if len(mine) == 1 else None
 
 
-def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None):
+def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=None, dropped_args=None, told_settled=False):
     """The worker dropped a step on the scanner that the server refused or gave no answer to (Z108): it is never written,
     and the office sees that the worker gave it up, however soon after the scan (late). Returns status "written" when the
-    server has written it after all."""
+    server has written it after all. told_settled: the scanner told the worker nothing about the goods but that the office
+    settled the step, so they did not go back."""
     if not re.fullmatch(r"[a-z_]{1,40}", dropped_command):
         raise DomainError("invalid_value", "The command does not exist")
     scan = None if dropped_time is None else _utc(dropped_time)
-    kept = locked(c, "refused_step", "client_step_id = %(s)s", {"s": dropped_step})
+    kept = locked_each(c, "refused_step", "client_step_id = %(s)s", {"s": dropped_step})
     row = next((r for r in kept if r.user_id == ctx.user_id), None)
     if row is None and (kept or c.scalar(
             f"SELECT COUNT(*) FROM {S}.client_command k LEFT JOIN {S}.work_session w ON w.id = k.session_id "
             "WHERE k.step_scope <> 0 AND k.client_step_id = %(s)s AND (w.user_id IS NULL OR w.user_id <> %(u)s)",
             {"s": dropped_step, "u": ctx.user_id})):                 # somebody else's (K11)
         raise DomainError("not_found", "{what} does not exist", what=Msg("Refused step"))
+    if told_settled and row is not None and row.settled_at is not None:
+        # only cleared from the list of the scanner: no goods go back, so it is no work for the office (capability review
+        # 419) and the counts since the settling hold, also one still in a queue - no dropped_at (420)
+        return {"status": SETTLED}
     told = _checked(dropped_args or {})
     goods, again = counting.goods_of(c, told), row is not None and row.dropped_at is not None
     if row is not None:
@@ -200,8 +205,10 @@ def drop_refused_step(c, ctx, *, dropped_step, dropped_command, dropped_time=Non
             command=dropped_command, args=_args(told), step_lines=_lines(told), code="no_answer", dropped_at=when, late=True,
             warehouse_id=_warehouse_told(c, ctx.user_id, dropped_command, told),
             message=json.dumps(to_json(Msg("The scanner got no answer to this step")))), returning=False)
-    else:                                       # also one the office settled before: the goods may go back only now (A1)
-        update(c, "refused_step", row.id, {"dropped_at": when, "late": True})
+    else:
+        # also one the office settled before: the goods may go back only now (A1), so it waits for the office again (review
+        # v23 B1). settled_by and note stay: the office must see what it already put right, not book it twice
+        update(c, "refused_step", row.id, {"dropped_at": when, "late": True, "settled_at": None})
     return {"status": status}
 
 

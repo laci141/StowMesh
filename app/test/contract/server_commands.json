@@ -793,7 +793,8 @@
    "dropped_step",
    "dropped_time",
    "step_id",
-   "step_item_id"
+   "step_item_id",
+   "told_settled"
   ],
   "lines": {},
   "required": [

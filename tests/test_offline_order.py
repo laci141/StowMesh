@@ -50,12 +50,19 @@ class Floor:
         self.counted = set()            # place x item somebody has counted, the steps are still on the device
         self.refused = {}               # place x item -> when the last refused step was scanned
 
+    clock = None                        # the last time given
+
     def now(self):
-        time.sleep(0.012)               # the clock of SQL Server steps by 4 ms and more
-        with self.w.db.connect() as c:
-            t = c.scalar(f"SELECT {NOW[c.dialect]}")
-        time.sleep(0.012)
-        return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+        """Never the same time twice: the steps are known by the time of their scan (ids), so two people would send one step."""
+        while True:
+            time.sleep(0.012)           # the clock of SQL Server steps by 4 ms and more, on a busy machine it stands longer
+            with self.w.db.connect() as c:
+                t = c.scalar(f"SELECT {NOW[c.dialect]}")
+            time.sleep(0.012)
+            t = t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+            if self.clock is None or t > self.clock:
+                self.clock = t
+                return t
 
     def scan(self, d, command, touched, **kw):
         self.queue[d].append((self.now(), command, touched, kw))

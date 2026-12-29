@@ -113,6 +113,15 @@ def erp_not_taken(c, now, hours):
                  {"t": now - timedelta(hours=hours)})
 
 
+def erp_silent(c, now, hours):
+    """The ERP systems whose adapter ran and has not asked for messages for the hours: with nothing waiting for
+    the ERP nobody else notices that its documents do not come either. An adapter whose tokens were all revoked was taken
+    out of use. [{erp_id, erp_code, since}]"""
+    return c.all(f"SELECT e.id AS erp_id, e.code AS erp_code, e.adapter_seen_at AS since FROM {S}.erp_system e "
+                 f"WHERE e.adapter_seen_at < %(t)s AND EXISTS (SELECT 1 FROM {S}.api_token t WHERE t.erp_system_id = e.id "
+                 "AND t.revoked_at IS NULL) ORDER BY e.id", {"t": now - timedelta(hours=hours)})
+
+
 def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2):
     """The events of the warehouse to tell about now: [(kind, key, line of text)], without the known ones; at most
     limit of a kind (None = all) - the older known ones must not push a new one out."""
@@ -127,6 +136,10 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
                 key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
                 if key not in known:
                     out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {_aware(r.since):%d.%m. %H:%M}"))
+        for r in erp_silent(c, now, erp_hours):
+            key = f"erp_silent:{r.erp_id}:{now:%Y-%m-%d}"
+            if key not in known:
+                out.append(("erp", key, f"{r.erp_code}: [the adapter does not run] {_aware(r.since):%d.%m. %H:%M}"))
         for r in erp_not_taken(c, now, erp_hours):
             key = f"erp_not_taken:{r.erp_id}:{now:%Y-%m-%d}"
             if key not in known:
@@ -160,13 +173,15 @@ SELECT n.id, n.qty, n.created_at, i.sku, n.barcode, loc.code AS location_code
             out.append(("new_goods", f"new_goods:{r.id}", f"{r.sku or r.barcode or '?'} {_q(r.qty)}"
                                                           f" @ {r.location_code or '—'} ({_aware(r.created_at):%d.%m. %H:%M})"))
     if "refused" in events:                                        # Z104
-        for r in fresh(c.all(f"""
-SELECT r.id, r.command, r.code, r.client_time, r.refused_at, d.code AS device, u.display_name
+        rows = c.all(f"""
+SELECT r.id, r.command, r.code, r.client_time, r.refused_at, r.settled_by, d.code AS device, u.display_name
   FROM {S}.refused_step r JOIN {S}.device d ON d.id = r.device_id LEFT JOIN {S}.app_user u ON u.id = r.user_id
  WHERE r.late = %(final)s AND r.warehouse_id = %(w)s AND {WAITING}
- ORDER BY r.id""", {"w": wh, "final": True}), "refused"):
-            out.append(("refused", f"refused:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} {r.display_name or ''} "
-                                                      f"({r.device}): {r.command} [{r.code}]"))
+ ORDER BY r.id""", {"w": wh, "final": True})
+        for kind, back in (("refused", False), ("refused_again", True)):       # settled, then dropped: told again (v23 B1)
+            for r in fresh([r for r in rows if (r.settled_by is not None) == back], kind):
+                out.append(("refused", f"{kind}:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} "
+                                                         f"{r.display_name or ''} ({r.device}): {r.command} [{r.code}]"))
     return out
 
 

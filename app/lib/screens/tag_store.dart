@@ -226,7 +226,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (place == null) return fail(t('ts.place_first', {'code': sku}));
     final ids = [for (final i in items) i['item_id'] as int];
     final away = [
-      for (final s in _free((await _get('/v1/work/putaway', {'item_id': ids}))['rows'] as List))
+      for (final s in _free((await settled(null, () => _get('/v1/work/putaway', {'item_id': ids})))['rows'] as List))
         if (s['place_id'] != place.id) s
     ];
     if (away.isEmpty) {
@@ -234,7 +234,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       // on a shelf it is only said where it lies
       final rows = <Map<String, dynamic>>[];
       for (final id in ids) {
-        rows.addAll(_free((await _get('/v1/stock', {'item_id': id, 'limit': 200}))['rows'] as List));
+        rows.addAll(_free((await settled(null, () => _get('/v1/stock', {'item_id': id, 'limit': 200})))['rows'] as List));
       }
       if (rows.isEmpty) return fail(t('ts.item_nowhere', {'sku': sku}));
       if (rows.any((s) => s['place_id'] == place.id)) return ok(t('ts.item_already', {'sku': sku, 'place': place.code}));
@@ -288,12 +288,21 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   }
 
   /// Stock rows with something free to move, not packed in a parcel; 'free' = the quantity, 'place_id' = the place.
-  static List<Map<String, dynamic>> _free(List rows) => [
-        for (final s in rows.cast<Map<String, dynamic>>())
-          if (s['parcel_id'] == null)
-            if ((num.tryParse('${s['qty']}') ?? 0) - (num.tryParse('${s['allocated_qty'] ?? 0}') ?? 0) case final f when f > 0)
-              {...s, 'free': f, 'place_id': s['place_id'] ?? s['location_id']}
-      ];
+  /// Less what the moves still waiting in the queue take from them.
+  List<Map<String, dynamic>> _free(List rows) {
+    final gone = <Object?, num>{};
+    for (final q in waitingOf(null)) {
+      final a = q.step.args;
+      if (q.step.command == 'putaway') gone[a['stock_id']] = (gone[a['stock_id']] ?? 0) + (num.tryParse('${a['qty']}') ?? 0);
+    }
+    return [
+      for (final s in rows.cast<Map<String, dynamic>>())
+        if (s['parcel_id'] == null)
+          if ((num.tryParse('${s['qty']}') ?? 0) - (num.tryParse('${s['allocated_qty'] ?? 0}') ?? 0) - (gone[s['stock_id']] ?? 0)
+              case final f when f > 0.0005)
+            {...s, 'free': f, 'place_id': s['place_id'] ?? s['location_id']}
+    ];
+  }
 
   Future<void> _askNewGoods(String code) async {
     final yes = await askYesNo(t('recv.new_goods_q', {'code': code}), icon: Icons.add_a_photo_outlined,

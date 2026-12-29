@@ -238,6 +238,17 @@ def locked(c, table, where, params, order_by=""):
                  f"{' ORDER BY ' + order_by if order_by else ''}{LOCK_AT_END[c.dialect]}", params)
 
 
+def locked_each(c, table, where, params):
+    """locked by another condition than the id, in the order of id (review v23 A3). SQL Server and MariaDB lock every row they
+    read, not only those that match, and read a table with few rows whole in spite of an index: the step would wait for a
+    row it does not need. So there the ids are read without a lock, then each row is locked by its id and the condition is
+    checked again under the lock. A row added meanwhile is not seen, as on PostgreSQL."""
+    if c.dialect == PG:
+        return locked(c, table, where, params, "id")
+    ids = c.column(f"SELECT id FROM {S}.{table} WHERE {where} ORDER BY id", params)
+    return [r for i in ids for r in locked(c, table, f"id = %(row_id)s AND ({where})", {**params, "row_id": i})]
+
+
 def lock(c, table, row_id, what):
     rows = locked(c, table, "id = %(id)s", {"id": row_id})
     if not rows:
