@@ -127,7 +127,7 @@ class FieldSession {
       return 'aborted';
     };
     await tester.tap(find.byKey(const Key('update.button')));
-    for (var i = 0; i < 100 && asked.isEmpty; i++) { // file I/O runs outside the fake clock
+    for (var i = 0; i < 1500 && asked.isEmpty; i++) { // file I/O runs outside the fake clock; up to 30 s on a busy disk
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
     }

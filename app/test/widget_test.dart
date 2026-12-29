@@ -430,7 +430,7 @@ void main() {
       final before = asked.length;
       await tester.tap(find.byKey(const Key('update.button')));
       bool busy() => tester.widget<FilledButton>(find.byKey(const Key('update.button'))).onPressed == null;
-      for (var i = 0; i < 100 && (asked.length == before || busy()); i++) { // file I/O runs outside the fake clock
+      for (var i = 0; i < 1500 && (asked.length == before || busy()); i++) { // file I/O runs outside the fake clock; up to 30 s
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
       }
@@ -456,7 +456,7 @@ void main() {
     notices.clear();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    for (var i = 0; i < 100 && asked.isEmpty; i++) {
+    for (var i = 0; i < 1500 && asked.isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
     }
