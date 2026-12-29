@@ -137,6 +137,32 @@ void main() {
       await tester.pumpAndSettle();
       expect({for (final c in server.sent(command)) c['step_id']}, hasLength(1),
           reason: 'said: $said; not through: ${s2.queue.refused.map((q) => q.refused)}');
+
+      // capability review 444: the lines stay, one more Send with the usual Yes must not write them a second time
+      expect(said, startsWith('Neodoslané. Starší krok už prešiel'));
+      final send = command == 'issue_stock' ? 'iss.send' : 'rcf.send';
+      await tester.pump(const Duration(seconds: 2));
+      await press(tester, send);
+      await tester.pump(const Duration(seconds: 1));
+      final asked = has('ask.detail') ? tester.widget<Text>(find.byKey(const Key('ask.detail'))).data : null;
+      if (asked == null) await press(tester, 'ask.yes');
+      await tester.pumpAndSettle();
+      expect({for (final c in server.sent(command)) c['step_id']}, hasLength(1), reason: 'sent again with the usual Yes');
+      expect(asked, contains('Starší krok už prešiel'));
+      await press(tester, 'ask.no');
+      expect({for (final c in server.sent(command)) c['step_id']}, hasLength(1));
+      final again = MemoryStore()..values.addAll(off.values);   // restarted: the lines come back and still ask
+      await tester.pumpWidget(const SizedBox());
+      await start(tester, server, again);
+      await press(tester, tile);
+      await tester.pump(const Duration(seconds: 1));
+      await press(tester, 'ask.yes');
+      await press(tester, send);                               // really more goods: on purpose
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, contains('Starší krok už prešiel'));
+      await press(tester, 'ask.yes');
+      await tester.pumpAndSettle();
+      expect({for (final c in server.sent(command)) c['step_id']}, hasLength(2));
     });
   }
 

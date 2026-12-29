@@ -49,6 +49,10 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   /// person after a lost answer keeps it as the first line of the next list.
   FreeLine? _carry;
   bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+
+  /// Why the last send of these lines was held back (an older step may be this work, capability review 444): the lines
+  /// stay, so the next send asks with these words, never with the usual question alone.
+  String? _held;
   List<FreeLine> get _draftLines => _inStep ? [?_carry] : _lines;
   List<String> _newTags = const [];
   final _qty = TextEditingController();
@@ -114,6 +118,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
           ],
           'supplier': _supplier.text,
           'note': _note.text,
+          'held': ?_held,
         };
 
   @override
@@ -138,6 +143,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
       ]);
     _supplier.text = '${d['supplier'] ?? ''}';
     _note.text = '${d['note'] ?? ''}';
+    _held = d['held'] as String?;
     _carry = null;
     _inStep = false;
     _item = null;
@@ -289,8 +295,9 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   }
 
   Future<void> _receive({bool ask = true, FreeLine? carry}) async {
-    if (ask) {
-      final yes = await askYesNo(t('rcf.send_q', {'n': t.n('iss.lines', _lines.length)}));
+    if (ask || _held != null) {
+      final yes = await askYesNo(t('rcf.send_q', {'n': t.n('iss.lines', _lines.length)}),
+          careful: _held != null, detail: _held);
       if (yes != true || !mounted) return;
     }
     final supplier = _supplier.text.trim(), note = _note.text.trim();
@@ -333,11 +340,13 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     if (r == null) {
       if (pending == null) {
         _inStep = false;
+        _held = heldBack ?? _held;
         keepDraft(); // refused: the lines are still only on the reader
       }
       return;
     }
     _inStep = false;
+    _held = null;
     carry = _carry;
     _carry = null;
     setState(() {
@@ -457,6 +466,7 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
                       ? null
                       : () {
                           setState(() => _lines.removeAt(i));
+                          if (_lines.isEmpty) _held = null;
                           keepDraft();
                         },
                   icon: const Icon(Icons.delete_outline),

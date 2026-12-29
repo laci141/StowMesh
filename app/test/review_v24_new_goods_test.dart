@@ -106,7 +106,7 @@ void main() {
     expect(ids(server, 'capture_new_goods'), hasLength(2));
   });
 
-  testWidgets('A4 held back: an impatient press saves nothing, a press after reading it does (really more goods)', (tester) async {
+  testWidgets('A4 held back: an impatient press saves nothing, a press after reading it asks (really more goods)', (tester) async {
     final (server, hub, _) = await offAfter(tester, 'receive_unexpected', 'menu.new_goods', known);
     await say(tester, hub, '8580000000001');
     await press(tester, 'ask.yes');
@@ -120,6 +120,14 @@ void main() {
     expect(ids(server, 'receive_unexpected'), hasLength(1));
     await tester.pump(const Duration(seconds: 2));
     await press(tester, 'ng.save');
+    await tester.pump(const Duration(seconds: 1));
+    expect(ids(server, 'receive_unexpected'), hasLength(1));
+    expect(find.textContaining('Starší krok už prešiel'), findsWidgets);
+    await press(tester, 'ask.no');
+    expect(ids(server, 'receive_unexpected'), hasLength(1));
+    await press(tester, 'ng.save');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'ask.yes');
     expect(ids(server, 'receive_unexpected'), hasLength(2));
   });
 }

@@ -39,6 +39,10 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   /// person after a lost answer keeps it as the first line of the next list.
   IssueLine? _carry;
   bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+
+  /// Why the last send of these lines was held back (an older step may be this work, capability review 444): the lines
+  /// stay, so the next send asks with these words, never with the usual question alone.
+  String? _held;
   List<IssueLine> get _draftLines => _inStep ? [?_carry] : _lines;
   bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
   final _qty = TextEditingController();
@@ -91,6 +95,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
           'reason': _reason,
           'project': _project,
           'recipient': _recipient.text,
+          'held': ?_held,
         };
 
   @override
@@ -117,6 +122,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
+    _held = d['held'] as String?;
     _carry = null;
     _inStep = false;
     _item = null;
@@ -332,8 +338,9 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     if (_reason == null) return fail(t('iss.pick_reason'));
     if (_project == null && _projectRequired) return fail(t('iss.pick_project'));
     final reason = _project == null ? _reasonName : '$_reasonName · $_project';
-    if (ask) {
-      final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}));
+    if (ask || _held != null) {
+      final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}),
+          careful: _held != null, detail: _held);
       if (yes != true || !mounted) return;
     }
     final recipient = _recipient.text.trim();
@@ -359,11 +366,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     if (r == null) {
       if (pending == null) {
         _inStep = false;
+        _held = heldBack ?? _held;
         keepDraft(); // refused: the lines are still only on the reader
       }
       return;
     }
     _inStep = false;
+    _held = null;
     carry = _carry;
     _carry = null;
     setState(() {
@@ -541,6 +550,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                       ? null
                       : () {
                           setState(() => _lines.removeAt(i));
+                          if (_lines.isEmpty) _held = null;
                           keepDraft();
                         },
                   icon: const Icon(Icons.delete_outline),

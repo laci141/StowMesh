@@ -68,6 +68,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
   String? _adopted; // a code of the label shape the person confirmed as a new label (AI review v19 #2 A3)
   Map<String, dynamic>? _item; // a known item: goods not on a receipt (Z90) instead of new goods
   bool _sameWaiting = false;
+  String? _held; // why the last save was held back: the goods stay filled in, so the next one asks (capability review 444)
   final List<Uint8List> _photos = [];
   final _qty = TextEditingController(text: '1');
   final _note = TextEditingController();
@@ -205,6 +206,10 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     if (item != null && _place == null) return fail(t('ng.place_needed'));
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    if (_held case final held?) {
+      final yes = await askYesNo(held, careful: true, yes: t('ng.save'));
+      if (yes != true || !mounted) return;
+    }
     final note = _note.text.trim();
     if (item != null) {
       return _send(WorkStep('receive_unexpected', {
@@ -238,7 +243,10 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
     await guard(() async => r = foretold
         ? await runQueued(step, 'unexpected:${step.id}', label: label)
         : await run(step, label: label, of: '${step.command == 'receive_unexpected' ? 'unexpected' : 'new_goods'}:${step.id}'));
-    if (r == null && heldBack != null && mounted) qtyReplaced(_qty); // a press on its way has not read why it was not saved
+    if (r == null && heldBack != null && mounted) {
+      _held = heldBack;
+      qtyReplaced(_qty); // a press on its way has not read why it was not saved
+    }
     if (r == null || !mounted) return;
     final res = r!;
     final args = {'qty': '${step.args['qty']}', 'sku': _item?['sku'], 'place': _place?.code, 'no': res['receipt_no']};
@@ -259,6 +267,7 @@ class _NewGoodsScreenState extends State<NewGoodsScreen> with ScanListener, Work
       _tag = null;
       _item = null;
       _sameWaiting = false;
+      _held = null;
       _photos.clear();
       _qty.text = '1';
       _note.clear();
