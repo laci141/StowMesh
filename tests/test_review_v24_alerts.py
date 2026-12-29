@@ -164,6 +164,50 @@ def test_documents_not_taken_over_are_not_told_again_at_midnight(evening):
     assert [t for t, _ in second] == [start + timedelta(hours=14, minutes=5)]           # a new trouble does not wait 24 hours
 
 
+def _after_an_outage(w, start, tag, adapter=lambda t: None):
+    """The server was off for three hours: is the line in the e-mail of its first round, and in the one after STARTED_MIN?
+    adapter(t) = what the adapter does after the round."""
+    now, out = start + timedelta(hours=3), []
+    for t in (now, now + timedelta(minutes=alerts.STARTED_MIN)):
+        sent = []
+        alerts.send_due(w.db, {"host": "x"}, lambda cfg, to, subject, body: sent.append(body), now=t, lang="en",
+                        started=now - timedelta(minutes=1))
+        out.append(any(tag in body for body in sent))
+        adapter(t)
+    return out
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_message_put_off_before_an_outage_does_not_blame_the_adapter(evening, taken):
+    """A result the adapter put off (Money is closed at night) is overdue when the server comes back only because nobody could
+    ask for it. The office is told when the adapter does not take it even after the start."""
+    w, start = evening
+    m = _message(w, start - timedelta(minutes=10), status="sent", put_off_at=start - timedelta(minutes=9),
+                 next_attempt_at=start + timedelta(minutes=5))
+
+    def put_off(t):                                                  # it asks again and puts it off again
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.outbox_message SET next_attempt_at = %(t)s WHERE id = %(i)s",
+                      {"t": t + timedelta(minutes=5), "i": m})
+    if taken:
+        assert _after_an_outage(w, start, "[waiting]", put_off) == [False, False]
+    else:
+        assert _after_an_outage(w, start, "[waiting]") == [False, True]
+
+
+def test_documents_reported_before_an_outage_wait_for_a_new_report(evening):
+    """The adapter could not tell a server that was down that its documents are taken over by now."""
+    w, start = evening
+    sql = f"UPDATE {S}.erp_system SET waiting_docs = %(n)s, waiting_since = %(t)s WHERE id = %(e)s"
+    with w.db.begin() as c:
+        c.execute(sql, {"n": 1, "t": start - timedelta(minutes=5), "e": w.erp})
+    try:
+        assert _after_an_outage(w, start, "[not taken over from the ERP]") == [False, True]
+    finally:
+        with w.db.begin() as c:
+            c.execute(sql, {"n": 0, "t": None, "e": w.erp})
+
+
 def test_the_waiting_line_does_not_repeat_when_the_oldest_message_changes(evening):
     """The adapter takes a message now and then: the oldest waiting one changes, the office is told once in 24 hours."""
     w, start = evening

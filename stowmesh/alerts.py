@@ -114,7 +114,7 @@ def erp_not_taken(c, now, hours):
                  {"t": now - timedelta(hours=hours)})
 
 
-STARTED_MIN = 10                    # after a start of the server its adapters get this long to ask before one is called stopped
+STARTED_MIN = 10                    # after a start of the server its adapters get this long to ask before one is blamed
 
 
 def erp_silent(c, now, hours, warehouses=None):
@@ -158,16 +158,16 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
         return [r for r in rows if f"{kind}:{r.id}" not in known][:limit]
     if "erp" in events:
         p = {"w": wh}
+        up = started is None or now - started >= timedelta(minutes=STARTED_MIN)      # else what is known is from before the outage
         for put_off, kind, tag in ((False, "erp_wait", "waiting"), (True, "erp_put_off", "not processed by the ERP")):
-            for r in erp_waiting(c, now, erp_hours, [wh], put_off):   # A15: once a day while it lasts
+            for r in erp_waiting(c, now, erp_hours, [wh], put_off) if up or put_off else ():     # A15: once a day while it lasts
                 if key := daily(kind, r):
                     out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {at(r.since)}"))
-        up = started is None or now - started >= timedelta(minutes=STARTED_MIN)
         for r in erp_silent(c, now, erp_hours, [wh]) if up else ():
             key = f"erp_silent:{r.erp_id}:{_aware(r.since):%Y%m%d%H%M}:{(now - _aware(r.since)).days}"   # once in 24 hours of silence
             if key not in known:
                 out.append(("erp", key, f"{r.erp_code}: [the adapter does not run] {at(r.since)}"))
-        for r in erp_not_taken(c, now, erp_hours):
+        for r in erp_not_taken(c, now, erp_hours) if up else ():
             if key := daily("erp_not_taken", r):
                 out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {at(r.since)} "
                                         f"{r.note or ''}".rstrip()))
