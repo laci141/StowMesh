@@ -175,6 +175,46 @@ void main() {
     expect(s.queue.isRepeated(s.queue.refused.single), false);
   });
 
+  for (final (how, repeated) in [('dropped', false), ('written', true), ('settled', true)]) {
+    testWidgets('T6 the goods entered again, that step without an answer dropped too, the server says "$how": the older one is '
+        '${repeated ? '' : 'not '}entered again', (tester) async {
+      final server = FakeServer()
+        ..userCommands = ['putaway', 'tag_move']
+        ..offline = queueOn;
+      final store = MemoryStore();
+      var s = await login(server, store);
+      WorkStep move() => WorkStep('putaway', {'stock_id': 201, 'qty': '4', 'to_location_id': 101});
+      final older = move(), later = move();
+      bool isRepeated() => s.queue.isRepeated(s.queue.refused.singleWhere((q) => q.step.id == older.id));
+      if (how == 'written') {
+        server.answersLost = true;                             // written, the reader does not know it
+        await s.queue.add(later, 'stock:201', label: '4 ks');
+        await s.flushQueue();
+        await s.queue.setAside(s.queue.steps.singleWhere((q) => q.step.id == later.id));
+        server.answersLost = false;
+      } else {
+        await s.queue.keepAside(later, label: '4 ks');
+        if (how == 'settled') server.officeSettled.add(later.id);
+      }
+      await s.queue.keepAside(older, label: '4 ks'); // last: a step set aside holds the later ones of its stock
+      s.queue.repeat({older.id}, later.id);
+      await s.queue.discard(s.queue.refused.singleWhere((q) => q.step.id == later.id));
+      expect(isRepeated(), true);                              // it may be written: nobody knows yet
+      await s.flushQueue();
+      expect((s.queue.length, server.sent('putaway').length), (1, how == 'written' ? 1 : 0));
+      expect(isRepeated(), repeated);
+      s = await login(server, store);                          // the app started again
+      expect(isRepeated(), repeated);
+      final hub = ScanHub();
+      addTearDown(hub.dispose);
+      await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+      await tester.pumpAndSettle();
+      await press(tester, 'queue.badge');
+      expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data,
+          startsWith(repeated ? 'Ten istý tovar si potom zapísal znova.' : 'Tovar nechaj, kde je'));
+    });
+  }
+
   const inst = 'inst:11111111-1111-4111-8111-111111111111';
   Map<String, Object?> lines(int n) => {
         'lines': [for (var i = 0; i < n; i++) {'item_id': 500 + i, 'sku': 'X$i', 'qty': '1'}]

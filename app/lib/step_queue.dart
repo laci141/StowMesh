@@ -489,6 +489,8 @@ class StepQueue extends ChangeNotifier {
     online = true;
     waitsForLogin = false;
     _failures = 0;
+    // only now it is known that the dropped step entered nothing again (capability review 471)
+    if (q.step.command == dropCommand && result['status'] == 'dropped') notRepeated('${q.step.args['dropped_step']}');
     for (final f in [...sentListeners]) {
       f(q, result);
     }
