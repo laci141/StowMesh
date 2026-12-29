@@ -179,7 +179,7 @@ def _after_an_outage(w, start, tag, adapter=lambda t: None):
 
 @pytest.mark.parametrize("taken", [False, True])
 def test_a_message_put_off_before_an_outage_does_not_blame_the_adapter(evening, taken):
-    """A result the adapter put off (Money is closed at night) is overdue when the server comes back only because nobody could
+    """A result the adapter put off (the ERP is closed at night) is overdue when the server comes back only because nobody could
     ask for it. The office is told when the adapter does not take it even after the start."""
     w, start = evening
     m = _message(w, start - timedelta(minutes=10), status="sent", put_off_at=start - timedelta(minutes=9),
