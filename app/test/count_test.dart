@@ -119,7 +119,7 @@ void main() {
     expect(message(tester), 'Medzitým zadal niekto iný');
     expect(find.text('7 ks'), findsOneWidget);                              // reloaded: the new total
 
-    await tap(tester, 'count.cancel');
+    expect(find.byKey(const Key('count.add')), findsNothing);               // chosen again before anything is added
     await tap(tester, 'count.finish');                                      // the tag has no quantity
     expect(find.textContaining('Artikle bez zadaného počtu: 1.'), findsOneWidget);
     await tap(tester, 'ask.yes');

@@ -650,6 +650,9 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     // somebody else entered meanwhile: show the new total; no open round: finished meanwhile, back to the list
     if (e.code == 'count_conflict' || e.code == 'not_found') await readAfterRefusal(_load);
     if (!mounted) return;
+    // the total may hold these pieces already (an older step written late): chosen again, or one more press of "Add"
+    // would count them twice (capability review 450)
+    if (e.code == 'count_conflict') _cancel();
     if (_target case final x?) _seen = _countedOf(x); // told by the refusal
     final data = e.data;
     final items = data is Map ? [for (final i in (data['items'] as List?) ?? const []) (i as Map).cast<String, dynamic>()] : null;

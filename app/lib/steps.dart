@@ -39,10 +39,11 @@ class WorkStep {
   bool get hasGoods => command == 'merge_order' || args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
 
   /// The row of the server or the item its quantity is counted on: a later step of the same document with the same one
-  /// may be this work done again (capability review 425). A whole tag moved again only goes elsewhere: null.
+  /// may be this work done again (capability review 425). A count of a tag names only the tag (450). A whole tag moved
+  /// again only goes elsewhere: null.
   String? get goodsKey {
     if (args['qty'] == null) return null;
-    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id']) {
+    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id', 'tag_code']) {
       if (args[k] != null) return '$k:${args[k]}';
     }
     return null;

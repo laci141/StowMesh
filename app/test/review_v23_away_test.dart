@@ -353,14 +353,18 @@ void main() {
     });
   }
 
-  /// Five are counted, three more are added and stay on the way; the place is opened again (capability review 448).
-  for (final how in ['on the way', 'its answer lost', 'written while the same three are typed']) {
-    testWidgets('C22 pieces added to a count, the place left and opened again, the first addition $how: they are added once', (tester) async {
+  /// Five are counted, three more are added and stay on the way; the place is opened again (capability review 448), loose
+  /// or in a label (450).
+  for (final (how, code, key) in [
+    for (final how in ['on the way', 'its answer lost', 'written while the same three are typed'])
+      for (final (code, key) in [('8580000000001', '40'), ('TG0000000026', 'TG0000000026')]) (how, code, key),
+  ]) {
+    testWidgets('C22 pieces of $key added to a count, the place left and opened again, the first addition $how: they are added once', (tester) async {
       final (server, hub, s) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
-      server.countCodes = ['8580000000001'];
+      server.countCodes = [code];
       Set<Object?> ids() => {for (final c in server.sent('count_scan')) c['step_id']};
       Future<void> three() async {
-        hub.add(const Scan('8580000000001', ScanSource.device));
+        hub.add(Scan(code, ScanSource.device));
         await settle(tester);
         await typeOnKeypad(tester, '3');
       }
@@ -372,7 +376,7 @@ void main() {
       }
 
       await scan(tester, hub, 'A-01-02');
-      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, code);
       await typeOnKeypad(tester, '5');
       await tap(tester, 'count.confirm');
       expect(ids(), hasLength(1));
@@ -387,9 +391,10 @@ void main() {
       hub.add(const Scan('A-01-02', ScanSource.device));
       await settle(tester);
       await three();                                           // the person still sees 5
+      String? held;
       if (how == 'on the way') {
         await add();
-        expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+        held = message(tester);
       }
       server.answersLost = how == 'its answer lost';
       gate.complete();
@@ -401,15 +406,36 @@ void main() {
       final said = message(tester);
       await add();                                             // one more press, nothing scanned or typed
       await tester.pumpAndSettle();
-      expect(ids(), hasLength(2), reason: 'said: $said');
-      if (how != 'on the way') expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel: 3 '));
+      expect(ids(), hasLength(2), reason: 'said: $held, then $said; counted ${[for (final e in server.entries) '${e['tag_code'] ?? e['item_id']}: ${e['qty_counted']}']}');
+      expect(held ?? message(tester), startsWith(held == null ? 'Neodoslané. Starší krok už prešiel: 3 ' : 'Neodoslané. Najprv musí prejsť starší krok'));
       expect(find.byKey(const Key('count.add')), findsNothing);
-      expect(find.descendant(of: find.byKey(const Key('count.done.40')), matching: find.textContaining('8 ')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(Key('count.done.$key')), matching: find.textContaining('8 ')), findsOneWidget);
       expect((s.unsent, s.notice), (null, null));
       await three();                                           // really three more: chosen again, the new total is seen
       await add();
       await tester.pumpAndSettle();
       expect(ids(), hasLength(3));
+    });
+  }
+
+  /// The older addition may come to the server only after it was asked about, or a colleague adds: the total is 8, the
+  /// screen shows 5 (capability review 450).
+  for (final (code, key) in [('8580000000001', '40'), ('TG0000000026', 'TG0000000026')]) {
+    testWidgets('C23 pieces of $key added to a total changed meanwhile: refused, and one more press does not add them', (tester) async {
+      final (server, hub, _) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, code);
+      await typeOnKeypad(tester, '5');
+      await tap(tester, 'count.confirm');
+      await scan(tester, hub, code);
+      await typeOnKeypad(tester, '3');
+      final entry = server.entries.firstWhere((e) => '${e['tag_code'] ?? e['item_id']}' == key)..['qty_counted'] = '8';
+      await tap(tester, 'count.add');
+      expect(message(tester), startsWith('Medzitým zadal niekto iný'));
+      if (find.byKey(const Key('count.add')).evaluate().isNotEmpty) await tap(tester, 'count.add');
+      expect(num.parse('${entry['qty_counted']}'), 8);
+      expect(find.byKey(const Key('count.add')), findsNothing);
+      expect(find.descendant(of: find.byKey(Key('count.done.$key')), matching: find.textContaining('8 ')), findsOneWidget);
     });
   }
 
