@@ -16,6 +16,7 @@ import ssl
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.message import EmailMessage
+from zoneinfo import ZoneInfo
 
 from .api.warehouse_scope import MESSAGE_WAREHOUSE
 from .core import S, in_list, insert, setting
@@ -113,19 +114,35 @@ def erp_not_taken(c, now, hours):
                  {"t": now - timedelta(hours=hours)})
 
 
-def erp_silent(c, now, hours):
+STARTED_MIN = 10                    # after a start of the server its adapters get this long to ask before one is called stopped
+
+
+def erp_silent(c, now, hours, warehouses=None):
     """The ERP systems whose adapter ran and has not asked for messages for the hours: with nothing waiting for
     the ERP nobody else notices that its documents do not come either. An adapter whose tokens were all revoked was taken
-    out of use. [{erp_id, erp_code, since}]"""
+    out of use. warehouses: only the systems these ever had a document of; one without any document yet (a new ERP)
+    concerns everybody. [{erp_id, erp_code, since}]"""
+    p = {"t": now - timedelta(hours=hours)}
+    mine = ""
+    if warehouses is not None:
+        docs = [f"EXISTS (SELECT 1 FROM {S}.{t} o WHERE o.erp_system_id = e.id" for t in ("inbound_order", "outbound_order", "stock_issue")]
+        whs = in_list("wh", sorted(warehouses), p)
+        mine = (" AND (" + " OR ".join(f"{d} AND o.warehouse_id IN ({whs}))" for d in docs)
+                + " OR NOT (" + " OR ".join(f"{d})" for d in docs) + "))")
     return c.all(f"SELECT e.id AS erp_id, e.code AS erp_code, e.adapter_seen_at AS since FROM {S}.erp_system e "
                  f"WHERE e.adapter_seen_at < %(t)s AND EXISTS (SELECT 1 FROM {S}.api_token t WHERE t.erp_system_id = e.id "
-                 "AND t.revoked_at IS NULL) ORDER BY e.id", {"t": now - timedelta(hours=hours)})
+                 f"AND t.revoked_at IS NULL){mine} ORDER BY e.id", p)
 
 
-def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2):
+def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2, started=None):
     """The events of the warehouse to tell about now: [(kind, key, line of text)], without the known ones; at most
-    limit of a kind (None = all) - the older known ones must not push a new one out."""
+    limit of a kind (None = all) - the older known ones must not push a new one out. The times are those of the
+    warehouse. started: since when the server runs - an adapter could not ask a server that was down (review v24 A14)."""
     out = []
+    tz = ZoneInfo(c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}) or "UTC")
+
+    def at(v):
+        return f"{_aware(v).astimezone(tz):%d.%m. %H:%M}"
 
     def fresh(rows, kind):
         return [r for r in rows if f"{kind}:{r.id}" not in known][:limit]
@@ -135,15 +152,16 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
             for r in erp_waiting(c, now, erp_hours, [wh], put_off):   # A15: once a day while it lasts
                 key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
                 if key not in known:
-                    out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {_aware(r.since):%d.%m. %H:%M}"))
-        for r in erp_silent(c, now, erp_hours):
-            key = f"erp_silent:{r.erp_id}:{now:%Y-%m-%d}"
+                    out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {at(r.since)}"))
+        up = started is None or now - started >= timedelta(minutes=STARTED_MIN)
+        for r in erp_silent(c, now, erp_hours, [wh]) if up else ():
+            key = f"erp_silent:{r.erp_id}:{_aware(r.since):%Y%m%d%H%M}:{(now - _aware(r.since)).days}"   # once in 24 hours of silence
             if key not in known:
-                out.append(("erp", key, f"{r.erp_code}: [the adapter does not run] {_aware(r.since):%d.%m. %H:%M}"))
+                out.append(("erp", key, f"{r.erp_code}: [the adapter does not run] {at(r.since)}"))
         for r in erp_not_taken(c, now, erp_hours):
             key = f"erp_not_taken:{r.erp_id}:{now:%Y-%m-%d}"
             if key not in known:
-                out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {_aware(r.since):%d.%m. %H:%M} "
+                out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {at(r.since)} "
                                         f"{r.note or ''}".rstrip()))
         for r in fresh(c.all(f"""
 SELECT m.id, m.message_type, m.status, m.last_error, e.code AS erp_code, o.erp_doc_no
@@ -171,7 +189,7 @@ SELECT n.id, n.qty, n.created_at, i.sku, n.barcode, loc.code AS location_code
  WHERE n.status = 'waiting' AND n.warehouse_id = %(w)s AND n.created_at < %(since)s
  ORDER BY n.id""", p), "new_goods"):
             out.append(("new_goods", f"new_goods:{r.id}", f"{r.sku or r.barcode or '?'} {_q(r.qty)}"
-                                                          f" @ {r.location_code or '—'} ({_aware(r.created_at):%d.%m. %H:%M})"))
+                                                          f" @ {r.location_code or '—'} ({at(r.created_at)})"))
     if "refused" in events:                                        # Z104
         rows = c.all(f"""
 SELECT r.id, r.command, r.code, r.client_time, r.refused_at, r.settled_by, d.code AS device, u.display_name
@@ -180,7 +198,7 @@ SELECT r.id, r.command, r.code, r.client_time, r.refused_at, r.settled_by, d.cod
  ORDER BY r.id""", {"w": wh, "final": True})
         for kind, back in (("refused", False), ("refused_again", True)):       # settled, then dropped: told again (v23 B1)
             for r in fresh([r for r in rows if (r.settled_by is not None) == back], kind):
-                out.append(("refused", f"{kind}:{r.id}", f"{_aware(r.client_time or r.refused_at):%d.%m. %H:%M} "
+                out.append(("refused", f"{kind}:{r.id}", f"{at(r.client_time or r.refused_at)} "
                                                          f"{r.display_name or ''} ({r.device}): {r.command} [{r.code}]"))
     return out
 
@@ -205,7 +223,7 @@ def body(code, name, events, lang, hours):
     return "\n".join(lines)
 
 
-def send_warehouse(db, wh, cfg, send, now, lang):
+def send_warehouse(db, wh, cfg, send, now, lang, started=None):
     """One warehouse: mails what is new; returns the number of events mailed (0 = nothing, also on the first round)."""
     with db.begin() as c:
         emails, events, hours, erp_hours = _settings(c, wh)
@@ -214,7 +232,8 @@ def send_warehouse(db, wh, cfg, send, now, lang):
             return 0
         known = set(c.column(f"SELECT event_key FROM {S}.notice_sent WHERE warehouse_id = %(w)s", {"w": wh}))
         first = START not in known
-        new = due(c, wh, now, events, hours, known=known, limit=None if first else MAX_EVENTS, erp_hours=erp_hours)
+        new = due(c, wh, now, events, hours, known=known, limit=None if first else MAX_EVENTS, erp_hours=erp_hours,
+                  started=started)
         for key in ([START] if first else []) + [e[1] for e in new]:
             insert(c, "notice_sent", {"warehouse_id": wh, "event_key": key}, returning=False)
         if first or not new:
@@ -225,7 +244,7 @@ def send_warehouse(db, wh, cfg, send, now, lang):
         return len(new)
 
 
-def send_due(db, cfg=None, send=None, now=None, lang=None):
+def send_due(db, cfg=None, send=None, now=None, lang=None, started=None):
     """One round over every warehouse; returns {warehouse: events mailed}. A failed warehouse is logged."""
     cfg = mail_config() if cfg is None else cfg
     if cfg is None:
@@ -238,7 +257,7 @@ def send_due(db, cfg=None, send=None, now=None, lang=None):
     out = {}
     for wh in whs:
         try:
-            out[wh] = send_warehouse(db, wh, cfg, send, now, lang)
+            out[wh] = send_warehouse(db, wh, cfg, send, now, lang, started)
         except Exception as e:
             log.exception("notifications: warehouse %s", wh)
             if _no_server(e):               # A33: the other warehouses would wait for the same server; the next round

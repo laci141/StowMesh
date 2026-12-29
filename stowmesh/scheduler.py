@@ -5,6 +5,7 @@ and locks). Steps are written under the user LOGIN without a PIN and without rol
 """
 import logging
 import threading
+from datetime import datetime, timezone
 
 from .core import S, Ctx, insert
 
@@ -30,8 +31,8 @@ def scheduler_user(db, login=LOGIN):
     return uid
 
 
-def tick_all(db, ctx):
-    """One round: wave_tick for every warehouse. Returns {warehouse: result}; a failed warehouse is written to the log."""
+def tick_all(db, ctx, started=None):
+    """One round: wave_tick for every warehouse; started = since when the server runs. Returns {warehouse: result}; a failed warehouse is written to the log."""
     from .domain import run
     with db.connect() as c:
         whs = c.column(f"SELECT id FROM {S}.warehouse ORDER BY id")
@@ -55,7 +56,7 @@ def tick_all(db, ctx):
         log.exception("scheduler: carriers")
     try:                                                    # B3.9: e-mail notifications of the office
         from .alerts import send_due
-        send_due(db)
+        send_due(db, started=started)
     except Exception:
         log.exception("scheduler: notifications")
     return out
@@ -77,10 +78,10 @@ class Scheduler:
             self._thread.join(timeout=30)
 
     def _loop(self):
-        ctx = None
+        ctx, started = None, datetime.now(timezone.utc)
         while not self._stop.wait(self.seconds):
             try:
                 ctx = ctx or Ctx(user_id=scheduler_user(self.db, self.login))
-                tick_all(self.db, ctx)
+                tick_all(self.db, ctx, started)
             except Exception:                   # the database is not available: try in the next round
                 log.exception("scheduler")
