@@ -97,6 +97,85 @@ def test_an_adapter_that_stopped_on_friday_is_told_once_a_day(erp):
     assert len(at) == 2
 
 
+def _mails(w, start, hours, step=5):
+    """Every round of the scheduler from start on: [(time, body)] of the e-mails. The caller switched the notifications on."""
+    out = []
+    for m in range(0, hours * 60, step):
+        now = start + timedelta(minutes=m)
+        alerts.send_due(w.db, {"host": "x"}, lambda cfg, to, subject, body: out.append((now, body)), now=now, lang="en")
+    return out
+
+
+@pytest.fixture
+def evening(erp):
+    """Friday 18.12.2026 20:40 UTC: the notifications are on, what is there is known, no message waits for the ERP."""
+    w, start = erp, datetime(2026, 12, 18, 20, 40, tzinfo=timezone.utc)
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'acked' WHERE status IN ('pending', 'sent')")
+    w.set("notify_emails", "")
+    alerts.send_due(w.db, {"host": "x"}, lambda *a: None, now=start)                    # forgets the marks
+    w.set("notify_emails", "sklad@example.com")
+    assert _mails(w, start, 1, 60) == []
+    yield w, start
+    w.set("notify_emails", "")
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'acked' WHERE status IN ('pending', 'sent')")
+
+
+def _message(w, t, **kw):
+    doc = w.next_doc("V24A")
+    oid = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=doc, erp_doc_no=doc,
+               lines=[("1", "X100", 3)])["order_id"]
+    with w.db.begin() as c:
+        return insert(c, "outbox_message", {**dict(
+            erp_system_id=w.erp, message_type="pick.confirmed", aggregate_kind="outbound_order", aggregate_id=oid, seq=900,
+            payload="{}", status="pending", created_at=t, next_attempt_at=t), **kw})
+
+
+def test_a_message_waiting_for_a_stopped_adapter_is_not_told_again_at_midnight(evening):
+    """The adapter stopped in the evening with a result waiting: the line [waiting] comes once in 24 hours too, not again
+    when the date changes."""
+    w, start = evening
+    with w.db.begin() as c:
+        c.execute(f"UPDATE {S}.erp_system SET adapter_seen_at = %(t)s WHERE id = %(e)s",
+                  {"t": start - timedelta(minutes=10), "e": w.erp})
+    _message(w, start - timedelta(minutes=5))
+    mails = _mails(w, start, 49)
+    print("#mailed at (UTC)", [f"{t:%d. %H:%M}" for t, _ in mails])
+    at = [t for t, body in mails if "[waiting]" in body]
+    assert len(at) == 2 and at[1] - at[0] >= timedelta(hours=24), at
+    assert not [t for t, _ in mails if start + timedelta(hours=2) < t < start + timedelta(hours=23)]
+
+
+def test_documents_not_taken_over_are_not_told_again_at_midnight(evening):
+    w, start = evening
+    sql = f"UPDATE {S}.erp_system SET waiting_docs = %(n)s, waiting_since = %(t)s WHERE id = %(e)s"
+    with w.db.begin() as c:
+        c.execute(sql, {"n": 1, "t": start, "e": w.erp})
+    try:
+        first = _mails(w, start, 12)
+        with w.db.begin() as c:                                      # solved; in the morning another one gets stuck
+            c.execute(sql, {"n": 1, "t": start + timedelta(hours=12), "e": w.erp})
+        second = _mails(w, start + timedelta(hours=12), 6)
+    finally:
+        with w.db.begin() as c:
+            c.execute(sql, {"n": 0, "t": None, "e": w.erp})
+    assert len(first) == 1, [t for t, _ in first]
+    assert [t for t, _ in second] == [start + timedelta(hours=14, minutes=5)]           # a new trouble does not wait 24 hours
+
+
+def test_the_waiting_line_does_not_repeat_when_the_oldest_message_changes(evening):
+    """The adapter takes a message now and then: the oldest waiting one changes, the office is told once in 24 hours."""
+    w, start = evening
+    ids = [_message(w, start + timedelta(minutes=i)) for i in range(4)]
+    mails = _mails(w, start, 3)
+    for i, m in enumerate(ids[:3]):
+        with w.db.begin() as c:
+            c.execute(f"UPDATE {S}.outbox_message SET status = 'acked' WHERE id = %(i)s", {"i": m})
+        mails += _mails(w, start + timedelta(hours=3 + i), 1)
+    assert len([t for t, body in mails if "[waiting]" in body]) == 1, [t for t, _ in mails]
+
+
 def test_the_time_in_the_email_is_that_of_the_warehouse(erp):
     w = erp
     t = datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc)

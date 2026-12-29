@@ -134,15 +134,25 @@ def erp_silent(c, now, hours, warehouses=None):
                  f"AND t.revoked_at IS NULL){mine} ORDER BY e.id", p)
 
 
-def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2, started=None):
+def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_hours=2, started=None, told=None):
     """The events of the warehouse to tell about now: [(kind, key, line of text)], without the known ones; at most
     limit of a kind (None = all) - the older known ones must not push a new one out. The times are those of the
-    warehouse. started: since when the server runs - an adapter could not ask a server that was down (review v24 A14)."""
+    warehouse. started: since when the server runs - an adapter could not ask a server that was down (review v24 A14).
+    told: {key without its last part: when it was mailed last} - a trouble of an ERP that lasts is told again after 24
+    hours, not when the date changes; one that began after the last e-mail is a new one, told the next day of UTC at
+    the latest (review v24 A15)."""
     out = []
     tz = ZoneInfo(c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": wh}) or "UTC")
 
     def at(v):
         return f"{_aware(v).astimezone(tz):%d.%m. %H:%M}"
+
+    def daily(kind, r):
+        """The key of a trouble that lasts, None = told already. The date in it lets two API processes collide."""
+        last = (told or {}).get(f"{kind}:{r.erp_id}")
+        key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
+        lasts = last is not None and _aware(r.since) <= last and now - last < timedelta(hours=24)
+        return None if lasts or key in known else key
 
     def fresh(rows, kind):
         return [r for r in rows if f"{kind}:{r.id}" not in known][:limit]
@@ -150,8 +160,7 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
         p = {"w": wh}
         for put_off, kind, tag in ((False, "erp_wait", "waiting"), (True, "erp_put_off", "not processed by the ERP")):
             for r in erp_waiting(c, now, erp_hours, [wh], put_off):   # A15: once a day while it lasts
-                key = f"{kind}:{r.erp_id}:{now:%Y-%m-%d}"
-                if key not in known:
+                if key := daily(kind, r):
                     out.append(("erp", key, f"{r.erp_code}: {r.n} × [{tag}] {at(r.since)}"))
         up = started is None or now - started >= timedelta(minutes=STARTED_MIN)
         for r in erp_silent(c, now, erp_hours, [wh]) if up else ():
@@ -159,8 +168,7 @@ def due(c, wh, now, events=EVENTS, hours=24, *, known=(), limit=MAX_EVENTS, erp_
             if key not in known:
                 out.append(("erp", key, f"{r.erp_code}: [the adapter does not run] {at(r.since)}"))
         for r in erp_not_taken(c, now, erp_hours):
-            key = f"erp_not_taken:{r.erp_id}:{now:%Y-%m-%d}"
-            if key not in known:
+            if key := daily("erp_not_taken", r):
                 out.append(("erp", key, f"{r.erp_code}: {r.n} × [not taken over from the ERP] {at(r.since)} "
                                         f"{r.note or ''}".rstrip()))
         for r in fresh(c.all(f"""
@@ -230,12 +238,13 @@ def send_warehouse(db, wh, cfg, send, now, lang, started=None):
         if not emails or not events:
             c.execute(f"DELETE FROM {S}.notice_sent WHERE warehouse_id = %(w)s", {"w": wh})
             return 0
-        known = set(c.column(f"SELECT event_key FROM {S}.notice_sent WHERE warehouse_id = %(w)s", {"w": wh}))
+        sent = c.all(f"SELECT event_key, sent_at FROM {S}.notice_sent WHERE warehouse_id = %(w)s ORDER BY sent_at", {"w": wh})
+        known, told = {r.event_key for r in sent}, {r.event_key.rpartition(":")[0]: _aware(r.sent_at) for r in sent}
         first = START not in known
         new = due(c, wh, now, events, hours, known=known, limit=None if first else MAX_EVENTS, erp_hours=erp_hours,
-                  started=started)
+                  started=started, told=told)
         for key in ([START] if first else []) + [e[1] for e in new]:
-            insert(c, "notice_sent", {"warehouse_id": wh, "event_key": key}, returning=False)
+            insert(c, "notice_sent", {"warehouse_id": wh, "event_key": key, "sent_at": now}, returning=False)
         if first or not new:
             return 0
         w = c.one(f"SELECT code, name FROM {S}.warehouse WHERE id = %(w)s", {"w": wh})

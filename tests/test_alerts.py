@@ -222,4 +222,4 @@ def test_a_stopped_adapter_is_mailed_once_a_day(world, box):
     message(fourth, 900)
     assert _round(w, box) == 1 and "[waiting]" in box.mails[0][2]
     assert _round(w, box) == 0                                               # once a day
-    assert alerts.send_due(w.db, CFG, box, now=now + timedelta(days=1), lang="sk").get(w.wh) >= 1
+    assert alerts.send_due(w.db, CFG, box, now=now + timedelta(days=1, minutes=5), lang="sk").get(w.wh) >= 1
