@@ -11,6 +11,7 @@ import 'package:stowmesh_scanner/ui_log.dart';
 
 import 'fake_server.dart';
 import 'review_helpers.dart' show linesWritten;
+import 'temp_dir.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -140,7 +141,7 @@ void main() {
     b.setEnabled(false);
     await linesWritten(file, null);
     expect(file.existsSync(), false);
-    await dir.delete(recursive: true);
+    removeTemp(dir);
   });
 
   testWidgets('taps name the button under the finger and the screen; connect codes are hidden', (tester) async {

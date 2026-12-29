@@ -20,6 +20,7 @@ import 'package:stowmesh_scanner/version.dart';
 import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
+import 'temp_dir.dart';
 
 void main() {
   group('ConnectLink', () {
@@ -475,7 +476,7 @@ void main() {
     expect(find.text('New app version 9.0.0+1'), findsOneWidget);
     expect(asked, hasLength(3));
     installAllowed = ({bool ask = false}) async => true;
-    dir.deleteSync(recursive: true);
+    removeTemp(dir);
     scanner.dispose();
   });
 

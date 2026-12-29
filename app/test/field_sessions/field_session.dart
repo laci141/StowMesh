@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
 import '../fake_server.dart';
 import '../review_helpers.dart';
+import '../temp_dir.dart';
 import '../zebra_screen.dart';
 
 /// Model sessions of the field tests (app/test/field_sessions/README.md): what a person really did on the reader,
@@ -117,7 +118,7 @@ class FieldSession {
   Future<List<String>> update() async {
     final asked = <String>[];
     final dir = Directory.systemTemp.createTempSync('stowmesh_field_update');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => removeTemp(dir));
     updateDir = () async => dir;
     updateNotice = (text, pct) async {};
     installAllowed = ({bool ask = false}) async => true;

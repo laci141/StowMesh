@@ -15,6 +15,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'loans_test.dart' show scan, tap;
 import 'review_helpers.dart' show linesWritten, typeOnKeypad;
+import 'temp_dir.dart';
 
 /// Review v17 (19. 12. 2026, main 3c8c248): a step whose result is unknown keeps its id until the result is clear.
 /// Every test was red on 3c8c248 and stays as a regression test.
@@ -291,6 +292,6 @@ void main() {
     await next.open(unknown, dir: dir);
     expect(next.queue, isEmpty);
     expect(file.existsSync(), isFalse);
-    await dir.delete(recursive: true);
+    removeTemp(dir);
   });
 }

@@ -5,6 +5,8 @@ import 'package:stowmesh_scanner/kept_docs.dart';
 import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/steps.dart';
 
+import 'temp_dir.dart';
+
 /// Review run 263: the documents kept on the device in files (the widget tests keep them in memory).
 void main() {
   late Directory dir;
@@ -12,7 +14,7 @@ void main() {
     dir = Directory.systemTemp.createTempSync('kept_docs');
     keptDocsDir = () async => dir;
   });
-  tearDown(() => dir.existsSync() ? dir.deleteSync(recursive: true) : null); // dropAll removes it
+  tearDown(() => removeTemp(dir)); // dropAll removes it
 
   QueuedStep step(String qty) => QueuedStep(WorkStep('receive', {'inbound_line_id': 61, 'qty': qty}), 'receipt:7');
 
