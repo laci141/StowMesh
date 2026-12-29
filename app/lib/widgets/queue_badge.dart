@@ -91,6 +91,7 @@ String goodsAction(T t, QueuedStep q, {bool drop = false}) {
   return switch ((dropped ? q.shown : q.refused)?['code']) {
     'step_settled' => t('offline.act_settled'),
     'step_conflict' => t('offline.act_conflict'),
+    _ when q.repeated && q.isLocal && !dropped => t('offline.act_repeated'),
     _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
     _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
   };
@@ -112,7 +113,7 @@ Future<void> showQueue(BuildContext context) {
       listenable: Listenable.merge([queue, asked]),
       builder: (ctx, _) {
         final refused = queue.refused, stuck = queue.stuck;
-        final unanswered = [for (final q in refused) if (q.isLocal) q];
+        final unanswered = [for (final q in refused) if (q.isLocal && !q.repeated) q]; // each repeated one after a look
         final cs = Theme.of(ctx).colorScheme;
         final c = ctx.stowColors;
         return SafeArea(
@@ -315,6 +316,18 @@ class _RefusedState extends State<_Refused> {
               ),
             ),
           ]),
+          if (StepQueue.canHandOver(q)) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('queue.hand_over'),
+              onPressed: () async {
+                if (await _ask(context, t('offline.hand_over'), t('offline.hand_over_q'), yes: t('offline.hand_over')) != true) return;
+                uiLog.add('msg', {'level': 'queue_hand_over', 'step_id': q.step.args['dropped_step'], 'command': q.step.args['dropped_command'], 'code': q.refused?['code']});
+                await queue.handOver(q);
+              },
+              child: Text(t('offline.hand_over'), textAlign: TextAlign.center),
+            ),
+          ],
           if (hasQty) ...[
             const SizedBox(height: 8),
             OutlinedButton(
@@ -336,7 +349,7 @@ class _RefusedState extends State<_Refused> {
   }
 }
 
-Future<bool?> _ask(BuildContext context, String text, String detail) {
+Future<bool?> _ask(BuildContext context, String text, String detail, {String? yes}) {
   final t = App.of(context).t;
   return showDialog<bool>(
     context: context,
@@ -351,7 +364,7 @@ Future<bool?> _ask(BuildContext context, String text, String detail) {
         FilledButton(
             key: const Key('queue.discard.yes'),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(t('offline.discard'))),
+            child: Text(yes ?? t('offline.discard'))),
       ],
     ),
   );

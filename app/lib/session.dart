@@ -866,8 +866,11 @@ class Session extends ChangeNotifier {
       final result = r['results'] is Map ? (r['results'] as Map)[step.id] : null;
       if (result is! Map<String, dynamic>) return (written: (r['written'] as List).contains(step.id), result: null);
       // settled by the office or dropped: the step itself was not written
-      final closed = result['status'] == 'settled' || result['status'] == 'dropped';
-      return closed && step.command != StepQueue.dropCommand ? (written: false, result: null) : (written: true, result: result);
+      if (step.command != StepQueue.dropCommand) {
+        if (result['status'] == 'settled') return (written: false, result: result);
+        if (result['status'] == 'dropped') return (written: false, result: null);
+      }
+      return (written: true, result: result);
     } on ApiException catch (e) {
       // a server before this question answers, too
       return e.status == 404 && !e.isUnanswered ? (written: false, result: null) : null;

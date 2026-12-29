@@ -195,9 +195,13 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// What the person was told when their step was not sent, because an older one already did it ([_doneBefore]).
   String? heldBack;
 
+  /// The older steps with the goods of the step being sent that never came to the server ([StepQueue.repeat]).
+  Set<String> _lost = const {};
+
   /// The person left a screen before the answer to its step and does the same goods of [of] again (capability review
   /// 425): what the screen shows may be from before that step. So the server is asked about it first. Written, still on
-  /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before.
+  /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before. One the
+  /// office settled by hand (review v24 A7) = true once: it then waits in "Not through" and asks nothing more.
   Future<bool> _doneBefore(Session session, WorkStep step, String of) async {
     final goods = step.goodsKey, queue = session.queue, ask = queue.ask;
     // a step that is a document of its own (an issue, a receipt without a document, new goods): the older one of the same
@@ -213,14 +217,27 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       for (final q in queue.steps)
         if (q.isLocal && ((q.isOf(of) && same(q.step)) || again(q.step, q.of ?? q.doc))) (step: q.step, label: q.label),
     ];
+    _lost = {};
     for (final o in older) {
       final state = session.onTheWay.contains(o.step.id) ? null : await ask(o.step);
       if (!mounted) return true; // kept since the screen was left
-      if (state?.written == false) continue;
+      final settled = state?.written == false && state?.result != null;
+      if (state?.written == false && !settled) {
+        _lost.add(o.step.id);
+        continue;
+      }
       pending = null;
       _behind = null;
       final label = (o.label ?? o.step.command).split('\n').first;
-      if (state == null) {
+      if (settled) {
+        fail(heldBack = '$label: ${t('offline.act_settled')}');
+        if (session.unsent?.step.id == o.step.id) {
+          await queue.keepRefused(o.step, ApiException(409, 'step_settled', t('err.step_settled')), label: o.label, of: of);
+          session.settled(o.step);
+        } else {
+          await queue.officeSettled({o.step.id});
+        }
+      } else if (state == null) {
         fail(heldBack = t('offline.older_first', {'label': label}));
       } else {
         session.settled(o.step);
@@ -258,6 +275,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
     _behind = null;
     session.unsent = mine;
+    final again = _lost.isEmpty ? const <String>{} : session.queue.repeat(_lost);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
@@ -287,6 +305,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         return queued;
       }
       if (!e.isUnanswered) {
+        if (again.isNotEmpty) session.queue.repeat(again, on: false); // these goods were not written a second time
         pending = null;
         if (e.status != 401) { // refused; 401 = logged out, the step waits for the login
           // its screen was left: nobody reads the refusal there, the goods in hand wait in "Not through"
@@ -322,6 +341,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       pending = before;
       _behind = null;
       if (await queue.add(step, doc, label: label, shown: shown)) {
+        if (_lost.isNotEmpty) queue.repeat(_lost);
         if (pending == step) {
           pending = null; // "Retry" of a step that went into the queue meanwhile
           session.settled(step);

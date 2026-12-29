@@ -68,7 +68,7 @@ void main() {
     await s.queue.discard(s.queue.refused.single);
     await s.flushQueue();
     expect(server.dropped.values.single['told_settled'], isNull);
-  }, skip: true); // open: goal B of review v24
+  });
 
   test('T2 the instruction shown while the steps could not be moved to the number of the installation: it stays told', () async {
     const inst = '11111111-1111-4111-8111-111111111111';
@@ -110,11 +110,12 @@ void main() {
     expect(find.textContaining('1 / 2', skipOffstage: false), findsWidgets);
     await press(tester, 'queue.badge');
     final says = tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data!;
+    expect(says, startsWith('Ten istý tovar si potom zapísal znova.'));
     if (says.contains('pošli krok znova')) await press(tester, 'queue.again');
     await tester.pumpAndSettle();
     expect(num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'), 1,
         reason: 'the card said: $says; ${message(tester)}, ${s.queue.length}');
-  }, skip: true); // open: goal B of review v24
+  });
 
   test('T4 a drop the server keeps refusing: the person has a way out of "Not through"', () async {
     final server = FakeServer()..offline = queueOn;
@@ -130,6 +131,45 @@ void main() {
     }
     expect(s.queue.refused, hasLength(1));                     // documents the state: it never ends by itself
     expect(server.sent('pick'), isEmpty);
+  });
+
+  testWidgets('T4 … after the second refusal the person leaves it to the office and it goes off the device', (tester) async {
+    final server = FakeServer()..offline = queueOn;
+    final store = MemoryStore();
+    final s = await login(server, store);
+    final q = await refused(server, s);
+    final hub = ScanHub();
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(StowmeshApp(session: s, scanner: hub));
+    await tester.pumpAndSettle();
+    server.failNext = (403, '{"error": "forbidden", "message": "x"}');
+    await s.queue.discard(q);
+    await s.flushQueue();
+    await press(tester, 'queue.badge');
+    expect(find.byKey(const Key('queue.hand_over')), findsNothing); // the first refusal may pass
+    server.failNext = (403, '{"error": "forbidden", "message": "x"}');
+    await s.queue.again(s.queue.refused);
+    await s.flushQueue();
+    await tester.pumpAndSettle();
+    await press(tester, 'queue.hand_over');
+    await press(tester, 'queue.discard.yes');
+    expect(s.queue.length, 0);
+    expect(store.values.keys.where((k) => k.startsWith('queue|')), isEmpty);
+    expect(server.sent('pick'), isEmpty);
+  });
+
+  test('T5 the same goods entered again: "send all" leaves the older step out, also after a restart; a refused one does not count', () async {
+    final server = FakeServer()..offline = queueOn;
+    final store = MemoryStore();
+    var s = await login(server, store);
+    await s.queue.keepAside(pick(), label: '1 ks', of: 'pick:3');
+    final id = s.queue.refused.single.step.id;
+    expect(s.queue.repeat({id, 'other'}), {id});
+    await Future<void>.delayed(Duration.zero);
+    s = await login(server, store);
+    expect(s.queue.refused.single.repeated, true);
+    expect(s.queue.repeat({id}, on: false), {id});
+    expect(s.queue.refused.single.repeated, false);
   });
 
   const inst = 'inst:11111111-1111-4111-8111-111111111111';
@@ -208,5 +248,10 @@ void main() {
     await one();
     await settle(tester);
     expect(server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received'], '0.000', reason: 'said: ${message(tester)}');
-  }, skip: true); // open: goal B of review v24
+    expect(message(tester), contains('Kancelária to už vyriešila'));
+    expect(s.queue.refused.single.refused?['code'], 'step_settled'); // it waits there and asks nothing more
+    await one();                                               // told: now it is another piece
+    await settle(tester);
+    expect(num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'), 1, reason: message(tester));
+  });
 }

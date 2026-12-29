@@ -19,7 +19,7 @@ class FileStore implements Store {
   final Store secure;
 
   static bool _inFile(String key) =>
-      key == 'draft_keys' || const ['queue|', 'unsent|', 'draft|', 'broken_'].any(key.startsWith);
+      key == 'draft_keys' || const ['queue|', 'unsent|', 'draft|', 'broken_', 'untold|'].any(key.startsWith);
 
   Future<File> _file(String key) async => File('${(await stepFilesDir()).path}${Platform.pathSeparator}'
       '${base64Url.encode(utf8.encode(key)).replaceAll('=', '')}');
