@@ -452,6 +452,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       pending = before;
       _behind = null;
       if (await queue.add(step, doc, label: label, shown: shown, repeats: {..._lost.keys})) {
+        unawaited(session.stepsKept([step.id]));
         queue.repeat({..._lost.keys}, step.id); // also when the queue had it already
         if (pending == step) {
           pending = null; // "Retry" of a step that went into the queue meanwhile

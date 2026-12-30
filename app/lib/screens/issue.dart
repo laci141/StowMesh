@@ -38,12 +38,11 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
   /// person after a lost answer keeps it as the first line of the next list.
   IssueLine? _carry;
-  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+  String? _stepId; // the step the lines are being sent in: once it is kept, the draft keeps only [_carry]
 
   /// Why the last send of these lines was held back (an older step may be this work, capability review 444): the lines
   /// stay, so the next send asks with these words, never with the usual question alone.
   String? _held;
-  List<IssueLine> get _draftLines => _inStep ? [?_carry] : _lines;
   bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
   final _qty = TextEditingController();
   final _recipient = TextEditingController();
@@ -71,8 +70,22 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   @override
   String get draftName => 'issue';
 
+  static Map<String, Object?> _lineJson(IssueLine l) => {
+        'location_id': l.locationId,
+        'place': l.place,
+        'item_id': l.itemId,
+        'sku': l.sku,
+        'uom': l.uom,
+        'qty': l.qty,
+      };
+
+  static IssueLine _lineOf(Map<String, dynamic> l) => (
+        locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
+        uom: '${l['uom'] ?? ''}', qty: '${l['qty']}',
+      );
+
   @override
-  Map<String, Object?>? draftNow() => _draftLines.isEmpty
+  Map<String, Object?>? draftNow() => _lines.isEmpty
       ? null
       : {
           'place': _place == null ? null : {
@@ -81,17 +94,9 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                   'warehouse_id': _place!.warehouseId,
                   'tag': _place!.tag,
                 },
-          'lines': [
-            for (final l in _draftLines)
-              {
-                'location_id': l.locationId,
-                'place': l.place,
-                'item_id': l.itemId,
-                'sku': l.sku,
-                'uom': l.uom,
-                'qty': l.qty,
-              },
-          ],
+          'lines': [for (final l in _lines) _lineJson(l)],
+          if (_carry case final c?) 'carry': _lineJson(c),
+          'step': ?_stepId,
           'reason': _reason,
           'project': _project,
           'recipient': _recipient.text,
@@ -111,20 +116,14 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
         : null;
     _lines
       ..clear()
-      ..addAll([
-        for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
-          (
-            locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
-            uom: '${l['uom'] ?? ''}', qty: '${l['qty']}',
-          ),
-      ]);
+      ..addAll((d['lines'] as List).cast<Map<String, dynamic>>().map(_lineOf));
     // a reason or project the server no longer offers is not restored
     _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
     _held = d['held'] as String?;
-    _carry = null;
-    _inStep = false;
+    _carry = d['carry'] is Map<String, dynamic> ? _lineOf(d['carry'] as Map<String, dynamic>) : null;
+    _stepId = null;
     _item = null;
     _stage = _place == null || _place!.tag ? IssueStage.place : IssueStage.item;
   }
@@ -358,20 +357,20 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   Future<void> _send(WorkStep step, {IssueLine? carry}) async {
     Map<String, dynamic>? r;
     if (carry != null) _carry = carry;
-    _inStep = true;
-    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
+    _stepId = step.id;
+    keepDraft();
     final label = linesLabel(t, [for (final l in _lines) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
     await guard(() async => r = await run(step, label: label, of: 'issue:${step.id}'));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {
-        _inStep = false;
+        _stepId = null;
         _held = heldBack ?? _held;
         keepDraft(); // refused: the lines are still only on the reader
       }
       return;
     }
-    _inStep = false;
+    _stepId = null;
     _held = null;
     carry = _carry;
     _carry = null;

@@ -1,0 +1,210 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/steps.dart';
+
+import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
+import 'review_v22_queue_test.dart' show start, message, queueOn;
+import 'review_v23_away_test.dart' show settle;
+import 'review_v24_away_test.dart' show say, press, has;
+import 'review_v24_guards_test.dart' show SlowAsk;
+
+/// Review v24 A4/A9, capability review 491: the lines collected for an issue or a receipt without a document stay on the
+/// device until their step is there.
+void main() {
+  /// One line of the item 8580000000001 for each of [counts], not sent.
+  Future<void> collect(WidgetTester tester, ScanHub hub, String command, List<String> counts) async {
+    final add = command == 'issue_stock' ? 'iss.add' : 'rcf.add';
+    await say(tester, hub, 'B-05-01');
+    for (final n in counts) {
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, n);
+      await press(tester, add);
+    }
+    if (command != 'issue_stock') return;
+    final reason = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('iss.reason.'));
+    await tester.ensureVisible(reason.first);
+    await tester.tap(reason.first);
+    await settle(tester);
+  }
+
+  Future<void> send(WidgetTester tester, String command) async {
+    await press(tester, command == 'issue_stock' ? 'iss.send' : 'rcf.send');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'ask.yes');
+  }
+
+  /// Where the device keeps the quantities [counts] of one step or draft.
+  List<String> keptAt(MemoryStore store, List<String> counts) => [
+        for (final e in store.values.entries)
+          if (counts.every((n) => RegExp('"qty":"$n"').hasMatch(e.value))) e.key.split('|').first,
+      ];
+
+  for (final (command, tile, line) in [
+    ('receive_free', 'menu.receive_free', 'rcf.line'),
+    ('issue_stock', 'menu.issue', 'iss.line'),
+  ]) {
+    testWidgets('L1 $command: the reader switched off while the server is asked about the older step: the new lines are offered again',
+        (tester) async {
+      final server = SlowAsk()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = MemoryStore();
+      final (hub, s) = await start(tester, server, store);
+      await press(tester, tile);
+      server.gate = Completer<void>();                         // never opens: the older step does not come to the server
+      await collect(tester, hub, command, ['1']);
+      await send(tester, command);
+      expect(server.held, [command], reason: 'said: ${message(tester)}');
+      final off = MemoryStore()..values.addAll(store.values);
+      await tester.pumpWidget(const SizedBox());               // the battery
+      s.queue.close();
+      await tester.pump(const Duration(minutes: 1));
+      server.gate = null;
+
+      final (hub2, s2) = await start(tester, server, off);
+      final old = s2.unsent!.step.id;
+      await press(tester, tile);
+      await collect(tester, hub2, command, ['2', '3']);
+      expect(keptAt(off, ['2', '3']), ['draft']);
+      server.asked = Completer<void>();                        // the question about the older step has no answer yet
+      await send(tester, command);
+      await settle(tester);
+      expect(server.sent(command), isEmpty, reason: 'said: ${message(tester)}');
+      expect(keptAt(off, ['2', '3']), isNotEmpty, reason: 'on the device: ${jsonEncode(off.values)}');
+
+      final again = MemoryStore()..values.addAll(off.values);  // the battery once more
+      await tester.pumpWidget(const SizedBox());
+      s2.queue.close();
+      await tester.pump(const Duration(minutes: 1));
+      server.asked = null;
+      final (_, s3) = await start(tester, server, again);
+      expect(s3.unsent?.step.id, old);
+      await press(tester, tile);
+      await tester.pump(const Duration(seconds: 1));
+      expect(has('ask.yes'), true, reason: 'the lines are not offered');
+      await press(tester, 'ask.yes');
+      expect([for (var i = 0; i < 3; i++) has('$line.$i')], [true, true, false]);
+    });
+
+    // with collected lines Back does not leave the screen while the step is on the way, a logout by the server does
+    testWidgets('L2 $command: logged out while the server is asked about the older step: the lines wait in their step, not on the screen too',
+        (tester) async {
+      final server = SlowAsk()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = MemoryStore();
+      final (hub, s) = await start(tester, server, store);
+      await press(tester, tile);
+      server.gate = Completer<void>();
+      await collect(tester, hub, command, ['1']);
+      await send(tester, command);
+      final off = MemoryStore()..values.addAll(store.values);
+      await tester.pumpWidget(const SizedBox());
+      s.queue.close();
+      await tester.pump(const Duration(minutes: 1));
+      server.gate = null;
+      final (hub2, s2) = await start(tester, server, off);
+      final old = s2.unsent!.step.id;
+      await press(tester, tile);
+      await collect(tester, hub2, command, ['2', '3']);
+      final asked = server.asked = Completer<void>();
+      await send(tester, command);
+      await s2.sessionExpired();
+      await settle(tester);
+      expect(has(command == 'issue_stock' ? 'iss.send' : 'rcf.send'), false);
+      asked.complete();
+      server.asked = null;
+      await settle(tester);
+      expect(keptAt(off, ['2', '3']), ['draft']);              // the older step still has the only place of a kept step
+      await s2.login('jano', '1234');
+      await settle(tester);
+      expect(keptAt(off, ['2', '3']), ['unsent']);
+      await press(tester, tile);
+      await tester.pump(const Duration(seconds: 1));
+      expect(has('ask.yes'), false, reason: 'the step has the lines, they are offered a second time');
+      await s2.retryUnsent();
+      await settle(tester);
+      final lines = command == 'issue_stock' ? 'issue_lines' : 'receipt_lines';
+      expect([for (final c in server.sent(command)) (c['step_id'] == old, (c[lines] as List).length)], [(true, 1), (false, 2)]);
+      expect(off.values.keys.where((k) => k.startsWith('draft|') || k.startsWith('unsent|')), isEmpty);
+    });
+  }
+
+  Map<String, Object?> line(String qty) =>
+      {'location_id': 102, 'place': 'B-05-01', 'item_id': 40, 'sku': 'BRZ-100', 'uom': 'ks', 'qty': qty};
+
+  for (final at in ['unsent', 'queue']) {
+    for (final carry in [false, true]) {
+      test('L3 switched off between the record of the step ($at) and that of its lines${carry ? ', one line did not fit' : ''}: '
+          'the lines sent are not offered again', () async {
+        final server = SlowAsk()
+          ..offline = queueOn
+          ..userCommands = ['receive_free'];
+        final store = MemoryStore(), s = newSession(server, store);
+        await s.start();
+        await s.connect('http://10.0.0.5:8080', deviceToken);
+        await s.login('jano', '1234');
+        await s.saveDraft('receive_free', {'lines': [line('2')], 'step': 'other'});
+        expect(await s.readDraft('receive_free'), isNotNull);  // its step was never kept
+        final step = WorkStep('receive_free', {
+          'warehouse_id': 1,
+          'receipt_lines': [{'item_id': 40, 'qty': '2', 'location_id': 102}],
+        });
+        server.commandsDown = true;
+        at == 'unsent' ? s.unsent = UnsentStep(step, 5) : await s.queue.add(step, 'free:${step.id}');
+        await s.readDraft('receive_free');                     // after the writes on the way
+        final off = MemoryStore()..values.addAll(store.values);
+        off.values.updateAll((k, v) => k.startsWith('draft|')
+            ? jsonEncode({'lines': [line('2')], 'step': step.id, if (carry) 'carry': line('7')})
+            : v);
+        s.queue.close();
+        server.commandsDown = false;
+        final s2 = newSession(server, off);
+        await s2.start();
+        await s2.retryUnsent();
+        await s2.flushQueue();
+        expect(server.sent('receive_free').map((c) => c['step_id']).toSet(), {step.id});
+        final d = await s2.readDraft('receive_free');
+        expect(d?['lines'], carry ? [line('7')] : null);
+        expect(d?['step'], isNull);
+      });
+    }
+  }
+
+  testWidgets('L4 a full list refused, the reader switched off: the line that did not fit is still there', (tester) async {
+    final server = SlowAsk()
+      ..offline = queueOn
+      ..userCommands = ['issue_stock'];
+    final store = MemoryStore();
+    final (hub, s) = await start(tester, server, store);
+    await press(tester, 'menu.issue');
+    await collect(tester, hub, 'issue_stock', ['1']);
+    await s.readDraft('issue');
+    final key = store.values.keys.singleWhere((k) => k.startsWith('draft|'));
+    Map<String, dynamic> kept(MemoryStore st) => jsonDecode(st.values[key]!) as Map<String, dynamic>;
+    final off = MemoryStore()..values.addAll(store.values);
+    off.values[key] = jsonEncode({...kept(store), 'lines': [for (var i = 0; i < 100; i++) line('1')], 'carry': line('7')});
+    await tester.pumpWidget(const SizedBox());
+    s.queue.close();
+    await start(tester, server, off);
+    await press(tester, 'menu.issue');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'ask.yes');
+    server.refuseNext = ('issue_stock', 'location_blocked', 'Miesto je zablokované');
+    await send(tester, 'issue_stock');
+    expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+    expect(kept(off)['lines'], hasLength(100));
+    expect(kept(off)['carry'], line('7'));
+    await send(tester, 'issue_stock');
+    await tester.pumpAndSettle();
+    expect(server.sent('issue_stock'), hasLength(1), reason: 'said: ${message(tester)}');
+    expect(kept(off)['lines'], [line('7')]);
+    expect(kept(off)['carry'], isNull);
+  });
+}

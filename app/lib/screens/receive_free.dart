@@ -48,12 +48,11 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
   /// person after a lost answer keeps it as the first line of the next list.
   FreeLine? _carry;
-  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
+  String? _stepId; // the step the lines are being sent in: once it is kept, the draft keeps only [_carry]
 
   /// Why the last send of these lines was held back (an older step may be this work, capability review 444): the lines
   /// stay, so the next send asks with these words, never with the usual question alone.
   String? _held;
-  List<FreeLine> get _draftLines => _inStep ? [?_carry] : _lines;
   List<String> _newTags = const [];
   final _qty = TextEditingController();
   final _supplier = TextEditingController();
@@ -97,25 +96,38 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   @override
   String get draftName => 'receive_free';
 
+  static Map<String, Object?> _lineJson(FreeLine l) => {
+        'location_id': l.locationId,
+        'place': l.place,
+        'item_id': l.itemId,
+        'sku': l.sku,
+        'uom': l.uom,
+        'qty': l.qty,
+        'per_piece': l.perPiece,
+        'tag': l.tag,
+        if (l.adopt) 'adopt': true,
+      };
+
+  static FreeLine _lineOf(Map<String, dynamic> l) => (
+        locationId: l['location_id'] as int,
+        place: '${l['place']}',
+        itemId: l['item_id'] as int,
+        sku: '${l['sku']}',
+        uom: '${l['uom'] ?? ''}',
+        qty: '${l['qty']}',
+        perPiece: l['per_piece'] == true,
+        tag: l['tag'] as String?,
+        adopt: l['adopt'] == true,
+      );
+
   @override
-  Map<String, Object?>? draftNow() => _draftLines.isEmpty
+  Map<String, Object?>? draftNow() => _lines.isEmpty
       ? null
       : {
           'place': _place == null ? null : {'id': _place!.id, 'code': _place!.code, 'warehouse_id': _place!.warehouseId},
-          'lines': [
-            for (final l in _draftLines)
-              {
-                'location_id': l.locationId,
-                'place': l.place,
-                'item_id': l.itemId,
-                'sku': l.sku,
-                'uom': l.uom,
-                'qty': l.qty,
-                'per_piece': l.perPiece,
-                'tag': l.tag,
-                if (l.adopt) 'adopt': true,
-              },
-          ],
+          'lines': [for (final l in _lines) _lineJson(l)],
+          if (_carry case final c?) 'carry': _lineJson(c),
+          'step': ?_stepId,
           'supplier': _supplier.text,
           'note': _note.text,
           'held': ?_held,
@@ -127,25 +139,12 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     _place = p is Map ? (id: p['id'] as int, code: '${p['code']}', warehouseId: p['warehouse_id'] as int? ?? 1) : null;
     _lines
       ..clear()
-      ..addAll([
-        for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
-          (
-            locationId: l['location_id'] as int,
-            place: '${l['place']}',
-            itemId: l['item_id'] as int,
-            sku: '${l['sku']}',
-            uom: '${l['uom'] ?? ''}',
-            qty: '${l['qty']}',
-            perPiece: l['per_piece'] == true,
-            tag: l['tag'] as String?,
-            adopt: l['adopt'] == true,
-          ),
-      ]);
+      ..addAll((d['lines'] as List).cast<Map<String, dynamic>>().map(_lineOf));
     _supplier.text = '${d['supplier'] ?? ''}';
     _note.text = '${d['note'] ?? ''}';
     _held = d['held'] as String?;
-    _carry = null;
-    _inStep = false;
+    _carry = d['carry'] is Map<String, dynamic> ? _lineOf(d['carry'] as Map<String, dynamic>) : null;
+    _stepId = null;
     _item = null;
     _tag = null;
     _stage = _place == null ? FreeStage.place : FreeStage.item;
@@ -326,8 +325,8 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
   Future<void> _send(WorkStep step, {FreeLine? carry}) async {
     Map<String, dynamic>? r;
     if (carry != null) _carry = carry;
-    _inStep = true;
-    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
+    _stepId = step.id;
+    keepDraft();
     // B2 offline (design 20, 4.1): lines of known goods are foretold — the receipt goes into the queue of the device
     // (its own document). A piece-tracked item gets new tags to print and a new label needs the server: they wait.
     final lines = (step.args['receipt_lines'] as List).cast<Map<String, Object?>>();
@@ -339,13 +338,13 @@ class _ReceiveFreeScreenState extends State<ReceiveFreeScreen> with ScanListener
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {
-        _inStep = false;
+        _stepId = null;
         _held = heldBack ?? _held;
         keepDraft(); // refused: the lines are still only on the reader
       }
       return;
     }
-    _inStep = false;
+    _stepId = null;
     _held = null;
     carry = _carry;
     _carry = null;

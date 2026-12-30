@@ -29,7 +29,9 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
   /// Which screen ('receive_free', 'issue').
   String get draftName;
 
-  /// What to keep now; null when there is nothing (no lines).
+  /// What to keep now; null when there is nothing (no lines). While the lines are being sent it names their step ('step')
+  /// and the line that did not fit into it ('carry'): the session drops the lines once the step has its own record
+  /// ([Session.stepsKept]), never before (capability review 491).
   Map<String, Object?>? draftNow();
 
   void restoreDraft(Map<String, dynamic> draft);
@@ -49,7 +51,7 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
     if (_offered) return;
     _offered = true;
     final d = await App.of(context).session.readDraft(draftName);
-    final n = d?['lines'] is List ? (d!['lines'] as List).length : 0;
+    final n = d?['lines'] is List ? (d!['lines'] as List).length + (d['carry'] == null ? 0 : 1) : 0;
     if (d == null || !mounted) return;
     if (n == 0) return dropDraft();
     final back = await askYesNo(t('draft.restore_q', {'n': t.n('iss.lines', n)}),
