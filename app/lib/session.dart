@@ -361,16 +361,14 @@ class Session extends ChangeNotifier {
     return null;
   }
 
-  /// [draft] null = nothing kept any more (sent, or dropped by the person).
+  /// [draft] null = nothing kept any more (sent, or dropped by the person). Lines read from the old place stay there
+  /// until the next login moves them: two records of the same lines would offer them again after they were sent.
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
-    final k = _draftKey(screen);
+    final k = _draftKey(screen), old = _oldDraftKey(screen);
     if (k == null) return Future.value();
-    final from = _draftFrom[screen] == _oldDraftKey(screen) ? _draftFrom[screen] : null;
-    return _put(k, draft).then((_) async {
-      if (from == null || from == k) return;
-      await _put(from, null); // read from there: its lines are in this one
-      _draftFrom.remove(screen);
-    }).catchError((Object _) {}); // a full device: only on the screen
+    final at = _draftFrom[screen] == old ? old : k;
+    if (draft == null) _draftFrom.remove(screen);
+    return _put(at, draft).catchError((Object _) {}); // a full device: only on the screen
   }
 
   /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
@@ -483,6 +481,7 @@ class Session extends ChangeNotifier {
     final url = api!.baseUrl, number = _installation, who = user!.id;
     _home = number == null ? url : 'inst:$number';
     api!.installation = number;
+    _draftFrom.clear(); // the lines may be moved now
     if (number == null) return;
     final left = <String>{};
     await _write(() => _moveRecords(url, _home!, left)).catchError((Object _) {});
@@ -495,15 +494,20 @@ class Session extends ChangeNotifier {
     }
   }
 
-  /// The lines collected by an app that kept them under the address of the server.
+  /// The lines collected by an app that kept them under the address of the server. The list is written before the copy,
+  /// so a full device leaves only the old record; the same lines at both places = the app ended before the old one went.
   Future<void> _moveDrafts(String url, String home) async {
     final keys = await _draftKeys();
     for (final k in [...keys.where((k) => k.startsWith('draft|$url|'))]) {
       final to = 'draft|$home|${k.substring('draft|$url|'.length)}';
-      if (keys.contains(to)) continue; // both have lines (an older server for a while): the other is offered after it
-      await store.write(to, await store.read(k));
-      keys.add(to);
-      await store.write('draft_keys', jsonEncode(keys.toList()));
+      final lines = await store.read(k), there = await store.read(to);
+      // both have lines (an older server for a while): the other is offered after it
+      if (lines != null && there != null && there != lines) continue;
+      if (lines != null && there == null) {
+        await store.write('draft_keys', jsonEncode({...keys, to}.toList()));
+        await store.write(to, lines);
+      }
+      if (lines != null) keys.add(to);
       await store.write(k, null);
       keys.remove(k);
     }

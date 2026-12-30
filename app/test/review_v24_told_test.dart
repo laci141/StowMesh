@@ -309,6 +309,40 @@ void main() {
     expect(store.values.values.where((v) => v.contains('X11')), isNotEmpty, reason: 'kept: ${store.values.keys}');
   });
 
+  for (final how in ['the list of the records not written', 'the app killed before the old record went', 'more lines added, the list not written']) {
+    test('U4 the lines of the older app half moved ($how): once sent they are not offered again', () async {
+      final server = FakeServer()
+        ..installation = inst.substring(5)
+        ..offline = queueOn;
+      final store = FullStore();
+      final s = newSession(server, store);
+      await s.start();
+      await s.connect(url, deviceToken);
+      const old = 'draft|$url|5|receive_free', moved = 'draft|$inst|5|receive_free';
+      final killed = how.startsWith('the app killed'), more = how.startsWith('more lines');
+      store.values.addAll({
+        old: jsonEncode(lines(12)),
+        if (killed) moved: jsonEncode(lines(12)),
+        'draft_keys': jsonEncode([old, if (killed) moved]),
+      });
+      if (!killed) store.full = (k, _) => k == 'draft_keys' || (more && k.startsWith('draft|inst:'));
+      await s.login('jano', '1234');
+      expect((await s.readDraft('receive_free'))?['lines'], hasLength(12));
+      if (more) {
+        store.full = (k, _) => k == 'draft_keys';
+        await s.saveDraft('receive_free', lines(13));
+      } else {
+        store.full = (_, _) => false;
+      }
+      await s.saveDraft('receive_free', null);                 // sent
+      store.full = (_, _) => false;
+      expect(await s.readDraft('receive_free'), isNull, reason: 'kept: ${store.values.keys}');
+      await s.logout();
+      await s.login('jano', '1234');
+      expect(await s.readDraft('receive_free'), isNull, reason: 'kept: ${store.values.keys}');
+    });
+  }
+
   testWidgets('G1 a step refused, its answer lost, settled by the office: the same goods are not booked a second time without a word', (tester) async {
     final (server, hub, s) = await open(tester,
         ['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], 'menu.returns', doc: 'ret.order.5');
