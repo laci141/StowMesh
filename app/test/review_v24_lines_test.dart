@@ -150,7 +150,7 @@ void main() {
         await s.start();
         await s.connect('http://10.0.0.5:8080', deviceToken);
         await s.login('jano', '1234');
-        await s.saveDraft('receive_free', {'lines': [line('2')], 'step': 'other'});
+        await s.saveDraft('receive_free', {'lines': [line('2')], 'step': 'other', 'sent': 1});
         expect(await s.readDraft('receive_free'), isNotNull);  // its step was never kept
         final step = WorkStep('receive_free', {
           'warehouse_id': 1,
@@ -161,7 +161,7 @@ void main() {
         await s.readDraft('receive_free');                     // after the writes on the way
         final off = MemoryStore()..values.addAll(store.values);
         off.values.updateAll((k, v) => k.startsWith('draft|')
-            ? jsonEncode({'lines': [line('2')], 'step': step.id, if (carry) 'carry': line('7')})
+            ? jsonEncode({'lines': [line('2'), if (carry) line('7')], 'step': step.id, 'sent': 1})
             : v);
         s.queue.close();
         server.commandsDown = false;
@@ -189,7 +189,7 @@ void main() {
     final key = store.values.keys.singleWhere((k) => k.startsWith('draft|'));
     Map<String, dynamic> kept(MemoryStore st) => jsonDecode(st.values[key]!) as Map<String, dynamic>;
     final off = MemoryStore()..values.addAll(store.values);
-    off.values[key] = jsonEncode({...kept(store), 'lines': [for (var i = 0; i < 100; i++) line('1')], 'carry': line('7')});
+    off.values[key] = jsonEncode({...kept(store), 'lines': [for (var i = 0; i < 100; i++) line('1'), line('7')]});
     await tester.pumpWidget(const SizedBox());
     s.queue.close();
     await start(tester, server, off);
@@ -199,12 +199,81 @@ void main() {
     server.refuseNext = ('issue_stock', 'location_blocked', 'Miesto je zablokované');
     await send(tester, 'issue_stock');
     expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
-    expect(kept(off)['lines'], hasLength(100));
-    expect(kept(off)['carry'], line('7'));
+    expect(kept(off)['lines'], hasLength(101));
+    expect((kept(off)['lines'] as List).last, line('7'));
     await send(tester, 'issue_stock');
     await tester.pumpAndSettle();
     expect(server.sent('issue_stock'), hasLength(1), reason: 'said: ${message(tester)}');
     expect(kept(off)['lines'], [line('7')]);
-    expect(kept(off)['carry'], isNull);
   });
+
+  for (final (command, tile, draft, prefix) in [
+    ('receive_free', 'menu.receive_free', 'receive_free', 'rcf'),
+    ('issue_stock', 'menu.issue', 'issue', 'iss'),
+  ]) {
+    final sentLines = command == 'issue_stock' ? 'issue_lines' : 'receipt_lines';
+
+    /// The screen with a full list brought back from the device; [waiting] = one more line (7) waits behind it.
+    Future<(ScanHub, FakeServer, MemoryStore, String)> full(WidgetTester tester, {required bool waiting}) async {
+      final server = SlowAsk()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = MemoryStore();
+      final (hub, s) = await start(tester, server, store);
+      await press(tester, tile);
+      await collect(tester, hub, command, ['1']);
+      await s.readDraft(draft);
+      final key = store.values.keys.singleWhere((k) => k.startsWith('draft|'));
+      final off = MemoryStore()..values.addAll(store.values);
+      off.values[key] = jsonEncode({
+        ...jsonDecode(store.values[key]!) as Map<String, dynamic>,
+        'lines': [for (var i = 0; i < 100; i++) line('1'), if (waiting) line('7')],
+      });
+      await tester.pumpWidget(const SizedBox());
+      s.queue.close();
+      final (hub2, _) = await start(tester, server, off);
+      await press(tester, tile);
+      await tester.pump(const Duration(seconds: 1));
+      await press(tester, 'ask.yes');
+      return (hub2, server, off, key);
+    }
+
+    List<Object?> quantities(Object? lines) => [for (final l in lines as List) (l as Map)['qty']];
+
+    testWidgets('L5 $command: another line while one already waits behind the full list: both start the next list', (tester) async {
+      final (hub, server, off, key) = await full(tester, waiting: true);
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '9');
+      await press(tester, '$prefix.add');
+      await press(tester, 'ask.yes');
+      await tester.pumpAndSettle();
+      expect(server.sent(command), hasLength(1), reason: 'said: ${message(tester)}');
+      expect(quantities(server.sent(command).single[sentLines]), List.filled(100, '1'));
+      expect(quantities((jsonDecode(off.values[key]!) as Map)['lines']), ['7', '9']);
+      expect([for (var i = 0; i < 3; i++) has('$prefix.line.$i')], [true, true, false]);
+    });
+
+    testWidgets('L6 $command: a full list refused, one line taken out: the line that did not fit goes once', (tester) async {
+      final (hub, server, off, key) = await full(tester, waiting: false);
+      await say(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '9');
+      server.refuseNext = (command, 'location_blocked', 'Miesto je zablokované');
+      await press(tester, '$prefix.add');
+      await press(tester, 'ask.yes');
+      await tester.pumpAndSettle();
+      expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+      final remove = find.byKey(ValueKey('$prefix.remove.0'));
+      await tester.ensureVisible(remove);
+      await tester.tap(remove);
+      await settle(tester);
+      if (has('$prefix.add')) await press(tester, '$prefix.add');  // the line is still typed
+      await send(tester, command);
+      await tester.pumpAndSettle();
+      expect(server.sent(command), hasLength(1), reason: 'said: ${message(tester)}');
+      final sent = quantities(server.sent(command).single[sentLines]);
+      final left = off.values[key] == null ? const [] : quantities((jsonDecode(off.values[key]!) as Map)['lines']);
+      expect([...sent, ...left].where((q) => q == '9'), hasLength(1), reason: 'sent $sent, left $left');
+      expect([...sent, ...left], hasLength(100));
+    });
+  }
 }

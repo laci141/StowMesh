@@ -371,11 +371,11 @@ class Session extends ChangeNotifier {
   /// new one is kept (capability review 491).
   final _stepsKept = <String>{};
 
-  /// What is left of [draft] once its step is kept: the line that did not fit into it ('carry'), or nothing.
+  /// What is left of [draft] once its step is kept: the lines behind those in it ('sent'), or nothing.
   static Map<String, dynamic>? _notInStep(Map<String, dynamic>? draft, bool Function(Object? id) kept) {
     if (draft == null || !kept(draft['step'])) return draft;
-    final carry = draft['carry'];
-    return carry == null ? null : ({...draft, 'lines': [carry]}..remove('step')..remove('carry'));
+    final left = (draft['lines'] as List).skip(draft['sent'] as int).toList();
+    return left.isEmpty ? null : ({...draft, 'lines': left}..remove('step')..remove('sent')..remove('held'));
   }
 
   /// The steps [ids] have their own record on the device now.
