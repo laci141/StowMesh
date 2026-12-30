@@ -198,8 +198,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// What the person was told when their step was not sent, because an older one already did it ([_doneBefore]).
   String? heldBack;
 
-  /// The older steps with the goods of the step being sent that never came to the server ([StepQueue.repeat]).
-  Set<String> _lost = const {};
+  /// The older steps with the goods of the step being sent that never came to the server ([StepQueue.repeat]), by their
+  /// ids, with what the person is told of them.
+  Map<String, String> _lost = const {};
 
   /// The person left a screen before the answer to its step and does the same goods of [of] again (capability review
   /// 425): what the screen shows may be from before that step. So the server is asked about it first. Written, still on
@@ -225,13 +226,13 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final state = session.onTheWay.contains(o.step.id) ? null : await ask(o.step);
       if (!mounted) return true; // kept since the screen was left
       final settled = state?.written == false && state?.result != null;
+      final label = (o.label ?? o.step.command).split('\n').first;
       if (state?.written == false && !settled) {
-        _lost.add(o.step.id);
+        _lost[o.step.id] = label;
         continue;
       }
       pending = null;
       _behind = null;
-      final label = (o.label ?? o.step.command).split('\n').first;
       if (settled) {
         fail(heldBack = '$label: ${t('offline.act_settled')}');
         if (session.unsent?.step.id == o.step.id) {
@@ -247,6 +248,32 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         fail(heldBack = t('offline.older_written', {'label': label}));
         queue.wroteAway(o.step, state.result ?? const {}, of: of); // this screen reads what is left, too
       }
+      return true;
+    }
+    return false;
+  }
+
+  /// The server said that the steps [_lost] are not written, but one of them was sent again from "Not through" before that
+  /// answer came (capability review 475): the new step is not sent, as in [_doneBefore]. Asked right before the new step
+  /// is kept or queued with its link to them; from then on [Session.laterAside] and their cards know of it. One refused by
+  /// the server or dropped meanwhile does not hold it.
+  bool _sentSince(Session session) {
+    final queue = session.queue;
+    for (final MapEntry(key: id, value: label) in _lost.entries) {
+      final q = queue.steps.where((q) => q.step.id == id).firstOrNull, code = q?.refused?['code'];
+      final String why;
+      if (queue.written.contains(id) || code == 'step_conflict') {
+        why = t('offline.older_written', {'label': label});
+      } else if (code == 'step_settled') {
+        why = '$label: ${t('offline.act_settled')}';
+      } else if ((q != null && q.refused == null) || session.onTheWay.contains(id)) {
+        why = t('offline.older_first', {'label': label});
+      } else {
+        continue;
+      }
+      pending = null;
+      _behind = null;
+      fail(heldBack = why);
       return true;
     }
     return false;
@@ -297,9 +324,10 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       }
       if (!mounted) return null; // the session has it since the screen was left
     }
+    if (_sentSince(session)) return null;
     _behind = null;
     session.unsent = mine;
-    session.queue.repeat(_lost, step.id);
+    session.queue.repeat({..._lost.keys}, step.id);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
@@ -364,17 +392,18 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       if (await _doneBefore(session, step, doc) || !mounted) return null;
       // the older one is still kept outside the queue (started without network): there it would be offered again
       // without a word about these goods (capability review 462)
-      if (session.unsent case final u? when _lost.contains(u.step.id)) {
+      if (session.unsent case final u? when _lost.containsKey(u.step.id)) {
         if (!await session.setUnsentAside()) {
           fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
           return null; // "Retry" tries it again
         }
         if (!mounted) return null; // the session has it since the screen was left
       }
+      if (_sentSince(session)) return null;
       pending = before;
       _behind = null;
-      if (await queue.add(step, doc, label: label, shown: shown)) {
-        queue.repeat(_lost, step.id);
+      if (await queue.add(step, doc, label: label, shown: shown, repeats: {..._lost.keys})) {
+        queue.repeat({..._lost.keys}, step.id); // also when the queue had it already
         if (pending == step) {
           pending = null; // "Retry" of a step that went into the queue meanwhile
           session.settled(step);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart' show forgetReceivingPlace;
 import 'package:stowmesh_scanner/session.dart';
@@ -25,6 +26,22 @@ String row201(WidgetTester tester) => find.byKey(const Key('put.row.201')).evalu
     : qtyText(num.parse(tester
         .widget<QtyHero>(find.descendant(of: find.byKey(const Key('put.row.201')), matching: find.byType(QtyHero)))
         .qty));
+
+/// The next question about a step is answered at once, the answer comes only when [answer] opens.
+class LateAnswer extends SlowServer {
+  Completer<void>? answer;
+  List<String>? asked;
+
+  @override
+  Future<http.Response> handle(http.Request r) async {
+    final res = await super.handle(r), wait = answer;
+    if (wait != null && asked == null && r.url.path == '/v1/sync/steps' && r.url.queryParameters['results'] == 'true') {
+      asked = r.url.queryParametersAll['step_id'];
+      await wait.future;
+    }
+    return res;
+  }
+}
 
 void main() {
   const moves = ['putaway', 'tag_move', 'mark_full'];
@@ -237,9 +254,9 @@ void main() {
 
   /// [work] lost on its way and the reader switched off; started again, its step is still kept.
   Future<(SlowServer, ScanHub, Session, String)> lostStep(WidgetTester tester, List<String> commands, List<String> tiles,
-      Future<void> Function(WidgetTester, ScanHub) work, {bool network = true}) async {
+      Future<void> Function(WidgetTester, ScanHub) work, {bool network = true, SlowServer? on}) async {
     forgetReceivingPlace();
-    final server = SlowServer()
+    final server = (on ?? SlowServer())
       ..offline = queueOn
       ..userCommands = commands;
     final store = MemoryStore();
@@ -447,6 +464,59 @@ void main() {
     expect([for (final c in server.sent('putaway')) c['step_id']], [old], reason: 'ramp ${ramp(server)}, said: ${message(tester)}');
     expect(ramp(server), 6);
   });
+
+  // capability review 475: the older step is sent again from "Not through" while the server is asked about it for the new
+  // one, its answer "not written" comes after that. A move goes through the queue (its stock is there), a line directly
+  for (final (command, tiles, work) in [
+    ('putaway', ['menu.putaway'], moveFour),
+    ('receive', ['menu.receive', 'recv.order.7'], four),
+  ]) {
+    for (final older in ['written', 'on its way', 'refused', 'dropped']) {
+      testWidgets('B13 $command lost, entered again, the older one $older while the server is asked about it: not written twice', (tester) async {
+        final server = LateAnswer();
+        final (_, hub, s, old) = await lostStep(tester, command == 'putaway' ? moves : [command], tiles, work, on: server);
+        expect(await s.setUnsentAside(), true);
+        await settle(tester);
+        expect(s.queue.refused.single.isLocal, true);
+        final answer = server.answer = Completer<void>();
+        await work(tester, hub);
+        expect(server.asked, [old], reason: 'said: ${message(tester)}');
+        expect(server.sent(command), isEmpty);
+        final gate = Completer<void>();
+        if (older == 'dropped') {
+          await s.queue.discard(s.queue.refused.single);
+          await s.flushQueue();
+        } else {
+          if (older == 'on its way') server.gate = gate;
+          if (older == 'refused') server.refuseNext = (command, 'location_blocked', 'Miesto je zablokované');
+          await press(tester, 'queue.badge');
+          await press(tester, 'queue.again');
+          await settle(tester);
+          await tester.tapAt(const Offset(10, 10));          // the list closed
+          await settle(tester);
+        }
+        List<Object?> written() => [for (final c in server.sent(command)) c['step_id'] == old ? 'older' : 'later'];
+        expect(written(), older == 'written' ? ['older'] : isEmpty);
+        answer.complete();
+        await settle(tester);
+        final said = message(tester);
+        server.gate = null;
+        gate.complete();
+        await tester.pumpAndSettle();
+        final state = 'said: $said, queue ${[for (final q in s.queue.steps) (q.step.id == old ? 'older' : 'later', q.refused?['code'])]}';
+        switch (older) {
+          case 'written' || 'on its way':
+            expect(written(), ['older'], reason: state);
+            expect(said, startsWith(older == 'written' ? 'Neodoslané. Starší krok už prešiel' : 'Neodoslané. Najprv musí prejsť starší krok'));
+            expect(has('work.retry'), false, reason: state);
+          case 'refused' when command == 'putaway':           // it waits behind the refused one of the same stock
+            expect(s.queue.steps, hasLength(2), reason: state);
+          default:
+            expect(written(), ['later'], reason: state);
+        }
+      });
+    }
+  }
 
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it
   testWidgets('B5 "Retry" of a step sent without an answer, the network still down: it stays pending', (tester) async {

@@ -132,6 +132,10 @@ class StepQueue extends ChangeNotifier {
   /// again", the goods moved before a late count, design 20 4.3).
   final sentListeners = <void Function(QueuedStep q, Map<String, dynamic> result)>[];
 
+  /// The ids of the steps the server wrote since the queue was opened: an answer about a step may be older than that
+  /// (capability review 475).
+  final written = <String>{};
+
   Future<void>? _flushing;
   Timer? _retry;
   int _failures = 0;
@@ -261,6 +265,7 @@ class StepQueue extends ChangeNotifier {
     _serverErrors.clear();
     _tries.clear();
     _silent.clear();
+    written.clear();
     broken = false;
     final key = _key!, raw = await store.read(key);
     _untold = await store.read('untold|$key') != null;
@@ -362,8 +367,8 @@ class StepQueue extends ChangeNotifier {
 
   /// Puts the step into the queue (kept on the device before the screen goes on); false = the queue is full, not
   /// open, or the device could not write it (then the step is not in the queue either, review v20 A4) — the screen
-  /// sends the step online as before, with the same id.
-  Future<bool> add(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
+  /// sends the step online as before, with the same id. [repeats]: the older steps whose goods it enters again ([repeat]).
+  Future<bool> add(WorkStep step, String doc, {String? label, Map<String, Object?>? shown, Set<String> repeats = const {}}) async {
     if (_key == null) return false;
     // set aside from another screen while its answer was on the way: it waits in "Not through" already
     if (_steps.any((q) => q.step.id == step.id && q.isLocal)) return true;
@@ -371,11 +376,17 @@ class StepQueue extends ChangeNotifier {
     final q = QueuedStep(step, doc, label: label, shown: shown), saved = Completer<void>();
     q._saving = saved.future;
     _steps.add(q);
+    for (final x in _steps) {
+      if (repeats.contains(x.step.id)) x.repeatedBy.add(step.id);
+    }
     try {
       await _save();
       return true;
     } catch (_) {
       _steps.remove(q);
+      for (final x in _steps) {
+        x.repeatedBy.remove(step.id);
+      }
       return false;
     } finally {
       q._saving = null;
@@ -473,6 +484,7 @@ class StepQueue extends ChangeNotifier {
   void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of, bool inCopy = false}) {
     final n = _steps.length;
     if (result['queued'] != true) {
+      written.add(step.id);
       _steps.where((q) => q.step.id == step.id).forEach(_mayCount);
       _steps.removeWhere((q) => q.step.id == step.id);
     }
@@ -488,6 +500,8 @@ class StepQueue extends ChangeNotifier {
   /// The server has the step.
   void _through(QueuedStep q, Map<String, dynamic> result) {
     _steps.remove(q);
+    written.add(q.step.id);
+    if (q.step.command == dropCommand && result['status'] == 'written') written.add('${q.step.args['dropped_step']}');
     _mayCount(q);
     q.refused = null; // set aside by the person while it was on the way: written, not in "Not through" (receive monkey, seed 33373)
     online = true;
