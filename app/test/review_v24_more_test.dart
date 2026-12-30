@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart' show forgetReceivingPlace;
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/steps.dart';
 
 import 'package:stowmesh_scanner/widgets/stow_ui.dart' show QtyHero;
 import 'package:stowmesh_scanner/widgets/work_steps.dart' show qtyText;
@@ -378,6 +379,73 @@ void main() {
     expect(ramp(server), 6, reason: 'said: ${message(tester)}');
     expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel'));
     expect(row201(tester), '6');
+  });
+
+  // capability review 474: both steps were sent again from "Not through" and refused there, the work screen still offers
+  // "Retry" of the later one. A move waits behind the refused one of the same stock, a line of a receipt is refused itself
+  for (final (command, tiles, work) in [
+    ('putaway', ['menu.putaway'], moveFour),
+    ('receive', ['menu.receive', 'recv.order.7'], four),
+  ]) {
+    for (final olderWritten in [true, false]) {
+      testWidgets('B11 $command lost, entered again without an answer, sent again from "Not through" and refused'
+          '${olderWritten ? ', the older one then written' : ''}: "Retry" does not write it twice', (tester) async {
+        final (server, hub, s, old) = await lostStep(tester, command == 'putaway' ? moves : [command], tiles, work);
+        s.queue.maxSteps = 0;                                // the queue is full: the step waits for "Retry"
+        server.loseNextRequest = true;
+        await work(tester, hub);
+        server.down = false;
+        expect(has('work.retry'), true, reason: 'said: ${message(tester)}');
+        final later = s.unsent!.step.id;
+        Finder of(String id, String key) => find.descendant(of: find.byKey(ValueKey('queue.refused.$id')), matching: find.byKey(Key(key)));
+        Future<void> send(String id) async {
+          await tester.ensureVisible(of(id, 'queue.again'));
+          await tester.tap(of(id, 'queue.again'));
+          await tester.pumpAndSettle();
+        }
+
+        Set<Object?> written() => {for (final c in server.sent(command)) c['step_id']};
+        String state() => 'written ${[for (final id in written()) id == old ? 'older' : 'later']}, '
+            'queue ${[for (final q in s.queue.steps) (q.step.id == old ? 'older' : 'later', q.refused?['code'])]}, said: ${message(tester)}';
+        await press(tester, 'queue.badge');
+        for (final id in [old, later]) {
+          server.refuseNext = (command, 'location_blocked', 'Miesto je zablokované');
+          await send(id);
+        }
+        server.refuseNext = null;                            // the office unblocked the place
+        expect(written(), isEmpty, reason: state());
+        if (olderWritten && command == 'receive') await send(old);
+        await tester.tapAt(const Offset(10, 10));            // the list closed
+        await tester.pumpAndSettle();
+        if (has('work.retry')) await press(tester, 'work.retry');
+        await tester.pumpAndSettle();
+        expect(written(), olderWritten && command == 'receive' ? {old} : isEmpty, reason: state());
+        expect(message(tester), startsWith(olderWritten && command == 'receive' ? 'Neodoslané. Starší krok už prešiel' : 'Neprešlo'));
+        expect(has('work.retry'), false, reason: state());
+      });
+    }
+  }
+
+  testWidgets('B12 a move lost, entered again, the older one sent from "Not through" while the queue goes first: moved once', (tester) async {
+    final (server, hub, s, old) = await lostStep(tester, moves, ['menu.putaway'], moveFour);
+    server.commandsDown = true;
+    await s.queue.add(WorkStep('mark_full', {'location_id': 5, 'item_id': 1}), 'full:5');
+    s.queue.maxSteps = 0;                                    // the queue is full: the move goes directly, after the queue
+    await s.flushQueue();
+    final gate = server.gate = Completer<void>();
+    server.commandsDown = false;
+    await moveFour(tester, hub);
+    expect(s.unsent, isNotNull, reason: 'said: ${message(tester)}');
+    expect(s.unsent!.step.id, isNot(old));
+    await press(tester, 'queue.badge');
+    await tester.tap(find.descendant(of: find.byKey(ValueKey('queue.refused.$old')), matching: find.byKey(const Key('queue.again'))));
+    await tester.pump(const Duration(milliseconds: 300));
+    server.gate = null;
+    gate.complete();
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect([for (final c in server.sent('putaway')) c['step_id']], [old], reason: 'ramp ${ramp(server)}, said: ${message(tester)}');
+    expect(ramp(server), 6);
   });
 
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it

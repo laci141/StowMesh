@@ -252,15 +252,22 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     return false;
   }
 
-  /// "Retry" of a step that waits in "Not through" since the older one with its goods was sent again
-  /// ([Session.laterAside]): it goes only from there, its card says what to do.
+  /// "Retry" of a step the queue has since the older one with its goods was sent again ([Session.laterAside]): set aside,
+  /// refused there too or waiting behind it (capability review 474). It goes only from there, its card says what to do.
   bool _setAside(Session session, WorkStep step) {
-    final steps = session.queue.steps, q = steps.where((q) => q.step.id == step.id && q.isLocal).firstOrNull;
+    final queue = session.queue, steps = queue.steps, q = steps.where((q) => q.step.id == step.id).firstOrNull;
     if (q == null) return false;
     pending = null;
     _behind = null;
-    final written = session.queue.isRepeated(q) && !steps.any((x) => q.repeatedBy.contains(x.step.id));
-    fail(heldBack = t(written ? 'offline.older_written' : 'offline.older_first', {'label': (q.label ?? step.command).split('\n').first}));
+    final written = queue.isRepeated(q) && !steps.any((x) => q.repeatedBy.contains(x.step.id));
+    final why = written
+        ? 'offline.older_written'
+        : q.isLocal
+            ? 'offline.older_first'
+            : q.refused == null && queue.hasNext
+                ? 'offline.queue_first'
+                : 'offline.refused_here';
+    fail(heldBack = t(why, {'label': (q.label ?? step.command).split('\n').first, 'n': queue.waiting}));
     return true;
   }
 
@@ -296,7 +303,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
-      if (!mounted) return null;
+      if (!mounted || _setAside(session, step)) return null; // the older one was sent from "Not through" meanwhile
       if (session.queue.hasNext) {
         fail(t('offline.queue_first', {'n': session.queue.waiting}));
         return null; // "Retry" sends it with the same id
