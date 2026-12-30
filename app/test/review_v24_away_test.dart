@@ -195,6 +195,86 @@ void main() {
     expect(steps().length, 1, reason: 'said: $said, then: ${message(tester)}');
   });
 
+  // away simulator, seed 191808: the goods chosen while the screen did not count the step of the screen left, its answer
+  // comes under the typed quantity: that was meant for what the screen said before
+  Future<void> line(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+  }
+
+  Future<void> back(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART']) {
+      await press(tester, k);
+    }
+  }
+
+  Future<void> move(WidgetTester tester, ScanHub hub) async {
+    await press(tester, 'put.row.201');
+    await say(tester, hub, 'B-05-01');
+    await typeOnKeypad(tester, '4');
+  }
+
+  for (final (command, tile, doc, commands, choose, confirm, pieces) in [
+    ('receive', 'menu.receive', 'recv.order.7', receive, line, 'recv.confirm', 4),
+    ('receive_return', 'menu.returns', 'ret.order.5', returns, back, 'ret.confirm', 1),
+    ('putaway', 'menu.putaway', null, const ['putaway', 'tag_move'], move, 'put.confirm', 4),
+  ]) {
+    for (final lost in [false, true]) {
+      testWidgets('A5 $command: the answer of the screen left ${lost ? 'is lost' : 'comes'} under the quantity typed again: written once', (tester) async {
+        final (server, hub, s) = await open(tester, commands, tile, doc: doc);
+        num booked() => switch (command) {
+              'receive' => got(server, 61),
+              'receive_return' => num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'),
+              _ => 10 - num.parse('${server.stock.firstWhere((x) => x['stock_id'] == 201)['qty']}'),
+            };
+        if (command == 'receive') await say(tester, hub, 'rampa');
+        final gate = server.gate = Completer<void>();
+        await choose(tester, hub);
+        await press(tester, confirm);
+        if (command == 'receive_return') await say(tester, hub, 'RAMPA');
+        expect(server.held, [command], reason: 'said: ${message(tester)}');
+        server.gate = null;
+        await openAgain(tester, doc ?? tile);
+        await choose(tester, hub);
+        expect(has(confirm), true);
+        server.answersLost = lost;
+        gate.complete();
+        await settle(tester);
+        final said = message(tester);
+        server.answersLost = false;
+        if (has(confirm)) await press(tester, confirm);
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 31));          // the queue sends the lost one again
+        await tester.pumpAndSettle();
+        expect(booked(), pieces, reason: 'said: $said, then: ${message(tester)}, queue ${s.queue.length}');
+        expect(said, startsWith('Neodoslané. ${lost ? 'Najprv musí prejsť starší krok' : 'Starší krok už prešiel'}'));
+        expect(said, contains('$pieces '));
+      });
+    }
+  }
+
+  testWidgets('A6 a return: the answer of the screen left comes while the place is being read: received once', (tester) async {
+    final (server, hub, _) = await open(tester, returns, 'menu.returns', doc: 'ret.order.5');
+    await back(tester, hub);
+    await press(tester, 'ret.confirm');
+    final gate = server.gate = Completer<void>();
+    await say(tester, hub, 'RAMPA');
+    server.gate = null;
+    await openAgain(tester, 'ret.order.5');
+    forgetReturnPlaces();
+    await back(tester, hub);
+    await press(tester, 'ret.confirm');                        // asks for the place
+    hub.add(Scan('RAMPA', ScanSource.device));
+    gate.complete();
+    await settle(tester);
+    final said = message(tester);
+    await tester.pumpAndSettle();
+    expect(num.parse('${server.returnLines[5]!.firstWhere((l) => l['item_id'] == 40)['qty_received']}'), 1, reason: 'said: $said');
+    expect(said, startsWith('Neodoslané. Starší krok už prešiel'));
+  });
+
   // the same in Batch move: a counted row of the ramp stayed with its quantity after it was held back, or was read before
   // the older move was written
   for (final early in [true, false]) {

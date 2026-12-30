@@ -481,7 +481,7 @@ class StepQueue extends ChangeNotifier {
 
   /// The server wrote a step sent directly (or it went into the queue) whose screen was left meanwhile: a screen open on
   /// its goods reads them again, and set aside before its answer came it waits no more (review v23 A2).
-  void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of, bool inCopy = false}) {
+  void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of, String? label, bool inCopy = false}) {
     final n = _steps.length;
     if (result['queued'] != true) {
       written.add(step.id);
@@ -493,7 +493,7 @@ class StepQueue extends ChangeNotifier {
       notifyListeners();
     }
     for (final f in [...sentListeners]) {
-      f(QueuedStep(step, 'step:${step.id}', of: of, inCopy: inCopy), result);
+      f(QueuedStep(step, 'step:${step.id}', label: label, of: of, inCopy: inCopy), result);
     }
   }
 

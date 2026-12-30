@@ -190,6 +190,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// What the screen shows is from before a step written since ([refusalUnread]) and its reading was lost: the goods
   /// it offers may be done already. A new step waits for the reading, "Retry" of one sent before does not.
   bool _notRead(WorkStep step) {
+    heldBack = null; // of a step before
     if (!refusalUnread || fromKept != null || step.goodsKey == null || pending?.id == step.id) return false;
     fail(t('err.network'));
     return true;
@@ -246,7 +247,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       } else {
         session.settled(o.step);
         fail(heldBack = t('offline.older_written', {'label': label}));
-        queue.wroteAway(o.step, state.result ?? const {}, of: of); // this screen reads what is left, too
+        queue.wroteAway(o.step, state.result ?? const {}, of: of, label: o.label); // this screen reads what is left, too
       }
       return true;
     }
@@ -277,6 +278,27 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       return true;
     }
     return false;
+  }
+
+  /// The goods chosen on the screen now, as [WorkStep.goodsKey] of the step they would become; null = none, or the
+  /// screen looks after them itself.
+  String? get chosenGoods => null;
+
+  /// Nothing is chosen any more, the goods are scanned again.
+  void letGo() {}
+
+  /// The step [q] of a screen left before its answer is written (or waits in the queue) while the same goods are chosen
+  /// here: the quantity was meant for what the screen said before that (away simulator, seed 191808). So they are let go
+  /// with a word and chosen again from what the screen says now. A step on its way from here was asked about already
+  /// ([_doneBefore]).
+  void _doneUnder(QueuedStep q, Map<String, dynamic> r) {
+    final chosen = mounted && pending == null ? chosenGoods : null;
+    if (chosen == null) return;
+    final dropped = q.step.command == StepQueue.dropCommand ? q.step.args['dropped_args'] : null;
+    if (chosen != (dropped is Map ? WorkStep.goodsOf(dropped.cast<String, Object?>()) : q.step.goodsKey)) return;
+    setState(letGo);
+    fail(heldBack = t(r['queued'] == true ? 'offline.older_first' : 'offline.older_written',
+        {'label': (q.label ?? q.step.command).split('\n').first}));
   }
 
   /// "Retry" of a step the queue has since the older one with its goods was sent again ([Session.laterAside]): set aside,
@@ -343,7 +365,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       session.settled(step);
       error = null; // e.g. the network error before "Retry"
       _keptWritten(session, step, doc, label, shown);
-      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of, inCopy: doc != null);
+      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of, label: label, inCopy: doc != null);
       return r;
     } on ApiException catch (e) {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
@@ -352,7 +374,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         session.settled(step);
         error = null;
         session.queue.online = false;
-        if (!mounted) session.queue.wroteAway(step, queued, of: doc, inCopy: true);
+        if (!mounted) session.queue.wroteAway(step, queued, of: doc, label: label, inCopy: true);
         unawaited(session.flushQueue());
         return queued;
       }
@@ -368,7 +390,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         unawaited(session.kept.drop(_keptDoc!));
       }
       // written or not: a screen open on its goods reads them again (capability review 425)
-      if (e.isUnanswered && !mounted) session.queue.wroteAway(step, queued, of: doc ?? of);
+      if (e.isUnanswered && !mounted) session.queue.wroteAway(step, queued, of: doc ?? of, label: label);
       fail(e);
       if (mounted) await onRejected(e);
       return null;
@@ -610,7 +632,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final droppedLate = q.step.command == StepQueue.dropCommand && r['status'] == 'written';
       if (!mounted || !(q.doc.startsWith('step:') || droppedLate || (q.again && mine(q.doc)))) return;
       _afterRefusal = refusalUnread = true; // a lost reading shows the copy, which has the step, or keeps "Retry"
-      reload().whenComplete(() => _afterRefusal = false);
+      final of = q.of ?? q.doc, ours = of.startsWith('step:') || mine(of); // an item may be on another document, too
+      if (ours) _doneUnder(q, r);
+      reload().whenComplete(() {
+        _afterRefusal = false;
+        if (ours) _doneUnder(q, r); // a scan on its way chose them from the lines before the reading
+      });
     });
     String? said;
     queue.addListener(_onQueue = () {
@@ -694,8 +721,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (!mounted) return null;
     bool holds(QueuedStep q) => (q.isOf(doc) && !forIt(q)) || also.any(q.isOf) || (elsewhere(q) && closing.contains(q.step.args['parcel_id']));
     List<QueuedStep> left() => [for (final q in session.queue.steps) if (closes ? holds(q) : q.doc == doc) q];
+    heldBack = null;
     if (left().isNotEmpty) await session.flushQueue();
-    if (!mounted) return null;
+    if (!mounted || heldBack != null) return null; // the older one of these goods went with it ([_doneUnder])
     final still = left();
     if (still.isNotEmpty) {
       // a step in "Not through" waits for the person, not for the network (picker seed 836807)

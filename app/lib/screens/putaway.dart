@@ -197,6 +197,12 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _stage = PutStage.source;
   }
 
+  @override
+  String? get chosenGoods => _row == null ? null : 'stock_id:${_row!.stockId}';
+
+  @override
+  void letGo() => _toSource();
+
   void _clearRow() {
     _row = null;
     _rowOld = false;
@@ -327,6 +333,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
   Future<void> _scanTarget(String code, bool manual) async {
     final row = _row!;
     final s = await _scan(code, 'place');
+    if (_row == null && heldBack != null && error == heldBack) return; // let go meanwhile, the person was told why
     if (_row?.stockId != row.stockId) return fail(t('err.insufficient_stock')); // the queue moves all of it meanwhile
     final loc = s.isPlace ? s.location! : null;
     code = s.code;
@@ -477,7 +484,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     // the copy of the ramp kept on the device does not foretell the new row either: kept again with the next reading
     if (r != null && (here || !_foretold(step)) && mounted) unawaited(App.of(context).session.kept.drop(_listDoc));
     if (r != null && mounted) await _after(step, row, queued: r!['queued'] == true);
-    if (r == null && heldBack != null && mounted) setState(_toSource); // an older step did it: chosen again from what is left
+    if (r == null && heldBack != null && mounted) setState(letGo); // an older step did it: chosen again from what is left
   }
 
   /// B2 offline: the steps of one stock row (or one tag) in the queue of the device.

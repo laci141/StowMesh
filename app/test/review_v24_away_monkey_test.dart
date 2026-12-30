@@ -22,8 +22,9 @@ import 'zebra_screen.dart';
 /// Each seed runs one of the six cases (receiving, returns, putaway; with and without the queue of the device).
 /// Environment: see [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra).
 ///
-/// Always all six cases: 19 = putaway with the queue booked 10 pieces for 8 on 8f1cc84 (review v24 A6, A10).
-const _regressionSeeds = {19};
+/// Always all six cases: 19 = putaway with the queue booked 10 pieces for 8 on 8f1cc84 (review v24 A6, A10); 191808 =
+/// receiving with the queue booked 12 for 10 on fed04cd, the answer of the screen left came under the typed quantity.
+const _regressionSeeds = {19, 191808};
 
 enum Job { receive, returns, putaway }
 
