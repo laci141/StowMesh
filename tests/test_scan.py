@@ -266,7 +266,7 @@ def gw(sw):
 @pytest.mark.parametrize("code,data", [
     (f"]C101{GTIN}17311231" + f"10AB-7{GS}21S99", dict(lot="AB-7", expiry="2031-12-31", serial="S99")),
     (f"]C11731123110AB-7{GS}01{GTIN}", dict(lot="AB-7", expiry="2031-12-31")),        # 17 and 10 before 01
-    (f"(17)270200(01){GTIN}", dict(expiry="2027-02-28")),                              # day 00 = end of the month
+    (f"(17)310200(01){GTIN}", dict(expiry="2031-02-28")),                              # day 00 = end of the month
     (f"]d202{GTIN}3724", dict(count=24)),                                              # a carton: content + count
     (f"]Q301{GTIN}21SN1{GS}10L", dict(lot="L", serial="SN1")),
     (f"https://gs1.example.com/01/{GTIN}/10/A%2F1?17=311130&21=X", dict(lot="A/1", expiry="2031-11-30", serial="X")),
