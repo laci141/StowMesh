@@ -275,5 +275,53 @@ void main() {
       expect([...sent, ...left].where((q) => q == '9'), hasLength(1), reason: 'sent $sent, left $left');
       expect([...sent, ...left], hasLength(100));
     });
+
+    testWidgets('L7 $command: refused with the screen open, the reader switched off at any write: the lines are there, once', (tester) async {
+      final server = SlowAsk()
+        ..offline = queueOn
+        ..userCommands = [command];
+      final store = CopiedStore();
+      final (hub, s) = await start(tester, server, store);
+      await press(tester, tile);
+      await collect(tester, hub, command, ['2', '3']);
+      await s.readDraft(draft);
+      expect(keptAt(store, ['2', '3']), ['draft']);
+      store.copies.clear();
+      server.refuseNext = (command, 'location_blocked', 'Miesto je zablokované');
+      await send(tester, command);
+      await tester.pumpAndSettle();
+      expect(server.refuseNext, null, reason: 'said: ${message(tester)}');
+      final copies = [...store.copies];
+      expect(copies.any((c) => keptAt(c, ['2', '3']).contains('unsent')), true);
+      expect(keptAt(copies.last, ['2', '3']), ['draft']);
+      expect([for (final c in copies) keptAt(c, ['2', '3']).isNotEmpty], everyElement(true),
+          reason: [for (final c in copies) '${keptAt(c, ['2', '3'])}'].join(' '));
+      await tester.pumpWidget(const SizedBox());
+      s.queue.close();
+      for (final (i, c) in copies.indexed) {
+        final s2 = newSession(server, c);
+        await s2.start();
+        final lines = (await s2.readDraft(draft))?['lines'] as List?;
+        expect((s2.unsent == null ? 0 : 2) + (lines?.length ?? 0), 2, reason: 'copy $i of ${copies.length}: ${jsonEncode(c.values)}');
+        final inStep = s2.unsent != null;
+        await s2.retryUnsent();
+        s2.queue.close();
+        if (!inStep) continue;
+        final s3 = newSession(server, c);                      // the step is written, the app started once more
+        await s3.start();
+        expect((s3.unsent, await s3.readDraft(draft)), (null, null), reason: 'copy $i of ${copies.length}: ${jsonEncode(c.values)}');
+        s3.queue.close();
+      }
+    });
+  }
+}
+
+/// The storage of the device as it was after each write.
+class CopiedStore extends MemoryStore {
+  final copies = <MemoryStore>[];
+  @override
+  Future<void> write(String key, String? value) async {
+    await super.write(key, value);
+    copies.add(MemoryStore()..values.addAll(values));
   }
 }

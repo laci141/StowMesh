@@ -39,6 +39,12 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
 
   void restoreDraft(Map<String, dynamic> draft);
 
+  @override
+  (String, Map<String, Object?>)? get linesBack {
+    final d = draftNow();
+    return d == null ? null : (draftName, d);
+  }
+
   bool _offered = false;
 
   /// After every change of the lines or the fields.

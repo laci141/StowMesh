@@ -401,11 +401,29 @@ class Session extends ChangeNotifier {
   /// [draft] null = nothing kept any more (sent, or dropped by the person). Lines read from the old place stay there
   /// until the next login moves them: two records of the same lines would offer them again after they were sent.
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
-    final k = _draftKey(screen), old = _oldDraftKey(screen);
-    if (k == null) return Future.value();
-    final at = _draftFrom[screen] == old ? old : k;
+    final at = _draftAt(screen);
+    if (at == null) return Future.value();
     if (draft == null) _draftFrom.remove(screen);
     return _write(() => _record(at, _notInStep(draft, _stepsKept.contains))).catchError((Object _) {}); // a full device: only on the screen
+  }
+
+  String? _draftAt(String screen) {
+    final k = _draftKey(screen), old = _oldDraftKey(screen);
+    return k != null && _draftFrom[screen] == old ? old : k;
+  }
+
+  /// The server refused [step] and its screen still has the lines: the whole [draft] is on the device before the record of
+  /// the step goes (capability review 493). It names the step until the screen keeps it again, so a reader switched off
+  /// with both records there does not offer the lines twice.
+  Future<void> _linesBack(WorkStep step, String screen, Map<String, Object?> draft) {
+    final at = _draftAt(screen);
+    if (at == null) return Future.value();
+    return _write(() async {
+      _stepsKept.remove(step.id);
+      // its name goes into the list first: a draft the list does not name would not be compared with the steps kept
+      await store.write('draft_keys', jsonEncode([...{...await _draftKeys(), at}]));
+      await _record(at, draft);
+    }).catchError((Object _) {}); // a full device: only on the screen
   }
 
   /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
@@ -672,10 +690,11 @@ class Session extends ChangeNotifier {
   }
 
   /// The record of [step] is not needed any more; that of another step, older or sent meanwhile, stays (review run 356).
-  /// true = a step left behind it is the kept one now.
-  bool settled(WorkStep step) {
+  /// true = a step left behind it is the kept one now. [back]: the draft of the open screen its lines go back to.
+  bool settled(WorkStep step, {(String, Map<String, Object?>)? back}) {
     if (_unsent?.step.id != step.id) return false;
-    unawaited(stepsKept([step.id])); // a full device had no room for its record
+    // a full device had no room for its record
+    unawaited(back == null ? stepsKept([step.id]) : _linesBack(step, back.$1, back.$2));
     unsent = null;
     if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) {
       notice = null; // of this step: its answer came after its screen was left

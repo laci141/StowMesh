@@ -307,6 +307,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Nothing is chosen any more, the goods are scanned again.
   void letGo() {}
 
+  /// The draft with the lines of the step on the way, kept again when the server refuses it ([Session.settled]).
+  (String, Map<String, Object?>)? get linesBack => null;
+
   /// The step [q] of a screen left before its answer is written (or waits in the queue) while the same goods are chosen
   /// here: the quantity was meant for what the screen said before that (away simulator, seed 191808). So they are let go
   /// with a word and chosen again from what the screen says now. A step on its way from here was asked about already
@@ -410,7 +413,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         if (e.status != 401) { // refused; 401 = logged out, the step waits for the login
           // its screen was left: nobody reads the refusal there, the goods in hand wait in "Not through"
           if (mounted && StepQueue.notWritten(e.code)) session.queue.notRepeated(step.id); // these goods were not written a second time
-          if (mounted || await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) session.settled(step);
+          if (mounted) {
+            session.settled(step, back: linesBack);
+          } else if (await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) {
+            session.settled(step);
+          }
         }
       } else if (_keptDoc != null) {
         // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
