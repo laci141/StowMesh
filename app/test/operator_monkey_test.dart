@@ -17,7 +17,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
-import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
+import 'sim_operator.dart' show dropRefused, kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -336,10 +336,7 @@ class _Run {
     if (silent) return _notThrough(careful: true);
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;

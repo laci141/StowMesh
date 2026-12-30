@@ -614,6 +614,21 @@ List<(int, Future<void> Function())> silentMoves(FakeServer server, Session sess
 bool writtenUnknown(FakeServer server, Session session) => session.queue.steps.any((q) =>
     (q.refused != null && server.acceptedSteps.contains(q.step.id)) || server.acceptedSteps.contains(q.step.args['dropped_step']));
 
+/// "Not through" is open: its steps are dropped. A drop the server did not answer is there again and offers only
+/// "Send again" (putaway simulator, seed 900099).
+Future<void> dropRefused(bool Function(String key) has, Future<void> Function(String key) tap) async {
+  for (var k = 0; k < 5; k++) {
+    if (has('queue.discard')) {
+      await tap('queue.discard');
+      await tap('queue.discard.yes');
+    } else if (has('queue.again')) {
+      await tap('queue.again');
+    } else {
+      return;
+    }
+  }
+}
+
 /// "Not through" opened by its badge: one of the offered things done with one step (or with all). [careful]: one
 /// after another, what got no answer goes again, what the server refused is dropped. false = nothing is there.
 Future<bool> useNotThrough(WidgetTester tester, Session session, Random rnd, Map<String, int> used, bool Function(String key) has,

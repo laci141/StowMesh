@@ -289,10 +289,7 @@ class _Counter extends Operator {
   Future<bool> resolveRefused() async {
     if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await back();
     return true;
   }

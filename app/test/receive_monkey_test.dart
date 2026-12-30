@@ -380,10 +380,7 @@ class _Receiver extends Operator {
     if (session.queue.refused.isEmpty || datePicker || has('ask.yes') || !has('queue.badge')) return false;
     if (silent) return _notThrough(careful: true);
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await back();
     return true;
   }

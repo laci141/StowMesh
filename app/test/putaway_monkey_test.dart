@@ -42,6 +42,7 @@ const _outageRegressionSeeds = <int>[
   // 26.12.2026: with a colleague: the form of a row taken from the copy kept its quantity when the server answered again
   376147, 376297, 376324, 376327, 376473, 376477, 376573, 376597,
   701525, // 26.12.2026: with a colleague: "it is full" kept the form of goods he had taken whole
+  900099, // 30.12.2026: the simulator: a drop without an answer offers only "Send again", it never tapped it
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
@@ -283,10 +284,7 @@ class _Storekeeper extends Operator {
     if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;
