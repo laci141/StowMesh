@@ -104,6 +104,14 @@ class Storekeeper {
     }
   }
 
+  /// The small Zebra leaves the home page scrolled down to the tile: its header and notice are seen again after a scroll up.
+  Future<void> lookUp() async {
+    await wait(600); // the screen left is gone, with a badge of its own
+    if (!_home) return;
+    tester.state<ScrollableState>(find.ancestor(of: find.byKey(Key(tile)), matching: find.byType(Scrollable)).first).position.jumpTo(0);
+    await tester.pump();
+  }
+
   Future<void> open() async {
     if (_home) await tap(tile);
     if (doc != null && has(doc!)) {
@@ -252,7 +260,7 @@ class Storekeeper {
     await wait(20000);
     await goHome();
     for (var k = 0; k < 6; k++) {
-      await wait(600); // the screen left is gone: only then the home page says that its step got no answer
+      await lookUp(); // only with the screen left gone the home page says that its step got no answer
       if (has('home.notice_retry')) await tap('home.notice_retry');
       await wait(2000);
       if (session.queue.refused.isNotEmpty) {
@@ -261,6 +269,7 @@ class Storekeeper {
         await wait(2000);
         final s = shown;
         await goHome();
+        await lookUp();
         await tap('queue.badge');
         await wait(1500);
         final card = session.queue.refused.first;
