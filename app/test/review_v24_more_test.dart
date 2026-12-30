@@ -317,6 +317,45 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data, startsWith(again));
   });
 
+  // capability review 473: both steps are in "Not through"; whichever is written first, the card of the other one says so
+  for (final first in ['older', 'later']) {
+    for (final refusedToo in [false, true]) {
+      testWidgets('B9 a line lost, entered again and refused, the $first one sent again${refusedToo ? ' after the older one was refused too' : ''}: '
+          'the other one says the goods are entered, also after a restart', (tester) async {
+        var (server, hub, s, old) = await lostStep(tester, ['receive'], ['menu.receive', 'recv.order.7'], four, network: false);
+        server.refuseNext = ('receive', 'location_blocked', 'Miesto je zablokované');
+        await four(tester, hub);
+        await tester.pumpAndSettle();
+        expect(s.queue.refused, hasLength(2), reason: 'said: ${message(tester)}');
+        final later = s.queue.refused.singleWhere((q) => q.step.id != old).step.id;
+        Future<void> send(String id) async {
+          await s.queue.again([s.queue.refused.singleWhere((q) => q.step.id == id)]);
+          await s.flushQueue();
+          await tester.pumpAndSettle();
+        }
+
+        if (refusedToo) {
+          server.refuseNext = ('receive', 'location_blocked', 'Miesto je zablokované');
+          await send(old);
+          expect(server.refuseNext, null);
+          expect([for (final q in s.queue.refused) s.queue.isRepeated(q)], [false, false]); // nothing is written yet
+        }
+        final (sent, left) = first == 'older' ? (old, later) : (later, old);
+        expect(await card(tester, sent), isNot(startsWith(again)));
+        await send(sent);                                        // the office unblocked the place
+        expect(server.sent('receive').single['step_id'], sent);
+        String said() => tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data!;
+        expect(s.queue.refused.single.step.id, left);
+        expect(said(), startsWith(again));
+        final off = MemoryStore()..values.addAll((s.store as MemoryStore).values);
+        await tester.pumpWidget(const SizedBox());
+        (hub, s) = await start(tester, server, off);
+        await press(tester, 'queue.badge');
+        expect(said(), startsWith(again));
+      });
+    }
+  }
+
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it
   testWidgets('B5 "Retry" of a step sent without an answer, the network still down: it stays pending', (tester) async {
     final (server, hub, s) = await open(tester,

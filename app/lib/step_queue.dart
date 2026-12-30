@@ -41,7 +41,7 @@ class QueuedStep {
   bool told;
 
   /// The later steps with which the person entered the same goods again after this one got lost on its way (review v24
-  /// A3), see [StepQueue.isRepeated].
+  /// A3), and the older one of the same goods once it may be written ([StepQueue._mayCount]); see [StepQueue.isRepeated].
   final Set<String> repeatedBy;
 
   /// Only said to the listeners ([StepQueue.wroteAway]): the copy of its document on the device has the step, or the
@@ -472,7 +472,10 @@ class StepQueue extends ChangeNotifier {
   /// its goods reads them again, and set aside before its answer came it waits no more (review v23 A2).
   void wroteAway(WorkStep step, Map<String, dynamic> result, {String? of, bool inCopy = false}) {
     final n = _steps.length;
-    if (result['queued'] != true) _steps.removeWhere((q) => q.step.id == step.id);
+    if (result['queued'] != true) {
+      _steps.where((q) => q.step.id == step.id).forEach(_mayCount);
+      _steps.removeWhere((q) => q.step.id == step.id);
+    }
     if (_steps.length != n) {
       unawaited(_keep());
       notifyListeners();
@@ -485,6 +488,7 @@ class StepQueue extends ChangeNotifier {
   /// The server has the step.
   void _through(QueuedStep q, Map<String, dynamic> result) {
     _steps.remove(q);
+    _mayCount(q);
     q.refused = null; // set aside by the person while it was on the way: written, not in "Not through" (receive monkey, seed 33373)
     online = true;
     waitsForLogin = false;
@@ -535,7 +539,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
-    if (q.refused != null && !q.isLocal && notWritten(q.refused?['code'])) notRepeated(q.step.id);
+    q.refused != null && !q.isLocal && notWritten(q.refused?['code']) ? notRepeated(q.step.id) : _mayCount(q);
     final s = q.step;
     _steps[i] = QueuedStep(
         WorkStep(dropCommand, {
@@ -579,6 +583,7 @@ class StepQueue extends ChangeNotifier {
     final i = _steps.indexOf(q);
     if (i < 0) return;
     _forget(q.step.id);
+    _mayCount(q);
     _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told, repeatedBy: q.repeatedBy);
   }
 
@@ -591,6 +596,14 @@ class StepQueue extends ChangeNotifier {
     if (!changed) return;
     unawaited(_keep());
     notifyListeners();
+  }
+
+  /// [q] is sent again, written or its fate is not known: the steps with which its goods were entered again would write
+  /// them twice now (capability review 473). The caller saves the queue.
+  void _mayCount(QueuedStep q) {
+    for (final x in _steps) {
+      if (q.repeatedBy.contains(x.step.id)) x.repeatedBy.add(q.step.id);
+    }
   }
 
   /// The step [by] is refused and gone for good: it entered nothing again.
@@ -697,6 +710,7 @@ class StepQueue extends ChangeNotifier {
             label: q.label, shown: {...?q.shown, 'code': 'step_settled'}, refused: q.refused, again: q.again, of: q.of, told: q.told);
       } else {
         q.refused = {...?q.refused, 'status': 409, 'code': 'step_settled'}..remove('local');
+        _mayCount(q);
       }
     }
     await _keep();

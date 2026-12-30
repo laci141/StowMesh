@@ -91,7 +91,7 @@ String goodsAction(T t, StepQueue queue, QueuedStep q, {bool drop = false}) {
   return switch ((dropped ? q.shown : q.refused)?['code']) {
     'step_settled' => t('offline.act_settled'),
     'step_conflict' => t('offline.act_conflict'),
-    _ when q.isLocal && !dropped && queue.isRepeated(q) => t('offline.act_repeated'),
+    _ when !dropped && queue.isRepeated(q) => t('offline.act_repeated'),
     _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
     _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
   };

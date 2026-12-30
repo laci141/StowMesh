@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/api.dart' show ApiException;
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
@@ -212,6 +213,45 @@ void main() {
       await press(tester, 'queue.badge');
       expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data,
           startsWith(repeated ? 'Ten istý tovar si potom zapísal znova.' : 'Tovar nechaj, kde je'));
+    });
+  }
+
+  for (final (how, repeated) in [('dropped', false), ('written', true), ('settled', true), ('settled, not dropped', true)]) {
+    test('T7 the goods entered again and refused, the older step without an answer "$how": the later one is '
+        '${repeated ? '' : 'not '}entered already', () async {
+      final server = FakeServer()
+        ..userCommands = ['putaway']
+        ..offline = queueOn;
+      final store = MemoryStore();
+      var s = await login(server, store);
+      WorkStep move() => WorkStep('putaway', {'stock_id': 201, 'qty': '4', 'to_location_id': 101});
+      final older = move(), later = move();
+      QueuedStep of(WorkStep x) => s.queue.refused.singleWhere((q) => q.step.id == x.id);
+      if (how == 'written') {
+        server.answersLost = true;                             // written, the reader does not know it
+        await s.queue.add(older, 'stock:201', label: '4 ks');
+        await s.flushQueue();
+        await s.queue.setAside(s.queue.steps.single);
+        server.answersLost = false;
+      } else {
+        await s.queue.keepAside(older, label: '4 ks');
+      }
+      s.queue.repeat({older.id}, later.id);
+      await s.queue.keepRefused(later, ApiException(409, 'location_blocked', 'x'), label: '4 ks');
+      expect((s.queue.isRepeated(of(older)), s.queue.isRepeated(of(later))), (false, false));
+      if (how.startsWith('settled')) server.officeSettled.add(older.id);
+      if (how == 'settled, not dropped') {
+        await s.askSettled();
+        expect(of(older).refused?['code'], 'step_settled');
+      } else {
+        await s.queue.discard(of(older));
+        expect(s.queue.isRepeated(of(later)), true);           // it may be written: nobody knows yet
+        await s.flushQueue();
+        expect(s.queue.length, 1);
+      }
+      expect(s.queue.isRepeated(of(later)), repeated);
+      s = await login(server, store);                          // the app started again
+      expect(s.queue.isRepeated(of(later)), repeated);
     });
   }
 
