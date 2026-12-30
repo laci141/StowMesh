@@ -600,7 +600,7 @@ void main() {
     }
   }
 
-  // the same for work no screen counts while it waits: a loan, an issue, a receipt without a document
+  // the same for work no screen counts while it waits: a loan, an issue, a receipt without a document, goods the receipt does not have
   Future<void> typeLoan(WidgetTester tester, ScanHub hub) async {
     await press(tester, 'loan.lend');
     for (final code in ['OS-42', 'A-01-02', '8580000000001']) {
@@ -626,10 +626,18 @@ void main() {
     await press(tester, 'rcf.add');
   }
 
-  for (final (commands, tile, choose, send) in [
-    (['lend', 'return_loan'], 'menu.loans', typeLoan, 'loan.confirm'),
-    (['issue_stock'], 'menu.issue', typeIssue, 'iss.send'),
-    (['receive_free'], 'menu.receive_free', typeFree, 'rcf.send'),
+  Future<void> typeOff(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'rampa');
+    await say(tester, hub, '8580000000099');
+    await press(tester, 'ask.yes');
+    await typeOnKeypad(tester, '2');
+  }
+
+  for (final (commands, tiles, choose, send) in [
+    (['lend', 'return_loan'], ['menu.loans'], typeLoan, 'loan.confirm'),
+    (['issue_stock'], ['menu.issue'], typeIssue, 'iss.send'),
+    (['receive_free'], ['menu.receive_free'], typeFree, 'rcf.send'),
+    (['receive_unexpected', 'receive'], ['menu.receive', 'recv.order.7'], typeOff, 'recv.confirm'),
   ]) {
     for (final net in ['works', 'takes no steps', 'is down']) {
       testWidgets('B15 ${commands.first} lost, the same typed again, the older one sent from "Not through" before it is sent, the network $net: '
@@ -643,7 +651,7 @@ void main() {
           return asked;
         }
 
-        final (server, hub, s, old) = await lostStep(tester, commands, [tile], (tester, hub) async {
+        final (server, hub, s, old) = await lostStep(tester, commands, tiles, on: SlowServer()..inboundLines.removeWhere((l) => l['line_id'] == 62), (tester, hub) async {
           await choose(tester, hub);
           await confirm(tester);
         });
@@ -669,6 +677,70 @@ void main() {
         expect({for (final c in server.sent(commands.first)) c['step_id'] == old ? 'older' : 'later'}, {'older'},
             reason: 'said: $before, asked: $asked, said: $said, then: ${message(tester)}');
         expect(said, startsWith('Neodoslané. ${net == 'works' ? 'Starší krok už prešiel' : 'Najprv musí prejsť starší krok'}'));
+      });
+    }
+  }
+
+  // capability review 478: the same loan, its older step a return or a loss, then either of them typed again
+  for (final (older, later) in [
+    ('lose_loan', 'lose_loan'),
+    ('lose_loan', 'return_loan'),
+    ('return_loan', 'return_loan'),
+    ('return_loan', 'lose_loan'),
+  ]) {
+    for (final net in ['works', 'takes no steps', 'is down']) {
+      testWidgets('B16 $older lost, $later of the same piece typed, the older one sent from "Not through" before it is sent, the network $net: '
+          'not written twice without a word', (tester) async {
+        Future<void> choose(String command) async {
+          await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+          await tester.pump();
+          if (command == 'return_loan') return;
+          await press(tester, 'loan.cond.lost');
+          await press(tester, 'loan.reason.DAMAGED');
+        }
+
+        /// Says yes only to a question without the older step; returns what it said of it.
+        Future<String?> send(ScanHub hub, String command) async {
+          command == 'return_loan' ? await say(tester, hub, 'A-01-02') : await press(tester, 'loan.lose');
+          await tester.pump(const Duration(seconds: 1));
+          final asked = has('ask.detail') ? tester.widget<Text>(find.byKey(const Key('ask.detail'))).data : null;
+          if (has('ask.yes')) await press(tester, asked == null ? 'ask.yes' : 'ask.no');
+          return asked;
+        }
+
+        final (server, hub, s, old) = await lostStep(tester, [...{older, 'lend', 'return_loan', 'lose_loan'}], ['menu.loans', 'loan.80'],
+            (tester, hub) async {
+          await choose(older);
+          await send(hub, older);
+        });
+        expect(await s.setUnsentAside(), true);
+        await settle(tester);
+        await choose(later);
+        server
+          ..commandsDown = net == 'takes no steps'
+          ..down = net == 'is down';
+        await press(tester, 'queue.badge');
+        await press(tester, 'queue.again');
+        await tester.tapAt(const Offset(10, 10));            // the list closed
+        await settle(tester);
+        final before = message(tester), asked = await send(hub, later), said = message(tester);
+        server
+          ..commandsDown = false
+          ..down = false;
+        await tester.pump(const Duration(seconds: 31));      // the queue goes again
+        await tester.pumpAndSettle();
+        if (has('work.retry')) await press(tester, 'work.retry');
+        await tester.pumpAndSettle();
+        List<Object?> written() => {for (final c in [...server.sent('lose_loan'), ...server.sent('return_loan')]) c['step_id']}.toList();
+        final state = 'said: $before, asked: $asked, said: $said, then: ${message(tester)}';
+        expect(written(), [old], reason: state);
+        expect(num.parse('${server.loans.single['outstanding_qty']}'), 1, reason: state);
+        final noPlace = net == 'is down' && later == 'return_loan'; // the place scanned is not known without the network
+        expect(said, startsWith(noPlace ? 'Tento kód bez siete nepoznám' : 'Neodoslané. ${net == 'works' ? 'Starší krok už prešiel' : 'Najprv musí prejsť starší krok'}'));
+        await choose(later);
+        final next = await send(hub, later);
+        expect(noPlace ? message(tester) : next, startsWith('Neodoslané.'), reason: 'one more piece only after a word of the older step');
+        expect(written(), [old]);
       });
     }
   }

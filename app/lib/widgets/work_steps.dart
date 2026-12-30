@@ -256,7 +256,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   }
 
   /// Goods no screen adds to what it shows while their step waits, and none lets go once it is written ([_doneUnder]).
-  static const _uncounted = {'lend', 'return_loan', 'receive_unexpected'};
+  static const _uncounted = {'lend', 'return_loan', 'lose_loan', 'receive_unexpected'};
 
   /// An older step with the same goods ([sameGoods]) was sent again from "Not through" (capability review 477): it is no
   /// longer among the ones the server is asked about, and what the person has typed may be its work. Waiting in the
