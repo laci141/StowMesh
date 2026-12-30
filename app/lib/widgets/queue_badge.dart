@@ -184,6 +184,7 @@ Future<void> showQueue(BuildContext context) {
 
 Future<void> _again(Session session, List<QueuedStep> steps) async {
   for (final q in steps) {
+    if (!await session.laterAside(q)) return;
     uiLog.add('msg', {'level': 'queue_again', 'step_id': q.step.id, 'command': q.step.command, 'code': q.refused?['code']});
   }
   await session.queue.again(steps);
@@ -336,7 +337,7 @@ class _RefusedState extends State<_Refused> {
                 final v = await askCode(context, t('offline.resend_qty'),
                     const TextInputType.numberWithOptions(decimal: true));
                 final qty = v == null ? null : parseQty(v);
-                if (qty == null) return;
+                if (qty == null || !await app.session.laterAside(q)) return;
                 await queue.resend(q, {...q.step.args, 'qty': qtyText(qty)});
                 await app.session.flushQueue();
               },

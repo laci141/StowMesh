@@ -705,6 +705,18 @@ class Session extends ChangeNotifier {
     return false;
   }
 
+  /// Before [q] goes again from "Not through": the step with which its goods were entered again and which still has no
+  /// answer waits there too, else "Retry" would write them twice (capability review 473). false = [q] does not go: the
+  /// answer came meanwhile and its card says something else now, or the device could not write it.
+  Future<bool> laterAside(QueuedStep q) async {
+    final u = _unsent;
+    if (u == null || !q.repeatedBy.contains(u.step.id)) return true;
+    while (onTheWay.contains(u.step.id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300)); // its request is bounded
+    }
+    return _unsent == u && await setUnsentAside();
+  }
+
   /// Logout by the person ([why] null), or after the idle limit ('idle'). A step without an answer waits for their next
   /// login; one without goods only after the idle limit.
   Future<void> logout({String? why}) async {

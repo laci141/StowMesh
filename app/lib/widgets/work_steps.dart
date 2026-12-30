@@ -252,13 +252,25 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     return false;
   }
 
+  /// "Retry" of a step that waits in "Not through" since the older one with its goods was sent again
+  /// ([Session.laterAside]): it goes only from there, its card says what to do.
+  bool _setAside(Session session, WorkStep step) {
+    final steps = session.queue.steps, q = steps.where((q) => q.step.id == step.id && q.isLocal).firstOrNull;
+    if (q == null) return false;
+    pending = null;
+    _behind = null;
+    final written = session.queue.isRepeated(q) && !steps.any((x) => q.repeatedBy.contains(x.step.id));
+    fail(heldBack = t(written ? 'offline.older_written' : 'offline.older_first', {'label': (q.label ?? step.command).split('\n').first}));
+    return true;
+  }
+
   /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
   /// stays pending for "Retry").
   /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
   /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
   /// [of]: its document, when it needs the server ([runAfterQueue]).
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown, String? of}) async {
-    if (_notRead(step)) return null;
+    if (_notRead(step) || _setAside(App.of(context).session, step)) return null;
     pending = step;
     final session = _session = App.of(context).session;
     final mine = UnsentStep(step, session.user?.id, label, doc ?? of);
@@ -333,7 +345,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
   Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
-    if (_notRead(step)) return null;
+    if (_notRead(step) || _setAside(App.of(context).session, step)) return null;
     final session = App.of(context).session, queue = session.queue;
     if (!queue.online || queue.hasNext || queue.hasDoc(doc)) {
       // the copy on the device does not hold a step still on the way from a screen left (capability review 426)

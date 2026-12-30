@@ -356,6 +356,30 @@ void main() {
     }
   }
 
+  testWidgets('B10 a move lost, entered again without an answer, the older one sent from "Not through": "Retry" does not move it twice', (tester) async {
+    final (server, hub, s, old) = await lostStep(tester, moves, ['menu.putaway'], moveFour);
+    s.queue.maxSteps = 0;                                    // the queue is full: the step waits for "Retry"
+    server.loseNextRequest = true;
+    await moveFour(tester, hub);
+    server.down = false;
+    expect(has('work.retry'), true, reason: 'said: ${message(tester)}');
+    final later = s.unsent!.step.id;
+    expect(await card(tester, old), startsWith(again));
+    await press(tester, 'queue.again');
+    await tester.pumpAndSettle();
+    expect(ramp(server), 6);
+    expect(s.unsent, null, reason: 'the home screen would offer to send it again without a word');
+    expect(s.queue.refused.single.step.id, later);
+    expect(tester.widget<Text>(find.byKey(const Key('queue.refused.action'))).data, startsWith(again));
+    await tester.tapAt(const Offset(10, 10));                // the list closed
+    await tester.pumpAndSettle();
+    if (has('work.retry')) await press(tester, 'work.retry');
+    await tester.pumpAndSettle();
+    expect(ramp(server), 6, reason: 'said: ${message(tester)}');
+    expect(message(tester), startsWith('Neodoslané. Starší krok už prešiel'));
+    expect(row201(tester), '6');
+  });
+
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it
   testWidgets('B5 "Retry" of a step sent without an answer, the network still down: it stays pending', (tester) async {
     final (server, hub, s) = await open(tester,
