@@ -56,14 +56,14 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
         ? q.step.id
         : (r['status'] == 'written' ? q.step.args['dropped_step'] : null);
     if (id != null && mounted && _notThrough.any((d) => d.step == id)) setState(() => _back((d) => d.step == id));
-    // the screen was left before the answer to its move, the counted row was read before that move: scanned again
-    final row = _row, a = q.step.args;
-    if (mounted && !busy && row != null && q.doc.startsWith('step:') && q.step.command == 'putaway' && a['stock_id'] == row['stock_id']) {
-      setState(() => _row = null);
-      fail(t(r['queued'] == true ? 'offline.older_first' : 'offline.older_written',
-          {'label': '${formatQty('${a['qty']}')} ${row['uom'] ?? ''} · ${row['sku']}'}));
-    }
   }
+
+  /// The counted row was read before a move of the screen left was written, or sent again: scanned again.
+  @override
+  String? get chosenGoods => _row == null ? null : 'stock_id:${_row!['stock_id']}';
+
+  @override
+  void letGo() => _row = null;
 
   void _back(bool Function(StoredTag d) which) {
     final back = [for (final d in _notThrough) if (which(d)) d];

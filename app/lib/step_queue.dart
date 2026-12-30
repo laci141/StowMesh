@@ -136,6 +136,10 @@ class StepQueue extends ChangeNotifier {
   /// (capability review 475).
   final written = <String>{};
 
+  /// The steps sent again from "Not through" since the queue was opened, by their ids, until the person is told of them
+  /// before the same goods go once more (capability review 477, [WorkSteps._sentAgain]).
+  final sentAgain = <String, QueuedStep>{};
+
   Future<void>? _flushing;
   Timer? _retry;
   int _failures = 0;
@@ -266,6 +270,7 @@ class StepQueue extends ChangeNotifier {
     _tries.clear();
     _silent.clear();
     written.clear();
+    sentAgain.clear();
     broken = false;
     final key = _key!, raw = await store.read(key);
     _untold = await store.read('untold|$key') != null;
@@ -598,7 +603,8 @@ class StepQueue extends ChangeNotifier {
     if (i < 0) return;
     _forget(q.step.id);
     _mayCount(q);
-    _steps[i] = QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told, repeatedBy: q.repeatedBy);
+    sentAgain[q.step.id] = _steps[i] =
+        QueuedStep(q.step.withArgs(args), q.doc, label: q.label, shown: q.shown, again: true, of: q.of, told: q.told, repeatedBy: q.repeatedBy);
   }
 
   /// The goods of the steps [ids] are being entered again with the step [by].

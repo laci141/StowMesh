@@ -218,6 +218,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     bool again(WorkStep s, String? d) =>
         own.isNotEmpty && s.command == step.command && s.id != step.id && (d == null || d.endsWith(':${s.id}')) && s.ownGoods.any(own.contains);
     bool same(WorkStep s) => s.id != step.id && goods != null && s.goodsKey == goods && !isRead(s);
+    if (_sentAgain(queue, (q) => again(q.step, q.of ?? q.doc) || (_uncounted.contains(q.step.command) && q.isOf(of) && same(q.step)))) return true;
     final older = [
       if (session.unsent case final u? when (u.of == of && same(u.step)) || again(u.step, u.of)) (step: u.step, label: u.label),
       for (final q in queue.steps)
@@ -249,6 +250,25 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         fail(heldBack = t('offline.older_written', {'label': label}));
         queue.wroteAway(o.step, state.result ?? const {}, of: of, label: o.label); // this screen reads what is left, too
       }
+      return true;
+    }
+    return false;
+  }
+
+  /// Goods no screen adds to what it shows while their step waits, and none lets go once it is written ([_doneUnder]).
+  static const _uncounted = {'lend', 'return_loan', 'receive_unexpected'};
+
+  /// An older step with the same goods ([sameGoods]) was sent again from "Not through" (capability review 477): it is no
+  /// longer among the ones the server is asked about, and what the person has typed may be its work. Waiting in the
+  /// queue it holds the new step back, written it does so once: the person reads it and then does more on purpose.
+  bool _sentAgain(StepQueue queue, bool Function(QueuedStep q) sameGoods) {
+    for (final q in [...queue.sentAgain.values, for (final q in queue.steps) if (q.again) q]) { // the second ones: from before a restart
+      final id = q.step.id, written = queue.written.contains(id);
+      if (!sameGoods(q) || (!written && !queue.steps.any((x) => x.step.id == id && x.refused == null))) continue;
+      if (written) queue.sentAgain.remove(id);
+      pending = null;
+      _behind = null;
+      fail(heldBack = t(written ? 'offline.older_written' : 'offline.older_first', {'label': (q.label ?? q.step.command).split('\n').first}));
       return true;
     }
     return false;
@@ -290,16 +310,22 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The step [q] of a screen left before its answer is written (or waits in the queue) while the same goods are chosen
   /// here: the quantity was meant for what the screen said before that (away simulator, seed 191808). So they are let go
   /// with a word and chosen again from what the screen says now. A step on its way from here was asked about already
-  /// ([_doneBefore]).
+  /// ([_doneBefore]). One sent again from "Not through" waits in the queue first (capability review 477): the goods are
+  /// let go then, and once it is written the word says so.
   void _doneUnder(QueuedStep q, Map<String, dynamic> r) {
+    final waits = r['queued'] == true;
+    final why = t(waits ? 'offline.older_first' : 'offline.older_written', {'label': (q.label ?? q.step.command).split('\n').first});
+    if (!waits && mounted && _letGoFor == q.step.id && error != null && error == heldBack) setState(() => error = heldBack = why);
     final chosen = mounted && pending == null ? chosenGoods : null;
     if (chosen == null) return;
     final dropped = q.step.command == StepQueue.dropCommand ? q.step.args['dropped_args'] : null;
     if (chosen != (dropped is Map ? WorkStep.goodsOf(dropped.cast<String, Object?>()) : q.step.goodsKey)) return;
     setState(letGo);
-    fail(heldBack = t(r['queued'] == true ? 'offline.older_first' : 'offline.older_written',
-        {'label': (q.label ?? q.step.command).split('\n').first}));
+    _letGoFor = q.step.id;
+    fail(heldBack = why);
   }
+
+  String? _letGoFor; // the step of the last [_doneUnder]
 
   /// "Retry" of a step the queue has since the older one with its goods was sent again ([Session.laterAside]): set aside,
   /// refused there too or waiting behind it (capability review 474). It goes only from there, its card says what to do.
@@ -645,7 +671,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final again = [for (final q in queue.steps) if (q.refused == null && seen.remove(q.step.id)) q];
       if (again.isNotEmpty && mounted) {
         _afterRefusal = refusalUnread = true;
-        reload().whenComplete(() => _afterRefusal = false).then((_) {
+        void under() {
+          for (final q in again) {
+            if (queue.steps.any((x) => x.step.id == q.step.id && x.refused == null)) _doneUnder(q, queued); // else written or refused meanwhile
+          }
+        }
+
+        under();
+        reload().whenComplete(() {
+          _afterRefusal = false;
+          under(); // a scan on its way chose them from the lines before the reading
+        }).then((_) {
+          // the reading was lost, too: why the goods are not chosen any more is said, not the network
+          if (mounted && error != null && heldBack != null && again.any((q) => q.step.id == _letGoFor)) setState(() => error = heldBack);
           if (mounted && error != null && error == said && !queue.refused.any(here)) setState(() => error = null);
         });
       }

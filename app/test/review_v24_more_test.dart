@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart' show forgetReceivingPlace;
+import 'package:stowmesh_scanner/screens/returns.dart' show forgetReturnPlaces;
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/steps.dart';
 
@@ -258,6 +259,7 @@ void main() {
     forgetReceivingPlace();
     final server = (on ?? SlowServer())
       ..offline = queueOn
+      ..moveToPlaces = true
       ..userCommands = commands;
     final store = MemoryStore();
     final (hub, s) = await start(tester, server, store);
@@ -514,6 +516,159 @@ void main() {
           default:
             expect(written(), ['later'], reason: state);
         }
+      });
+    }
+  }
+
+  // capability review 477: the older step is sent again from "Not through" while the same goods are typed, not confirmed
+  Future<void> typeLine(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '4');
+  }
+
+  Future<void> typeBack(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    for (final k in ['ret.cond.sellable', 'ret.reason.WRONG_PART']) {
+      await press(tester, k);
+    }
+  }
+
+  Future<void> typeMove(WidgetTester tester, ScanHub hub) async {
+    await press(tester, 'put.row.201');
+    await say(tester, hub, 'B-05-01');
+    await typeOnKeypad(tester, '4');
+  }
+
+  Future<void> sendBack(WidgetTester tester, ScanHub hub) async {
+    forgetReturnPlaces();
+    await typeBack(tester, hub);
+    await press(tester, 'ret.confirm');
+    await say(tester, hub, 'RAMPA');
+  }
+
+  Future<void> typeBatch(WidgetTester tester, ScanHub hub) async {
+    await press(tester, 'put.batch');
+    await say(tester, hub, 'A-01-02');
+    await say(tester, hub, '8580000000001');
+    await tester.enterText(find.byKey(const Key('ts.row_qty')), '4');
+    await tester.pump();
+  }
+
+  Future<void> sendBatch(WidgetTester tester, ScanHub hub) async {
+    await typeBatch(tester, hub);
+    await press(tester, 'ts.move');
+  }
+
+  for (final (commands, tiles, work, choose, confirm) in [
+    (['putaway', 'tag_move'], ['menu.putaway'], sendBatch, typeBatch, 'ts.move'),
+    (['receive'], ['menu.receive', 'recv.order.7'], four, typeLine, 'recv.confirm'),
+    (['receive_return', 'create_return', 'cancel_return', 'close_receipt', 'correct_receipt'], ['menu.returns', 'ret.order.5'], sendBack, typeBack, 'ret.confirm'),
+    (moves, ['menu.putaway'], moveFour, typeMove, 'put.confirm'),
+  ]) {
+    for (final net in ['works', 'takes no steps', 'is down']) {
+      testWidgets('B14 ${commands.first}${confirm == 'ts.move' ? ' in a batch' : ''} lost, the same typed again, the older one sent from "Not through" before Confirm, the network $net: '
+          'written once', (tester) async {
+        final (server, hub, s, old) = await lostStep(tester, commands, tiles, work);
+        expect(await s.setUnsentAside(), true);
+        await settle(tester);
+        expect(s.queue.refused.single.isLocal, true);
+        if (commands.first == 'receive') await say(tester, hub, 'rampa');
+        await choose(tester, hub);
+        expect(has(confirm), true, reason: 'said: ${message(tester)}');
+        server
+          ..commandsDown = net == 'takes no steps'
+          ..down = net == 'is down';
+        await press(tester, 'queue.badge');
+        await press(tester, 'queue.again');
+        await tester.tapAt(const Offset(10, 10));            // the list closed
+        await settle(tester);
+        final said = message(tester);
+        if (has(confirm)) await press(tester, confirm);
+        await settle(tester);
+        server
+          ..commandsDown = false
+          ..down = false;
+        await tester.pump(const Duration(seconds: 31));      // the queue goes again
+        await tester.pumpAndSettle();
+        if (has('work.retry')) await press(tester, 'work.retry');
+        await tester.pumpAndSettle();
+        expect({for (final c in server.sent(commands.first)) c['step_id'] == old ? 'older' : 'later'}, {'older'},
+            reason: 'said: $said, then: ${message(tester)}');
+        expect(said, startsWith('Neodoslané. ${net == 'works' ? 'Starší krok už prešiel' : 'Najprv musí prejsť starší krok'}'));
+      });
+    }
+  }
+
+  // the same for work no screen counts while it waits: a loan, an issue, a receipt without a document
+  Future<void> typeLoan(WidgetTester tester, ScanHub hub) async {
+    await press(tester, 'loan.lend');
+    for (final code in ['OS-42', 'A-01-02', '8580000000001']) {
+      await say(tester, hub, code);
+    }
+  }
+
+  Future<void> typeIssue(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'B-05-01');
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '1');
+    await press(tester, 'iss.add');
+    final reason = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('iss.reason.'));
+    await tester.ensureVisible(reason.first);
+    await tester.tap(reason.first);
+    await settle(tester);
+  }
+
+  Future<void> typeFree(WidgetTester tester, ScanHub hub) async {
+    await say(tester, hub, 'B-05-01');
+    await say(tester, hub, '8580000000001');
+    await typeOnKeypad(tester, '5');
+    await press(tester, 'rcf.add');
+  }
+
+  for (final (commands, tile, choose, send) in [
+    (['lend', 'return_loan'], 'menu.loans', typeLoan, 'loan.confirm'),
+    (['issue_stock'], 'menu.issue', typeIssue, 'iss.send'),
+    (['receive_free'], 'menu.receive_free', typeFree, 'rcf.send'),
+  ]) {
+    for (final net in ['works', 'takes no steps', 'is down']) {
+      testWidgets('B15 ${commands.first} lost, the same typed again, the older one sent from "Not through" before it is sent, the network $net: '
+          'not written twice without a word', (tester) async {
+        Future<String?> confirm(WidgetTester tester) async {
+          if (!has(send)) return null;
+          await press(tester, send);
+          await tester.pump(const Duration(seconds: 1));
+          final asked = has('ask.detail') ? tester.widget<Text>(find.byKey(const Key('ask.detail'))).data : null;
+          if (has('ask.yes')) await press(tester, asked == null ? 'ask.yes' : 'ask.no');
+          return asked;
+        }
+
+        final (server, hub, s, old) = await lostStep(tester, commands, [tile], (tester, hub) async {
+          await choose(tester, hub);
+          await confirm(tester);
+        });
+        expect(await s.setUnsentAside(), true);
+        await settle(tester);
+        await choose(tester, hub);
+        expect(has(send), true, reason: 'said: ${message(tester)}');
+        server
+          ..commandsDown = net == 'takes no steps'
+          ..down = net == 'is down';
+        await press(tester, 'queue.badge');
+        await press(tester, 'queue.again');
+        await tester.tapAt(const Offset(10, 10));            // the list closed
+        await settle(tester);
+        final before = message(tester), asked = await confirm(tester), said = message(tester);
+        server
+          ..commandsDown = false
+          ..down = false;
+        await tester.pump(const Duration(seconds: 31));      // the queue goes again
+        await tester.pumpAndSettle();
+        if (has('work.retry')) await press(tester, 'work.retry');
+        await tester.pumpAndSettle();
+        expect({for (final c in server.sent(commands.first)) c['step_id'] == old ? 'older' : 'later'}, {'older'},
+            reason: 'said: $before, asked: $asked, said: $said, then: ${message(tester)}');
+        expect(said, startsWith('Neodoslané. ${net == 'works' ? 'Starší krok už prešiel' : 'Najprv musí prejsť starší krok'}'));
       });
     }
   }
