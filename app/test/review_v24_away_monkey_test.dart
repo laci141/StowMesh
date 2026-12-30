@@ -6,6 +6,7 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/screens/returns.dart';
 import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/strings.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf, QtyHero;
 
 import 'review_helpers.dart' show typeOnKeypad;
@@ -105,8 +106,13 @@ class Storekeeper {
 
   Future<void> open() async {
     if (_home) await tap(tile);
-    if (doc != null && has(doc!)) await tap(doc!);
-    if (job == Job.receive && _open && has('recv.need_place') == false && find.text('RAMPA').evaluate().isEmpty) await scan('RAMPA');
+    if (doc != null && has(doc!)) {
+      await tap(doc!);
+      for (var i = 0; i < 10 && has(doc!); i++) {
+        await wait(100); // the list is still seen under the document coming in
+      }
+    }
+    if (has('recv.place_hint')) await scan('RAMPA'); // the screen asks for the ramp
   }
 
   /// Enters [n] pieces.
@@ -246,6 +252,7 @@ class Storekeeper {
     await wait(20000);
     await goHome();
     for (var k = 0; k < 6; k++) {
+      await wait(600); // the screen left is gone: only then the home page says that its step got no answer
       if (has('home.notice_retry')) await tap('home.notice_retry');
       await wait(2000);
       if (session.queue.refused.isNotEmpty) {
@@ -256,8 +263,13 @@ class Storekeeper {
         await goHome();
         await tap('queue.badge');
         await wait(1500);
-        log.add('  card: ${session.queue.refused.first.label} ${session.queue.refused.first.refused}, shown $s');
-        if (s != null && s >= floor) {
+        final card = session.queue.refused.first;
+        final says = has('queue.refused.action') ? tester.widget<Text>(find.byKey(const Key('queue.refused.action')).first).data : null;
+        log.add('  card: ${card.label} ${card.refused}, shown $s, says: $says');
+        // "you entered the same goods again, look at the document": sent again only when so many pieces are missing there;
+        // of any other card he does what it says
+        final tooMuch = says == T('sk')('offline.act_repeated') && (s == null || s + num.parse('${card.step.args['qty']}') > floor);
+        if ((s != null && s >= floor) || tooMuch) {
           await tap('queue.discard');
           await tap('queue.discard.yes');
         } else {
