@@ -32,6 +32,7 @@ import 'zebra_screen.dart';
 const _regressionSeeds = <int>[
   750001, // 26.12.2026: a move without an answer left on the screen vanished with the next move (review run 353)
   777884, // 26.12.2026: the same move sent again from "Not through" was offered a second time
+  996172, // 30.12.2026: the simulator: it kept sending again the refused step instead of the one without an answer
 ];
 
 /// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
@@ -262,9 +263,9 @@ class _Storekeeper extends Operator {
         await settle();
         return true;
       }
-      // the careful one sends again what got no answer and drops what the server refused
+      // the careful one goes card by card: sends again what got no answer and drops what the server refused
       final what = careful
-          ? (session.queue.refused.any((q) => q.isLocal) ? 'queue.again' : 'queue.discard')
+          ? (session.queue.refused.firstOrNull?.isLocal ?? false ? 'queue.again' : 'queue.discard')
           : offered[rnd.nextInt(offered.length)];
       if (!careful) used.update(what, (n) => n + 1, ifAbsent: () => 1);
       if (careful && what == 'queue.again') {
