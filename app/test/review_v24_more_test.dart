@@ -44,6 +44,22 @@ class LateAnswer extends SlowServer {
   }
 }
 
+/// The ramp is read when [reading] opens.
+class SlowRamp extends SlowServer {
+  Completer<void>? reading;
+  int waiting = 0;
+
+  @override
+  Future<http.Response> handle(http.Request r) async {
+    final res = await super.handle(r), wait = reading;
+    if (wait != null && r.url.path == '/v1/work/putaway') {
+      waiting++;
+      await wait.future;
+    }
+    return res;
+  }
+}
+
 void main() {
   const moves = ['putaway', 'tag_move', 'mark_full'];
 
@@ -743,6 +759,33 @@ void main() {
         expect(written(), [old]);
       });
     }
+  }
+
+  // putaway simulator, seed 653585
+  for (final net in ['works', 'takes no steps']) {
+    testWidgets('B17 a move sent again from "Not through", Move left while the ramp is read, the network $net: no exception, moved once', (tester) async {
+      final server = SlowRamp();
+      final (_, _, s, old) = await lostStep(tester, moves, ['menu.putaway'], moveFour, on: server);
+      expect(await s.setUnsentAside(), true);
+      await settle(tester);
+      final reading = server.reading = Completer<void>();
+      server.commandsDown = net == 'takes no steps';
+      await press(tester, 'queue.badge');
+      await press(tester, 'queue.again');
+      await tester.tapAt(const Offset(10, 10));              // the list closed
+      await settle(tester);
+      expect(server.waiting, greaterThan(0));
+      await leave(tester);
+      expect(has('menu.putaway'), true);
+      reading.complete();
+      await settle(tester);
+      expect(tester.takeException(), null);
+      server.commandsDown = false;
+      await tester.pump(const Duration(seconds: 31));        // the queue goes again
+      await tester.pumpAndSettle();
+      expect([for (final c in server.sent('putaway')) c['step_id']], [old]);
+      expect(ramp(server), 6);
+    });
   }
 
   // the second step has been sent already, only "Retry" is pressed: the question about the older one must not let go of it

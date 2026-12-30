@@ -313,10 +313,11 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// ([_doneBefore]). One sent again from "Not through" waits in the queue first (capability review 477): the goods are
   /// let go then, and once it is written the word says so.
   void _doneUnder(QueuedStep q, Map<String, dynamic> r) {
+    if (!mounted) return; // left while its document was read again (putaway simulator, seed 653585)
     final waits = r['queued'] == true;
     final why = t(waits ? 'offline.older_first' : 'offline.older_written', {'label': (q.label ?? q.step.command).split('\n').first});
-    if (!waits && mounted && _letGoFor == q.step.id && error != null && error == heldBack) setState(() => error = heldBack = why);
-    final chosen = mounted && pending == null ? chosenGoods : null;
+    if (!waits && _letGoFor == q.step.id && error != null && error == heldBack) setState(() => error = heldBack = why);
+    final chosen = pending == null ? chosenGoods : null;
     if (chosen == null) return;
     final dropped = q.step.command == StepQueue.dropCommand ? q.step.args['dropped_args'] : null;
     if (chosen != (dropped is Map ? WorkStep.goodsOf(dropped.cast<String, Object?>()) : q.step.goodsKey)) return;
@@ -367,7 +368,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
       _behind = mine; // left on another screen: this step takes its place only once it is kept
       if (!await session.setUnsentAside()) {
-        fail(t('offline.older_first', {'label': (left.label ?? left.step.command).split('\n').first}));
+        if (mounted) fail(t('offline.older_first', {'label': (left.label ?? left.step.command).split('\n').first}));
         return null; // "Retry" tries it again
       }
       if (!mounted) return null; // the session has it since the screen was left
@@ -442,7 +443,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       // without a word about these goods (capability review 462)
       if (session.unsent case final u? when _lost.containsKey(u.step.id)) {
         if (!await session.setUnsentAside()) {
-          fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+          if (mounted) fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
           return null; // "Retry" tries it again
         }
         if (!mounted) return null; // the session has it since the screen was left
@@ -741,7 +742,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     // a step without an answer left on another screen, its notice still open, is not in the queue yet (review run 383)
     for (var u = session.unsent; closes && u != null && u.step.id != step.id; u = session.unsent) {
       if (!await session.setUnsentAside()) {
-        fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+        if (mounted) fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
         return null;
       }
       if (!mounted) return null;

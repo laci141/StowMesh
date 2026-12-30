@@ -51,6 +51,7 @@ const _silentRegressionSeeds = <int>[
   720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
   701140, // 26.12.2026: the simulator: a move set aside was written after the ramp had been read again
   578001, // 26.12.2026: a move onto the ramp sent again from "Not through": its new row was not on the list
+  653585, // 30.12.2026: Move left while the ramp was read after a move sent again from "Not through": an exception
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
