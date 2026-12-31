@@ -58,6 +58,13 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
     if (id != null && mounted && _notThrough.any((d) => d.step == id)) setState(() => _back((d) => d.step == id));
   }
 
+  /// The counted row was read before a move of the screen left was written, or sent again: scanned again.
+  @override
+  String? get chosenGoods => _row == null ? null : 'stock_id:${_row!['stock_id']}';
+
+  @override
+  void letGo() => _row = null;
+
   void _back(bool Function(StoredTag d) which) {
     final back = [for (final d in _notThrough) if (which(d)) d];
     _notThrough.removeWhere(back.contains);
@@ -76,6 +83,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
   /// A move kept in the queue that ended in "Not through" is not stored here: it leaves the list, and comes back when
   /// the person sends it again (tag store monkey with outages, seeds 561826 and 562129: the list kept its green check).
   Future<void> _listThrough() async {
+    refusalUnread = false; // the series reads the stock with every scan, it shows no list that could be old
     final steps = App.of(context).session.queue.steps;
     final refused = {for (final q in steps) if (q.refused != null) q.step.id};
     final waiting = {for (final q in steps) if (q.refused == null) q.step.id};
@@ -338,6 +346,7 @@ class _TagStoreScreenState extends State<TagStoreScreen> with ScanListener, Work
       _ => await run(step, label: '${formatQty('${a['qty']}')} ${_issued?['uom'] ?? ''} · ${a['tag_code']} → $to'),
     };
     final loc = _pendingTag;
+    if (r == null && heldBack != null && mounted) setState(() => _row = null); // an older step did it: scanned again from what is left
     if (r == null || loc == null || !mounted) return;
     _pendingTag = null;
     if (step.command == 'putaway') {

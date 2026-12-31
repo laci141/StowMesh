@@ -2,6 +2,7 @@
 scenario can be loaded in bulk and through domain commands on both databases without invariant-checker findings."""
 import json
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -369,6 +370,17 @@ def _check_core(profile, r):
         assert ret == {"held": 0, "sellable": 0}, ret
 
 
+def _within_a_day(work):
+    """The databases are compared by "today" of the warehouse: a run over its midnight says nothing and is done again."""
+    def today():
+        return datetime.now(ZoneInfo("Europe/Bratislava")).date()           # the default of warehouse.time_zone
+    while True:
+        day = today()
+        out = work()
+        if today() == day:
+            return out
+
+
 @pytest.mark.parametrize("profile", sorted(set(synth.PROFILES) - {"parts"}))
 def test_profile_tiny(profile, tmp_path):
     sets = PROFILE_SET.get(profile, [])
@@ -383,7 +395,7 @@ def test_profile_tiny(profile, tmp_path):
         assert ok, found
         # lot expiry date from the delivery is in lot.best_before
         assert res["then"][dialect] == dated
-    res = synth.domain(sc, f"sm_test_{profile}_domain", then=_morning_preview)
+    res = _within_a_day(lambda: synth.domain(sc, f"sm_test_{profile}_domain", then=_morning_preview))
     pg, ms = res[PG], res[MS]
     for r in (pg, ms):
         assert r["invariants"] == {} and r["errors"] == {}, r

@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/steps.dart';
 
 import 'fake_server.dart';
+import 'temp_dir.dart';
 
 /// Review v21 A19: the steps not sent yet are kept in files - written, flushed and renamed, and a failure is known. The
 /// secure storage of the device writes later on its own and never says that it failed.
@@ -28,7 +29,7 @@ void main() {
   });
   tearDown(() {
     stepFilesDir = real;
-    dir.deleteSync(recursive: true);
+    removeTemp(dir);
   });
 
   List<File> files() {

@@ -11,7 +11,10 @@ import 'work_steps.dart';
 const maxStepLines = 100;
 
 /// "12 lines"; near the limit "95 lines of 100" — the person sees the end coming.
-String linesOfMax(T t, int n) => n >= maxStepLines - 10
+/// Lines over the limit are named apart: "100 lines of 100 + 1 line".
+String linesOfMax(T t, int n) => n > maxStepLines
+    ? '${linesOfMax(t, maxStepLines)} + ${t.n('iss.lines', n - maxStepLines)}'
+    : n >= maxStepLines - 10
     ? t('lines.of_max', {'lines': t.n('iss.lines', n), 'max': '$maxStepLines'})
     : t.n('iss.lines', n);
 
@@ -29,10 +32,18 @@ mixin LineDraft<W extends StatefulWidget> on State<W>, WorkSteps<W> {
   /// Which screen ('receive_free', 'issue').
   String get draftName;
 
-  /// What to keep now; null when there is nothing (no lines).
+  /// What to keep now; null when there is nothing (no lines). While the lines are being sent it names their step ('step')
+  /// and how many of the first lines are in it ('sent'): the session drops the lines once the step has its own record
+  /// ([Session.stepsKept]), never before (capability review 491).
   Map<String, Object?>? draftNow();
 
   void restoreDraft(Map<String, dynamic> draft);
+
+  @override
+  (String, Map<String, Object?>)? get linesBack {
+    final d = draftNow();
+    return d == null ? null : (draftName, d);
+  }
 
   bool _offered = false;
 

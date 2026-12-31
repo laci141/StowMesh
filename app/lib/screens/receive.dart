@@ -279,6 +279,18 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     warn([?after, for (final g in said) g.text].join('\n'));
   }
 
+  @override
+  String? get chosenGoods => _line == null || _line!.unexpected ? null : 'inbound_line_id:${_line!.id}'; // else [_sayAway]
+
+  @override
+  void letGo() {
+    _line = null;
+    _tag = null;
+    _damaged = false;
+    _confirmAfterPlace = false;
+    _stage = RecvStage.item;
+  }
+
   /// The lines did not load (a lost answer when the receipt opened): only "Retry" makes sense (simulator S02).
   @override
   bool get canReload => (_lines == null || refusalUnread) && !busy;
@@ -339,6 +351,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     }
     _quarId = s.locationId;
     _quarCode = s.code;
+    if (_line == null) return; // let go meanwhile ([letGo])
     setState(() => _stage = RecvStage.qty);
     if (!_confirmAfterPlace) return ok(); // only the place changed
     _confirmAfterPlace = false;
@@ -540,7 +553,13 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           'close_receipt' => await runAfterQueue(step, _doc),
           _ => await run(step, label: label, of: _doc),
         });
-    if (r == null) return;
+    if (r == null) {
+      // an older step did it already: one more press of Confirm would do it twice, the goods are scanned again
+      if (heldBack != null && mounted && _stage == RecvStage.qty) {
+        setState(letGo);
+      }
+      return;
+    }
     final res = r!;
     if (!mounted) {
       if (step.command == 'receive_unexpected') {

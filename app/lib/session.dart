@@ -171,7 +171,10 @@ class Session extends ChangeNotifier {
     final who = u?.userId ?? _unsent?.userId ?? user?.id, server = _home ?? api?.baseUrl;
     _unsent = u;
     if (server == null || who == null) return;
-    unawaited(_put(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson(), 'label': ?u.label, 'of': ?u.of}));
+    unawaited(_write(() async {
+      await _record(_unsentKey(server, who), u == null ? null : {'step': u.step.toJson(), 'label': ?u.label, 'of': ?u.of});
+      if (u != null) await _linesInSteps([u.step.id]);
+    }));
   }
 
   UnsentStep? _unsent;
@@ -343,19 +346,84 @@ class Session extends ChangeNotifier {
     return server == null || who == null ? null : 'draft|$server|$who|$screen';
   }
 
+  /// Where the lines kept before the server had its number still are ([_moveDrafts]).
+  String _oldDraftKey(String screen) => 'draft|${api?.baseUrl}|${user?.id}|$screen';
+  final _draftFrom = <String, String>{};
+
   Future<void> _drafts = Future.value(); // writes one after another: the list of keys is read and written
 
   Future<Map<String, dynamic>?> readDraft(String screen) async {
     final k = _draftKey(screen);
     if (k == null) return null;
-    final j = await _get(k);
-    return j is Map<String, dynamic> ? j : null;
+    for (final from in [k, _oldDraftKey(screen)]) { // what could not be moved yet is offered where it is
+      final j = await _get(from);
+      if (j is! Map<String, dynamic>) continue;
+      final left = _notInStep(j, (id) => _stepsKept.contains(id) || [?_unsent, for (final b in _behind) b.$2].any((u) => u.step.id == id));
+      if (left == null) continue;
+      _draftFrom[screen] = from;
+      return left;
+    }
+    return null;
   }
 
-  /// [draft] null = nothing kept any more (sent, or dropped by the person).
+  /// The steps whose own record is on the device, or was: the lines of a draft with the id of one of them ('step') are in
+  /// that step. Until then the draft is their only record, also while the server is asked about an older step before the
+  /// new one is kept (capability review 491).
+  final _stepsKept = <String>{};
+
+  /// What is left of [draft] once its step is kept: the lines behind those in it ('sent'), or nothing.
+  static Map<String, dynamic>? _notInStep(Map<String, dynamic>? draft, bool Function(Object? id) kept) {
+    if (draft == null || !kept(draft['step'])) return draft;
+    final left = (draft['lines'] as List).skip(draft['sent'] as int).toList();
+    return left.isEmpty ? null : ({...draft, 'lines': left}..remove('step')..remove('sent')..remove('held'));
+  }
+
+  /// The steps [ids] have their own record on the device now.
+  Future<void> stepsKept(Iterable<String> ids) => _write(() => _linesInSteps(ids)).catchError((Object _) {}); // [readDraft] knows it, too
+
+  Future<void> _linesInSteps(Iterable<String> ids) async {
+    _stepsKept.addAll(ids);
+    for (final k in await _draftKeys()) {
+      if (!k.startsWith('draft|')) continue;
+      final Object? j;
+      try {
+        j = jsonDecode(await store.read(k) ?? 'null');
+      } on FormatException {
+        continue;
+      }
+      if (j is! Map<String, dynamic> || !_stepsKept.contains(j['step'])) continue;
+      final left = _notInStep(j, _stepsKept.contains);
+      if (left == null) _draftFrom.removeWhere((_, at) => at == k);
+      await _record(k, left);
+    }
+  }
+
+  /// [draft] null = nothing kept any more (sent, or dropped by the person). Lines read from the old place stay there
+  /// until the next login moves them: two records of the same lines would offer them again after they were sent.
   Future<void> saveDraft(String screen, Map<String, Object?>? draft) {
-    final k = _draftKey(screen);
-    return k == null ? Future.value() : _put(k, draft).catchError((Object _) {}); // a full device: only on the screen
+    final at = _draftAt(screen);
+    if (at == null) return Future.value();
+    if (draft == null) _draftFrom.remove(screen);
+    return _write(() => _record(at, _notInStep(draft, _stepsKept.contains))).catchError((Object _) {}); // a full device: only on the screen
+  }
+
+  String? _draftAt(String screen) {
+    final k = _draftKey(screen), old = _oldDraftKey(screen);
+    return k != null && _draftFrom[screen] == old ? old : k;
+  }
+
+  /// The server refused [step] and its screen still has the lines: the whole [draft] is on the device before the record of
+  /// the step goes (capability review 493). It names the step until the screen keeps it again, so a reader switched off
+  /// with both records there does not offer the lines twice.
+  Future<void> _linesBack(WorkStep step, String screen, Map<String, Object?> draft) {
+    final at = _draftAt(screen);
+    if (at == null) return Future.value();
+    return _write(() async {
+      _stepsKept.remove(step.id);
+      // its name goes into the list first: a draft the list does not name would not be compared with the steps kept
+      await store.write('draft_keys', jsonEncode([...{...await _draftKeys(), at}]));
+      await _record(at, draft);
+    }).catchError((Object _) {}); // a full device: only on the screen
   }
 
   /// A record kept for this device registration (drafts, kept steps); a new registration drops them all.
@@ -368,12 +436,14 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> _put(String k, Object? value) => _write(() async {
-        final keys = await _draftKeys();
-        value == null ? keys.remove(k) : keys.add(k);
-        await store.write(k, value == null ? null : jsonEncode(value));
-        await store.write('draft_keys', jsonEncode(keys.toList()));
-      });
+  Future<void> _put(String k, Object? value) => _write(() => _record(k, value));
+
+  Future<void> _record(String k, Object? value) async {
+    final keys = await _draftKeys();
+    value == null ? keys.remove(k) : keys.add(k);
+    await store.write(k, value == null ? null : jsonEncode(value));
+    await store.write('draft_keys', jsonEncode(keys.toList()));
+  }
 
   /// One write after another; one that fails (a full device) tells its caller and does not stop the next (v20 A4).
   Future<void> _write(Future<void> Function() work) {
@@ -468,6 +538,7 @@ class Session extends ChangeNotifier {
     final url = api!.baseUrl, number = _installation, who = user!.id;
     _home = number == null ? url : 'inst:$number';
     api!.installation = number;
+    _draftFrom.clear(); // the lines may be moved now
     if (number == null) return;
     final left = <String>{};
     await _write(() => _moveRecords(url, _home!, left)).catchError((Object _) {});
@@ -480,14 +551,20 @@ class Session extends ChangeNotifier {
     }
   }
 
-  /// The lines collected by an app that kept them under the address of the server.
+  /// The lines collected by an app that kept them under the address of the server. The list is written before the copy,
+  /// so a full device leaves only the old record; the same lines at both places = the app ended before the old one went.
   Future<void> _moveDrafts(String url, String home) async {
     final keys = await _draftKeys();
     for (final k in [...keys.where((k) => k.startsWith('draft|$url|'))]) {
       final to = 'draft|$home|${k.substring('draft|$url|'.length)}';
-      if (!keys.contains(to)) await store.write(to, await store.read(k));
-      keys.add(to);
-      await store.write('draft_keys', jsonEncode(keys.toList()));
+      final lines = await store.read(k), there = await store.read(to);
+      // both have lines (an older server for a while): the other is offered after it
+      if (lines != null && there != null && there != lines) continue;
+      if (lines != null && there == null) {
+        await store.write('draft_keys', jsonEncode({...keys, to}.toList()));
+        await store.write(to, lines);
+      }
+      if (lines != null) keys.add(to);
       await store.write(k, null);
       keys.remove(k);
     }
@@ -501,7 +578,7 @@ class Session extends ChangeNotifier {
     final old = [for (final k in keys) if (k.startsWith('queue|$url|') || k.startsWith('unsent|$url|')) k]..sort();
     if (old.isEmpty) return;
     left.addAll(old);
-    final copied = <String, String>{};
+    final copied = <String, String>{}, before = <String, String?>{};
     for (final k in old) {
       final who = k.substring(k.lastIndexOf('|') + 1), kind = k.substring(0, k.indexOf('|')), to = '$kind|$home|$who';
       if (kind == 'unsent' && left.contains('queue|$url|$who') && !copied.containsKey('queue|$url|$who')) continue;
@@ -511,8 +588,12 @@ class Session extends ChangeNotifier {
           await store.write(to, there == null ? from : (kind == 'queue' ? StepQueue.joined(from, there) ?? there : there));
         }
         copied[k] = to;
+        before[k] = there;
       } catch (_) {
-        copied.remove('queue|$url|$who'); // its copy at the new place has the same ids: joined by the next login
+        // the queue is worked with where it was: its copy at the new place would come back from before that work
+        // (a step dropped since, an instruction shown since)
+        final q = 'queue|$url|$who';
+        if (copied.remove(q) != null) await store.write('queue|$home|$who', before[q]);
       }
     }
     await store.write('draft_keys', jsonEncode({...keys, ...copied.values}.toList()));
@@ -609,9 +690,11 @@ class Session extends ChangeNotifier {
   }
 
   /// The record of [step] is not needed any more; that of another step, older or sent meanwhile, stays (review run 356).
-  /// true = a step left behind it is the kept one now.
-  bool settled(WorkStep step) {
+  /// true = a step left behind it is the kept one now. [back]: the draft of the open screen its lines go back to.
+  bool settled(WorkStep step, {(String, Map<String, Object?>)? back}) {
     if (_unsent?.step.id != step.id) return false;
+    // a full device had no room for its record
+    unawaited(back == null ? stepsKept([step.id]) : _linesBack(step, back.$1, back.$2));
     unsent = null;
     if (const {'unsent_unknown', 'unsent_left', 'unsent_not_kept'}.contains(notice?.$1)) {
       notice = null; // of this step: its answer came after its screen was left
@@ -683,6 +766,18 @@ class Session extends ChangeNotifier {
     notice = ('unsent_not_kept', null);
     notifyListeners();
     return false;
+  }
+
+  /// Before [q] goes again from "Not through": the step with which its goods were entered again and which still has no
+  /// answer waits there too, else "Retry" would write them twice (capability review 473). false = [q] does not go: the
+  /// answer came meanwhile and its card says something else now, or the device could not write it.
+  Future<bool> laterAside(QueuedStep q) async {
+    final u = _unsent;
+    if (u == null || !q.repeatedBy.contains(u.step.id)) return true;
+    while (onTheWay.contains(u.step.id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300)); // its request is bounded
+    }
+    return _unsent == u && await setUnsentAside();
   }
 
   /// Logout by the person ([why] null), or after the idle limit ('idle'). A step without an answer waits for their next
@@ -846,8 +941,11 @@ class Session extends ChangeNotifier {
       final result = r['results'] is Map ? (r['results'] as Map)[step.id] : null;
       if (result is! Map<String, dynamic>) return (written: (r['written'] as List).contains(step.id), result: null);
       // settled by the office or dropped: the step itself was not written
-      final closed = result['status'] == 'settled' || result['status'] == 'dropped';
-      return closed && step.command != StepQueue.dropCommand ? (written: false, result: null) : (written: true, result: result);
+      if (step.command != StepQueue.dropCommand) {
+        if (result['status'] == 'settled') return (written: false, result: result);
+        if (result['status'] == 'dropped') return (written: false, result: null);
+      }
+      return (written: true, result: result);
     } on ApiException catch (e) {
       // a server before this question answers, too
       return e.status == 404 && !e.isUnanswered ? (written: false, result: null) : null;
@@ -897,6 +995,8 @@ class Session extends ChangeNotifier {
     await _drafts;
     await _readOthersQueue(_home!, user!.id);
     await queue.open(_home!, user!.id);
+    // switched off between the record of a step and that of its lines: before anything is sent and forgotten
+    await stepsKept([?_unsent?.step.id, for (final q in queue.steps) q.step.id]);
     if (queue.broken || _unsentBroken) notice = ('queue_broken', null);
     kept.open(_home!, user!.id);
     unawaited(flushQueue());

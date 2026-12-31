@@ -86,11 +86,12 @@ String physicalAction(T t, String command) => t(switch (command) {
 
 /// What the person does with the goods of [q] in "Not through". The office booked the goods of a step it settled where
 /// they lie: put back, they would be where the system does not have them (review v23 A1). [drop] = asked before dropping.
-String goodsAction(T t, QueuedStep q, {bool drop = false}) {
+String goodsAction(T t, StepQueue queue, QueuedStep q, {bool drop = false}) {
   final dropped = q.step.command == StepQueue.dropCommand;
   return switch ((dropped ? q.shown : q.refused)?['code']) {
     'step_settled' => t('offline.act_settled'),
     'step_conflict' => t('offline.act_conflict'),
+    _ when !dropped && queue.isRepeated(q) => t('offline.act_repeated'),
     _ when q.isLocal && !dropped && !drop => t('offline.act_again'),
     _ => physicalAction(t, dropped ? '${q.step.args['dropped_command']}' : q.step.command),
   };
@@ -112,7 +113,7 @@ Future<void> showQueue(BuildContext context) {
       listenable: Listenable.merge([queue, asked]),
       builder: (ctx, _) {
         final refused = queue.refused, stuck = queue.stuck;
-        final unanswered = [for (final q in refused) if (q.isLocal) q];
+        final unanswered = [for (final q in refused) if (q.isLocal && !queue.isRepeated(q)) q]; // each repeated one after a look
         final cs = Theme.of(ctx).colorScheme;
         final c = ctx.stowColors;
         return SafeArea(
@@ -183,6 +184,7 @@ Future<void> showQueue(BuildContext context) {
 
 Future<void> _again(Session session, List<QueuedStep> steps) async {
   for (final q in steps) {
+    if (!await session.laterAside(q)) return;
     uiLog.add('msg', {'level': 'queue_again', 'step_id': q.step.id, 'command': q.step.command, 'code': q.refused?['code']});
   }
   await session.queue.again(steps);
@@ -274,7 +276,7 @@ class _RefusedState extends State<_Refused> {
               },
               style: TextStyle(fontSize: 16, color: c.onErrorContainer)),
           const SizedBox(height: 4),
-          Text(widget.asked ? goodsAction(t, q) : '…',
+          Text(widget.asked ? goodsAction(t, queue, q) : '…',
               key: const Key('queue.refused.action'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.onErrorContainer)),
           const SizedBox(height: 8),
@@ -290,7 +292,7 @@ class _RefusedState extends State<_Refused> {
                     setState(() => _asking = false);
                     if (!queue.steps.contains(q)) return;
                     unawaited(queue.tell(q));
-                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, q, drop: true));
+                    final yes = await _ask(context, t('offline.discard_q'), goodsAction(t, queue, q, drop: true));
                     if (yes != true) return;
                     uiLog.add('msg', {
                       'level': 'queue_discard',
@@ -315,6 +317,18 @@ class _RefusedState extends State<_Refused> {
               ),
             ),
           ]),
+          if (StepQueue.canHandOver(q)) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('queue.hand_over'),
+              onPressed: () async {
+                if (await _ask(context, t('offline.hand_over'), t('offline.hand_over_q'), yes: t('offline.hand_over')) != true) return;
+                uiLog.add('msg', {'level': 'queue_hand_over', 'step_id': q.step.args['dropped_step'], 'command': q.step.args['dropped_command'], 'code': q.refused?['code']});
+                await queue.handOver(q);
+              },
+              child: Text(t('offline.hand_over'), textAlign: TextAlign.center),
+            ),
+          ],
           if (hasQty) ...[
             const SizedBox(height: 8),
             OutlinedButton(
@@ -323,7 +337,7 @@ class _RefusedState extends State<_Refused> {
                 final v = await askCode(context, t('offline.resend_qty'),
                     const TextInputType.numberWithOptions(decimal: true));
                 final qty = v == null ? null : parseQty(v);
-                if (qty == null) return;
+                if (qty == null || !await app.session.laterAside(q)) return;
                 await queue.resend(q, {...q.step.args, 'qty': qtyText(qty)});
                 await app.session.flushQueue();
               },
@@ -336,7 +350,7 @@ class _RefusedState extends State<_Refused> {
   }
 }
 
-Future<bool?> _ask(BuildContext context, String text, String detail) {
+Future<bool?> _ask(BuildContext context, String text, String detail, {String? yes}) {
   final t = App.of(context).t;
   return showDialog<bool>(
     context: context,
@@ -351,7 +365,7 @@ Future<bool?> _ask(BuildContext context, String text, String detail) {
         FilledButton(
             key: const Key('queue.discard.yes'),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(t('offline.discard'))),
+            child: Text(yes ?? t('offline.discard'))),
       ],
     ),
   );

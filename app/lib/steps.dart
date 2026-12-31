@@ -39,13 +39,29 @@ class WorkStep {
   bool get hasGoods => command == 'merge_order' || args.keys.any((k) => k == 'qty' || k == 'tag_code' || k.endsWith('_lines'));
 
   /// The row of the server or the item its quantity is counted on: a later step of the same document with the same one
-  /// may be this work done again (capability review 425). A whole tag moved again only goes elsewhere: null.
-  String? get goodsKey {
+  /// may be this work done again (capability review 425). A count of a tag names only the tag (450). A whole tag moved
+  /// again only goes elsewhere: null.
+  String? get goodsKey => goodsOf(args);
+
+  /// [goodsKey] of a step with [args].
+  static String? goodsOf(Map<String, Object?> args) {
     if (args['qty'] == null) return null;
-    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id']) {
+    for (final k in const ['loan_id', 'inbound_line_id', 'task_id', 'stock_id', 'item_id', 'tag_code']) {
       if (args[k] != null) return '$k:${args[k]}';
     }
     return null;
+  }
+
+  /// What goods a step that is a document of its own is about (an issue, a receipt without a document, new goods): two
+  /// such steps have no document in common, only these. New goods without any code are known only as such.
+  Set<String> get ownGoods {
+    final lines = [
+      for (final k in const ['issue_lines', 'receipt_lines'])
+        if (args[k] case final List l) for (final x in l) if (x is Map) 'item_id:${x['item_id']}',
+    ];
+    if (lines.isNotEmpty) return lines.toSet();
+    final codes = {for (final k in const ['item_id', 'barcode', 'tag_code']) if (args[k] != null) '$k:${args[k]}'};
+    return codes.isEmpty && command == 'capture_new_goods' ? {'no code'} : codes;
   }
 
   Map<String, Object?> get body => {'step_id': id, 'client_time': at.toIso8601String(), ...args};

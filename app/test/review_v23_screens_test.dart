@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/returns.dart';
 import 'package:stowmesh_scanner/steps.dart';
 import 'package:stowmesh_scanner/widgets/stow_ui.dart' show CountOf;
@@ -41,6 +42,38 @@ void main() {
     await s.flushQueue();
     await tester.pumpAndSettle();
     expect(offered, '2');
+  });
+
+  testWidgets('P2 a colleague took one of the two pieces: the item scanned again after the refusal offers the one left', (tester) async {
+    final server = FakeServer()
+      ..askAfterPick = null
+      ..itemPlaces = {40: {101}}
+      ..pickRows = [task(7, '2.000')];
+    final (hub, _) = await start(tester, server);
+    await tap(tester, 'menu.pick');
+    await tester.tap(find.text('A-01-02').first);
+    await tester.pumpAndSettle();
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await scan(tester, hub, '8580000000001');
+    server.colleaguePicks(7, 1);
+    Future<void> soon() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.tap(find.byKey(const Key('pick.confirm')));
+    await soon();
+    expect(message(tester), contains('najviac 1'));
+    hub.add(const Scan('8580000000001', ScanSource.device));
+    await soon();
+    expect(tester.widget<TextField>(find.byKey(const Key('pick.qty'))).controller!.text, '1');
+    expect(message(tester), contains('najviac 1'));           // scanned before it could be read: it stays
+    await tester.pump(const Duration(seconds: 2));
+    await tap(tester, 'pick.confirm');
+    expect([for (final c in server.sent('pick')) '${c['qty']}'], ['2', '1']);
+    expect(server.pickRows, isEmpty);
   });
 
   FakeServer cart() => FakeServer()

@@ -30,6 +30,7 @@ stateDiagram-v2
     qty --> item : entered before, add N (count.add) or N is right (count.set)
     qty --> item : counted once more (count.recount_btn, count.check_btn)
     qty --> item : Cancel (count.cancel)
+    qty --> item : not sent, an older step did it or the total changed meanwhile
 
     state "Some things were not counted, finish anyway? (count.finish_incomplete_q)" as ask_incomplete
     item --> scr_list : Finish (count.finish), all counted

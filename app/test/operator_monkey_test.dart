@@ -17,7 +17,7 @@ import 'fake_server.dart';
 import 'flow_skips.dart';
 import 'pick_offline_test.dart' show openOffline;
 import 'pick_test.dart' show openOrder;
-import 'sim_operator.dart' show kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
+import 'sim_operator.dart' show dropRefused, kodPattern, scanAskProblem, scanMatrixCodes, scrollToQueueButton, silentMoves, useNotThrough, writtenUnknown;
 import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
@@ -69,6 +69,7 @@ const _outageRegressionSeeds = <int>[
   578270, // 26.12.2026: a "not found" written late and then dropped in "Not through" was offered again
   938037, // 25.12.2026: with a colleague: Enter into an open question was taken as a press into the loading screen under it
   395677, // 27.12.2026: the simulator blamed on a scan under a question the replan of a step the queue wrote meanwhile
+  474540, // 29.12.2026: with a colleague: the item scanned again after a refused 2 offered the 2 again, not the 1 left
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
@@ -335,10 +336,7 @@ class _Run {
     if (silent) return _notThrough(careful: true);
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;

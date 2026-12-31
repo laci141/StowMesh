@@ -123,10 +123,7 @@ class _Receiver extends Operator {
     log.add('open "Not through" and drop its steps');
     dropped.addAll([for (final q in session.queue.refused) q.step.id]);
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;

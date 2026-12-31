@@ -143,14 +143,14 @@ def test_receipt_flow_over_http(api):
     jano = api.login(api.rf1, "jano", "123456")
     step = uuid.uuid4()
     r = api.cmd("receive", jano, step, inbound_line_id=line, qty=5, location_id=w.dock,
-                best_before="2027-03-15")                             # like the scanner: expiry date from the package
+                best_before="2031-03-15")                             # like the scanner: expiry date from the package
     assert r.status_code == 200, r.text
     again = api.cmd("receive", jano, step, inbound_line_id=line, qty="5.000", location_id=w.dock,
-                    best_before="2027-03-15")
+                    best_before="2031-03-15")
     assert again.json()["replayed"] is True and again.json()["stock_id"] == r.json()["stock_id"]
     row = api.client.get(f"/v1/stock?location_id={w.dock}&item_id={w.x}",
                          headers={"Authorization": f"Bearer {jano}"}).json()["rows"]
-    assert [x["best_before"] for x in row if x["stock_id"] == r.json()["stock_id"]] == ["2027-03-15"]
+    assert [x["best_before"] for x in row if x["stock_id"] == r.json()["stock_id"]] == ["2031-03-15"]
     assert w.stock(w.dock, w.x)[0] == 5                                  # the retry wrote nothing
     clash = api.cmd("receive", jano, step, inbound_line_id=line, qty=4, location_id=w.dock)
     assert (clash.status_code, clash.json()["error"]) == (409, "step_conflict")

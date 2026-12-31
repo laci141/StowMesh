@@ -48,6 +48,31 @@ void main() {
     return q;
   }
 
+  // receive monkey, seed 33373: the copy of the receipt took the step as one in "Not through" and did not count it
+  for (final answerLost in [false, true]) {
+    test('a step set aside while it is on the way and written${answerLost ? ' (its answer lost)' : ''} is not in "Not through"',
+        () async {
+      final q = await opened();
+      expect(await q.add(receive(1), 'receipt:1'), isTrue);
+      final refused = <Object?>[];
+      q
+        ..maxAge = Duration.zero // the server is asked after the first lost answer
+        ..sentListeners.add((s, _) => refused.add(s.refused))
+        ..ask = (_) async {
+          await q.setAside(q.steps.single);
+          return (written: true, result: {'ok': true});
+        };
+      await q.flush((_) async {
+        if (answerLost) throw ApiException(0, 'network', 'answer lost');
+        await q.setAside(q.steps.single);
+        return {'ok': true};
+      });
+      expect(refused, [null]);
+      expect(q.length, 0);
+      expect(await store.read(StepQueue.keyOf('https://wms', 7)), isNull); // nor after a restart
+    });
+  }
+
   test('300 receipt lines through a network that drops, a lost answer and a restart: each written once, in order',
       () async {
     var q = await opened();

@@ -116,10 +116,7 @@ class _Storekeeper extends Operator {
     if (!outages || session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;

@@ -20,4 +20,13 @@ void main() {
         matches(RegExp(r'<meta-data\s+android:name="androidx\.emoji2\.text\.EmojiCompatInitializer"\s+'
             r'tools:node="remove"\s*/>')));
   });
+
+  // image_picker would have Google Play services install their photo picker module
+  test('the APK does not ask Google for the photo picker module', () {
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(
+        manifest,
+        matches(RegExp(r'<service\s+android:name="com\.google\.android\.gms\.metadata\.ModuleDependencies"\s+'
+            r'tools:node="remove"\s*/>')));
+  });
 }

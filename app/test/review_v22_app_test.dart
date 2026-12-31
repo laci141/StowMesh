@@ -153,7 +153,9 @@ void main() {
     test('C2 a step the server says is $how is not taken as written', () async {
       final server = serverOf('aaa'), s = await loggedIn(server, MemoryStore()), step = carry();
       server.stepResults[step.id] = {'status': how};
-      expect(await s.queue.ask!(step), (written: false, result: null));
+      final state = await s.queue.ask!(step);
+      expect(state?.written, false);
+      expect(state?.result, how == 'settled' ? {'status': 'settled'} : null); // the office did it by hand (review v24 A7)
       final told = WorkStep(StepQueue.dropCommand, {'dropped_step': step.id});
       server.stepResults[told.id] = {'status': 'dropped'};
       expect((await s.queue.ask!(told))?.written, isTrue); // the telling itself went through

@@ -53,6 +53,8 @@ const _outageRegressionSeeds = <int>[
 /// Seeds of the runs with a step the server does not answer that once found a fault.
 const _silentRegressionSeeds = <int>[
   194, 5020, 5337, 5414, 971838, // 26.12.2026: the simulator took a receipt written without an answer for the last one the person knows of
+  243321, // 29.12.2026: a take back of the careless receiver, sent again from "Not through" by the careful one, counted as lost pieces
+  33373, // 29.12.2026: a receipt set aside while it was on the way and written was missing in the copy of the receipt
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
@@ -118,6 +120,31 @@ class _Receiver extends Operator {
   int _tag = 100;
   Map<int, num>? afterCareless; // what the lines had when the careful receiver took over
   bool closedCareless = false;
+  Set<String> _takeBacksLeft = const {}; // take backs of the careless receiver not written yet at that moment
+
+  /// The careful receiver takes over.
+  void handOver() {
+    closedCareless = !open;
+    afterCareless = {for (final l in _came.keys) l: received(l)};
+    _takeBacksLeft = {
+      for (final s in [?session.unsent?.step, for (final q in session.queue.steps) q.step])
+        if (s.command == 'correct_receipt' && !server.acceptedSteps.contains(s.id)) s.id,
+    };
+  }
+
+  /// Pieces of the line taken back by those steps since (the careful receiver sent them again from "Not through").
+  num _takenBackLater(int line) {
+    final stocks = {
+      for (final c in server.commands)
+        if (c['command'] == 'receive' && c['inbound_line_id'] == line) server.stepResults[c['step_id']]?['stock_id'],
+    };
+    final back = <String, num>{
+      for (final c in server.commands)
+        if (_takeBacksLeft.contains(c['step_id']) && server.acceptedSteps.contains(c['step_id']) && stocks.contains(c['stock_id']))
+          c['step_id'] as String: num.parse('${c['qty']}'),
+    };
+    return back.values.fold<num>(0, (s, q) => s + q);
+  }
 
   bool get onOrder => find.byType(ReceiveOrderScreen).evaluate().isNotEmpty;
   bool get onList => !onOrder && find.byType(ReceiveListScreen).evaluate().isNotEmpty;
@@ -353,10 +380,7 @@ class _Receiver extends Operator {
     if (session.queue.refused.isEmpty || datePicker || has('ask.yes') || !has('queue.badge')) return false;
     if (silent) return _notThrough(careful: true);
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await back();
     return true;
   }
@@ -465,7 +489,7 @@ class _Receiver extends Operator {
     expect(open, isFalse, reason: 'the receipt is still open\n$report');
     if (closedCareless) return; // closed by the careless receiver: nothing more came in
     for (final l in _came.keys) {
-      final got = received(l), before = afterCareless![l]!;
+      final got = received(l), before = afterCareless![l]! - _takenBackLater(l);
       expect(got == _came[l] || (got > _came[l]! && got == before), isTrue,
           reason: 'line $l received $got, came ${_came[l]} (careless left $before)\n$report');
     }
@@ -542,9 +566,7 @@ void main() {
       for (var i = 0; i < 5 && o.has('work.retry'); i++) {
         await o.tap('work.retry');
       }
-      o
-        ..closedCareless = !o.open
-        ..afterCareless = {for (final l in _came.keys) l: o.received(l)};
+      o.handOver();
       return o.finish();
     },
     checkWritten: (o) => o.checkWritten(),
@@ -608,9 +630,7 @@ void main() {
       for (var i = 0; i < 5 && run.has('work.retry'); i++) {
         await run.tap('work.retry');
       }
-      run
-        ..closedCareless = !run.open
-        ..afterCareless = {for (final l in _came.keys) l: run.received(l)};
+      run.handOver();
 
       expect(await run.finish(), isTrue, reason: 'stuck: "${run.prompt}" (${run.state})\n${run.report}');
       final e = tester.takeException() ?? run.exception;

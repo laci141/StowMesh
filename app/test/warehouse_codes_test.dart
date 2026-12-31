@@ -9,6 +9,7 @@ import 'package:stowmesh_scanner/warehouse_codes.dart';
 import 'count_offline_test.dart' show count, openCounting, waitForQueue;
 import 'fake_server.dart';
 import 'putaway_test.dart' show message, scan;
+import 'temp_dir.dart';
 
 void main() {
   testWidgets('B2 chapter 5: with the codes of the warehouse kept on the device a place and a tag are read without '
@@ -75,7 +76,7 @@ void main() {
   test('B2 chapter 5: a sync asks only the parts whose hash changed; the codes survive a new start of the app',
       () async {
     final dir = await Directory.systemTemp.createTemp('codes');
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() => removeTemp(dir));
     final server = FakeServer()..syncCodes = ['A-01-02', 'B-05-01', '8580000000001'];
     final session = newSession(server)..queue.maxSteps = 2000;
     codesDir = () async => dir;

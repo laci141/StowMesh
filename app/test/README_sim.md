@@ -12,6 +12,7 @@ wrote.
 | `receive_free_monkey_test.dart` | receipt without a document (no ERP) | removes the careless lines, receives 4 brake pads into one tag and 2 filters by piece on B-05-01 | one receipt per action, a written receipt is told and its lines are gone; the last receipt is the careful one, its new tags shown for printing |
 | `returns_monkey_test.dart` | customer returns (DV-5 and own ones) | receives 2 sellable brake pads and a damaged filter the ERP did not announce, closes with the difference | DV-5 has what came; each take back took back the last receipt; closed once; the lines shown are those of the server plus what waits in the queue |
 | `tag_store_monkey_test.dart` | storing tags on a place (taken-over KOD codes, Dielna) | retries, scans B-05-01 and all three tags | every tag the screen lists on its place lies there on the server; at the end all three on B-05-01 |
+| `review_v24_away_monkey_test.dart` | receiving PR-7, return DV-5, putaway of stock 201; leaves the document right after Confirm, loses the reading, switches the reader off | settles "Not through" as the cards say, enters what the screen does not count | the system has what lies on the floor |
 
 After every move of counting, receiving and returns: no exception, a refusal of the server says so in red, one action writes
 one step at most, a scan in a modal window is not lost without a sign, and a step the server wrote is told to the

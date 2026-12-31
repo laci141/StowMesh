@@ -33,13 +33,16 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   ({int id, String code, int warehouseId, bool tag})? _place;
   Map<String, dynamic>? _item;
   List<Map<String, dynamic>> _where = const []; // places of the item scanned instead of a place (21.12.)
-  final List<IssueLine> _lines = [];
 
-  /// AI review v19 V12: the line over the limit waits here, apart from the sent step — a retry, a restart or another
-  /// person after a lost answer keeps it as the first line of the next list.
-  IssueLine? _carry;
-  bool _inStep = false; // the lines are in the sent step: the draft keeps only [_carry]
-  List<IssueLine> get _draftLines => _inStep ? [?_carry] : _lines;
+  /// One step takes the first [maxStepLines]; a line over the limit waits behind them in the same list, so the person sees
+  /// it, and starts the next one (AI review v19 V12, capability review 492).
+  final List<IssueLine> _lines = [];
+  String? _stepId; // the step the first lines are being sent in: once it is kept, the draft keeps only those behind them
+
+  /// Why the last send of these lines was held back (an older step may be this work, capability review 444): the lines
+  /// stay, so the next send asks with these words, never with the usual question alone.
+  String? _held;
+  List<IssueLine> get _inStep => _lines.take(maxStepLines).toList();
   bool get _typed => _item != null && _qty.text.trim().isNotEmpty;
   final _qty = TextEditingController();
   final _recipient = TextEditingController();
@@ -67,8 +70,22 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
   @override
   String get draftName => 'issue';
 
+  static Map<String, Object?> _lineJson(IssueLine l) => {
+        'location_id': l.locationId,
+        'place': l.place,
+        'item_id': l.itemId,
+        'sku': l.sku,
+        'uom': l.uom,
+        'qty': l.qty,
+      };
+
+  static IssueLine _lineOf(Map<String, dynamic> l) => (
+        locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
+        uom: '${l['uom'] ?? ''}', qty: '${l['qty']}',
+      );
+
   @override
-  Map<String, Object?>? draftNow() => _draftLines.isEmpty
+  Map<String, Object?>? draftNow() => _lines.isEmpty
       ? null
       : {
           'place': _place == null ? null : {
@@ -77,20 +94,12 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                   'warehouse_id': _place!.warehouseId,
                   'tag': _place!.tag,
                 },
-          'lines': [
-            for (final l in _draftLines)
-              {
-                'location_id': l.locationId,
-                'place': l.place,
-                'item_id': l.itemId,
-                'sku': l.sku,
-                'uom': l.uom,
-                'qty': l.qty,
-              },
-          ],
+          'lines': [for (final l in _lines) _lineJson(l)],
+          if (_stepId case final id?) ...{'step': id, 'sent': _inStep.length},
           'reason': _reason,
           'project': _project,
           'recipient': _recipient.text,
+          'held': ?_held,
         };
 
   @override
@@ -106,19 +115,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
         : null;
     _lines
       ..clear()
-      ..addAll([
-        for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
-          (
-            locationId: l['location_id'] as int, place: '${l['place']}', itemId: l['item_id'] as int, sku: '${l['sku']}',
-            uom: '${l['uom'] ?? ''}', qty: '${l['qty']}',
-          ),
-      ]);
+      ..addAll((d['lines'] as List).cast<Map<String, dynamic>>().map(_lineOf));
     // a reason or project the server no longer offers is not restored
     _reason = _reasons?.any((r) => r['code'] == d['reason']) == true ? d['reason'] as String : null;
     _project = _projects.any((p) => p['code'] == d['project']) ? d['project'] as String : null;
     _recipient.text = '${d['recipient'] ?? ''}';
-    _carry = null;
-    _inStep = false;
+    _held = d['held'] as String?;
+    _stepId = null;
     _item = null;
     _stage = _place == null || _place!.tag ? IssueStage.place : IssueStage.item;
   }
@@ -284,7 +287,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     if (add) {
       await _add();
       // not added (a bad count, a full list): the started line stays; after a tag the next piece needs its own tag
-      if (_item != null || !mounted || _stage == IssueStage.place) return;
+      if (_item != null || !mounted || _stage == IssueStage.place || _lines.length > maxStepLines) return;
     }
     _setItem(next);
   }
@@ -311,7 +314,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     if (_lines.length >= maxStepLines) {
       final send = await askYesNo(t('lines.full_q', {'max': '$maxStepLines'}),
           detail: t('lines.full_detail'), yes: t('lines.full_send'), no: t('lines.full_wait'));
-      if (send == true && mounted) await _issue(ask: false, carry: line);
+      if (send == true && mounted) await _issue(ask: false, over: line);
       return;
     }
     setState(() {
@@ -328,12 +331,13 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
 
   bool get _projectRequired => _reasons?.where((r) => r['code'] == _reason).firstOrNull?['project_required'] == true;
 
-  Future<void> _issue({bool ask = true, IssueLine? carry}) async {
+  Future<void> _issue({bool ask = true, IssueLine? over}) async {
     if (_reason == null) return fail(t('iss.pick_reason'));
     if (_project == null && _projectRequired) return fail(t('iss.pick_project'));
     final reason = _project == null ? _reasonName : '$_reasonName · $_project';
-    if (ask) {
-      final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _lines.length), 'reason': reason}));
+    if (ask || _held != null) {
+      final yes = await askYesNo(t('iss.send_q', {'n': t.n('iss.lines', _inStep.length), 'reason': reason}),
+          careful: _held != null, detail: _held);
       if (yes != true || !mounted) return;
     }
     final recipient = _recipient.text.trim();
@@ -341,36 +345,42 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       'warehouse_id': _place!.warehouseId,
       'reason': _reason,
       if (_project != null) 'project': _project,
-      'issue_lines': [for (final l in _lines) {'location_id': l.locationId, 'item_id': l.itemId, 'qty': l.qty}],
+      'issue_lines': [for (final l in _inStep) {'location_id': l.locationId, 'item_id': l.itemId, 'qty': l.qty}],
       if (recipient.isNotEmpty) 'recipient': recipient,
-    }), carry: carry);
+    }), over: over);
   }
 
-  /// [carry]: the line that did not fit into the issued ones — after the answer it is the first line of the next list,
+  /// [over]: the line that did not fit into the issued ones — after the answer it is the first line of the next list,
   /// with the same reason, project and recipient.
-  Future<void> _send(WorkStep step, {IssueLine? carry}) async {
+  Future<void> _send(WorkStep step, {IssueLine? over}) async {
     Map<String, dynamic>? r;
-    if (carry != null) _carry = carry;
-    _inStep = true;
-    keepDraft(); // the lines are in the step now (kept by the session with its id); the draft keeps only the carry
-    final label = linesLabel(t, [for (final l in _lines) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
-    await guard(() async => r = await run(step, label: label));
+    final sent = _inStep;
+    if (over != null) {
+      setState(() {
+        _lines.add(over);
+        _item = null;
+        _stage = _place!.tag ? IssueStage.place : IssueStage.item;
+      });
+    }
+    _stepId = step.id;
+    keepDraft();
+    final label = linesLabel(t, [for (final l in sent) (qty: l.qty, uom: l.uom, sku: l.sku, place: l.place)]);
+    await guard(() async => r = await run(step, label: label, of: 'issue:${step.id}'));
     if (!mounted) return;
     if (r == null) {
       if (pending == null) {
-        _inStep = false;
+        _stepId = null;
+        _held = heldBack ?? _held;
         keepDraft(); // refused: the lines are still only on the reader
       }
       return;
     }
-    _inStep = false;
-    carry = _carry;
-    _carry = null;
+    _stepId = null;
+    _held = null;
     setState(() {
-      _lines.clear();
+      _lines.removeRange(0, sent.length);
       _item = null;
-      if (carry != null) {
-        _lines.add(carry);
+      if (_lines.isNotEmpty) {
         _stage = _place!.tag ? IssueStage.place : IssueStage.item;
       } else {
         _recipient.clear();
@@ -380,15 +390,16 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
         _stage = IssueStage.place;
       }
     });
-    if (carry != null) keepDraft();
-    ok([t('iss.done', {'no': r!['issue_no']}), if (carry != null) t('lines.next_kept', {'sku': carry.sku})].join(' '));
+    final next = _lines.firstOrNull;
+    if (next != null) keepDraft();
+    ok([t('iss.done', {'no': r!['issue_no']}), if (next != null) t('lines.next_kept', {'sku': next.sku})].join(' '));
   }
 
   /// Back / system Back with collected lines: they are only on the reader, so they are dropped on purpose or kept
   /// (systematic flow test: system Back dropped them without a word).
   /// The started line counts too (AI review v19 S6): an item with a typed count, not yet added.
   Future<void> _leave() async {
-    final open = _lines.length + (_carry == null ? 0 : 1) + (_typed ? 1 : 0);
+    final open = _lines.length + (_typed ? 1 : 0);
     if (open > 0) {
       final args = {'n': t.n('iss.lines', open)};
       final drop = await askYesNo(
@@ -402,7 +413,6 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
       if (drop != true || !mounted) return;
       setState(() {
         _lines.clear();
-        _carry = null;
         _item = null;
       });
       dropDraft();
@@ -425,7 +435,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
     final reasons = _reasons;
     final item = _item;
     return PopScope(
-      canPop: _lines.isEmpty && _carry == null && _item == null,
+      canPop: _lines.isEmpty && _item == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !blocked) _leave();
       },
@@ -541,6 +551,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                       ? null
                       : () {
                           setState(() => _lines.removeAt(i));
+                          if (_lines.isEmpty) _held = null;
                           keepDraft();
                         },
                   icon: const Icon(Icons.delete_outline),
@@ -574,7 +585,7 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps,
                   key: const Key('iss.send'),
                   onPressed: blocked ? null : _issue,
                   icon: const Icon(Icons.outbox),
-                  label: Text('${t('iss.send').toUpperCase()} · ${t.n('iss.lines', _lines.length)}',
+                  label: Text('${t('iss.send').toUpperCase()} · ${t.n('iss.lines', _inStep.length)}',
                       overflow: TextOverflow.ellipsis),
                 )
               : null),

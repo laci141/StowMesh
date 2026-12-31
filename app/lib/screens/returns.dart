@@ -305,6 +305,15 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
 
   String? _lost; // the error of the last reading that did not come
 
+  @override
+  String? get chosenGoods => _item == null ? null : 'item_id:${_item!['item_id']}';
+
+  @override
+  void letGo() {
+    _item = null;
+    _stage = RetStage.item;
+  }
+
   String _reasonName(String? code) =>
       '${_reasons.where((r) => r['code'] == code).firstOrNull?['name'] ?? code ?? ''}';
 
@@ -343,6 +352,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
 
   Future<void> _scanPlace(String code) async {
     final s = await scanHere(_get, code, context: 'place');
+    if (_item == null) return; // let go meanwhile ([letGo])
     final loc = s.kind == 'location' ? s.location! : null;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     if (_condition == 'damaged' && loc['kind'] != 'quarantine') return fail(t('ret.need_quarantine', {'code': code}));
@@ -455,6 +465,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
             '−${formatQty('${step.args['qty']}')} ${_last?.uom ?? ''} · ${_last?.sku ?? ''} · ${widget.docNo}',
           _ => null,
         }));
+    if (r == null && heldBack != null && mounted) setState(letGo);
     if (r == null || !mounted) return;
     final res = r!;
     switch (step.command) {

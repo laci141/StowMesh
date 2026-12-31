@@ -50,6 +50,10 @@
         <service
             android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
             tools:node="remove"/>
+        <!-- the photo picker of the system or the file picker is enough: Google Play services are not asked for their module -->
+        <service
+            android:name="com.google.android.gms.metadata.ModuleDependencies"
+            tools:node="remove"/>
         <!-- no emoji font from Google Play services on start (about 3 MB); the app draws emoji with the system font -->
         <provider
             android:name="androidx.startup.InitializationProvider"

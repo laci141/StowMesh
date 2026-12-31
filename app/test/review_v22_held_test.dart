@@ -12,6 +12,7 @@ import 'package:stowmesh_scanner/step_queue.dart';
 import 'package:stowmesh_scanner/steps.dart';
 
 import 'fake_server.dart';
+import 'temp_dir.dart';
 
 /// Review v22, area 3, 4 and 6: what the first report said from reading only, run.
 const url = 'https://example.invalid', moved = 'https://other.invalid';
@@ -149,7 +150,7 @@ void main() {
     });
     tearDown(() {
       stepFilesDir = real;
-      dir.deleteSync(recursive: true);
+      removeTemp(dir);
     });
 
     test('H4 the move of the steps of an older app killed at any write: after the next start each step is there and is sent once', () async {

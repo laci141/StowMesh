@@ -92,6 +92,7 @@ class Waiting(BaseModel):
 
 @router.post("/inbox/waiting", summary="Adapter: documents of the ERP it cannot take over (each report replaces the last one)")
 def inbox_waiting(body: Waiting, request: Request, who: Principal = Depends(adapter)):
+    outbox.adapter_seen(request.app.state.db, who.erp_system_id)
     return outbox.report_waiting(request.app.state.db, who.erp_system_id, body.count, body.since, body.note)
 
 

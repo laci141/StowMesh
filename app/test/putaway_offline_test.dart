@@ -320,7 +320,9 @@ void main() {
       tester.widget<TextField>(find.descendant(
           of: find.byKey(const Key('put.qty')), matching: find.byType(TextField), matchRoot: true)).controller!.text;
 
-  testWidgets('a move sent again while the same goods are taken: the form offers only what is left', (tester) async {
+  // capability review 477: what was typed was meant for the ramp without that move, so the goods are taken again
+  const olderFirst = 'Neodoslané. Najprv musí prejsť starší krok';
+  testWidgets('a move sent again while the same goods are taken: they are let go and offered with only what is left', (tester) async {
     for (final typed in [null, '3', '8']) {
       final (server, hub, session) = await openQueued(tester);
       server.commandsDown = true;
@@ -337,15 +339,15 @@ void main() {
       if (typed != null) await typeOnKeypad(tester, typed);
       await session.queue.again(session.queue.refused);
       await tester.pumpAndSettle();
-      expect(qtyShown(tester), typed ?? '6');                   // what the person typed stays
+      expect(find.byKey(const Key('put.confirm')), findsNothing);
+      expect(message(tester), startsWith(olderFirst));
+      expect(session.queue.waiting, 1);
+      await scan(tester, hub, '8580000000001');
+      await scan(tester, hub, 'a-01-02');
+      expect(qtyShown(tester), '6');
       await tester.tap(find.byKey(const Key('put.confirm')));
       await tester.pumpAndSettle();
-      if (typed == '8') {
-        expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
-        expect(session.queue.waiting, 1);
-      } else {
-        expect(session.queue.steps.map((q) => q.step.args['qty']), ['4', typed ?? '6']);
-      }
+      expect(session.queue.steps.map((q) => q.step.args['qty']), ['4', '6']);
       server.commandsDown = false;
       await waitForQueue(tester);
       expect(session.queue.refused, isEmpty);
@@ -389,7 +391,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('put.sku')), findsNothing);
     expect(find.byKey(const Key('put.row.201'), skipOffstage: false), findsNothing);
-    expect(find.byKey(const Key('work.error')), findsNothing);
+    expect(message(tester), startsWith(olderFirst));
     session.queue.close();
   });
 
@@ -413,16 +415,14 @@ void main() {
     server.down = true;
     await session.queue.again(session.queue.refused);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('put.confirm')));     // what is left is not known: read first
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('put.confirm')), findsNothing);
+    expect(message(tester), startsWith(olderFirst));
     expect(session.queue.waiting, 1);
-    expect(find.byKey(const Key('work.retry')), findsOneWidget);
     server.down = false;
-    await tester.tap(find.byKey(const Key('put.confirm')));     // 2 confirmed, 1 is left: said, not queued
-    await tester.pumpAndSettle();
-    expect(message(tester), 'Na mieste nie je dosť voľného tovaru');
-    expect(session.queue.waiting, 1);
-    await typeOnKeypad(tester, '1');
+    await scan(tester, hub, 'B-05-01');
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'a-01-02');
+    expect(qtyShown(tester), '1');
     await tester.tap(find.byKey(const Key('put.confirm')));
     await tester.pumpAndSettle();
     expect(session.queue.steps.map((q) => q.step.args['qty']), ['1', '1']);

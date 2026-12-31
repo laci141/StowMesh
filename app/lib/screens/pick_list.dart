@@ -52,6 +52,25 @@ class PickRow {
   /// The ERP's note on this line of the order (P1.4), shown on the task card; null = none.
   final String? lineNote;
 
+  /// The same row with [qty] left to pick.
+  PickRow withQty(String qty) => PickRow(
+        taskId: taskId,
+        orderId: orderId,
+        docNo: docNo,
+        sku: sku,
+        itemName: itemName,
+        uom: uom,
+        placeCode: placeCode,
+        locationCode: locationCode,
+        qty: qty,
+        later: later,
+        itemId: itemId,
+        locationId: locationId,
+        packQty: packQty,
+        critical: critical,
+        lineNote: lineNote,
+      );
+
   static PickRow fromJson(Map<String, dynamic> j) => PickRow(
         taskId: j['task_id'] as int,
         orderId: j['order_id'] as int,

@@ -32,6 +32,7 @@ import 'zebra_screen.dart';
 const _regressionSeeds = <int>[
   750001, // 26.12.2026: a move without an answer left on the screen vanished with the next move (review run 353)
   777884, // 26.12.2026: the same move sent again from "Not through" was offered a second time
+  996172, // 30.12.2026: the simulator: it kept sending again the refused step instead of the one without an answer
 ];
 
 /// Seeds of the runs with Wi-Fi outages (alone and with a colleague) that once found a fault; they run with outages in
@@ -41,6 +42,7 @@ const _outageRegressionSeeds = <int>[
   // 26.12.2026: with a colleague: the form of a row taken from the copy kept its quantity when the server answered again
   376147, 376297, 376324, 376327, 376473, 376477, 376573, 376597,
   701525, // 26.12.2026: with a colleague: "it is full" kept the form of goods he had taken whole
+  900099, // 30.12.2026: the simulator: a drop without an answer offers only "Send again", it never tapped it
 ];
 
 /// Seeds of the runs with a step the server does not answer that once found a fault.
@@ -50,6 +52,7 @@ const _silentRegressionSeeds = <int>[
   720004, 720012, 720027, // 25.12.2026: the form of a row taken kept its quantity after a move was set aside or sent again
   701140, // 26.12.2026: the simulator: a move set aside was written after the ramp had been read again
   578001, // 26.12.2026: a move onto the ramp sent again from "Not through": its new row was not on the list
+  653585, // 30.12.2026: Move left while the ramp was read after a move sent again from "Not through": an exception
 ];
 
 /// What of each item lies in the warehouse at the start: brake pads 10 on the ramp + 3 at B-05-01, filters 4 in the
@@ -262,9 +265,9 @@ class _Storekeeper extends Operator {
         await settle();
         return true;
       }
-      // the careful one sends again what got no answer and drops what the server refused
+      // the careful one goes card by card: sends again what got no answer and drops what the server refused
       final what = careful
-          ? (session.queue.refused.any((q) => q.isLocal) ? 'queue.again' : 'queue.discard')
+          ? (session.queue.refused.firstOrNull?.isLocal ?? false ? 'queue.again' : 'queue.discard')
           : offered[rnd.nextInt(offered.length)];
       if (!careful) used.update(what, (n) => n + 1, ifAbsent: () => 1);
       if (careful && what == 'queue.again') {
@@ -281,10 +284,7 @@ class _Storekeeper extends Operator {
     if (session.queue.refused.isEmpty || has('ask.yes') || !has('queue.badge')) return false;
     log.add('open "Not through" and drop its steps');
     await tap('queue.badge');
-    for (var k = 0; k < 5 && has('queue.discard'); k++) {
-      await tap('queue.discard');
-      await tap('queue.discard.yes');
-    }
+    await dropRefused(has, tap);
     await tester.binding.handlePopRoute();
     await settle();
     return true;

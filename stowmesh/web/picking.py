@@ -153,7 +153,7 @@ SELECT {TOP[c.dialect]} n.id, n.qty, n.created_at, n.item_id, i.sku, i.name AS i
     whs = [f["warehouse"]] if f.get("warehouse") else f.get("mine")
     return {"refused": refused, "erp_stopped": erp_waiting(c, now, ERP_WAIT_HOURS, whs),
             "erp_put_off": erp_waiting(c, now, ERP_WAIT_HOURS, whs, put_off=True), "erp_not_taken": erp_not_taken(c, now, ERP_WAIT_HOURS),
-            "erp_silent": erp_silent(c, now, ERP_WAIT_HOURS), "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
+            "erp_silent": erp_silent(c, now, ERP_WAIT_HOURS, whs), "short": short, "not_found": not_found, "stale": stale, "to_erp": to_erp, "from_erp": from_erp,
             "line_errors": line_errors, "waiting": waiting[:PROBLEMS_MAX], "new_goods": new_goods}
 
 

@@ -129,11 +129,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     _replacedPause = Timer(const Duration(seconds: 1), () {});
   }
 
+  /// The other quantity is offered since a moment ([qtyReplaced]): the person has not read why yet.
+  bool get justReplaced => _replacedPause?.isActive ?? false;
+
   /// Confirm pressed again and again on slow Wi-Fi: the presses after the refusal would write the offered quantity the
   /// person has not read (picker seed 768457, review run 394). It is taken after a pause without a press, or at once
   /// when the person typed another quantity.
   bool pressMeantOld(TextEditingController qty) {
-    if (!(_replacedPause?.isActive ?? false) || qty.text != _replacedBy) return false;
+    if (!justReplaced || qty.text != _replacedBy) return false;
     qtyReplaced(qty);
     uiLog.add('msg', {'level': 'busy_input', 'what': 'early'});
     Sounds.cue(Cue.error);
@@ -184,37 +187,167 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
   }
 
+  /// What the screen shows is from before a step written since ([refusalUnread]) and its reading was lost: the goods
+  /// it offers may be done already. A new step waits for the reading, "Retry" of one sent before does not.
+  bool _notRead(WorkStep step) {
+    heldBack = null; // of a step before
+    if (!refusalUnread || fromKept != null || step.goodsKey == null || pending?.id == step.id) return false;
+    fail(t('err.network'));
+    return true;
+  }
+
   /// What the person was told when their step was not sent, because an older one already did it ([_doneBefore]).
   String? heldBack;
 
+  /// The older steps with the goods of the step being sent that never came to the server ([StepQueue.repeat]), by their
+  /// ids, with what the person is told of them.
+  Map<String, String> _lost = const {};
+
   /// The person left a screen before the answer to its step and does the same goods of [of] again (capability review
   /// 425): what the screen shows may be from before that step. So the server is asked about it first. Written, still on
-  /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before.
+  /// the way or not known = true: [step] is not sent and the person is told; not written = it goes as before. One the
+  /// office settled by hand (review v24 A7) = true once: it then waits in "Not through" and asks nothing more.
   Future<bool> _doneBefore(Session session, WorkStep step, String of) async {
+    _lost = {};
     final goods = step.goodsKey, queue = session.queue, ask = queue.ask;
-    if (goods == null || ask == null) return false;
-    bool same(WorkStep s) => s.id != step.id && s.goodsKey == goods && !isRead(s);
+    // a step that is a document of its own (an issue, a receipt without a document, new goods): the older one of the same
+    // command with any of its goods may be this work entered again
+    final own = of.endsWith(':${step.id}') ? step.ownGoods : const <String>{};
+    if ((goods == null && own.isEmpty) || ask == null || session.unsent?.step.id == step.id) return false; // sent already: only its id goes again
+    // [d]: its document, null from an app that did not name it
+    bool again(WorkStep s, String? d) =>
+        own.isNotEmpty && s.command == step.command && s.id != step.id && (d == null || d.endsWith(':${s.id}')) && s.ownGoods.any(own.contains);
+    bool same(WorkStep s) => s.id != step.id && goods != null && s.goodsKey == goods && !isRead(s);
+    if (_sentAgain(queue, (q) => again(q.step, q.of ?? q.doc) || (_uncounted.contains(q.step.command) && q.isOf(of) && same(q.step)))) return true;
     final older = [
-      if (session.unsent case final u? when u.of == of && same(u.step)) (step: u.step, label: u.label),
-      for (final q in queue.steps) if (q.isLocal && q.isOf(of) && same(q.step)) (step: q.step, label: q.label),
+      if (session.unsent case final u? when (u.of == of && same(u.step)) || again(u.step, u.of)) (step: u.step, label: u.label),
+      for (final q in queue.steps)
+        if (q.isLocal && ((q.isOf(of) && same(q.step)) || again(q.step, q.of ?? q.doc))) (step: q.step, label: q.label),
     ];
     for (final o in older) {
       final state = session.onTheWay.contains(o.step.id) ? null : await ask(o.step);
       if (!mounted) return true; // kept since the screen was left
-      if (state?.written == false) continue;
+      final settled = state?.written == false && state?.result != null;
+      final label = (o.label ?? o.step.command).split('\n').first;
+      if (state?.written == false && !settled) {
+        _lost[o.step.id] = label;
+        continue;
+      }
       pending = null;
       _behind = null;
-      final label = (o.label ?? o.step.command).split('\n').first;
-      if (state == null) {
-        fail(t('offline.older_first', {'label': label}));
+      if (settled) {
+        fail(heldBack = '$label: ${t('offline.act_settled')}');
+        if (session.unsent?.step.id == o.step.id) {
+          await queue.keepRefused(o.step, ApiException(409, 'step_settled', t('err.step_settled')), label: o.label, of: of);
+          session.settled(o.step);
+        } else {
+          await queue.officeSettled({o.step.id});
+        }
+      } else if (state == null) {
+        fail(heldBack = t('offline.older_first', {'label': label}));
       } else {
         session.settled(o.step);
         fail(heldBack = t('offline.older_written', {'label': label}));
-        queue.wroteAway(o.step, state.result ?? const {}, of: of); // this screen reads what is left, too
+        queue.wroteAway(o.step, state.result ?? const {}, of: of, label: o.label); // this screen reads what is left, too
       }
       return true;
     }
     return false;
+  }
+
+  /// Goods no screen adds to what it shows while their step waits, and none lets go once it is written ([_doneUnder]).
+  static const _uncounted = {'lend', 'return_loan', 'lose_loan', 'receive_unexpected'};
+
+  /// An older step with the same goods ([sameGoods]) was sent again from "Not through" (capability review 477): it is no
+  /// longer among the ones the server is asked about, and what the person has typed may be its work. Waiting in the
+  /// queue it holds the new step back, written it does so once: the person reads it and then does more on purpose.
+  bool _sentAgain(StepQueue queue, bool Function(QueuedStep q) sameGoods) {
+    for (final q in [...queue.sentAgain.values, for (final q in queue.steps) if (q.again) q]) { // the second ones: from before a restart
+      final id = q.step.id, written = queue.written.contains(id);
+      if (!sameGoods(q) || (!written && !queue.steps.any((x) => x.step.id == id && x.refused == null))) continue;
+      if (written) queue.sentAgain.remove(id);
+      pending = null;
+      _behind = null;
+      fail(heldBack = t(written ? 'offline.older_written' : 'offline.older_first', {'label': (q.label ?? q.step.command).split('\n').first}));
+      return true;
+    }
+    return false;
+  }
+
+  /// The server said that the steps [_lost] are not written, but one of them was sent again from "Not through" before that
+  /// answer came (capability review 475): the new step is not sent, as in [_doneBefore]. Asked right before the new step
+  /// is kept or queued with its link to them; from then on [Session.laterAside] and their cards know of it. One refused by
+  /// the server or dropped meanwhile does not hold it.
+  bool _sentSince(Session session) {
+    final queue = session.queue;
+    for (final MapEntry(key: id, value: label) in _lost.entries) {
+      final q = queue.steps.where((q) => q.step.id == id).firstOrNull, code = q?.refused?['code'];
+      final String why;
+      if (queue.written.contains(id) || code == 'step_conflict') {
+        why = t('offline.older_written', {'label': label});
+      } else if (code == 'step_settled') {
+        why = '$label: ${t('offline.act_settled')}';
+      } else if ((q != null && q.refused == null) || session.onTheWay.contains(id)) {
+        why = t('offline.older_first', {'label': label});
+      } else {
+        continue;
+      }
+      pending = null;
+      _behind = null;
+      fail(heldBack = why);
+      return true;
+    }
+    return false;
+  }
+
+  /// The goods chosen on the screen now, as [WorkStep.goodsKey] of the step they would become; null = none, or the
+  /// screen looks after them itself.
+  String? get chosenGoods => null;
+
+  /// Nothing is chosen any more, the goods are scanned again.
+  void letGo() {}
+
+  /// The draft with the lines of the step on the way, kept again when the server refuses it ([Session.settled]).
+  (String, Map<String, Object?>)? get linesBack => null;
+
+  /// The step [q] of a screen left before its answer is written (or waits in the queue) while the same goods are chosen
+  /// here: the quantity was meant for what the screen said before that (away simulator, seed 191808). So they are let go
+  /// with a word and chosen again from what the screen says now. A step on its way from here was asked about already
+  /// ([_doneBefore]). One sent again from "Not through" waits in the queue first (capability review 477): the goods are
+  /// let go then, and once it is written the word says so.
+  void _doneUnder(QueuedStep q, Map<String, dynamic> r) {
+    if (!mounted) return; // left while its document was read again (putaway simulator, seed 653585)
+    final waits = r['queued'] == true;
+    final why = t(waits ? 'offline.older_first' : 'offline.older_written', {'label': (q.label ?? q.step.command).split('\n').first});
+    if (!waits && _letGoFor == q.step.id && error != null && error == heldBack) setState(() => error = heldBack = why);
+    final chosen = pending == null ? chosenGoods : null;
+    if (chosen == null) return;
+    final dropped = q.step.command == StepQueue.dropCommand ? q.step.args['dropped_args'] : null;
+    if (chosen != (dropped is Map ? WorkStep.goodsOf(dropped.cast<String, Object?>()) : q.step.goodsKey)) return;
+    setState(letGo);
+    _letGoFor = q.step.id;
+    fail(heldBack = why);
+  }
+
+  String? _letGoFor; // the step of the last [_doneUnder]
+
+  /// "Retry" of a step the queue has since the older one with its goods was sent again ([Session.laterAside]): set aside,
+  /// refused there too or waiting behind it (capability review 474). It goes only from there, its card says what to do.
+  bool _setAside(Session session, WorkStep step) {
+    final queue = session.queue, steps = queue.steps, q = steps.where((q) => q.step.id == step.id).firstOrNull;
+    if (q == null) return false;
+    pending = null;
+    _behind = null;
+    final written = queue.isRepeated(q) && !steps.any((x) => q.repeatedBy.contains(x.step.id));
+    final why = written
+        ? 'offline.older_written'
+        : q.isLocal
+            ? 'offline.older_first'
+            : q.refused == null && queue.hasNext
+                ? 'offline.queue_first'
+                : 'offline.refused_here';
+    fail(heldBack = t(why, {'label': (q.label ?? step.command).split('\n').first, 'n': queue.waiting}));
+    return true;
   }
 
   /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
@@ -223,6 +356,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// [doc]: the step may go into the queue of the device when its answer is lost ([runQueued]).
   /// [of]: its document, when it needs the server ([runAfterQueue]).
   Future<Map<String, dynamic>?> run(WorkStep step, {String? doc, String? label, Map<String, Object?>? shown, String? of}) async {
+    if (_notRead(step) || _setAside(App.of(context).session, step)) return null;
     pending = step;
     final session = _session = App.of(context).session;
     final mine = UnsentStep(step, session.user?.id, label, doc ?? of);
@@ -231,21 +365,25 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _behind = mine;
       if (await _doneBefore(session, step, d) || !mounted) return null;
       _behind = null;
+    } else {
+      _lost = {}; // of the step before
     }
     for (var left = session.unsent; left != null && left.step.id != step.id; left = session.unsent) {
       _behind = mine; // left on another screen: this step takes its place only once it is kept
       if (!await session.setUnsentAside()) {
-        fail(t('offline.older_first', {'label': (left.label ?? left.step.command).split('\n').first}));
+        if (mounted) fail(t('offline.older_first', {'label': (left.label ?? left.step.command).split('\n').first}));
         return null; // "Retry" tries it again
       }
       if (!mounted) return null; // the session has it since the screen was left
     }
+    if (_sentSince(session)) return null;
     _behind = null;
     session.unsent = mine;
+    session.queue.repeat({..._lost.keys}, step.id);
     if (session.queue.hasNext) {
       // one order for all steps (review v20 A2): what the person did before goes to the server before this step
       await session.flushQueue().timeout(const Duration(seconds: 5), onTimeout: () {});
-      if (!mounted) return null;
+      if (!mounted || _setAside(session, step)) return null; // the older one was sent from "Not through" meanwhile
       if (session.queue.hasNext) {
         fail(t('offline.queue_first', {'n': session.queue.waiting}));
         return null; // "Retry" sends it with the same id
@@ -257,7 +395,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       session.settled(step);
       error = null; // e.g. the network error before "Retry"
       _keptWritten(session, step, doc, label, shown);
-      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of, inCopy: doc != null);
+      if (!mounted) session.queue.wroteAway(step, r, of: doc ?? of, label: label, inCopy: doc != null);
       return r;
     } on ApiException catch (e) {
       if (doc != null && e.isUnanswered && await session.queue.add(step, doc, label: label, shown: shown)) {
@@ -266,7 +404,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         session.settled(step);
         error = null;
         session.queue.online = false;
-        if (!mounted) session.queue.wroteAway(step, queued, of: doc, inCopy: true);
+        if (!mounted) session.queue.wroteAway(step, queued, of: doc, label: label, inCopy: true);
         unawaited(session.flushQueue());
         return queued;
       }
@@ -274,14 +412,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         pending = null;
         if (e.status != 401) { // refused; 401 = logged out, the step waits for the login
           // its screen was left: nobody reads the refusal there, the goods in hand wait in "Not through"
-          if (mounted || await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) session.settled(step);
+          if (mounted && StepQueue.notWritten(e.code)) session.queue.notRepeated(step.id); // these goods were not written a second time
+          if (mounted) {
+            session.settled(step, back: linesBack);
+          } else if (await session.queue.keepRefused(step, e, label: label, of: doc ?? of)) {
+            session.settled(step);
+          }
         }
       } else if (_keptDoc != null) {
         // written or not, nobody knows: the copy kept on the device no longer tells the totals (receive monkey)
         unawaited(session.kept.drop(_keptDoc!));
       }
       // written or not: a screen open on its goods reads them again (capability review 425)
-      if (e.isUnanswered && !mounted) session.queue.wroteAway(step, queued, of: doc ?? of);
+      if (e.isUnanswered && !mounted) session.queue.wroteAway(step, queued, of: doc ?? of, label: label);
       fail(e);
       if (mounted) await onRejected(e);
       return null;
@@ -293,6 +436,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// screen goes on at once ([queued] answer); with network it goes as [run], and when its answer is lost it moves into
   /// the queue with its own id instead of waiting for "Retry". A full queue (or a server without one) = [run].
   Future<Map<String, dynamic>?> runQueued(WorkStep step, String doc, {String? label, Map<String, Object?>? shown}) async {
+    if (_notRead(step) || _setAside(App.of(context).session, step)) return null;
     final session = App.of(context).session, queue = session.queue;
     if (!queue.online || queue.hasNext || queue.hasDoc(doc)) {
       // the copy on the device does not hold a step still on the way from a screen left (capability review 426)
@@ -302,9 +446,21 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       _behind = UnsentStep(step, session.user?.id, label, doc);
       heldBack = null;
       if (await _doneBefore(session, step, doc) || !mounted) return null;
+      // the older one is still kept outside the queue (started without network): there it would be offered again
+      // without a word about these goods (capability review 462)
+      if (session.unsent case final u? when _lost.containsKey(u.step.id)) {
+        if (!await session.setUnsentAside()) {
+          if (mounted) fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+          return null; // "Retry" tries it again
+        }
+        if (!mounted) return null; // the session has it since the screen was left
+      }
+      if (_sentSince(session)) return null;
       pending = before;
       _behind = null;
-      if (await queue.add(step, doc, label: label, shown: shown)) {
+      if (await queue.add(step, doc, label: label, shown: shown, repeats: {..._lost.keys})) {
+        unawaited(session.stepsKept([step.id]));
+        queue.repeat({..._lost.keys}, step.id); // also when the queue had it already
         if (pending == step) {
           pending = null; // "Retry" of a step that went into the queue meanwhile
           session.settled(step);
@@ -391,7 +547,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     }
     // a step of a screen left still on the way: nobody knows whether the answer holds it, the copy from before it does
     // not and takes it once it is written (capability review 426)
-    final away = session.unsent, unsure = away != null && away.of == doc && away.step.id != pending?.id && session.onTheWay.contains(away.step.id);
+    final away = session.unsent, unsure = away != null && away.of != null && KeptDocs.takes(doc, away.of!) && away.step.id != pending?.id && session.onTheWay.contains(away.step.id);
     try {
       final r = await settled(doc, load);
       refusalUnread = false;
@@ -511,7 +667,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final droppedLate = q.step.command == StepQueue.dropCommand && r['status'] == 'written';
       if (!mounted || !(q.doc.startsWith('step:') || droppedLate || (q.again && mine(q.doc)))) return;
       _afterRefusal = refusalUnread = true; // a lost reading shows the copy, which has the step, or keeps "Retry"
-      reload().whenComplete(() => _afterRefusal = false);
+      final of = q.of ?? q.doc, ours = of.startsWith('step:') || mine(of); // an item may be on another document, too
+      if (ours) _doneUnder(q, r);
+      reload().whenComplete(() {
+        _afterRefusal = false;
+        if (ours) _doneUnder(q, r); // a scan on its way chose them from the lines before the reading
+      });
     });
     String? said;
     queue.addListener(_onQueue = () {
@@ -519,7 +680,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       final again = [for (final q in queue.steps) if (q.refused == null && seen.remove(q.step.id)) q];
       if (again.isNotEmpty && mounted) {
         _afterRefusal = refusalUnread = true;
-        reload().whenComplete(() => _afterRefusal = false).then((_) {
+        void under() {
+          for (final q in again) {
+            if (queue.steps.any((x) => x.step.id == q.step.id && x.refused == null)) _doneUnder(q, queued); // else written or refused meanwhile
+          }
+        }
+
+        under();
+        reload().whenComplete(() {
+          _afterRefusal = false;
+          under(); // a scan on its way chose them from the lines before the reading
+        }).then((_) {
+          // the reading was lost, too: why the goods are not chosen any more is said, not the network
+          if (mounted && error != null && heldBack != null && again.any((q) => q.step.id == _letGoFor)) setState(() => error = heldBack);
           if (mounted && error != null && error == said && !queue.refused.any(here)) setState(() => error = null);
         });
       }
@@ -577,7 +750,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     // a step without an answer left on another screen, its notice still open, is not in the queue yet (review run 383)
     for (var u = session.unsent; closes && u != null && u.step.id != step.id; u = session.unsent) {
       if (!await session.setUnsentAside()) {
-        fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
+        if (mounted) fail(t('offline.older_first', {'label': (u.label ?? u.step.command).split('\n').first}));
         return null;
       }
       if (!mounted) return null;
@@ -595,8 +768,9 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     if (!mounted) return null;
     bool holds(QueuedStep q) => (q.isOf(doc) && !forIt(q)) || also.any(q.isOf) || (elsewhere(q) && closing.contains(q.step.args['parcel_id']));
     List<QueuedStep> left() => [for (final q in session.queue.steps) if (closes ? holds(q) : q.doc == doc) q];
+    heldBack = null;
     if (left().isNotEmpty) await session.flushQueue();
-    if (!mounted) return null;
+    if (!mounted || heldBack != null) return null; // the older one of these goods went with it ([_doneUnder])
     final still = left();
     if (still.isNotEmpty) {
       // a step in "Not through" waits for the person, not for the network (picker seed 836807)

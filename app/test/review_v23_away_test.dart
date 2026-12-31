@@ -353,6 +353,92 @@ void main() {
     });
   }
 
+  /// Five are counted, three more are added and stay on the way; the place is opened again (capability review 448), loose
+  /// or in a label (450).
+  for (final (how, code, key) in [
+    for (final how in ['on the way', 'its answer lost', 'written while the same three are typed'])
+      for (final (code, key) in [('8580000000001', '40'), ('TG0000000026', 'TG0000000026')]) (how, code, key),
+  ]) {
+    testWidgets('C22 pieces of $key added to a count, the place left and opened again, the first addition $how: they are added once', (tester) async {
+      final (server, hub, s) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
+      server.countCodes = [code];
+      Set<Object?> ids() => {for (final c in server.sent('count_scan')) c['step_id']};
+      Future<void> three() async {
+        hub.add(Scan(code, ScanSource.device));
+        await settle(tester);
+        await typeOnKeypad(tester, '3');
+      }
+
+      Future<void> add() async {
+        if (find.byKey(const Key('count.add')).evaluate().isEmpty) return;
+        await tester.tap(find.byKey(const Key('count.add')));
+        await settle(tester);
+      }
+
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, code);
+      await typeOnKeypad(tester, '5');
+      await tap(tester, 'count.confirm');
+      expect(ids(), hasLength(1));
+      await three();
+      final gate = server.gate = Completer<void>();
+      await add();
+      expect(server.held, ['count_scan']);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      if (find.byKey(const Key('menu.count')).evaluate().isNotEmpty) await tester.tap(find.byKey(const Key('menu.count')));
+      await settle(tester);
+      hub.add(const Scan('A-01-02', ScanSource.device));
+      await settle(tester);
+      await three();                                           // the person still sees 5
+      String? held;
+      if (how == 'on the way') {
+        await add();
+        held = message(tester);
+      }
+      server.answersLost = how == 'its answer lost';
+      gate.complete();
+      server.gate = null;
+      await settle(tester);
+      server.answersLost = false;
+      await waitForQueue(tester);
+      await tester.pumpAndSettle();
+      final said = message(tester);
+      await add();                                             // one more press, nothing scanned or typed
+      await tester.pumpAndSettle();
+      expect(ids(), hasLength(2), reason: 'said: $held, then $said; counted ${[for (final e in server.entries) '${e['tag_code'] ?? e['item_id']}: ${e['qty_counted']}']}');
+      expect(held ?? message(tester), startsWith(held == null ? 'Neodoslané. Starší krok už prešiel: 3 ' : 'Neodoslané. Najprv musí prejsť starší krok'));
+      expect(find.byKey(const Key('count.add')), findsNothing);
+      expect(find.descendant(of: find.byKey(Key('count.done.$key')), matching: find.textContaining('8 ')), findsOneWidget);
+      expect((s.unsent, s.notice), (null, null));
+      await three();                                           // really three more: chosen again, the new total is seen
+      await add();
+      await tester.pumpAndSettle();
+      expect(ids(), hasLength(3));
+    });
+  }
+
+  /// The older addition may come to the server only after it was asked about, or a colleague adds: the total is 8, the
+  /// screen shows 5 (capability review 450).
+  for (final (code, key) in [('8580000000001', '40'), ('TG0000000026', 'TG0000000026')]) {
+    testWidgets('C23 pieces of $key added to a total changed meanwhile: refused, and one more press does not add them', (tester) async {
+      final (server, hub, _) = await open(tester, ['count_scan', 'finish_location'], 'menu.count');
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, code);
+      await typeOnKeypad(tester, '5');
+      await tap(tester, 'count.confirm');
+      await scan(tester, hub, code);
+      await typeOnKeypad(tester, '3');
+      final entry = server.entries.firstWhere((e) => '${e['tag_code'] ?? e['item_id']}' == key)..['qty_counted'] = '8';
+      await tap(tester, 'count.add');
+      expect(message(tester), startsWith('Medzitým zadal niekto iný'));
+      if (find.byKey(const Key('count.add')).evaluate().isNotEmpty) await tap(tester, 'count.add');
+      expect(num.parse('${entry['qty_counted']}'), 8);
+      expect(find.byKey(const Key('count.add')), findsNothing);
+      expect(find.descendant(of: find.byKey(Key('count.done.$key')), matching: find.textContaining('8 ')), findsOneWidget);
+    });
+  }
+
   String lent(WidgetTester tester) => tester
       .widget<CountOf>(find.descendant(of: find.byKey(const Key('loan.80')), matching: find.byType(CountOf)))
       .value;
@@ -454,6 +540,26 @@ void main() {
     });
   }
 
+  /// Held back, the typed quantity stays: the place scanned once more must not return a second piece without a question
+  /// that names the older step (capability review 446); really one more piece goes after "Yes".
+  Future<void> onceMore(WidgetTester tester, SlowServer server, ScanHub hub) async {
+    Set<Object?> ids() => {for (final c in server.sent('return_loan')) c['step_id']};
+    expect(find.byKey(const Key('loan.return_qty')), findsOneWidget);
+    for (final yes in [false, true]) {
+      hub.add(const Scan('A-01-02', ScanSource.device));
+      await settle(tester);
+      expect(ids(), hasLength(1), reason: 'the place scanned again');
+      expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
+      expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, startsWith('Neodoslané.'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(Key(yes ? 'ask.yes' : 'ask.no')));
+      await settle(tester);
+    }
+    await tester.pumpAndSettle();
+    expect(ids(), hasLength(2));
+    expect(server.loans, isEmpty);                           // both pieces are back, the loan is closed
+  }
+
   for (final arrives in [true, false]) {
     testWidgets('C10 the return lost on the way ${arrives ? 'comes to the server after the list was read' : 'never comes'}: one piece goes back once',
         (tester) async {
@@ -475,6 +581,7 @@ void main() {
       if (arrives) expect(said, startsWith('Neodoslané. Starší krok už prešiel: 1 '));
       expect(s.queue.refused.map((q) => q.refused!['code']), arrives ? isEmpty : ['set_aside']);
       expect(s.unsent, null);
+      if (arrives) await onceMore(tester, server, hub);
     });
   }
 
@@ -490,6 +597,50 @@ void main() {
     expect(server.sent('return_loan'), hasLength(1));
     expect(lent(tester), '1');
     expect((s.unsent, s.notice), (null, null));
+    await onceMore(tester, server, hub);
+  });
+
+  testWidgets('C14 a loss written off, its screen left, the answer late: the same piece written off again asks with the older step',
+      (tester) async {
+    final (server, _, _) = await open(tester, ['lend', 'return_loan', 'lose_loan'], 'menu.loans', 'loan.80');
+    Set<Object?> ids() => {for (final c in server.sent('lose_loan')) c['step_id']};
+    Future<void> press(String key) async {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.tap(find.byKey(Key(key)));
+      await settle(tester);
+    }
+
+    Future<void> lose() async {
+      await press('loan.lose');
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> one() async {
+      await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+      await press('loan.cond.lost');
+      await press('loan.reason.DAMAGED');
+      await lose();
+      expect(find.byKey(const Key('ask.detail')), findsNothing);
+      await press('ask.yes');
+    }
+
+    final gate = server.gate = Completer<void>();
+    await one();
+    expect(server.held, ['lose_loan']);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await press('loan.80');
+    await one();
+    expect(message(tester), startsWith('Neodoslané. Najprv musí prejsť starší krok'));
+    gate.complete();
+    server.gate = null;
+    await tester.pumpAndSettle();
+    expect(ids(), hasLength(1));
+    await lose();
+    expect(tester.widget<Text>(find.byKey(const Key('ask.detail'))).data, startsWith('Neodoslané.'));
+    await press('ask.no');
+    expect(ids(), hasLength(1));
+    expect(num.parse('${server.loans.single['outstanding_qty']}'), 1);
   });
 
   test('C13 a whole tag moved elsewhere after a move without an answer is not the same work again, a quantity is', () {

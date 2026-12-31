@@ -178,9 +178,8 @@ def late_moves(c, ctx, moved, refused=False):
     refused: the step was not written and may come again; it asks for each place × item once."""
     if not moved or ctx.device_id is None or ctx.scanned is None:
         return
-    pairs, p = set(moved) | _under_new_tags(c, ctx, moved), {}
-    locked_each(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in pairs}), p)}) "
-                                     "AND status IN ('pending', 'counting')", p)
+    pairs = set(moved) | _under_new_tags(c, ctx, moved)
+    hold_rounds(c, pairs)
     for loc, item in sorted(pairs):
         rows = c.all(f"""
 SELECT cl.id, cl.status, cl.warehouse_id, e.id AS entry_id
@@ -211,7 +210,11 @@ def hold_rounds(c, goods):
     late_moves looks at them only after the step has the stock, and the two would wait for each other."""
     p = {}
     if goods:
-        locked_each(c, "count_location", f"location_id IN ({in_list('l', sorted({x for x, _ in goods}), p)}) "
+        # with the places the tags lie on: the first scan there makes the row of a tag, nobody sees it before its commit
+        places = {x for x, _ in goods}
+        q = {}
+        places |= set(c.column(f"SELECT parent_id FROM {S}.location WHERE kind = 'tag' AND id IN ({in_list('t', sorted(places), q)})", q))
+        locked_each(c, "count_location", f"location_id IN ({in_list('l', sorted(places - {None}), p)}) "
                                          "AND status IN ('pending', 'counting')", p)
 
 
